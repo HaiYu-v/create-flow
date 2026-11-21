@@ -1,0 +1,971 @@
+import { acceptHMRUpdate, defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import type { Ref } from 'vue'
+import type { Connection } from '@vue-flow/core'
+import { NODE_DEFS, PORT_COLORS, defaultWidgets } from '@/data/nodeDefs'
+import { useModelStore } from '@/stores/useModelStore'
+import { createExampleWorkflow } from '@/data/exampleWorkflow'
+import {
+  buildPlan,
+  countIssues,
+  isStoryboardLoopHandle,
+  resolvePortType,
+  storyboardLoopBase,
+  validateGraph,
+  type ImageLoopConfig,
+} from '@/mappers/workflowMapper'
+import type { FlowEdge, FlowNode, NodeKind, StepExecutor, WidgetValue } from '@/types/graph'
+import type { SerializedWorkflow } from '@/types/workflow'
+import type { PortType } from '@/types/graph'
+
+export interface ConnectResult {
+  ok: boolean
+  reason?: string
+}
+
+function nextNodeId(nodes: FlowNode[]): string {
+  let max = 0
+  for (const node of nodes) {
+    const parsed = Number.parseInt(node.id, 10)
+    if (!Number.isNaN(parsed)) max = Math.max(max, parsed)
+  }
+  return String(max + 1)
+}
+
+function edgeStyle(portType: PortType) {
+  return {
+    stroke: PORT_COLORS[portType],
+    strokeWidth: 1.8,
+    opacity: 0.9,
+  }
+}
+
+function makeEdge(
+  id: string,
+  connection: { source: string; target: string; sourceHandle: string; targetHandle: string },
+  portType: PortType,
+): FlowEdge {
+  return {
+    id,
+    source: connection.source,
+    target: connection.target,
+    sourceHandle: connection.sourceHandle,
+    targetHandle: connection.targetHandle,
+    type: 'default',
+    selectable: true,
+    interactionWidth: 20,
+    data: { portType },
+    style: edgeStyle(portType),
+  }
+}
+
+export const useGraphStore = defineStore('graph', () => {
+  const nodes: Ref<FlowNode[]> = ref([])
+  const edges: Ref<FlowEdge[]> = ref([])
+  const workflowName = ref('untitled-workflow')
+  const selectedNodeId = ref<string | null>(null)
+  const selectedEdgeId = ref<string | null>(null)
+  const dirty = ref(false)
+  const focusRequest = ref<{ id: string; token: number } | null>(null)
+  const frameRequest = ref(0)
+
+  const HISTORY_LIMIT = 50
+  const past = ref<SerializedWorkflow[]>([])
+  const future = ref<SerializedWorkflow[]>([])
+  let lastCoalesceKey = ''
+  let lastCoalesceAt = 0
+
+  const canUndo = computed(() => past.value.length > 0)
+  const canRedo = computed(() => future.value.length > 0)
+
+  function cloneSnapshot(): SerializedWorkflow {
+    return JSON.parse(JSON.stringify(toJSON())) as SerializedWorkflow
+  }
+
+  /** Capture current graph state before a mutation. Optional coalesceKey groups rapid typing. */
+  function captureHistorySnapshot(coalesceKey?: string) {
+    const now = Date.now()
+    if (coalesceKey && coalesceKey === lastCoalesceKey && now - lastCoalesceAt < 800) {
+      lastCoalesceAt = now
+      return
+    }
+    lastCoalesceKey = coalesceKey ?? ''
+    lastCoalesceAt = now
+    const snap = cloneSnapshot()
+    const next = [...past.value, snap]
+    past.value = next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next
+    future.value = []
+  }
+
+  function applySnapshot(workflow: SerializedWorkflow) {
+    const validNodes = workflow.nodes.filter((node) => Boolean(NODE_DEFS[node.type]))
+    const validIds = new Set(validNodes.map((node) => node.id))
+    const lockedGroups = new Set(
+      validNodes
+        .filter((node) => node.type === 'group' && node.data.locked === true)
+        .map((node) => node.id),
+    )
+
+    // Ensure group nodes always precede their children (required by Vue Flow parentNode).
+    const ordered = [
+      ...validNodes.filter((n) => n.type === 'group'),
+      ...validNodes.filter((n) => n.type !== 'group'),
+    ]
+
+    nodes.value = ordered.map((node) => {
+      const isGroup = node.type === 'group'
+      const parentId =
+        !isGroup && node.parentNode && validIds.has(node.parentNode) ? node.parentNode : undefined
+      return {
+        id: node.id,
+        type: node.type,
+        position: { ...node.position },
+        ...(parentId ? { parentNode: parentId } : {}),
+        ...(isGroup ? { zIndex: -1, style: node.style ?? { width: '360px', height: '240px' } } : {}),
+        draggable: isGroup ? true : !(parentId && lockedGroups.has(parentId)),
+        data: {
+          ...node.data,
+          widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
+          state: node.data.locked && !isGroup && (node.data.outputs || node.data.preview || node.data.previewText) ? 'done' : 'idle',
+          progress: node.data.locked && !isGroup && (node.data.outputs || node.data.preview || node.data.previewText) ? 100 : 0,
+          ...(node.data.locked && !isGroup
+            ? {}
+            : { preview: undefined, previewText: undefined, outputs: undefined }),
+        },
+      }
+    })
+    edges.value = workflow.edges
+      .filter((edge) => validIds.has(edge.source) && validIds.has(edge.target))
+      .map((edge) => {
+        const sourceNode = validNodes.find((node) => node.id === edge.source)
+        const targetNode = validNodes.find((node) => node.id === edge.target)
+        const sourceHandle =
+          sourceNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.sourceHandle)
+            ? `${storyboardLoopBase(edge.sourceHandle)}-out`
+            : edge.sourceHandle
+        const targetHandle =
+          targetNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.targetHandle)
+            ? `${storyboardLoopBase(edge.targetHandle)}-in`
+            : edge.targetHandle
+        const portType = sourceNode
+          ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
+            ? 'TEXT'
+            : (NODE_DEFS[sourceNode.type]?.outputs.find((port) => port.id === sourceHandle)?.type ??
+              'TEXT')
+          : 'TEXT'
+        return makeEdge(edge.id, { ...edge, sourceHandle, targetHandle }, portType)
+      })
+    workflowName.value = workflow.name || 'untitled-workflow'
+    if (selectedNodeId.value && !validIds.has(selectedNodeId.value)) {
+      selectedNodeId.value = null
+    }
+    lastCoalesceKey = ''
+    touch()
+  }
+
+  function undo(): boolean {
+    if (past.value.length === 0) return false
+    const previous = past.value[past.value.length - 1]
+    past.value = past.value.slice(0, -1)
+    future.value = [...future.value, cloneSnapshot()]
+    applySnapshot(previous)
+    return true
+  }
+
+  function redo(): boolean {
+    if (future.value.length === 0) return false
+    const next = future.value[future.value.length - 1]
+    future.value = future.value.slice(0, -1)
+    past.value = [...past.value, cloneSnapshot()]
+    applySnapshot(next)
+    return true
+  }
+
+  const selectedNode = computed(
+    () => nodes.value.find((node) => node.id === selectedNodeId.value) ?? null,
+  )
+
+  const issues = computed(() => validateGraph(nodes.value, edges.value))
+  const issueCount = computed(() => countIssues(issues.value))
+  /** 执行计划：把模型归属（凭据引用 / 端点 / 协议）一并挂到步骤参数上，引擎据此取凭据。 */
+  const plan = computed(() => {
+    const raw = buildPlan(nodes.value, edges.value, workflowName.value)
+    const models = useModelStore()
+    const findOwner = (id: string) =>
+      id
+        ? models.providers.find((provider) => provider.models.some((model) => model.id === id))
+        : undefined
+
+    const enrichStepModel = <T extends { params: Record<string, string | number | boolean> }>(
+      step: T,
+    ): T => {
+      const extra: Record<string, string> = {}
+      const modelId = typeof step.params.model === 'string' ? step.params.model : ''
+      const owner = findOwner(modelId)
+      if (owner) {
+        extra.modelProvider = owner.id
+        extra.modelProtocol = owner.protocol
+        extra.apiBaseUrl = owner.baseURL
+        extra.apiKeyEnv = owner.apiKeyEnv
+      }
+
+      const textModelId = typeof step.params.textModel === 'string' ? step.params.textModel : ''
+      const textOwner = findOwner(textModelId)
+      if (textOwner) {
+        extra.textModelProvider = textOwner.id
+        extra.textModelProtocol = textOwner.protocol
+        extra.textApiBaseUrl = textOwner.baseURL
+        extra.textApiKeyEnv = textOwner.apiKeyEnv
+      }
+
+      if (Object.keys(extra).length === 0) return step
+      return {
+        ...step,
+        params: {
+          ...step.params,
+          ...extra,
+        },
+      }
+    }
+
+    const enrichLoop = (loop: ImageLoopConfig): ImageLoopConfig => ({
+      ...loop,
+      steps: loop.steps.map((inner) => enrichStepModel(inner)),
+    })
+
+    const steps = raw.steps.map((rawStep) => {
+      const step = enrichStepModel(rawStep)
+      if (step.type !== 'storyboard') return step
+
+      const extra: Record<string, string> = {}
+      if (typeof step.params.unifiedImageLoop === 'string') {
+        try {
+          const parsed = JSON.parse(step.params.unifiedImageLoop) as ImageLoopConfig
+          extra.unifiedImageLoop = JSON.stringify(enrichLoop(parsed))
+        } catch {
+          /* ignore */
+        }
+      }
+      if (typeof step.params.shotImageLoops === 'string') {
+        try {
+          const parsed = JSON.parse(step.params.shotImageLoops) as Record<string, ImageLoopConfig>
+          const enriched: Record<string, ImageLoopConfig> = {}
+          for (const [k, v] of Object.entries(parsed)) {
+            enriched[k] = enrichLoop(v)
+          }
+          extra.shotImageLoops = JSON.stringify(enriched)
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (Object.keys(extra).length === 0) return step
+      return {
+        ...step,
+        params: {
+          ...step.params,
+          ...extra,
+        },
+      }
+    })
+    return { ...raw, steps }
+  })
+
+  const stats = computed(() => {
+    const execNodes = nodes.value.filter((node) => node.data.kind !== 'group')
+    return {
+      nodes: execNodes.length,
+      edges: edges.value.length,
+      outputs: execNodes.filter((node) => NODE_DEFS[node.data.kind]?.category === 'output').length,
+    }
+  })
+
+  const canRun = computed(() => nodes.value.length > 0 && issueCount.value.errors === 0)
+
+  function touch() {
+    dirty.value = true
+  }
+
+  function selectNode(id: string | null) {
+    selectedNodeId.value = id
+    if (id) selectedEdgeId.value = null
+  }
+
+  function selectEdge(id: string | null) {
+    selectedEdgeId.value = id
+    if (id) selectedNodeId.value = null
+  }
+
+  function requestFocus(id: string) {
+    focusRequest.value = { id, token: Date.now() + Math.random() }
+  }
+
+  /** Model pickers start on the configured default instead of an empty value. */
+  function withModelDefaults(
+    kind: NodeKind,
+    widgets: Record<string, WidgetValue>,
+  ): Record<string, WidgetValue> {
+    const def = NODE_DEFS[kind]
+    if (!def) return widgets
+    const models = useModelStore()
+    const next = { ...widgets }
+    for (const widget of def.widgets) {
+      if (widget.kind !== 'model') continue
+      if (!next[widget.key]) next[widget.key] = models.defaultId(widget.modelKind ?? 'text')
+    }
+    return next
+  }
+
+  function addNode(kind: NodeKind, position: { x: number; y: number }, select = true): FlowNode {
+    captureHistorySnapshot()
+    const def = NODE_DEFS[kind]
+    const id = nextNodeId(nodes.value)
+    const node: FlowNode = {
+      id,
+      type: kind,
+      position,
+      data: {
+        kind,
+        title: def.title,
+        widgets: withModelDefaults(kind, defaultWidgets(kind)),
+        state: 'idle',
+        progress: 0,
+      },
+    }
+    nodes.value = [...nodes.value, node]
+    if (select) selectedNodeId.value = id
+    touch()
+    return node
+  }
+
+  function removeNode(id: string) {
+    const target = nodes.value.find((node) => node.id === id)
+    if (!target) return
+    if (target.data.kind === 'group') {
+      ungroup(id)
+      return
+    }
+    const parentId = target.parentNode
+    captureHistorySnapshot()
+    nodes.value = nodes.value.filter((node) => node.id !== id)
+    edges.value = edges.value.filter((edge) => edge.source !== id && edge.target !== id)
+    if (selectedNodeId.value === id) selectedNodeId.value = null
+    if (parentId) {
+      fitGroupBounds(parentId)
+    }
+    touch()
+  }
+
+  /** Recompute a group's position & size to tightly wrap all its children (expand or shrink on all 4 sides). */
+  function fitGroupBounds(groupId: string) {
+    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
+    if (!group) return
+    const children = nodes.value.filter((n) => n.parentNode === groupId)
+    if (children.length === 0) {
+      nodes.value = nodes.value.filter((n) => n.id !== groupId)
+      if (selectedNodeId.value === groupId) selectedNodeId.value = null
+      return
+    }
+
+    const PAD_X = 24
+    const PAD_TOP = 48
+    const PAD_BOTTOM = 24
+
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+
+    for (const child of children) {
+      const w = child.dimensions?.width ?? NODE_DEFS[child.data.kind]?.width ?? 260
+      const h = child.dimensions?.height ?? 160
+      minX = Math.min(minX, child.position.x)
+      minY = Math.min(minY, child.position.y)
+      maxX = Math.max(maxX, child.position.x + w)
+      maxY = Math.max(maxY, child.position.y + h)
+    }
+
+    const shiftX = Math.round(minX - PAD_X)
+    const shiftY = Math.round(minY - PAD_TOP)
+    const newW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
+    const newH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
+
+    group.position = {
+      x: Math.round(group.position.x + shiftX),
+      y: Math.round(group.position.y + shiftY),
+    }
+    group.style = { width: `${newW}px`, height: `${newH}px` }
+
+    if (shiftX !== 0 || shiftY !== 0) {
+      for (const child of children) {
+        child.position = {
+          x: Math.round(child.position.x - shiftX),
+          y: Math.round(child.position.y - shiftY),
+        }
+      }
+    }
+    touch()
+  }
+
+  /** Lightweight live expansion on right/bottom edges while dragging a child node (no origin shift = zero jitter). */
+  function expandGroupLive(groupId: string) {
+    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
+    if (!group) return
+    const children = nodes.value.filter((n) => n.parentNode === groupId)
+    if (children.length === 0) return
+
+    const PAD_X = 24
+    const PAD_BOTTOM = 24
+    const styleObj = group.style && typeof group.style === 'object' ? (group.style as Record<string, string | number>) : {}
+    let curW = Number.parseFloat(String(styleObj.width ?? 360)) || 360
+    let curH = Number.parseFloat(String(styleObj.height ?? 240)) || 240
+
+    let needW = curW
+    let needH = curH
+    for (const child of children) {
+      const w = child.dimensions?.width ?? NODE_DEFS[child.data.kind]?.width ?? 260
+      const h = child.dimensions?.height ?? 160
+      needW = Math.max(needW, Math.round(child.position.x + w + PAD_X))
+      needH = Math.max(needH, Math.round(child.position.y + h + PAD_BOTTOM))
+    }
+
+    if (needW !== curW || needH !== curH) {
+      group.style = { width: `${needW}px`, height: `${needH}px` }
+    }
+  }
+
+  /** Compute absolute canvas position of a node (adding parent group offset if grouped). */
+  function absolutePosition(node: FlowNode): { x: number; y: number } {
+    if (!node.parentNode) return { x: node.position.x, y: node.position.y }
+    const parent = nodes.value.find((n) => n.id === node.parentNode)
+    if (!parent) return { x: node.position.x, y: node.position.y }
+    return {
+      x: parent.position.x + node.position.x,
+      y: parent.position.y + node.position.y,
+    }
+  }
+
+  /** Pin selected non-group nodes into a new movable group container. */
+  function groupNodes(ids: string[], title?: string): FlowNode | null {
+    const targets = nodes.value.filter(
+      (n) => ids.includes(n.id) && n.data.kind !== 'group',
+    )
+    if (targets.length === 0) return null
+
+    captureHistorySnapshot()
+
+    const PAD_X = 24
+    const PAD_TOP = 48
+    const PAD_BOTTOM = 24
+
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+
+    const absMap = new Map<string, { x: number; y: number }>()
+    for (const node of targets) {
+      const abs = absolutePosition(node)
+      absMap.set(node.id, abs)
+      const w = node.dimensions?.width ?? NODE_DEFS[node.data.kind]?.width ?? 260
+      const h = node.dimensions?.height ?? 160
+      minX = Math.min(minX, abs.x)
+      minY = Math.min(minY, abs.y)
+      maxX = Math.max(maxX, abs.x + w)
+      maxY = Math.max(maxY, abs.y + h)
+    }
+
+    const groupX = Math.round(minX - PAD_X)
+    const groupY = Math.round(minY - PAD_TOP)
+    const groupW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
+    const groupH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
+
+    const existingGroups = nodes.value.filter((n) => n.data.kind === 'group').length
+    const groupId = `g-${nextNodeId(nodes.value)}-${Date.now().toString(36).slice(-3)}`
+    const groupNode: FlowNode = {
+      id: groupId,
+      type: 'group',
+      position: { x: groupX, y: groupY },
+      zIndex: -1,
+      draggable: true,
+      style: { width: `${groupW}px`, height: `${groupH}px` },
+      data: {
+        kind: 'group',
+        title: title?.trim() || `节点组 ${existingGroups + 1}`,
+        widgets: {},
+        locked: false,
+        state: 'idle',
+        progress: 0,
+      },
+    }
+
+    const targetIds = new Set(targets.map((n) => n.id))
+    const updatedRest = nodes.value.map((node) => {
+      if (!targetIds.has(node.id)) return node
+      const abs = absMap.get(node.id)!
+      return {
+        ...node,
+        parentNode: groupId,
+        position: {
+          x: Math.round(abs.x - groupX),
+          y: Math.round(abs.y - groupY),
+        },
+        selected: false,
+        draggable: true,
+      }
+    })
+
+    // Place group nodes before children so Vue Flow resolves parentNode immediately.
+    nodes.value = [
+      ...updatedRest.filter((n) => n.data.kind === 'group'),
+      groupNode,
+      ...updatedRest.filter((n) => n.data.kind !== 'group'),
+    ]
+    selectedNodeId.value = groupId
+    touch()
+    return groupNode
+  }
+
+  /** Lock/unlock all child nodes inside a group; the group itself stays draggable. */
+  function toggleGroupLock(groupId: string) {
+    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
+    if (!group) return
+    captureHistorySnapshot()
+    const nextLocked = !(group.data.locked === true)
+    nodes.value = nodes.value.map((node) => {
+      if (node.id === groupId) {
+        return {
+          ...node,
+          draggable: true,
+          data: { ...node.data, locked: nextLocked },
+        }
+      }
+      if (node.parentNode === groupId) {
+        return {
+          ...node,
+          draggable: !nextLocked,
+        }
+      }
+      return node
+    })
+    touch()
+  }
+
+  /** Dissolve a group, restoring all children to absolute canvas coordinates. */
+  function ungroup(groupId: string) {
+    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
+    if (!group) return
+    captureHistorySnapshot()
+    nodes.value = nodes.value
+      .filter((n) => n.id !== groupId)
+      .map((node) => {
+        if (node.parentNode !== groupId) return node
+        const { parentNode: _removed, ...rest } = node
+        return {
+          ...rest,
+          position: {
+            x: Math.round(group.position.x + node.position.x),
+            y: Math.round(group.position.y + node.position.y),
+          },
+          draggable: true,
+        }
+      })
+    if (selectedNodeId.value === groupId) selectedNodeId.value = null
+    touch()
+  }
+
+  function duplicateNode(id: string) {
+    const source = nodes.value.find((node) => node.id === id)
+    if (!source) return
+    captureHistorySnapshot()
+    const copy: FlowNode = {
+      id: nextNodeId(nodes.value),
+      type: source.type,
+      position: { x: source.position.x + 48, y: source.position.y + 64 },
+      data: {
+        ...source.data,
+        title: `${source.data.title} 副本`,
+        widgets: { ...source.data.widgets },
+        state: 'idle',
+        progress: 0,
+        preview: undefined,
+        elapsedMs: undefined,
+        error: undefined,
+      },
+    }
+    nodes.value = [...nodes.value, copy]
+    selectedNodeId.value = copy.id
+    touch()
+  }
+
+  function updateWidget(id: string, key: string, value: WidgetValue) {
+    const node = nodes.value.find((item) => item.id === id)
+    if (!node) return
+    if (node.data.widgets[key] === value) return
+    captureHistorySnapshot(`widget:${id}:${key}`)
+    node.data.widgets = { ...node.data.widgets, [key]: value }
+    touch()
+  }
+
+  function renameNode(id: string, title: string) {
+    const node = nodes.value.find((item) => item.id === id)
+    if (!node || node.data.title === title) return
+    captureHistorySnapshot()
+    node.data = { ...node.data, title }
+    touch()
+  }
+
+  function setNodeExecutor(id: string, executor: StepExecutor) {
+    const node = nodes.value.find((item) => item.id === id)
+    if (!node || node.data.executor === executor) return
+    captureHistorySnapshot()
+    node.data = { ...node.data, executor }
+    touch()
+  }
+
+  /** Lock/unlock a normal node's output so it stays fixed and won't be regenerated on run/refresh. */
+  function toggleNodeLock(id: string) {
+    const node = nodes.value.find((item) => item.id === id)
+    if (!node || node.data.kind === 'group') return
+    captureHistorySnapshot()
+    node.data = { ...node.data, locked: !(node.data.locked === true) }
+    touch()
+  }
+
+  function resizeNode(id: string, width?: number, height?: number) {
+    const node = nodes.value.find((item) => item.id === id)
+    if (!node) return
+    const nextW = width !== undefined ? Math.round(width) : node.data.width
+    const nextH = height !== undefined ? Math.round(height) : node.data.height
+    node.data.width = nextW
+    node.data.height = nextH
+    if (node.data.kind === 'group') {
+      const styleObj =
+        node.style && typeof node.style === 'object'
+          ? { ...(node.style as Record<string, string | number>) }
+          : {}
+      if (nextW !== undefined) styleObj.width = `${nextW}px`
+      if (nextH !== undefined) styleObj.height = `${nextH}px`
+      node.style = styleObj
+    }
+    if (node.parentNode) {
+      expandGroupLive(node.parentNode)
+    }
+    touch()
+  }
+
+  function connect(connection: Connection): ConnectResult {
+    const { source, target, sourceHandle, targetHandle } = connection
+    if (!source || !target) return { ok: false, reason: '连线缺少端点' }
+    if (source === target) return { ok: false, reason: '节点不能连接到自身' }
+
+    const nodeA = nodes.value.find((node) => node.id === source)
+    const nodeB = nodes.value.find((node) => node.id === target)
+    if (!nodeA || !nodeB) return { ok: false, reason: '节点不存在' }
+
+    const findInputPort = (node: FlowNode, handle: string | null | undefined) => {
+      if (node.data.kind === 'storyboard' && typeof handle === 'string' && handle.startsWith('shot-')) {
+        return { id: handle, label: '分镜提示词', type: 'TEXT' as PortType, optional: true, multiple: false }
+      }
+      return NODE_DEFS[node.data.kind]?.inputs.find((port) => port.id === handle) ?? null
+    }
+    const findOutputPort = (node: FlowNode, handle: string | null | undefined) =>
+      NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
+
+    const aIsLoop = nodeA.data.kind === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
+    const bIsLoop = nodeB.data.kind === 'storyboard' && isStoryboardLoopHandle(targetHandle)
+
+    // Case 1: One endpoint is a Storyboard in-loop port (accepts BOTH outgoing TEXT → input and incoming IMAGE ← output).
+    if (aIsLoop || bIsLoop) {
+      if (aIsLoop && bIsLoop) return { ok: false, reason: '两个生图循环端口不能直接互连' }
+      const sbNode = aIsLoop ? nodeA : nodeB
+      const rawLoopHandle = (aIsLoop ? sourceHandle : targetHandle) as string
+      const loopBase = storyboardLoopBase(rawLoopHandle)
+      const loopOutHandle = `${loopBase}-out`
+      const loopInHandle = `${loopBase}-in`
+      const otherNode = aIsLoop ? nodeB : nodeA
+      const otherHandle = (aIsLoop ? targetHandle : sourceHandle) ?? ''
+
+      const otherInput = findInputPort(otherNode, otherHandle)
+      if (otherInput) {
+        if (otherInput.type !== 'TEXT') {
+          return { ok: false, reason: `类型不匹配：TEXT → ${otherInput.type}` }
+        }
+        captureHistorySnapshot()
+        edges.value = edges.value.filter(
+          (edge) =>
+            !(edge.source === sbNode.id && edge.sourceHandle === loopOutHandle) &&
+            (otherInput.multiple ||
+              !(edge.target === otherNode.id && edge.targetHandle === otherHandle)),
+        )
+        const id = `e-${sbNode.id}-${loopOutHandle}-${otherNode.id}-${otherHandle}`
+        edges.value = [
+          ...edges.value,
+          makeEdge(
+            id,
+            { source: sbNode.id, sourceHandle: loopOutHandle, target: otherNode.id, targetHandle: otherHandle },
+            'TEXT',
+          ),
+        ]
+        touch()
+        return { ok: true }
+      }
+
+      const otherOutput = findOutputPort(otherNode, otherHandle)
+      if (otherOutput) {
+        if (otherOutput.type !== 'IMAGE') {
+          return { ok: false, reason: `生图循环回传需要图片输出（当前为 ${otherOutput.type}）` }
+        }
+        captureHistorySnapshot()
+        edges.value = edges.value.filter(
+          (edge) => !(edge.target === sbNode.id && edge.targetHandle === loopInHandle),
+        )
+        const id = `e-${otherNode.id}-${otherHandle}-${sbNode.id}-${loopInHandle}`
+        edges.value = [
+          ...edges.value,
+          makeEdge(
+            id,
+            { source: otherNode.id, sourceHandle: otherHandle, target: sbNode.id, targetHandle: loopInHandle },
+            'IMAGE',
+          ),
+        ]
+        touch()
+        return { ok: true }
+      }
+
+      return { ok: false, reason: '请连接到生图组件的文本输入或图片输出端口' }
+    }
+
+    // Case 2: Normal output → input connection (supports dragging from either end under Loose mode).
+    let srcNode = nodeA
+    let srcHandle = sourceHandle ?? ''
+    let dstNode = nodeB
+    let dstHandle = targetHandle ?? ''
+
+    if (!findOutputPort(srcNode, srcHandle) || !findInputPort(dstNode, dstHandle)) {
+      if (findOutputPort(nodeB, targetHandle) && findInputPort(nodeA, sourceHandle)) {
+        srcNode = nodeB
+        srcHandle = targetHandle ?? ''
+        dstNode = nodeA
+        dstHandle = sourceHandle ?? ''
+      } else {
+        return { ok: false, reason: '请连接输出端口与输入端口' }
+      }
+    }
+
+    const targetPort = findInputPort(dstNode, dstHandle)
+    if (!targetPort) return { ok: false, reason: '目标端口不接受连接' }
+
+    const sourceType = resolvePortType(srcNode, srcHandle)
+    if (sourceType !== targetPort.type) {
+      return {
+        ok: false,
+        reason: `类型不匹配：${sourceType} → ${targetPort.type}`,
+      }
+    }
+
+    captureHistorySnapshot()
+    if (targetPort.multiple) {
+      // Multi-input port: keep existing links, only deduplicate identical source→target link.
+      edges.value = edges.value.filter(
+        (edge) =>
+          !(
+            edge.source === srcNode.id &&
+            edge.sourceHandle === srcHandle &&
+            edge.target === dstNode.id &&
+            edge.targetHandle === dstHandle
+          ),
+      )
+    } else {
+      // Single-input port accepts one link — replace whatever was there.
+      edges.value = edges.value.filter(
+        (edge) => !(edge.target === dstNode.id && edge.targetHandle === dstHandle),
+      )
+    }
+
+    const id = `e-${srcNode.id}-${srcHandle}-${dstNode.id}-${dstHandle}`
+    edges.value = [
+      ...edges.value,
+      makeEdge(
+        id,
+        {
+          source: srcNode.id,
+          target: dstNode.id,
+          sourceHandle: srcHandle,
+          targetHandle: dstHandle,
+        },
+        sourceType,
+      ),
+    ]
+    touch()
+    return { ok: true }
+  }
+
+  function disconnectNode(id: string) {
+    const hasEdges = edges.value.some((edge) => edge.source === id || edge.target === id)
+    if (!hasEdges) return 0
+    captureHistorySnapshot()
+    const before = edges.value.length
+    edges.value = edges.value.filter((edge) => edge.source !== id && edge.target !== id)
+    const removed = before - edges.value.length
+    if (removed > 0) touch()
+    return removed
+  }
+
+  function removeEdge(id: string) {
+    if (!edges.value.some((edge) => edge.id === id)) return
+    captureHistorySnapshot()
+    edges.value = edges.value.filter((edge) => edge.id !== id)
+    if (selectedEdgeId.value === id) selectedEdgeId.value = null
+    touch()
+  }
+
+  function setWorkflowName(name: string) {
+    const next = name.trim() || 'untitled-workflow'
+    if (next === workflowName.value) return
+    captureHistorySnapshot()
+    workflowName.value = next
+    touch()
+  }
+
+  function loadWorkflow(workflow: SerializedWorkflow, resetHistory = true) {
+    if (resetHistory) {
+      past.value = []
+      future.value = []
+      lastCoalesceKey = ''
+    }
+    applySnapshot(workflow)
+    selectedNodeId.value = null
+    frameRequest.value += 1
+  }
+
+  function loadExample() {
+    captureHistorySnapshot()
+    loadWorkflow(createExampleWorkflow(), false)
+  }
+
+  function clear() {
+    if (nodes.value.length === 0 && edges.value.length === 0) return
+    captureHistorySnapshot()
+    nodes.value = []
+    edges.value = []
+    selectedNodeId.value = null
+    workflowName.value = 'untitled-workflow'
+    touch()
+  }
+
+  function toJSON(): SerializedWorkflow {
+    return {
+      version: 1,
+      name: workflowName.value,
+      nodes: nodes.value.map((node) => ({
+        id: node.id,
+        type: node.data.kind,
+        position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
+        ...(node.parentNode ? { parentNode: node.parentNode } : {}),
+        ...(node.data.kind === 'group' && node.style && typeof node.style === 'object'
+          ? { style: { ...(node.style as Record<string, string | number>) } }
+          : {}),
+        data: {
+          kind: node.data.kind,
+          title: node.data.title,
+          widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
+          executor: node.data.executor,
+          ...(node.data.width !== undefined ? { width: node.data.width } : {}),
+          ...(node.data.height !== undefined ? { height: node.data.height } : {}),
+          ...(node.data.locked === true ? { locked: true } : {}),
+          ...(node.data.kind !== 'group' && node.data.locked === true
+            ? {
+                ...(node.data.preview !== undefined ? { preview: node.data.preview } : {}),
+                ...(node.data.previewText !== undefined ? { previewText: node.data.previewText } : {}),
+                ...(node.data.outputs !== undefined ? { outputs: { ...node.data.outputs } } : {}),
+              }
+            : {}),
+          state: 'idle',
+          progress: 0,
+        },
+      })),
+      edges: edges.value.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: String(edge.sourceHandle ?? ''),
+        targetHandle: String(edge.targetHandle ?? ''),
+      })),
+    }
+  }
+
+  function resetRuntimeState() {
+    for (const node of nodes.value) {
+      if (node.data.kind !== 'group' && node.data.locked === true) {
+        node.data.error = undefined
+        continue
+      }
+      node.data.state = 'idle'
+      node.data.progress = 0
+      node.data.assignee = undefined
+      node.data.error = undefined
+      if (node.data.kind === 'preview') {
+        node.data.preview = undefined
+        node.data.previewText = undefined
+      }
+    }
+  }
+
+  /** The project store owns persistence; it calls this once a save lands. */
+  function markClean() {
+    dirty.value = false
+  }
+
+  return {
+    nodes,
+    edges,
+    workflowName,
+    selectedNodeId,
+    selectedEdgeId,
+    selectedNode,
+    dirty,
+    issues,
+    issueCount,
+    plan,
+    stats,
+    canRun,
+    canUndo,
+    canRedo,
+    focusRequest,
+    frameRequest,
+    captureHistorySnapshot,
+    undo,
+    redo,
+    selectNode,
+    selectEdge,
+    requestFocus,
+    addNode,
+    removeNode,
+    duplicateNode,
+    groupNodes,
+    toggleGroupLock,
+    ungroup,
+    fitGroupBounds,
+    expandGroupLive,
+    updateWidget,
+    renameNode,
+    setNodeExecutor,
+    toggleNodeLock,
+    resizeNode,
+    connect,
+    disconnectNode,
+    removeEdge,
+    setWorkflowName,
+    loadWorkflow,
+    loadExample,
+    clear,
+    toJSON,
+    markClean,
+    resetRuntimeState,
+  }
+})
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useGraphStore, import.meta.hot))
+}

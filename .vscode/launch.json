@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "桌面开发启动",
+      "type": "node",
+      "request": "launch",
+      "preLaunchTask": "清理旧进程",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["tauri:dev"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "autoAttachChildProcesses": false
+    },
+    {
+      "name": "打包 exe",
+      "type": "node",
+      "request": "launch",
+      "preLaunchTask": "清理旧进程",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["tauri:build"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "autoAttachChildProcesses": false
+    }
+  ]
+}

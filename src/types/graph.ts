@@ -1,0 +1,117 @@
+import type { Component } from 'vue'
+import type { ImageCapabilities, ModelKind } from '@/types/model'
+import type { Edge, Node } from '@vue-flow/core'
+
+/** Only four data types travel along edges — the whole graph stays readable. */
+export type PortType = 'TEXT' | 'IMAGE' | 'AUDIO' | 'FILE'
+
+export type NodeCategory = 'input' | 'generate' | 'transform' | 'output'
+
+export type NodeKind =
+  | 'text-input'
+  | 'image-input'
+  | 'text-to-image'
+  | 'text-to-text'
+  | 'image-to-text'
+  | 'storyboard'
+  | 'prompt-template'
+  | 'preview'
+  | 'save-file'
+  | 'group'
+
+export type WidgetKind =
+  | 'slider'
+  | 'number'
+  | 'text'
+  | 'textarea'
+  | 'select'
+  | 'seed'
+  | 'file'
+  | 'model'
+  | 'toggle'
+
+export type WidgetValue = string | number | boolean
+
+export interface WidgetDef {
+  key: string
+  label: string
+  kind: WidgetKind
+  default: WidgetValue
+  min?: number
+  max?: number
+  step?: number
+  options?: string[]
+  placeholder?: string
+  hint?: string
+  rows?: number
+  /** For kind: 'model' — which models the picker offers. */
+  modelKind?: ModelKind
+  /** When set on image nodes, hides this widget if the selected model API doesn't support it. */
+  capability?: keyof ImageCapabilities
+}
+
+export interface PortDef {
+  /** Stable handle id; also the key used in the exported execution plan. */
+  id: string
+  label: string
+  type: PortType
+  optional?: boolean
+  /** When true, multiple incoming edges can connect to this input port. */
+  multiple?: boolean
+}
+
+export interface NodeDefinition {
+  kind: NodeKind
+  title: string
+  /** Human-facing type name, shown under the node title. */
+  typeName: string
+  category: NodeCategory
+  icon: Component
+  description: string
+  inputs: PortDef[]
+  outputs: PortDef[]
+  widgets: WidgetDef[]
+  width: number
+}
+
+export type StepExecutor = 'auto' | 'agent'
+
+export type NodeRuntimeState = 'idle' | 'queued' | 'waiting' | 'running' | 'done' | 'error'
+
+/** Plain object type (not an interface) so it stays assignable to Vue Flow's ElementData. */
+export type GraphNodeData = {
+  kind: NodeKind
+  title: string
+  widgets: Record<string, WidgetValue>
+  executor?: StepExecutor
+  locked?: boolean
+  width?: number
+  height?: number
+  state: NodeRuntimeState
+  progress: number
+  assignee?: string
+  preview?: string
+  previewText?: string
+  outputs?: Record<string, string>
+  elapsedMs?: number
+  error?: string
+}
+
+export type FlowNode = Node<GraphNodeData> & {
+  /** Vue Flow types `data` as optional; every node in this app carries one. */
+  data: GraphNodeData
+  selected?: boolean
+  dimensions?: { width: number; height: number }
+}
+
+export type GraphEdgeData = {
+  portType: PortType
+}
+
+export type FlowEdge = Edge<GraphEdgeData>
+
+export interface ValidationIssue {
+  nodeId?: string
+  severity: 'error' | 'warning'
+  message: string
+}

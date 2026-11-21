@@ -1,0 +1,8 @@
+allowBuilds:
+  esbuild: true
+  vue-demi: true
+onlyBuiltDependencies:
+  - vue-demi
+  - esbuild
+  - '@tailwindcss/oxide'
+  - '@tauri-apps/cli'

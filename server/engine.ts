@@ -1,0 +1,660 @@
+import { randomUUID } from 'node:crypto'
+import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../src/types/plan'
+import type { Database } from './db'
+import { runAutoExecutor } from './executors'
+
+export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'cancelled'
+
+export interface StepRuntime {
+  step: PlanStep
+  state: 'pending' | 'waiting' | 'running' | 'done' | 'error'
+  skipped?: boolean
+  progress: number
+  assignee?: string
+  resolvedInputs: Record<string, string>
+  outputs: Record<string, string>
+  previewUrl?: string
+  previewText?: string
+  error?: string
+  startedAt?: number
+  finishedAt?: number
+}
+
+/** Node types that need at least one upstream input to do meaningful work. */
+const INPUT_DEPENDENT_TYPES = new Set<PlanStep['type']>([
+  'text-to-image',
+  'text-to-text',
+  'image-to-text',
+  'preview',
+  'save-file',
+])
+
+export interface RunRecord {
+  id: string
+  plan: ExecutionPlan
+  status: RunStatus
+  createdAt: number
+  finishedAt?: number
+  stepOrder: string[]
+  steps: Map<string, StepRuntime>
+  events: TaskProgressEvent[]
+  listeners: Set<(event: TaskProgressEvent) => void>
+}
+
+export interface PendingStepInfo {
+  runId: string
+  workflowName: string
+  stepId: string
+  type: PlanStep['type']
+  title: string
+  params: PlanStep['params']
+  inputs: Record<string, string>
+}
+
+export class WorkflowEngine {
+  private readonly runs = new Map<string, RunRecord>()
+
+  constructor(private readonly db: Database) {}
+
+  private persistRun(run: RunRecord) {
+    this.db.upsertRun(
+      run.id,
+      run.plan.name,
+      JSON.stringify(run.plan),
+      run.status,
+      this.computeProgress(run),
+      run.createdAt,
+      run.finishedAt,
+    )
+    run.stepOrder.forEach((stepId, idx) => {
+      const s = run.steps.get(stepId)
+      if (!s) return
+      this.db.upsertStep(
+        run.id,
+        s.step.id,
+        idx,
+        s.step.type,
+        s.step.title,
+        s.step.executor ?? 'auto',
+        s.state,
+        s.progress,
+        s.assignee,
+        s.resolvedInputs,
+        s.outputs,
+        s.error,
+      )
+    })
+  }
+
+  submit(plan: ExecutionPlan): { taskId: string; status: 'running' } {
+    const id = `run-${randomUUID().slice(0, 8)}`
+    const steps = new Map<string, StepRuntime>()
+    const stepOrder: string[] = []
+
+    for (const step of plan.steps) {
+      stepOrder.push(step.id)
+      steps.set(step.id, {
+        step,
+        state: 'pending',
+        progress: 0,
+        resolvedInputs: {},
+        outputs: {},
+      })
+    }
+
+    const run: RunRecord = {
+      id,
+      plan,
+      status: 'running',
+      createdAt: Date.now(),
+      stepOrder,
+      steps,
+      events: [],
+      listeners: new Set(),
+    }
+
+    this.runs.set(id, run)
+    this.emit(run, {
+      type: 'started',
+      runId: id,
+      overallProgress: 0,
+      level: 'info',
+      message: `工作流「${plan.name}」已启动 · ${plan.steps.length} 个节点`,
+    })
+    this.persistRun(run)
+
+    queueMicrotask(() => {
+      void this.schedule(run)
+    })
+
+    return { taskId: id, status: 'running' }
+  }
+
+  subscribe(runId: string, listener: (event: TaskProgressEvent) => void): () => void {
+    const run = this.runs.get(runId)
+    if (!run) return () => undefined
+
+    for (const past of run.events) {
+      listener(past)
+    }
+
+    run.listeners.add(listener)
+    return () => {
+      run.listeners.delete(listener)
+    }
+  }
+
+  cancel(runId: string): boolean {
+    const run = this.runs.get(runId)
+    if (!run || run.status === 'done' || run.status === 'error' || run.status === 'cancelled') {
+      return false
+    }
+    run.status = 'cancelled'
+    run.finishedAt = Date.now()
+    this.emit(run, {
+      type: 'cancelled',
+      runId,
+      level: 'warn',
+      message: '工作流已取消',
+    })
+    this.persistRun(run)
+    return true
+  }
+
+  listRuns() {
+    const active = Array.from(this.runs.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((run) => this.serializeRun(run))
+
+    const seen = new Set(active.map((r) => r.runId))
+    const past = this.db.loadRecentRuns(50).filter((r) => !seen.has(String(r.runId)))
+    return [...active, ...past]
+  }
+
+  getRun(runId: string) {
+    const run = this.runs.get(runId)
+    if (run) return this.serializeRun(run)
+    return this.db.loadRecentRuns(50).find((r) => r.runId === runId) ?? null
+  }
+
+  listPendingSteps(runId?: string): PendingStepInfo[] {
+    const result: PendingStepInfo[] = []
+    for (const run of this.runs.values()) {
+      if (runId && run.id !== runId) continue
+      if (run.status === 'cancelled' || run.status === 'error' || run.status === 'done') continue
+      for (const stepId of run.stepOrder) {
+        const runtime = run.steps.get(stepId)
+        if (!runtime || runtime.state !== 'waiting') continue
+        result.push({
+          runId: run.id,
+          workflowName: run.plan.name,
+          stepId: runtime.step.id,
+          type: runtime.step.type,
+          title: runtime.step.title,
+          params: runtime.step.params,
+          inputs: { ...runtime.resolvedInputs },
+        })
+      }
+    }
+    return result
+  }
+
+  claimStep(runId: string, stepId: string, agentName: string) {
+    const { run, runtime } = this.requireStep(runId, stepId)
+    if (runtime.state !== 'waiting') {
+      throw new Error(`节点 ${stepId} 当前状态为 ${runtime.state}，无法认领（需为 waiting）`)
+    }
+
+    runtime.state = 'running'
+    runtime.assignee = agentName.trim() || 'external-agent'
+    runtime.startedAt = Date.now()
+    runtime.progress = 5
+    run.status = 'running'
+
+    this.emit(run, {
+      type: 'step',
+      runId: run.id,
+      nodeId: stepId,
+      state: 'running',
+      progress: runtime.progress,
+      overallProgress: this.computeProgress(run),
+      assignee: runtime.assignee,
+      level: 'run',
+      message: `Agent「${runtime.assignee}」已认领节点「${runtime.step.title}」`,
+    })
+    this.persistRun(run)
+
+    return {
+      runId: run.id,
+      stepId,
+      assignee: runtime.assignee,
+      type: runtime.step.type,
+      title: runtime.step.title,
+      params: runtime.step.params,
+      inputs: { ...runtime.resolvedInputs },
+    }
+  }
+
+  reportProgress(runId: string, stepId: string, progress: number, message?: string) {
+    const { run, runtime } = this.requireStep(runId, stepId)
+    if (runtime.state !== 'running') {
+      throw new Error(`节点 ${stepId} 当前状态为 ${runtime.state}，请先认领后再上报进度`)
+    }
+
+    runtime.progress = Math.max(0, Math.min(100, Math.round(progress)))
+    this.emit(run, {
+      type: 'progress',
+      runId: run.id,
+      nodeId: stepId,
+      state: 'running',
+      progress: runtime.progress,
+      overallProgress: this.computeProgress(run),
+      assignee: runtime.assignee,
+      level: 'info',
+      message: message ? `[${runtime.assignee ?? 'Agent'}] ${message}` : undefined,
+    })
+    this.persistRun(run)
+    return { ok: true, progress: runtime.progress }
+  }
+
+  completeStep(
+    runId: string,
+    stepId: string,
+    outputs: Record<string, string>,
+    message?: string,
+  ) {
+    const { run, runtime } = this.requireStep(runId, stepId)
+    if (runtime.state !== 'running' && runtime.state !== 'waiting') {
+      throw new Error(`节点 ${stepId} 当前状态为 ${runtime.state}，无法提交结果`)
+    }
+
+    const normalized = this.normalizeOutputs(runtime.step, outputs)
+    runtime.outputs = normalized
+    runtime.previewUrl = normalized.IMAGE
+    runtime.previewText = normalized.TEXT
+    runtime.state = 'done'
+    runtime.progress = 100
+    runtime.finishedAt = Date.now()
+
+    this.emit(run, {
+      type: 'step',
+      runId: run.id,
+      nodeId: stepId,
+      state: 'done',
+      progress: 100,
+      overallProgress: this.computeProgress(run),
+      assignee: runtime.assignee,
+      outputs: normalized,
+      previewUrl: runtime.previewUrl,
+      previewText: runtime.previewText,
+      level: 'ok',
+      message:
+        message ??
+        `✓ ${runtime.step.title}${runtime.assignee ? `（由 ${runtime.assignee} 完成）` : ''}`,
+    })
+    this.persistRun(run)
+
+    void this.schedule(run)
+    return {
+      ok: true,
+      runId: run.id,
+      stepId,
+      runStatus: run.status,
+      outputs: normalized,
+    }
+  }
+
+  failStep(runId: string, stepId: string, error: string) {
+    const { run, runtime } = this.requireStep(runId, stepId)
+    runtime.state = 'error'
+    runtime.error = error
+    runtime.finishedAt = Date.now()
+    run.status = 'error'
+    run.finishedAt = Date.now()
+
+    this.emit(run, {
+      type: 'step',
+      runId: run.id,
+      nodeId: stepId,
+      state: 'error',
+      progress: runtime.progress,
+      assignee: runtime.assignee,
+      level: 'error',
+      message: `✗ ${runtime.step.title} 失败：${error}`,
+    })
+    this.emit(run, {
+      type: 'error',
+      runId: run.id,
+      nodeId: stepId,
+      level: 'error',
+      message: error,
+    })
+    this.persistRun(run)
+
+    return { ok: true, runId: run.id, stepId }
+  }
+
+  private requireStep(runId: string, stepId: string) {
+    const run = this.runs.get(runId)
+    if (!run) throw new Error(`找不到运行记录 ${runId}`)
+    if (run.status === 'cancelled') throw new Error(`运行记录 ${runId} 已取消`)
+    const runtime = run.steps.get(stepId)
+    if (!runtime) throw new Error(`运行记录 ${runId} 中找不到节点 ${stepId}`)
+    return { run, runtime }
+  }
+
+  private normalizeOutputs(step: PlanStep, raw: Record<string, string>): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(raw)) {
+      out[k.toUpperCase()] = String(v)
+    }
+    if (!out.IMAGE && step.type === 'text-to-image' && typeof raw.url === 'string') {
+      out.IMAGE = raw.url
+    }
+    return out
+  }
+
+  private async schedule(run: RunRecord): Promise<void> {
+    if (run.status === 'cancelled' || run.status === 'error' || run.status === 'done') return
+
+    const readySteps: StepRuntime[] = []
+    for (const stepId of run.stepOrder) {
+      const runtime = run.steps.get(stepId)
+      if (!runtime || runtime.state !== 'pending') continue
+      if (this.areDependenciesDone(run, runtime.step)) {
+        runtime.resolvedInputs = this.resolveInputs(run, runtime.step)
+        readySteps.push(runtime)
+      }
+    }
+
+    let completedSync = false
+    for (const runtime of readySteps) {
+      if (runtime.step.locked) {
+        const cached = runtime.step.cachedOutputs ?? {}
+        runtime.outputs = { ...cached }
+        runtime.previewUrl = cached.IMAGE
+        runtime.previewText = cached.TEXT
+        runtime.state = 'done'
+        runtime.progress = 100
+        runtime.finishedAt = Date.now()
+        completedSync = true
+        this.emit(run, {
+          type: 'step',
+          runId: run.id,
+          nodeId: runtime.step.id,
+          state: 'done',
+          progress: 100,
+          overallProgress: this.computeProgress(run),
+          outputs: runtime.outputs,
+          previewUrl: runtime.previewUrl,
+          previewText: runtime.previewText,
+          level: 'info',
+          message: `🔒 已锁定「${runtime.step.title}」，复用固定输出`,
+        })
+        continue
+      }
+
+      if (this.shouldSkipStep(run, runtime.step)) {
+        runtime.skipped = true
+        runtime.state = 'done'
+        runtime.progress = 100
+        runtime.finishedAt = Date.now()
+        completedSync = true
+        this.emit(run, {
+          type: 'step',
+          runId: run.id,
+          nodeId: runtime.step.id,
+          state: 'idle',
+          progress: 0,
+          overallProgress: this.computeProgress(run),
+          level: 'warn',
+          message: `↷ 已跳过「${runtime.step.title}」（无有效输入）`,
+        })
+        continue
+      }
+
+      if (runtime.step.executor === 'agent') {
+        this.markWaiting(run, runtime, `节点「${runtime.step.title}」正在等待外部 Agent 通过 MCP 认领`)
+      } else {
+        void this.executeAutoStep(run, runtime)
+      }
+    }
+
+    // If any steps completed synchronously (locked or skipped), re-check downstream readiness immediately.
+    if (completedSync) {
+      this.checkCompletion(run)
+      this.persistRun(run)
+      if (run.status === 'running') {
+        await this.schedule(run)
+      }
+      return
+    }
+
+    this.checkCompletion(run)
+    this.persistRun(run)
+  }
+
+  private shouldSkipStep(run: RunRecord, step: PlanStep): boolean {
+    if (!INPUT_DEPENDENT_TYPES.has(step.type)) return false
+    const inputLinks = Object.values(step.inputs)
+    if (inputLinks.length === 0) return true
+    // Skip if every upstream dependency feeding this node was skipped (produced no input).
+    return inputLinks.every(([srcId]) => run.steps.get(srcId)?.skipped === true)
+  }
+
+  private async executeAutoStep(run: RunRecord, runtime: StepRuntime): Promise<void> {
+    if (run.status === 'cancelled' || run.status === 'error') return
+
+    runtime.state = 'running'
+    runtime.startedAt = Date.now()
+    runtime.progress = 15
+    this.emit(run, {
+      type: 'step',
+      runId: run.id,
+      nodeId: runtime.step.id,
+      state: 'running',
+      progress: 15,
+      overallProgress: this.computeProgress(run),
+      level: 'run',
+      message: `▶ ${runtime.step.title}`,
+    })
+    this.persistRun(run)
+
+    try {
+      const downstreamPreviews = Array.from(run.steps.values()).filter(
+        (candidate) =>
+          candidate.step.type === 'preview' &&
+          !candidate.step.locked &&
+          candidate.step.inputs.text?.[0] === runtime.step.id,
+      )
+
+      const result = await runAutoExecutor(
+        runtime.step,
+        runtime.resolvedInputs,
+        run.id,
+        (fullText) => {
+          if (run.status === 'cancelled') return
+          runtime.previewText = fullText
+          runtime.progress = Math.min(95, Math.max(runtime.progress, 25))
+          this.emit(run, {
+            type: 'progress',
+            runId: run.id,
+            nodeId: runtime.step.id,
+            state: 'running',
+            progress: runtime.progress,
+            overallProgress: this.computeProgress(run),
+            previewText: fullText,
+          })
+          for (const previewStep of downstreamPreviews) {
+            previewStep.previewText = fullText
+            this.emit(run, {
+              type: 'progress',
+              runId: run.id,
+              nodeId: previewStep.step.id,
+              state: 'running',
+              progress: runtime.progress,
+              previewText: fullText,
+            })
+          }
+        },
+        (partialOutputs) => {
+          if (run.status === 'cancelled') return
+          runtime.outputs = { ...runtime.outputs, ...partialOutputs }
+          this.emit(run, {
+            type: 'progress',
+            runId: run.id,
+            nodeId: runtime.step.id,
+            state: 'running',
+            progress: Math.min(95, Math.max(runtime.progress, 50)),
+            overallProgress: this.computeProgress(run),
+            outputs: partialOutputs,
+          })
+        },
+      )
+      if (run.status === 'cancelled') return
+
+      if (!result.handled) {
+        this.markWaiting(run, runtime, result.reason ?? `节点「${runtime.step.title}」等待外部 Agent 认领`)
+        this.checkCompletion(run)
+        this.persistRun(run)
+        return
+      }
+
+      runtime.outputs = result.outputs ?? {}
+      runtime.previewUrl = result.previewUrl
+      runtime.previewText = result.previewText
+      runtime.state = 'done'
+      runtime.progress = 100
+      runtime.finishedAt = Date.now()
+
+      this.emit(run, {
+        type: 'step',
+        runId: run.id,
+        nodeId: runtime.step.id,
+        state: 'done',
+        progress: 100,
+        overallProgress: this.computeProgress(run),
+        outputs: runtime.outputs,
+        previewUrl: runtime.previewUrl,
+        previewText: runtime.previewText,
+        level: 'ok',
+        message: result.logMessage
+          ? `✓ ${runtime.step.title} · ${result.logMessage}`
+          : `✓ ${runtime.step.title}`,
+      })
+      this.persistRun(run)
+
+      await this.schedule(run)
+    } catch (error) {
+      this.failStep(run.id, runtime.step.id, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private markWaiting(run: RunRecord, runtime: StepRuntime, message: string) {
+    runtime.state = 'waiting'
+    runtime.progress = 0
+    this.emit(run, {
+      type: 'step',
+      runId: run.id,
+      nodeId: runtime.step.id,
+      state: 'waiting',
+      progress: 0,
+      overallProgress: this.computeProgress(run),
+      level: 'warn',
+      message,
+    })
+  }
+
+  private areDependenciesDone(run: RunRecord, step: PlanStep): boolean {
+    for (const [sourceNodeId] of Object.values(step.inputs)) {
+      const upstream = run.steps.get(sourceNodeId)
+      if (!upstream || upstream.state !== 'done') return false
+    }
+    return true
+  }
+
+  private resolveInputs(run: RunRecord, step: PlanStep): Record<string, string> {
+    const resolved: Record<string, string> = {}
+    for (const [inputKey, [sourceNodeId, sourcePortId]] of Object.entries(step.inputs)) {
+      const upstream = run.steps.get(sourceNodeId)
+      if (!upstream) continue
+      const direct = upstream.outputs[sourcePortId] ?? upstream.outputs[sourcePortId.toUpperCase()]
+      if (direct !== undefined) {
+        resolved[inputKey] = direct
+      } else {
+        const firstValue = Object.values(upstream.outputs)[0]
+        if (firstValue !== undefined) resolved[inputKey] = firstValue
+      }
+    }
+    return resolved
+  }
+
+  private checkCompletion(run: RunRecord) {
+    if (run.status === 'cancelled' || run.status === 'error' || run.status === 'done') return
+
+    const allSteps = Array.from(run.steps.values())
+    if (allSteps.every((s) => s.state === 'done')) {
+      run.status = 'done'
+      run.finishedAt = Date.now()
+      this.emit(run, {
+        type: 'done',
+        runId: run.id,
+        overallProgress: 100,
+        level: 'ok',
+        message: `工作流「${run.plan.name}」全部完成`,
+      })
+      return
+    }
+
+    const hasRunning = allSteps.some((s) => s.state === 'running')
+    const hasWaiting = allSteps.some((s) => s.state === 'waiting')
+    if (!hasRunning && hasWaiting) {
+      run.status = 'waiting'
+    }
+  }
+
+  private computeProgress(run: RunRecord): number {
+    const steps = Array.from(run.steps.values())
+    if (steps.length === 0) return 100
+    const sum = steps.reduce((acc, item) => acc + item.progress, 0)
+    return Math.round(sum / steps.length)
+  }
+
+  private emit(run: RunRecord, event: TaskProgressEvent) {
+    run.events.push(event)
+    if (run.events.length > 500) run.events.shift()
+    for (const listener of run.listeners) {
+      try {
+        listener(event)
+      } catch {
+        /* ignore subscriber errors */
+      }
+    }
+  }
+
+  private serializeRun(run: RunRecord) {
+    return {
+      runId: run.id,
+      workflowName: run.plan.name,
+      status: run.status,
+      progress: this.computeProgress(run),
+      createdAt: run.createdAt,
+      finishedAt: run.finishedAt,
+      steps: run.stepOrder.map((id) => {
+        const s = run.steps.get(id)!
+        return {
+          stepId: s.step.id,
+          type: s.step.type,
+          title: s.step.title,
+          executor: s.step.executor ?? 'auto',
+          state: s.state as NodeRuntimeState | 'pending',
+          progress: s.progress,
+          assignee: s.assignee,
+          inputs: s.resolvedInputs,
+          outputs: s.outputs,
+          error: s.error,
+        }
+      }),
+    }
+  }
+}

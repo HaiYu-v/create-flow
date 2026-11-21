@@ -1,0 +1,58 @@
+import type { NodeKind, NodeRuntimeState, PortType, StepExecutor } from './graph'
+
+/** Values a node contributes to the execution plan. */
+export type PlanValue = string | number | boolean
+
+/** `[sourceNodeId, sourcePortId]` — where an input value comes from. */
+export type PlanLink = [nodeId: string, portId: string]
+
+export interface PlanStep {
+  id: string
+  type: NodeKind
+  title: string
+  executor?: StepExecutor
+  locked?: boolean
+  cachedOutputs?: Record<string, string>
+  params: Record<string, PlanValue>
+  inputs: Record<string, PlanLink>
+}
+
+/**
+ * The contract handed to the control-plane engine. One step per node, topologically sorted,
+ * with linked inputs expressed as references — the engine resolves them in order.
+ */
+export interface ExecutionPlan {
+  version: 1
+  name: string
+  steps: PlanStep[]
+}
+
+export interface TaskProgressEvent {
+  type: 'started' | 'step' | 'progress' | 'log' | 'done' | 'error' | 'cancelled'
+  runId: string
+  nodeId?: string
+  state?: NodeRuntimeState
+  progress?: number
+  overallProgress?: number
+  assignee?: string
+  level?: 'info' | 'ok' | 'warn' | 'error' | 'run'
+  message?: string
+  outputs?: Record<string, string>
+  previewUrl?: string
+  previewText?: string
+}
+
+export interface SubmitResult {
+  taskId: string
+  status: 'queued' | 'running'
+}
+
+export interface PingResult {
+  ok: boolean
+  detail: string
+  version?: string
+  mcpUrl?: string
+  dbPath?: string
+}
+
+export type { NodeRuntimeState, PortType, StepExecutor }
