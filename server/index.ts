@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
+import { detectInstalledClis, listCliSessions } from './cliRunner'
 import { listCredentials, removeCredential, resolveCredential, setCredential } from './credentials'
 import { Database, type ProjectsPayload } from './db'
 import { discoverModels, type DiscoverInput } from './discovery'
@@ -213,6 +214,20 @@ const server = createServer(async (req, res) => {
         sendJson(res, ok ? 200 : 404, { ok })
         return
       }
+    }
+
+    // --- Local CLI Detection & Sessions ---
+    if (req.method === 'GET' && pathname === '/api/cli/detect') {
+      const tools = await detectInstalledClis()
+      sendJson(res, 200, { tools })
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cli/sessions') {
+      const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
+      const sessions = await listCliSessions(tool)
+      sendJson(res, 200, { sessions })
+      return
     }
 
     // --- Model Discovery ---

@@ -1,0 +1,561 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { zstdDecompressSync } from 'node:zlib'
+import type { CliConfig, CliToolId } from '../src/types/model'
+
+export interface DetectedCli {
+  tool: CliToolId
+  label: string
+  command: string
+  path: string
+  available: boolean
+}
+
+export interface CliSessionInfo {
+  id: string
+  title: string
+  updatedAt: number
+}
+
+const KNOWN_CLIS: Array<{ tool: CliToolId; label: string; command: string }> = [
+  { tool: 'agy', label: 'Antigravity (agy)', command: 'agy' },
+  { tool: 'codex', label: 'OpenAI Codex (codex)', command: 'codex' },
+  { tool: 'dsh', label: 'DSH (dsh)', command: 'dsh' },
+]
+
+const EXTRA_CLI_CANDIDATES: Partial<Record<string, string[]>> = {
+  dsh: [
+    'D:\\deepseek\\resources\\runtime\\cli\\bin\\dsh.cmd',
+    join(process.env.LOCALAPPDATA || '', 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'),
+    join(process.env.LOCALAPPDATA || '', 'pnpm', 'bin', 'dsh.cmd'),
+  ],
+  agy: [join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe')],
+  codex: [join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')],
+}
+
+function locateBinary(command: string): Promise<string> {
+  return new Promise((resolve) => {
+    const checker = process.platform === 'win32' ? 'where' : 'which'
+    execFile(checker, [command], { windowsHide: true, timeout: 3000 }, (err, stdout) => {
+      if (!err && stdout) {
+        const firstLine = stdout
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .find(Boolean)
+        if (firstLine) {
+          resolve(firstLine)
+          return
+        }
+      }
+      // Fallback: check known installation paths (handles newly added PATH entries before app restart)
+      const extras = EXTRA_CLI_CANDIDATES[command.toLowerCase()] ?? []
+      for (const candidate of extras) {
+        if (candidate && existsSync(candidate)) {
+          resolve(candidate)
+          return
+        }
+      }
+      resolve('')
+    })
+  })
+}
+
+export async function detectInstalledClis(): Promise<DetectedCli[]> {
+  const results = await Promise.all(
+    KNOWN_CLIS.map(async (item) => {
+      const path = await locateBinary(item.command)
+      return {
+        ...item,
+        path,
+        available: Boolean(path),
+      }
+    }),
+  )
+  return results
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function lookupAgyProjectId(conversationId: string): string {
+  const dbPath = join(homedir(), '.gemini', 'antigravity', 'conversation_summaries.db')
+  if (!existsSync(dbPath)) return ''
+  try {
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      const row = db
+        .prepare(`SELECT project_id FROM conversation_summaries WHERE conversation_id = ?`)
+        .get(conversationId) as { project_id?: string } | undefined
+      const pid = (row?.project_id ?? '').trim()
+      return pid && pid !== 'outside-of-project' ? pid : ''
+    } finally {
+      db.close()
+    }
+  } catch {
+    return ''
+  }
+}
+
+async function listAgySessions(limit = 40): Promise<CliSessionInfo[]> {
+  const dbPath = join(homedir(), '.gemini', 'antigravity', 'conversation_summaries.db')
+  if (existsSync(dbPath)) {
+    try {
+      const db = new DatabaseSync(dbPath, { readOnly: true })
+      try {
+        const rows = db
+          .prepare(
+            `SELECT conversation_id, title, preview, last_modified_time
+             FROM conversation_summaries
+             WHERE (killed = 0 OR killed IS NULL)
+               AND (parent_conversation_id = '' OR parent_conversation_id IS NULL)
+             ORDER BY last_modified_time DESC
+             LIMIT ?`,
+          )
+          .all(limit) as Array<{
+          conversation_id: string
+          title: string
+          preview: string
+          last_modified_time: string
+        }>
+        if (rows.length > 0) {
+          return rows.map((r) => {
+            const label = (r.title?.trim() || r.preview?.trim() || `会话 ${r.conversation_id.slice(0, 8)}`)
+              .replace(/\s+/g, ' ')
+              .slice(0, 48)
+            const ts = Date.parse(r.last_modified_time)
+            return {
+              id: r.conversation_id,
+              title: label,
+              updatedAt: Number.isFinite(ts) && ts > 0 ? ts : Date.now(),
+            }
+          })
+        }
+      } finally {
+        db.close()
+      }
+    } catch {
+      /* fallback to scanning brain dir */
+    }
+  }
+
+  const brainDir = join(homedir(), '.gemini', 'antigravity', 'brain')
+  if (!existsSync(brainDir)) return []
+
+  const entries = await readdir(brainDir, { withFileTypes: true }).catch(() => [])
+  const dirs: Array<{ id: string; mtime: number; fullPath: string }> = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !UUID_RE.test(entry.name)) continue
+    const fullPath = join(brainDir, entry.name)
+    const info = await stat(fullPath).catch(() => null)
+    if (info) {
+      dirs.push({ id: entry.name, mtime: info.mtimeMs, fullPath })
+    }
+  }
+  dirs.sort((a, b) => b.mtime - a.mtime)
+
+  const sessions: CliSessionInfo[] = []
+  for (const dir of dirs.slice(0, limit)) {
+    let title = `会话 ${dir.id.slice(0, 8)}`
+    const transcriptPath = join(dir.fullPath, '.system_generated', 'logs', 'transcript.jsonl')
+    try {
+      const raw = await readFile(transcriptPath, 'utf-8')
+      const lines = raw.split(/\r?\n/).slice(0, 12)
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const obj = JSON.parse(line) as { type?: string; content?: string }
+        if (obj.type === 'USER_INPUT' && obj.content?.trim()) {
+          const reqMatch = obj.content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/)
+          const clean = (reqMatch ? reqMatch[1] : obj.content).trim().replace(/\s+/g, ' ')
+          if (clean) {
+            title = clean.slice(0, 48)
+            break
+          }
+        }
+      }
+    } catch {
+      /* fallback to short ID */
+    }
+    sessions.push({ id: dir.id, title, updatedAt: dir.mtime })
+  }
+  return sessions
+}
+
+async function listCodexSessions(limit = 50): Promise<CliSessionInfo[]> {
+  const codexRoot = join(homedir(), '.codex')
+  const indexMap = new Map<string, { title: string; updatedAt: number }>()
+
+  // 1. Read official session_index.jsonl (contains real thread_name!)
+  const indexPath = join(codexRoot, 'session_index.jsonl')
+  if (existsSync(indexPath)) {
+    try {
+      const raw = await readFile(indexPath, 'utf-8')
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue
+        const obj = JSON.parse(line) as { id?: string; thread_name?: string; updated_at?: string }
+        if (!obj.id) continue
+        const ts = obj.updated_at ? Date.parse(obj.updated_at) : 0
+        const name = (obj.thread_name ?? '').trim()
+        indexMap.set(obj.id, {
+          title: name || `Codex 会话 ${obj.id.slice(0, 8)}`,
+          updatedAt: Number.isFinite(ts) && ts > 0 ? ts : Date.now(),
+        })
+      }
+    } catch {
+      /* ignore index read errors */
+    }
+  }
+
+  // 2. Also scan ~/.codex/sessions/ for any sessions not yet in session_index.jsonl
+  const sessionsDir = join(codexRoot, 'sessions')
+  if (existsSync(sessionsDir)) {
+    const walk = async (dir: string, depth: number) => {
+      if (depth > 4) return
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const entry of entries) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          await walk(fullPath, depth + 1)
+        } else if (entry.isFile() && entry.name.startsWith('rollout-')) {
+          const uuidMatch = entry.name.match(
+            /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
+          )
+          if (!uuidMatch) continue
+          const id = uuidMatch[1]
+          const info = await stat(fullPath).catch(() => null)
+          const existing = indexMap.get(id)
+          if (existing) {
+            if (info && info.mtimeMs > existing.updatedAt) {
+              existing.updatedAt = info.mtimeMs
+            }
+            continue
+          }
+          // Try extracting first user message from rollout file
+          let title = `Codex 会话 ${id.slice(0, 8)}`
+          try {
+            const buf = await readFile(fullPath)
+            const txt = fullPath.endsWith('.zst')
+              ? zstdDecompressSync(buf).toString('utf-8')
+              : buf.toString('utf-8')
+            for (const line of txt.split(/\r?\n/).slice(0, 20)) {
+              if (!line.trim()) continue
+              const obj = JSON.parse(line) as {
+                type?: string
+                payload?: { role?: string; content?: Array<{ text?: string }> }
+              }
+              if (obj.type === 'response_item' && obj.payload?.role === 'user') {
+                const text = (obj.payload.content ?? [])
+                  .map((p) => p.text ?? '')
+                  .join(' ')
+                  .trim()
+                if (text && !text.startsWith('<environment_context>')) {
+                  title = text.replace(/\s+/g, ' ').slice(0, 48)
+                  break
+                }
+              }
+            }
+          } catch {
+            /* keep fallback */
+          }
+          indexMap.set(id, { title, updatedAt: info?.mtimeMs ?? Date.now() })
+        }
+      }
+    }
+    await walk(sessionsDir, 0)
+  }
+
+  return Array.from(indexMap.entries())
+    .map(([id, meta]) => ({ id, title: meta.title, updatedAt: meta.updatedAt }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit)
+}
+
+async function listDshSessions(limit = 50): Promise<CliSessionInfo[]> {
+  const dshRoot = join(homedir(), '.dsh')
+  const metaMap = new Map<string, { title: string; cwdName: string; updatedAt: number; blank: boolean }>()
+
+  const ingestSessionRec = (
+    id: string,
+    rec: {
+      identity?: { createdAt?: number; cwd?: string }
+      rows?: {
+        title?: { val?: string | null }
+        sessionListMetadata?: { val?: { blank?: boolean; lastPromptAt?: number | null } }
+      }
+    },
+  ) => {
+    const rawTitle = rec.rows?.title?.val?.trim() ?? ''
+    const blank = rec.rows?.sessionListMetadata?.val?.blank === true
+    const ts =
+      rec.rows?.sessionListMetadata?.val?.lastPromptAt ??
+      rec.identity?.createdAt ??
+      0
+    const cwdName = rec.identity?.cwd ? basename(rec.identity.cwd) : ''
+    metaMap.set(id, {
+      title: rawTitle,
+      cwdName,
+      updatedAt: Number(ts) || 0,
+      blank,
+    })
+  }
+
+  // 1. Read ~/.dsh/storages/session_projcache.json (contains real session titles!)
+  const projCacheFile = join(dshRoot, 'storages', 'session_projcache.json')
+  if (existsSync(projCacheFile)) {
+    try {
+      const parsed = JSON.parse(await readFile(projCacheFile, 'utf-8')) as {
+        tables?: { sessions?: Record<string, Parameters<typeof ingestSessionRec>[1]> }
+      }
+      for (const [id, rec] of Object.entries(parsed.tables?.sessions ?? {})) {
+        ingestSessionRec(id, rec)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 2. Also read per-session projection cache files (version 7 wraps inside `record`)
+  const projSessionsDir = join(dshRoot, 'storages', 'session_projcache', 'sessions')
+  if (existsSync(projSessionsDir)) {
+    const files = await readdir(projSessionsDir).catch(() => [])
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue
+      try {
+        const parsed = JSON.parse(
+          await readFile(join(projSessionsDir, file), 'utf-8'),
+        ) as {
+          id?: string
+          record?: Parameters<typeof ingestSessionRec>[1]
+        } & Parameters<typeof ingestSessionRec>[1]
+        const id = parsed.id || file.replace(/\.json$/, '')
+        ingestSessionRec(id, parsed.record ?? parsed)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // 3. Merge with ~/.dsh/sessions/ directory timestamps
+  const sessionsDir = join(dshRoot, 'sessions')
+  if (existsSync(sessionsDir)) {
+    const workspaceDirs = await readdir(sessionsDir, { withFileTypes: true }).catch(() => [])
+    for (const ws of workspaceDirs) {
+      if (!ws.isDirectory()) continue
+      const wsPath = join(sessionsDir, ws.name)
+      const wsLabel = ws.name.replace(/^--+|--+$/g, '').split('-').slice(-1)[0] || ws.name
+      const sDirs = await readdir(wsPath, { withFileTypes: true }).catch(() => [])
+      for (const sDir of sDirs) {
+        if (!sDir.isDirectory() || !sDir.name.startsWith('session-')) continue
+        const sPath = join(wsPath, sDir.name)
+        const files = await readdir(sPath).catch(() => [])
+        const dataFile = files.find((f) => f.endsWith('.jsonl.zstd') || f.endsWith('.jsonl'))
+        if (!dataFile) continue
+        const info = await stat(join(sPath, dataFile)).catch(() => null)
+        const existing = metaMap.get(sDir.name)
+        if (existing) {
+          if (info && info.mtimeMs > existing.updatedAt) {
+            existing.updatedAt = info.mtimeMs
+          }
+          if (!existing.cwdName) existing.cwdName = wsLabel
+        } else {
+          metaMap.set(sDir.name, {
+            title: '',
+            cwdName: wsLabel,
+            updatedAt: info?.mtimeMs ?? 0,
+            blank: false,
+          })
+        }
+      }
+    }
+  }
+
+  // Prefer non-blank sessions with real titles, sorted newest first
+  return Array.from(metaMap.entries())
+    .filter(([, meta]) => !meta.blank || Boolean(meta.title))
+    .map(([id, meta]) => {
+      const prefix = meta.cwdName ? `[${meta.cwdName}] ` : ''
+      const label = meta.title || `会话 ${id.slice(8, 16)}`
+      return {
+        id,
+        title: `${prefix}${label}`.slice(0, 60),
+        updatedAt: meta.updatedAt,
+      }
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit)
+}
+
+export async function listCliSessions(tool: CliToolId): Promise<CliSessionInfo[]> {
+  if (tool === 'agy') return listAgySessions()
+  if (tool === 'codex') return listCodexSessions()
+  if (tool === 'dsh') return listDshSessions()
+  return []
+}
+
+function splitArgs(raw?: string): string[] {
+  if (!raw?.trim()) return []
+  const out: string[] = []
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw)) !== null) {
+    out.push(m[1] ?? m[2] ?? m[3])
+  }
+  return out
+}
+
+export async function runCliPrompt(options: {
+  cli: CliConfig
+  prompt: string
+  onStreamText?: (fullText: string) => void
+  timeoutMs?: number
+}): Promise<{ text: string; commandLabel: string }> {
+  const { cli, prompt, onStreamText, timeoutMs = 300_000 } = options
+  const command = cli.command.trim() || cli.tool
+  const extra = splitArgs(cli.extraArgs)
+
+  let args: string[] = []
+  let pipeStdin = true
+
+  if (cli.tool === 'agy') {
+    args = ['--output-format', 'text', '--dangerously-skip-permissions']
+    if (cli.sessionMode === 'continue') {
+      args.push('--continue')
+    } else if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
+      const pid = lookupAgyProjectId(cli.sessionId.trim())
+      if (pid) args.push('--project', pid)
+      args.push('--conversation', cli.sessionId.trim())
+    }
+    args.push(...extra)
+    args.push(`-p=${prompt}`)
+    pipeStdin = false
+  } else if (cli.tool === 'codex') {
+    if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
+      args = ['exec', 'resume', ...extra, cli.sessionId.trim(), '-']
+    } else if (cli.sessionMode === 'continue') {
+      args = ['exec', 'resume', '--last', ...extra, '-']
+    } else {
+      args = ['exec', '--skip-git-repo-check', ...extra, '-']
+    }
+    pipeStdin = true
+  } else if (cli.tool === 'dsh') {
+    args = ['headless', '--approval-policy', 'never']
+    if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
+      args.push('--session-id', cli.sessionId.trim())
+    } else if (cli.sessionMode === 'continue') {
+      const latest = (await listDshSessions(1))[0]
+      if (latest) {
+        args.push('--session-id', latest.id)
+      }
+    }
+    args.push(...extra)
+    args.push('-')
+    pipeStdin = true
+  } else {
+    // custom CLI: support {prompt} and {session} placeholders in extraArgs, else pipe prompt to stdin
+    let usedPromptPlaceholder = false
+    args = extra.map((arg) => {
+      if (arg.includes('{prompt}')) {
+        usedPromptPlaceholder = true
+        return arg.replaceAll('{prompt}', prompt)
+      }
+      if (arg.includes('{session}')) {
+        return arg.replaceAll('{session}', cli.sessionId.trim())
+      }
+      return arg
+    })
+    pipeStdin = !usedPromptPlaceholder
+  }
+
+  const resolvedCommand =
+    !command.includes('/') && !command.includes('\\')
+      ? (await locateBinary(command)) || command
+      : command
+
+  return new Promise((resolve, reject) => {
+    const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolvedCommand)
+    const child = spawn(resolvedCommand, args, {
+      cwd: cli.cwd?.trim() || process.cwd(),
+      shell: useShell,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+
+    let stdout = ''
+    let stderr = ''
+    let lastEmit = 0
+    let settled = false
+
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill()
+      reject(new Error(`本地 CLI（${command}）执行超时（${Math.round(timeoutMs / 1000)}s）`))
+    }, timeoutMs)
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      const piece = chunk.toString('utf-8')
+      stdout += piece
+      if (onStreamText) {
+        const now = Date.now()
+        if (now - lastEmit >= 60) {
+          lastEmit = now
+          onStreamText(stdout)
+        }
+      }
+    })
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf-8')
+    })
+
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(new Error(`无法启动本地 CLI「${command}」：${err.message}`))
+    })
+
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const finalText = stdout.trim()
+      if (code !== 0 && !finalText) {
+        const detail = stderr.trim().slice(0, 300) || `退出码 ${code}`
+        // If agy/dsh couldn't resume an IDE/standard-preset session in headless mode, retry cleanly in a fresh session.
+        if (
+          cli.sessionMode !== 'new' &&
+          ((cli.tool === 'agy' && detail.toLowerCase().includes('trajectory not found')) ||
+            (cli.tool === 'dsh' && detail.toLowerCase().includes('one-shot runner does not compose')))
+        ) {
+          runCliPrompt({
+            cli: { ...cli, sessionMode: 'new', sessionId: '' },
+            prompt,
+            onStreamText,
+            timeoutMs,
+          })
+            .then(resolve)
+            .catch(reject)
+          return
+        }
+        reject(new Error(`本地 CLI「${command}」执行失败：${detail}`))
+        return
+      }
+      if (!finalText) {
+        reject(new Error(`本地 CLI「${command}」未返回任何文本输出`))
+        return
+      }
+      onStreamText?.(finalText)
+      resolve({ text: finalText, commandLabel: command })
+    })
+
+    if (pipeStdin) {
+      child.stdin.write(prompt)
+      child.stdin.end()
+    } else {
+      child.stdin.end()
+    }
+  })
+}

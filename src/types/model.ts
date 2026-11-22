@@ -11,6 +11,24 @@ export type ModelProtocol =
   | 'openai-responses'
   | 'anthropic-messages'
   | 'gemini'
+  | 'local-cli'
+
+export type CliToolId = 'agy' | 'codex' | 'dsh' | 'custom'
+export type CliSessionMode = 'new' | 'continue' | 'specific'
+
+export interface CliConfig {
+  tool: CliToolId
+  /** Executable command or absolute path (`agy`, `codex`, `dsh`, …). */
+  command: string
+  /** 'new' = fresh session, 'continue' = latest session, 'specific' = chosen sessionId */
+  sessionMode: CliSessionMode
+  /** Selected session / conversation ID when sessionMode === 'specific' */
+  sessionId: string
+  /** Optional extra CLI arguments */
+  extraArgs?: string
+  /** Optional working directory */
+  cwd?: string
+}
 
 /** One reasoning tier and the API value it maps to (`low: low`). */
 export interface ReasoningEffort {
@@ -81,6 +99,8 @@ export interface ModelProvider {
   models: ModelEntry[]
   /** Omitted = inherit the adapter default. */
   retryPolicy?: RetryPolicy
+  /** Only used when protocol === 'local-cli'. */
+  cli?: CliConfig
 }
 
 export const PROTOCOLS: Array<{ id: ModelProtocol; label: string }> = [
@@ -88,6 +108,7 @@ export const PROTOCOLS: Array<{ id: ModelProtocol; label: string }> = [
   { id: 'openai-responses', label: 'OpenAI Responses' },
   { id: 'anthropic-messages', label: 'Anthropic Messages' },
   { id: 'gemini', label: 'Gemini API' },
+  { id: 'local-cli', label: '本地 CLI（agy / codex / dsh）' },
 ]
 
 /** Tiers the llm-pi-ai schema accepts as `reasoningEfforts` keys. */

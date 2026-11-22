@@ -207,6 +207,9 @@ export const useGraphStore = defineStore('graph', () => {
         extra.modelProtocol = owner.protocol
         extra.apiBaseUrl = owner.baseURL
         extra.apiKeyEnv = owner.apiKeyEnv
+        if (owner.protocol === 'local-cli' && owner.cli) {
+          extra.cliConfig = JSON.stringify(owner.cli)
+        }
       }
 
       const textModelId = typeof step.params.textModel === 'string' ? step.params.textModel : ''
@@ -216,6 +219,9 @@ export const useGraphStore = defineStore('graph', () => {
         extra.textModelProtocol = textOwner.protocol
         extra.textApiBaseUrl = textOwner.baseURL
         extra.textApiKeyEnv = textOwner.apiKeyEnv
+        if (textOwner.protocol === 'local-cli' && textOwner.cli) {
+          extra.textCliConfig = JSON.stringify(textOwner.cli)
+        }
       }
 
       if (Object.keys(extra).length === 0) return step

@@ -136,8 +136,11 @@ function buildStepForNode(
     const port = def.inputs.find((item) => item.id === edge.targetHandle)
     if (!port) continue
     if (port.multiple) {
+      inputs[`${port.id}#${edge.source}`] = link
       const key = source.data.title.trim() || source.id
-      inputs[key] = link
+      if (key !== port.id) {
+        inputs[key] = link
+      }
       if (!inputs[port.id]) {
         inputs[port.id] = link
       }
@@ -261,7 +264,25 @@ function extractStoryboardLoops(
       const node = byId.get(id)
       if (!node) continue
       const step = buildStepForNode(node, byId, internalEdges)
-      if (step) innerSteps.push(step)
+      if (!step) continue
+
+      // Preserve external reference images wired into an in-loop image generation node (`images` port).
+      if (node.data.kind === 'text-to-image') {
+        const extRefUrls: string[] = []
+        for (const e of edges) {
+          if (e.target !== node.id || e.targetHandle !== 'images') continue
+          if (memberSet.has(e.source)) continue
+          const srcNode = byId.get(e.source)
+          if (!srcNode) continue
+          const cached = collectCachedOutputs(srcNode)
+          if (cached.IMAGE) extRefUrls.push(cached.IMAGE)
+        }
+        if (extRefUrls.length > 0) {
+          step.params.refImages = JSON.stringify(extRefUrls)
+        }
+      }
+
+      innerSteps.push(step)
     }
 
     const entryNode = byId.get(startId)!

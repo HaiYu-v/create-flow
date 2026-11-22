@@ -7,7 +7,9 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
+import type { CliConfig } from '../src/types/model'
 import type { PlanStep } from '../src/types/plan'
+import { runCliPrompt } from './cliRunner'
 import { resolveCredential } from './credentials'
 import { cacheGeneratedMedia } from './mediaCache'
 
@@ -147,6 +149,17 @@ function buildLanguageModel(
   return compat.chatModel(modelId)
 }
 
+function parseCliConfig(raw: string): CliConfig | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as CliConfig
+    if (parsed && typeof parsed.command === 'string') return parsed
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
 async function callAiText(
   prompt: string,
   imageUrl: string | undefined,
@@ -154,6 +167,21 @@ async function callAiText(
   runId: string,
   onStreamText?: (fullText: string) => void,
 ): Promise<AutoExecuteResult> {
+  if (paramStr(step, 'modelProtocol') === 'local-cli') {
+    const cli = parseCliConfig(paramStr(step, 'cliConfig'))
+    if (!cli) {
+      throw new Error(`节点「${step.title}」缺少本地 CLI 配置`)
+    }
+    const finalPrompt = imageUrl ? `${prompt}\n\n[参考图片]: ${imageUrl}` : prompt
+    const res = await runCliPrompt({ cli, prompt: finalPrompt, onStreamText })
+    return {
+      handled: true,
+      outputs: { TEXT: res.text },
+      previewText: res.text,
+      logMessage: `本地 CLI (${res.commandLabel}) 生成了 ${res.text.length} 字`,
+    }
+  }
+
   const cfg = getApiConfig(step)
   if (!cfg) {
     return {
@@ -256,10 +284,32 @@ async function callAiText(
   }
 }
 
+async function sourceToImageBlob(src: string): Promise<{ blob: Blob; filename: string } | null> {
+  if (!src) return null
+  if (src.startsWith('data:')) {
+    const match = src.match(/^data:([^;]+);base64,(.+)$/)
+    if (!match) return null
+    const mime = match[1]
+    const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png'
+    const buf = Buffer.from(match[2], 'base64')
+    return { blob: new Blob([buf], { type: mime }), filename: `ref.${ext}` }
+  }
+  if (src.startsWith('http://') || src.startsWith('https://')) {
+    const resp = await fetch(src)
+    if (!resp.ok) return null
+    const mime = resp.headers.get('content-type')?.split(';')[0].trim() || 'image/png'
+    const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png'
+    const arr = await resp.arrayBuffer()
+    return { blob: new Blob([arr], { type: mime }), filename: `ref.${ext}` }
+  }
+  return null
+}
+
 async function callAiImage(
   prompt: string,
   step: PlanStep,
   runId: string,
+  refImages: string[] = [],
 ): Promise<AutoExecuteResult> {
   const cfg = getApiConfig(step)
   if (!cfg) {
@@ -279,28 +329,71 @@ async function callAiImage(
         ? '1024x1536'
         : '1024x1024'
 
-  const payload: Record<string, unknown> = {
-    model,
-    prompt,
-    size,
-    n: 1,
-  }
-  if (clarity === '2K' || clarity === '4K') {
-    payload.quality = 'high'
-  }
-  if (step.params?.transparent === true) {
-    payload.background = 'transparent'
+  const fetcher = makeProviderFetch(cfg.baseUrl, runId, `${runId}-${step.id}`)
+  const uniqueRefs = Array.from(new Set(refImages.map((s) => s.trim()).filter(Boolean)))
+
+  let resp: Response | null = null
+
+  if (uniqueRefs.length > 0) {
+    const blobs = (await Promise.all(uniqueRefs.map((src) => sourceToImageBlob(src)))).filter(
+      (b): b is NonNullable<typeof b> => b !== null,
+    )
+    if (blobs.length > 0) {
+      const form = new FormData()
+      form.append('model', model)
+      form.append('prompt', prompt)
+      form.append('size', size)
+      form.append('n', '1')
+      if (clarity === '2K' || clarity === '4K') {
+        form.append('quality', 'high')
+      }
+      if (step.params?.transparent === true) {
+        form.append('background', 'transparent')
+      }
+      const fieldName = blobs.length > 1 ? 'image[]' : 'image'
+      blobs.forEach((b, idx) => {
+        form.append(fieldName, b.blob, `ref-${idx + 1}-${b.filename}`)
+      })
+
+      const editResp = await fetcher(`${cfg.baseUrl}/images/edits`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: form,
+      })
+      if (editResp.status !== 404 && editResp.status !== 405) {
+        resp = editResp
+      }
+    }
   }
 
-  const fetcher = makeProviderFetch(cfg.baseUrl, runId, `${runId}-${step.id}`)
-  const resp = await fetcher(`${cfg.baseUrl}/images/generations`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfg.apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  })
+  if (!resp) {
+    const payload: Record<string, unknown> = {
+      model,
+      prompt,
+      size,
+      n: 1,
+    }
+    if (clarity === '2K' || clarity === '4K') {
+      payload.quality = 'high'
+    }
+    if (step.params?.transparent === true) {
+      payload.background = 'transparent'
+    }
+    if (uniqueRefs.length > 0) {
+      payload.image_urls = uniqueRefs
+    }
+
+    resp = await fetcher(`${cfg.baseUrl}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    })
+  }
 
   if (!resp.ok) {
     const body = await resp.text()
@@ -328,7 +421,10 @@ async function callAiImage(
     handled: true,
     outputs: { IMAGE: imageUrl },
     previewUrl: imageUrl,
-    logMessage: `API (${model}) 生图完成`,
+    logMessage:
+      uniqueRefs.length > 0
+        ? `API (${model}) 参考 ${uniqueRefs.length} 张图生图完成`
+        : `API (${model}) 生图完成`,
   }
 }
 
@@ -419,6 +515,50 @@ async function runStoryboardReactAgent(
   runId: string,
   onStepOutputs?: (outputs: Record<string, string>) => void,
 ): Promise<{ rows: ShotRow[]; note: string }> {
+  // Local CLI mode for storyboard text generation
+  if (paramStr(textStep, 'modelProtocol') === 'local-cli') {
+    const cli = parseCliConfig(paramStr(textStep, 'cliConfig'))
+    if (!cli) {
+      throw new Error('分镜文本模型缺少本地 CLI 配置')
+    }
+    const cliPrompt = `你是一名专业的影视分镜师。请严格按照以下文案的完整结构与叙事节奏逐一拆解分镜：
+1. 完整覆盖文案中的所有章节、段落、情节或要点，严禁删减或压缩数量，顺序与文案完全一致。
+2. 每个分镜聚焦一个清晰可拍的具体画面。
+${sys ? `3. 统一视觉风格要求：${sys}\n` : ''}
+请严格只输出一个标准 JSON 数组（不要输出其他解释文字），每个元素包含：
+- "name": 分镜名称（4-10字）
+- "desc": 中文分镜描述（50-100字，直接用于生图）
+
+文案内容：
+${script}`
+    const res = await runCliPrompt({ cli, prompt: cliPrompt })
+    const generated = parseStoryboardJsonArray(res.text)
+    if (generated.length === 0) {
+      throw new Error(`本地 CLI（${res.commandLabel}）未返回有效的分镜 JSON 数组`)
+    }
+    const count = Math.max(rows.length, generated.length)
+    const merged: ShotRow[] = []
+    for (let idx = 0; idx < count; idx += 1) {
+      const existing = rows[idx]
+      const g = generated[idx]
+      if (existing?.lockText) {
+        merged.push(existing)
+      } else if (g) {
+        merged.push({
+          id: existing?.id || `s${idx + 1}`,
+          name: String(g.name ?? `分镜 ${idx + 1}`),
+          desc: String(g.desc || g.prompt || ''),
+          model: existing?.model ?? '',
+          image: existing?.lockImage ? existing.image : '',
+          lockText: false,
+          lockImage: existing?.lockImage === true,
+        })
+      }
+    }
+    onStepOutputs?.({ ITEMS_JSON: JSON.stringify(merged) })
+    return { rows: merged, note: `本地 CLI (${res.commandLabel}) 拆解完成` }
+  }
+
   const cfg = getApiConfig(textStep)
   if (!cfg) {
     throw new Error('分镜文本模型未配置 API Key，无法生成分镜文案')
@@ -784,6 +924,7 @@ export async function runAutoExecutor(
             modelProtocol: paramStr(step, 'textModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions')),
             apiBaseUrl: paramStr(step, 'textApiBaseUrl', paramStr(step, 'apiBaseUrl')),
             apiKeyEnv: paramStr(step, 'textApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+            ...(paramStr(step, 'textCliConfig') ? { cliConfig: paramStr(step, 'textCliConfig') } : {}),
           },
         }
         const reactRes = await runStoryboardReactAgent(
@@ -924,8 +1065,28 @@ export async function runAutoExecutor(
         onStreamText,
       )
 
-    case 'text-to-image':
-      return callAiImage(resolvedInputs.prompt ?? '', step, runId)
+    case 'text-to-image': {
+      const refImages: string[] = []
+      for (const [k, v] of Object.entries(resolvedInputs)) {
+        if ((k === 'images' || k.startsWith('images#')) && v.trim()) {
+          refImages.push(v.trim())
+        }
+      }
+      const staticRefs = paramStr(step, 'refImages')
+      if (staticRefs) {
+        try {
+          const parsed = JSON.parse(staticRefs) as string[]
+          if (Array.isArray(parsed)) {
+            for (const u of parsed) {
+              if (typeof u === 'string' && u.trim()) refImages.push(u.trim())
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return callAiImage(resolvedInputs.prompt ?? '', step, runId, refImages)
+    }
 
     default:
       return {

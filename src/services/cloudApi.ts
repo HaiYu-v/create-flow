@@ -268,3 +268,41 @@ export async function deleteMediaCacheItem(baseUrl: string, id: string): Promise
   })
   return response.ok
 }
+
+/* ── 本地 CLI 检测与会话发现 ───────────────────────────── */
+
+export interface DetectedCli {
+  tool: 'agy' | 'codex' | 'dsh' | 'custom'
+  label: string
+  command: string
+  path: string
+  available: boolean
+}
+
+export interface CliSessionInfo {
+  id: string
+  title: string
+  updatedAt: number
+}
+
+export async function detectLocalClis(baseUrl: string): Promise<DetectedCli[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/cli/detect`, { signal: AbortSignal.timeout(5000) })
+  if (!response.ok) return []
+  const data = (await response.json()) as { tools?: DetectedCli[] }
+  return data.tools ?? []
+}
+
+export async function fetchCliSessions(
+  baseUrl: string,
+  tool: 'agy' | 'codex' | 'dsh' | 'custom',
+): Promise<CliSessionInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/cli/sessions?tool=${encodeURIComponent(tool)}`,
+    { signal: AbortSignal.timeout(5000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { sessions?: CliSessionInfo[] }
+  return data.sessions ?? []
+}

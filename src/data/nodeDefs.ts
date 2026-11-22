@@ -79,13 +79,16 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
 
   'text-to-image': {
     kind: 'text-to-image',
-    title: '文生图',
-    typeName: 'TextToImage',
+    title: '生图',
+    typeName: 'ImageGen',
     category: 'generate',
     icon: ImagePlus,
-    description: '根据提示词生成图片。',
+    description: '根据提示词及可选的多张参考图片生成图片。',
     width: 268,
-    inputs: [{ id: 'prompt', label: '提示词', type: 'TEXT' }],
+    inputs: [
+      { id: 'prompt', label: '提示词', type: 'TEXT' },
+      { id: 'images', label: '参考图片', type: 'IMAGE', optional: true, multiple: true },
+    ],
     outputs: [{ id: 'IMAGE', label: '图片', type: 'IMAGE' }],
     widgets: [
       { key: 'model', label: '模型', kind: 'model', modelKind: 'image', default: '' },

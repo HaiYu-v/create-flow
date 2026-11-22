@@ -1,0 +1,257 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { RefreshCw, Terminal } from '@lucide/vue'
+import {
+  detectLocalClis,
+  fetchCliSessions,
+  type CliSessionInfo,
+  type DetectedCli,
+} from '@/services/cloudApi'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import type { CliSessionMode, CliToolId, ModelProvider } from '@/types/model'
+
+const props = defineProps<{
+  draft: ModelProvider
+  errors: Record<string, string>
+}>()
+
+const settings = useSettingsStore()
+
+const detected = ref<DetectedCli[]>([])
+const sessions = ref<CliSessionInfo[]>([])
+const loadingSessions = ref(false)
+
+const TOOL_PRESETS: Array<{ tool: CliToolId; label: string; command: string; displayName: string }> = [
+  { tool: 'agy', label: 'Antigravity (agy)', command: 'agy', displayName: 'Antigravity CLI' },
+  { tool: 'codex', label: 'OpenAI Codex (codex)', command: 'codex', displayName: 'Codex CLI' },
+  { tool: 'dsh', label: 'DSH (dsh)', command: 'dsh', displayName: 'DSH CLI' },
+  { tool: 'custom', label: '自定义 CLI', command: '', displayName: '自定义 CLI' },
+]
+
+const SESSION_MODES: Array<{ id: CliSessionMode; label: string }> = [
+  { id: 'new', label: '新建会话' },
+  { id: 'continue', label: '继续最近会话' },
+  { id: 'specific', label: '指定会话' },
+]
+
+function ensureCli() {
+  if (!props.draft.cli) {
+    props.draft.cli = {
+      tool: 'agy',
+      command: 'agy',
+      sessionMode: 'new',
+      sessionId: '',
+      extraArgs: '',
+      cwd: '',
+    }
+  }
+  return props.draft.cli
+}
+
+function isAvailable(tool: CliToolId): boolean | null {
+  if (tool === 'custom') return null
+  const found = detected.value.find((item) => item.tool === tool)
+  return found ? found.available : null
+}
+
+function selectTool(tool: CliToolId) {
+  const cli = ensureCli()
+  const preset = TOOL_PRESETS.find((item) => item.tool === tool)
+  cli.tool = tool
+  if (preset && tool !== 'custom') {
+    cli.command = preset.command
+    if (!props.draft.name || TOOL_PRESETS.some((p) => p.displayName === props.draft.name)) {
+      props.draft.name = preset.displayName
+    }
+    if (props.draft.models[0]) {
+      props.draft.models[0].id = `cli:${props.draft.id}`
+      props.draft.models[0].name = preset.displayName
+    }
+  }
+  cli.sessionId = ''
+  if (cli.sessionMode === 'specific') {
+    void loadSessions()
+  }
+}
+
+async function loadSessions() {
+  const cli = ensureCli()
+  loadingSessions.value = true
+  try {
+    sessions.value = await fetchCliSessions(settings.normalizedUrl, cli.tool)
+    if (cli.sessionMode === 'specific' && !cli.sessionId && sessions.value.length > 0) {
+      cli.sessionId = sessions.value[0].id
+    }
+  } finally {
+    loadingSessions.value = false
+  }
+}
+
+function formatDate(ts: number): string {
+  const d = new Date(ts)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+onMounted(async () => {
+  ensureCli()
+  detected.value = await detectLocalClis(settings.normalizedUrl)
+  if (props.draft.cli?.sessionMode === 'specific') {
+    void loadSessions()
+  }
+})
+
+watch(
+  () => props.draft.cli?.sessionMode,
+  (mode) => {
+    if (mode === 'specific') {
+      void loadSessions()
+    }
+  },
+)
+</script>
+
+<template>
+  <div v-if="draft.cli" class="space-y-2.5">
+    <div>
+      <span class="label-cap mb-1 block">选择本地 CLI 工具</span>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button
+          v-for="preset in TOOL_PRESETS"
+          :key="preset.tool"
+          type="button"
+          class="flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition"
+          :class="
+            draft.cli.tool === preset.tool
+              ? 'border-accent/60 bg-accent/10 text-ui-100'
+              : 'border-line bg-ui-950/60 text-ui-300 hover:border-line-strong'
+          "
+          @click="selectTool(preset.tool)"
+        >
+          <span class="flex min-w-0 items-center gap-1.5">
+            <Terminal :size="11" class="shrink-0 text-ui-400" />
+            <span class="truncate">{{ preset.label }}</span>
+          </span>
+          <span
+            v-if="isAvailable(preset.tool) === true"
+            class="shrink-0 rounded bg-success/15 px-1 py-[1px] text-[8.5px] text-success"
+          >
+            已安装
+          </span>
+          <span
+            v-else-if="isAvailable(preset.tool) === false"
+            class="shrink-0 rounded bg-ui-800 px-1 py-[1px] text-[8.5px] text-ui-500"
+          >
+            未检测到
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 gap-2">
+      <label class="block">
+        <span class="label-cap mb-1 block">显示名称</span>
+        <input
+          v-model="draft.name"
+          class="field h-7 w-full text-[10.5px]"
+          placeholder="例如：Antigravity CLI"
+          spellcheck="false"
+        />
+        <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
+      </label>
+
+      <label class="block">
+        <span class="label-cap mb-1 block">执行命令 / 路径</span>
+        <input
+          v-model="draft.cli.command"
+          class="field mono h-7 w-full text-[10.5px]"
+          placeholder="agy / codex / dsh"
+          spellcheck="false"
+        />
+        <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
+          {{ errors.cliCommand }}
+        </span>
+      </label>
+    </div>
+
+    <div>
+      <span class="label-cap mb-1 block">会话模式</span>
+      <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+        <button
+          v-for="m in SESSION_MODES"
+          :key="m.id"
+          type="button"
+          class="h-6 rounded-md text-[10.5px] transition"
+          :class="
+            draft.cli.sessionMode === m.id
+              ? 'bg-ui-750 text-ui-100'
+              : 'text-ui-400 hover:text-ui-200'
+          "
+          @click="draft.cli.sessionMode = m.id"
+        >
+          {{ m.label }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="label-cap">选择会话</span>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100"
+          @click="loadSessions"
+        >
+          <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+          刷新会话列表
+        </button>
+      </div>
+
+      <select
+        v-if="sessions.length > 0"
+        v-model="draft.cli.sessionId"
+        class="field h-7 w-full text-[10.5px]"
+      >
+        <option v-for="s in sessions" :key="s.id" :value="s.id">
+          [{{ formatDate(s.updatedAt) }}] {{ s.title }}
+        </option>
+      </select>
+
+      <input
+        v-model="draft.cli.sessionId"
+        class="field mono h-7 w-full text-[10px]"
+        placeholder="或手动输入会话 ID（UUID）"
+        spellcheck="false"
+      />
+    </div>
+
+    <div class="grid grid-cols-2 gap-2">
+      <label class="block">
+        <span class="label-cap mb-1 block">附加参数（可选）</span>
+        <input
+          v-model="draft.cli.extraArgs"
+          class="field mono h-7 w-full text-[10px]"
+          placeholder="如 --model ..."
+          spellcheck="false"
+        />
+      </label>
+
+      <label class="block">
+        <span class="label-cap mb-1 block">工作目录（可选）</span>
+        <input
+          v-model="draft.cli.cwd"
+          class="field mono h-7 w-full text-[10px]"
+          placeholder="留空则使用当前项目目录"
+          spellcheck="false"
+        />
+      </label>
+    </div>
+
+    <p class="text-[10px] leading-relaxed text-ui-500">
+      保存后会以文本模型「{{ draft.models[0]?.name || draft.name || 'CLI' }}」出现在节点的模型下拉框中，执行时直接调用本地 CLI 并把输出流式返回给下游节点。
+    </p>
+  </div>
+</template>

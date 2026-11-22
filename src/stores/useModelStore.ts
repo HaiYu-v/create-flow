@@ -31,14 +31,36 @@ function normalizeEntry(raw: Partial<ModelEntry> & { id: string }): ModelEntry {
 
 function normalizeProvider(raw: Partial<ModelProvider>): ModelProvider {
   const id = raw.id || newProviderId()
+  const protocol = raw.protocol ?? 'openai-completions'
+  const models = (raw.models ?? []).filter((model) => model.id).map(normalizeEntry)
+  let cli = raw.cli ? { ...raw.cli } : undefined
+  if (protocol === 'local-cli' && !cli) {
+    const hint = (models[0]?.id || id).toLowerCase()
+    const tool = hint.includes('codex')
+      ? 'codex'
+      : hint.includes('dsh')
+        ? 'dsh'
+        : hint.includes('agy')
+          ? 'agy'
+          : 'custom'
+    cli = {
+      tool,
+      command: tool === 'custom' ? '' : tool,
+      sessionMode: 'new',
+      sessionId: '',
+      extraArgs: '',
+      cwd: '',
+    }
+  }
   return {
     id,
     name: raw.name || '未命名提供商',
-    protocol: raw.protocol ?? 'openai-completions',
+    protocol,
     baseURL: raw.baseURL ?? '',
-    apiKeyEnv: raw.apiKeyEnv || deriveKeyEnv(id),
-    models: (raw.models ?? []).filter((model) => model.id).map(normalizeEntry),
+    apiKeyEnv: protocol === 'local-cli' ? '' : raw.apiKeyEnv || deriveKeyEnv(id),
+    models,
     retryPolicy: raw.retryPolicy ? { ...raw.retryPolicy } : undefined,
+    cli,
   }
 }
 
@@ -101,7 +123,7 @@ export const useModelStore = defineStore('models', () => {
   /** Create or replace a whole provider (the card saves as one unit). */
   function saveProvider(provider: ModelProvider) {
     const copy = normalizeProvider(provider)
-    if (!copy.apiKeyEnv) copy.apiKeyEnv = deriveKeyEnv(copy.id)
+    if (copy.protocol !== 'local-cli' && !copy.apiKeyEnv) copy.apiKeyEnv = deriveKeyEnv(copy.id)
     const index = providers.value.findIndex((item) => item.id === copy.id)
     if (index === -1) providers.value = [...providers.value, copy]
     else providers.value = providers.value.map((item) => (item.id === copy.id ? copy : item))

@@ -11,6 +11,7 @@ import {
   Plus,
   X,
 } from '@lucide/vue'
+import CliConfigFields from './CliConfigFields.vue'
 import ModelPickerDialog from './ModelPickerDialog.vue'
 import {
   CATALOG,
@@ -47,7 +48,7 @@ const settings = useSettingsStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 
-type AddMode = 'catalog' | 'custom'
+type AddMode = 'catalog' | 'custom' | 'cli'
 
 const editingId = ref<string | null>(null)
 const adding = ref(false)
@@ -79,6 +80,7 @@ const catalogOptions = computed(() =>
 )
 
 const isCustom = computed(() => adding.value && mode.value === 'custom')
+const isCli = computed(() => draft.value?.protocol === 'local-cli')
 
 /** 目录里没有的 route 才是手工声明的，只有它显示「显示名称 / API 协议」。 */
 const isHandDeclared = computed(() => {
@@ -123,6 +125,7 @@ function blankEntry(): ModelEntry {
 function clone(provider: ModelProvider): ModelProvider {
   return {
     ...provider,
+    cli: provider.cli ? { ...provider.cli } : undefined,
     retryPolicy: provider.retryPolicy
       ? { ...provider.retryPolicy, retryableCodes: [...(provider.retryPolicy.retryableCodes ?? [])] }
       : undefined,
@@ -220,6 +223,37 @@ function openAdd() {
   }
 }
 
+function startCli() {
+  const route = uniqueId(`cli-agy-${Math.random().toString(36).slice(2, 5)}`)
+  draft.value = {
+    id: route,
+    name: 'Antigravity CLI',
+    protocol: 'local-cli',
+    baseURL: '',
+    apiKeyEnv: '',
+    cli: {
+      tool: 'agy',
+      command: 'agy',
+      sessionMode: 'new',
+      sessionId: '',
+      extraArgs: '',
+      cwd: '',
+    },
+    models: [
+      {
+        id: `cli:${route}`,
+        name: 'Antigravity CLI',
+        contextWindow: '',
+        maxTokens: '',
+        input: { text: true, image: false },
+        outImage: false,
+        reasoningEfforts: null,
+      },
+    ],
+  }
+  errors.value = {}
+}
+
 function setMode(next: AddMode) {
   mode.value = next
   errors.value = {}
@@ -227,6 +261,8 @@ function setMode(next: AddMode) {
     catalogId.value = catalogOptions.value[0]?.id ?? ''
     if (catalogId.value) applyCatalog(catalogId.value)
     else startCustom()
+  } else if (next === 'cli') {
+    startCli()
   } else {
     startCustom()
   }
@@ -432,6 +468,31 @@ function validate(): boolean {
   if (!current) return false
 
   if (!current.name.trim()) next.name = '请输入显示名称。'
+  if (current.protocol === 'local-cli') {
+    if (!current.cli?.command?.trim()) {
+      next.cliCommand = '请输入 CLI 命令或可执行文件路径。'
+    }
+    if (current.models.length === 0) {
+      current.models = [
+        {
+          id: `cli:${current.cli?.tool || 'custom'}`,
+          name: current.name.trim() || 'Local CLI',
+          contextWindow: '',
+          maxTokens: '',
+          input: { text: true, image: false },
+          outImage: false,
+          reasoningEfforts: null,
+        },
+      ]
+    } else if (current.models[0]) {
+      current.models[0].name = current.name.trim() || current.models[0].id
+      if (!current.models[0].id.trim()) {
+        current.models[0].id = `cli:${current.id}`
+      }
+    }
+    errors.value = next
+    return Object.keys(next).length === 0
+  }
   if (isCustom.value) {
     if (!isValidProviderId(current.id)) {
       next.id = '需以小写字母开头，之后可用小写字母、数字和短横线。'
@@ -550,6 +611,13 @@ function setProtocol(value: string) {
           <span class="min-w-0 truncate text-[12.5px] text-ui-100">{{ provider.name }}</span>
           <span class="mono shrink-0 text-[10px] text-ui-600">{{ provider.id }}</span>
           <span
+            v-if="provider.protocol === 'local-cli'"
+            class="shrink-0 rounded bg-accent/15 px-1.5 py-[1px] text-[9px] text-accent-hi"
+          >
+            CLI
+          </span>
+          <span
+            v-else
             class="size-1.5 shrink-0 rounded-full"
             :class="credentials.previewOf(provider.apiKeyEnv) ? 'bg-success' : 'bg-danger'"
             :title="credentials.previewOf(provider.apiKeyEnv) ? 'API 密钥已配置' : 'API 密钥缺失'"
@@ -589,6 +657,9 @@ function setProtocol(value: string) {
             </button>
           </div>
 
+          <CliConfigFields v-if="isCli" :draft="draft" :errors="errors" />
+
+          <template v-else>
           <label class="label-cap mb-1 block">API 密钥</label>
           <div class="relative">
             <input
@@ -1063,6 +1134,7 @@ function setProtocol(value: string) {
               <p v-if="errors.models" class="text-[10px] text-danger">{{ errors.models }}</p>
             </div>
           </div>
+          </template>
 
           <div class="flex justify-end gap-2 pt-3">
             <button class="text-[11px] text-ui-400 transition hover:text-ui-100" @click="closeCard">
@@ -1097,30 +1169,44 @@ function setProtocol(value: string) {
       </div>
 
       <span class="label-cap mb-1 block">添加方式</span>
-      <div class="grid grid-cols-2 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+      <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
         <button
           class="h-7 rounded-md text-[11px] font-medium transition"
           :class="mode === 'catalog' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="setMode('catalog')"
         >
-          第三方模型提供商
+          第三方提供商
         </button>
         <button
           class="h-7 rounded-md text-[11px] font-medium transition"
           :class="mode === 'custom' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="setMode('custom')"
         >
-          自定义模型 API
+          自定义 API
+        </button>
+        <button
+          class="h-7 rounded-md text-[11px] font-medium transition"
+          :class="mode === 'cli' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
+          @click="setMode('cli')"
+        >
+          本地 CLI
         </button>
       </div>
       <p class="mt-1.5 text-[10px] leading-relaxed text-ui-600">
         {{
           mode === 'catalog'
             ? '从内置目录中选择 OpenAI、Anthropic、Kimi 等提供商，填入其 API 密钥即可使用。'
-            : '连接中转站、自部署服务或其他兼容 OpenAI / Anthropic / Gemini 协议的接口，需填写 API 地址、协议和模型。'
+            : mode === 'cli'
+              ? '调用本机安装的 Antigravity (agy)、Codex、DSH 等 CLI，支持新建、继续或指定已有会话。'
+              : '连接中转站、自部署服务或其他兼容 OpenAI / Anthropic / Gemini 协议的接口，需填写 API 地址、协议和模型。'
         }}
       </p>
 
+      <div v-if="mode === 'cli'" class="mt-2.5">
+        <CliConfigFields :draft="draft" :errors="errors" />
+      </div>
+
+      <template v-else>
       <label v-if="mode === 'catalog'" class="mt-2.5 block">
         <span class="label-cap mb-1 block">提供商</span>
         <select v-model="catalogId" class="field h-7 w-full text-[10.5px]" @change="onCatalogChange">
@@ -1353,6 +1439,7 @@ function setProtocol(value: string) {
           <p v-if="errors.models" class="text-[10px] text-danger">{{ errors.models }}</p>
         </div>
       </div>
+      </template>
 
       <div class="flex justify-end gap-2 pt-3">
         <button class="text-[11px] text-ui-400 transition hover:text-ui-100" @click="closeCard">

@@ -450,6 +450,9 @@ ${unified ? `统一视觉风格：${unified}\n` : ''}${script ? `参考文案：
                   modelProtocol: owner.protocol,
                   apiBaseUrl: owner.baseURL,
                   apiKeyEnv: owner.apiKeyEnv,
+                  ...(owner.protocol === 'local-cli' && owner.cli
+                    ? { cliConfig: JSON.stringify(owner.cli) }
+                    : {}),
                 }
               : {}),
           },
@@ -794,14 +797,13 @@ async function generateShotImage(index: number) {
           </div>
 
           <div class="-mx-2.5 flex min-h-0 flex-1 flex-col overflow-visible bg-ui-900/70">
-            <!-- 表头（前 3 列 1 : 3 : 3，操作列固定 116px，左侧留给提示词输入与生图循环端口） -->
+            <!-- 表头（3 列：分镜名与操作 1 : 分镜描述 3 : 图片 3） -->
             <div
-              class="grid shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,3fr)_116px] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
+              class="grid shrink-0 grid-cols-[minmax(124px,1fr)_minmax(0,3fr)_minmax(0,3fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
             >
               <span>分镜名</span>
               <span>分镜描述</span>
               <span class="text-center">图片</span>
-              <span class="text-right">操作</span>
             </div>
 
             <!-- 行（虚拟滚动） -->
@@ -829,7 +831,7 @@ async function generateShotImage(index: number) {
                     :key="row.id"
                     data-sb-row
                     :data-sb-row-id="row.id"
-                    class="group/row relative grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,3fr)_116px] items-center gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [contain:layout_style]"
+                    class="group/row relative grid grid-cols-[minmax(124px,1fr)_minmax(0,3fr)_minmax(0,3fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [contain:layout_style]"
                   >
                 <!-- 每行左上：独立提示词接入点 -->
                 <Handle
@@ -861,17 +863,92 @@ async function generateShotImage(index: number) {
                   :title="`分镜 #${idx + 1} 独立内循环生图端口（生图组件输入与输出均连此点）`"
                 />
 
-                <div class="flex min-w-0 items-center gap-1">
-                  <span class="mono shrink-0 text-[9px] text-ui-500">{{ idx + 1 }}</span>
-                  <input
-                    :value="row.name"
-                    class="nodrag nopan field h-6 min-w-0 flex-1 px-1.5 text-[10px]"
-                    :class="row.lockText && 'opacity-70'"
-                    placeholder="分镜名"
-                    spellcheck="false"
-                    @mousedown.stop
-                    @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
-                  />
+                <!-- 列 1：分镜名 + 下方 5 个操作按钮 -->
+                <div class="flex min-w-0 flex-col justify-center gap-1.5">
+                  <div class="flex min-w-0 items-center gap-1">
+                    <span class="mono shrink-0 text-[9px] text-ui-500">{{ idx + 1 }}</span>
+                    <input
+                      :value="row.name"
+                      class="nodrag nopan field h-6 min-w-0 flex-1 px-1.5 text-[10px]"
+                      :class="row.lockText && 'opacity-70'"
+                      placeholder="分镜名"
+                      spellcheck="false"
+                      @mousedown.stop
+                      @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
+                    />
+                  </div>
+
+                  <!-- 5 个操作：锁定文案、生成文案、锁定图片、生成图片、删除分镜 -->
+                  <div class="flex flex-nowrap items-center gap-1">
+                    <button
+                      class="nodrag nopan grid size-[20px] place-items-center rounded transition"
+                      :class="
+                        row.lockText
+                          ? 'bg-warn/20 text-warn hover:bg-warn/30'
+                          : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                      "
+                      :title="row.lockText ? '解锁本行文案' : '锁定本行文案'"
+                      @mousedown.stop
+                      @click.stop="updateRow(idx, { lockText: !row.lockText })"
+                    >
+                      <Lock v-if="row.lockText" :size="9.5" />
+                      <FileText v-else :size="9.5" />
+                    </button>
+
+                    <button
+                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-accent/20 text-accent-hi transition hover:bg-accent/35 disabled:opacity-35"
+                      :title="row.lockText ? '文案已锁定' : '生成本行文案'"
+                      :disabled="loadingKey === `${row.id}:text` || row.lockText"
+                      @mousedown.stop
+                      @click.stop="generateShotText(idx)"
+                    >
+                      <LoaderCircle
+                        v-if="loadingKey === `${row.id}:text`"
+                        :size="10"
+                        class="animate-spin-slow"
+                      />
+                      <Sparkles v-else :size="10" />
+                    </button>
+
+                    <button
+                      class="nodrag nopan grid size-[20px] place-items-center rounded transition"
+                      :class="
+                        row.lockImage
+                          ? 'bg-warn/20 text-warn hover:bg-warn/30'
+                          : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                      "
+                      :title="row.lockImage ? '解锁本行图片' : '锁定本行图片'"
+                      @mousedown.stop
+                      @click.stop="updateRow(idx, { lockImage: !row.lockImage })"
+                    >
+                      <Lock v-if="row.lockImage" :size="9.5" />
+                      <ImageIcon v-else :size="9.5" />
+                    </button>
+
+                    <button
+                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-success/20 text-success transition hover:bg-success/35 disabled:opacity-35"
+                      :title="row.lockImage ? '图片已锁定' : '生成本行图片'"
+                      :disabled="loadingKey === `${row.id}:image` || row.lockImage"
+                      @mousedown.stop
+                      @click.stop="generateShotImage(idx)"
+                    >
+                      <LoaderCircle
+                        v-if="loadingKey === `${row.id}:image`"
+                        :size="10"
+                        class="animate-spin-slow"
+                      />
+                      <ImagePlus v-else :size="10" />
+                    </button>
+
+                    <button
+                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-[var(--overlay-soft)] text-ui-500 transition hover:bg-danger/20 hover:text-danger"
+                      title="删除分镜"
+                      @mousedown.stop
+                      @click.stop="removeRow(idx)"
+                    >
+                      <Trash2 :size="9.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <textarea
@@ -906,78 +983,6 @@ async function generateShotImage(index: number) {
                   />
                   <ImageIcon v-else :size="14" class="text-ui-600" />
                 </button>
-
-                <!-- 每行 5 个操作：锁定文案、生成文案、锁定图片、生成图片、删除分镜 -->
-                <div class="flex flex-nowrap items-center justify-end gap-1">
-                  <button
-                    class="nodrag nopan grid size-[20px] place-items-center rounded transition"
-                    :class="
-                      row.lockText
-                        ? 'bg-warn/20 text-warn hover:bg-warn/30'
-                        : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                    "
-                    :title="row.lockText ? '解锁本行文案' : '锁定本行文案'"
-                    @mousedown.stop
-                    @click.stop="updateRow(idx, { lockText: !row.lockText })"
-                  >
-                    <Lock v-if="row.lockText" :size="9.5" />
-                    <FileText v-else :size="9.5" />
-                  </button>
-
-                  <button
-                    class="nodrag nopan grid size-[20px] place-items-center rounded bg-accent/20 text-accent-hi transition hover:bg-accent/35 disabled:opacity-35"
-                    :title="row.lockText ? '文案已锁定' : '生成本行文案'"
-                    :disabled="loadingKey === `${row.id}:text` || row.lockText"
-                    @mousedown.stop
-                    @click.stop="generateShotText(idx)"
-                  >
-                    <LoaderCircle
-                      v-if="loadingKey === `${row.id}:text`"
-                      :size="10"
-                      class="animate-spin-slow"
-                    />
-                    <Sparkles v-else :size="10" />
-                  </button>
-
-                  <button
-                    class="nodrag nopan grid size-[20px] place-items-center rounded transition"
-                    :class="
-                      row.lockImage
-                        ? 'bg-warn/20 text-warn hover:bg-warn/30'
-                        : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                    "
-                    :title="row.lockImage ? '解锁本行图片' : '锁定本行图片'"
-                    @mousedown.stop
-                    @click.stop="updateRow(idx, { lockImage: !row.lockImage })"
-                  >
-                    <Lock v-if="row.lockImage" :size="9.5" />
-                    <ImageIcon v-else :size="9.5" />
-                  </button>
-
-                  <button
-                    class="nodrag nopan grid size-[20px] place-items-center rounded bg-success/20 text-success transition hover:bg-success/35 disabled:opacity-35"
-                    :title="row.lockImage ? '图片已锁定' : '生成本行图片'"
-                    :disabled="loadingKey === `${row.id}:image` || row.lockImage"
-                    @mousedown.stop
-                    @click.stop="generateShotImage(idx)"
-                  >
-                    <LoaderCircle
-                      v-if="loadingKey === `${row.id}:image`"
-                      :size="10"
-                      class="animate-spin-slow"
-                    />
-                    <ImagePlus v-else :size="10" />
-                  </button>
-
-                  <button
-                    class="nodrag nopan grid size-[20px] place-items-center rounded bg-[var(--overlay-soft)] text-ui-500 transition hover:bg-danger/20 hover:text-danger"
-                    title="删除分镜"
-                    @mousedown.stop
-                    @click.stop="removeRow(idx)"
-                  >
-                    <Trash2 :size="9.5" />
-                  </button>
-                </div>
                   </div>
                 </div>
               </div>

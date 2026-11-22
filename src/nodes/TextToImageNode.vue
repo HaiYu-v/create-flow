@@ -62,12 +62,22 @@ const caps = computed(() => imageCapsOf(selectedEntry.value?.model))
 
 const clarityOptions = def.widgets.find((w) => w.key === 'clarity')?.options ?? []
 const ratioOptions = def.widgets.find((w) => w.key === 'aspectRatio')?.options ?? []
+const refImageCount = computed(
+  () => graph.edges.filter((e) => e.target === props.id && e.targetHandle === 'images').length,
+)
 </script>
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="mt-2 space-y-1.5">
+        <div
+          v-if="refImageCount > 0"
+          class="mono inline-flex items-center rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9px] text-ui-300"
+        >
+          已接入 {{ refImageCount }} 张参考图片
+        </div>
+
         <select
           v-model="model"
           class="nodrag nopan field h-[22px] w-full px-1.5 text-[10px] text-ui-300"

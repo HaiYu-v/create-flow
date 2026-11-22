@@ -31,9 +31,12 @@ const NODE_SPECS = [
   },
   {
     type: 'text-to-image',
-    title: '文生图',
+    title: '生图',
     category: 'generate',
-    inputs: [{ id: 'prompt', type: 'TEXT', label: '提示词' }],
+    inputs: [
+      { id: 'prompt', type: 'TEXT', label: '提示词' },
+      { id: 'images', type: 'IMAGE', label: '参考图片', optional: true, multiple: true },
+    ],
     outputs: [{ id: 'IMAGE', type: 'IMAGE', label: '图片' }],
     defaultWidgets: {
       model: '',
