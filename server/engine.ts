@@ -24,6 +24,7 @@ export interface StepRuntime {
 const INPUT_DEPENDENT_TYPES = new Set<PlanStep['type']>([
   'text-to-image',
   'text-to-text',
+  'text-to-audio',
   'image-to-text',
   'preview',
   'save-file',

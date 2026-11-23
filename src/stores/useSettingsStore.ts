@@ -3,6 +3,19 @@ import { computed, ref, watch } from 'vue'
 import { fetchStoredSettings, saveStoredSettings } from '@/services/cloudApi'
 
 export type ThemeId = 'dark' | 'light'
+export type TtsProtocol = 'edge' | 'openai-tts'
+
+export interface TtsProviderConfig {
+  id: string
+  name: string
+  protocol: TtsProtocol
+  voice: string
+  rate?: string
+  pitch?: string
+  baseURL?: string
+  apiKeyEnv?: string
+  model?: string
+}
 
 const KEY = 'createflow.settings.v1'
 
@@ -13,13 +26,70 @@ interface Persisted {
   showGrid: boolean
   showMinimap: boolean
   panelCollapsed: boolean
+  nodeFontSize: number
+  resourcesDir: string
+  ttsProviders: TtsProviderConfig[]
+  defaultTtsId: string
+  /** Legacy fields (auto-migrated into ttsProviders) */
+  ttsVoice?: string
+  ttsRate?: string
+  ttsPitch?: string
+}
+
+export function createDefaultEdgeTts(overrides?: Partial<TtsProviderConfig>): TtsProviderConfig {
+  return {
+    id: 'edge-default',
+    name: 'Edge TTS',
+    protocol: 'edge',
+    voice: 'zh-CN-XiaoxiaoNeural',
+    rate: '+0%',
+    pitch: '+0Hz',
+    ...overrides,
+  }
+}
+
+function normalizeTtsProviders(
+  raw: unknown,
+  legacy?: { ttsVoice?: string; ttsRate?: string; ttsPitch?: string },
+): TtsProviderConfig[] {
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw
+      .filter((item): item is Partial<TtsProviderConfig> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => {
+        const protocol: TtsProtocol = item.protocol === 'openai-tts' ? 'openai-tts' : 'edge'
+        return {
+          id: item.id?.trim() || `tts-${idx + 1}`,
+          name: item.name?.trim() || (protocol === 'edge' ? 'Edge TTS' : '自定义 TTS'),
+          protocol,
+          voice: item.voice?.trim() || (protocol === 'edge' ? 'zh-CN-XiaoxiaoNeural' : 'alloy'),
+          rate: item.rate?.trim() || '+0%',
+          pitch: item.pitch?.trim() || '+0Hz',
+          baseURL: item.baseURL?.trim() || '',
+          apiKeyEnv: item.apiKeyEnv?.trim() || '',
+          model: item.model?.trim() || '',
+        }
+      })
+  }
+  return [
+    createDefaultEdgeTts({
+      ...(legacy?.ttsVoice?.trim() ? { voice: legacy.ttsVoice.trim() } : {}),
+      ...(legacy?.ttsRate?.trim() ? { rate: legacy.ttsRate.trim() } : {}),
+      ...(legacy?.ttsPitch?.trim() ? { pitch: legacy.ttsPitch.trim() } : {}),
+    }),
+  ]
 }
 
 function makeClientId(): string {
   return `createflow-${Math.random().toString(36).slice(2, 10)}`
 }
 
+function clampNodeFontSize(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isFinite(n) ? Math.max(10, Math.min(24, Math.round(n))) : 14
+}
+
 function load(): Persisted {
+  const defaultList = [createDefaultEdgeTts()]
   const fallback: Persisted = {
     baseUrl: 'http://127.0.0.1:8188',
     clientId: makeClientId(),
@@ -27,11 +97,20 @@ function load(): Persisted {
     showGrid: true,
     showMinimap: true,
     panelCollapsed: false,
+    nodeFontSize: 14,
+    resourcesDir: '',
+    ttsProviders: defaultList,
+    defaultTtsId: defaultList[0].id,
   }
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<Persisted>
+    const ttsProviders = normalizeTtsProviders(parsed.ttsProviders, parsed)
+    const defaultTtsId =
+      parsed.defaultTtsId && ttsProviders.some((p) => p.id === parsed.defaultTtsId)
+        ? parsed.defaultTtsId
+        : ttsProviders[0].id
     return {
       baseUrl: parsed.baseUrl?.trim() || fallback.baseUrl,
       clientId: parsed.clientId || fallback.clientId,
@@ -39,6 +118,10 @@ function load(): Persisted {
       showGrid: parsed.showGrid !== false,
       showMinimap: parsed.showMinimap !== false,
       panelCollapsed: parsed.panelCollapsed === true,
+      nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
+      resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
+      ttsProviders,
+      defaultTtsId,
     }
   } catch {
     return fallback
@@ -54,6 +137,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const showGrid = ref(initial.showGrid)
   const showMinimap = ref(initial.showMinimap)
   const panelCollapsed = ref(initial.panelCollapsed)
+  const nodeFontSize = ref(initial.nodeFontSize)
+  const resourcesDir = ref(initial.resourcesDir)
+  const resolvedResourcesDir = ref('')
+  const defaultResourcesDir = ref('')
+  const ttsProviders = ref<TtsProviderConfig[]>(initial.ttsProviders)
+  const defaultTtsId = ref(initial.defaultTtsId)
 
   const serverOnline = ref<boolean | null>(null)
   const serverDetail = ref('未检测')
@@ -73,6 +162,25 @@ export const useSettingsStore = defineStore('settings', () => {
 
   watch(uiTheme, applyTheme, { immediate: true })
 
+  watch(
+    nodeFontSize,
+    (size) => {
+      if (typeof document === 'undefined') return
+      document.documentElement.style.setProperty(
+        '--node-content-font-size',
+        `${clampNodeFontSize(size)}px`,
+      )
+    },
+    { immediate: true },
+  )
+
+  const activeTts = computed<TtsProviderConfig>(
+    () =>
+      ttsProviders.value.find((p) => p.id === defaultTtsId.value) ??
+      ttsProviders.value[0] ??
+      createDefaultEdgeTts(),
+  )
+
   function snapshot(): Persisted {
     return {
       baseUrl: baseUrl.value,
@@ -81,6 +189,10 @@ export const useSettingsStore = defineStore('settings', () => {
       showGrid: showGrid.value,
       showMinimap: showMinimap.value,
       panelCollapsed: panelCollapsed.value,
+      nodeFontSize: clampNodeFontSize(nodeFontSize.value),
+      resourcesDir: resourcesDir.value.trim(),
+      ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
+      defaultTtsId: defaultTtsId.value,
     }
   }
 
@@ -98,13 +210,45 @@ export const useSettingsStore = defineStore('settings', () => {
       if (typeof saved.showGrid === 'boolean') showGrid.value = saved.showGrid
       if (typeof saved.showMinimap === 'boolean') showMinimap.value = saved.showMinimap
       if (typeof saved.panelCollapsed === 'boolean') panelCollapsed.value = saved.panelCollapsed
+      if (typeof saved.nodeFontSize === 'number') {
+        nodeFontSize.value = clampNodeFontSize(saved.nodeFontSize)
+      }
+      if (typeof saved.resourcesDir === 'string') {
+        resourcesDir.value = saved.resourcesDir.trim()
+      }
+      if (saved.ttsProviders || saved.ttsVoice) {
+        const list = normalizeTtsProviders(saved.ttsProviders, saved)
+        ttsProviders.value = list
+        defaultTtsId.value =
+          saved.defaultTtsId && list.some((p) => p.id === saved.defaultTtsId)
+            ? saved.defaultTtsId
+            : list[0].id
+      }
     } finally {
       hydrating = false
     }
   }
 
+  function saveTtsProvider(next: TtsProviderConfig) {
+    const copy: TtsProviderConfig = { ...next }
+    const idx = ttsProviders.value.findIndex((p) => p.id === copy.id)
+    if (idx === -1) {
+      ttsProviders.value = [...ttsProviders.value, copy]
+      if (!defaultTtsId.value) defaultTtsId.value = copy.id
+    } else {
+      ttsProviders.value = ttsProviders.value.map((p, i) => (i === idx ? copy : p))
+    }
+  }
+
+  function removeTtsProvider(id: string) {
+    ttsProviders.value = ttsProviders.value.filter((p) => p.id !== id)
+    if (defaultTtsId.value === id) {
+      defaultTtsId.value = ttsProviders.value[0]?.id ?? ''
+    }
+  }
+
   watch(
-    [baseUrl, uiTheme, showGrid, showMinimap, panelCollapsed],
+    [baseUrl, uiTheme, showGrid, showMinimap, panelCollapsed, nodeFontSize, resourcesDir, ttsProviders, defaultTtsId],
     () => {
       const data = snapshot()
       try {
@@ -116,7 +260,7 @@ export const useSettingsStore = defineStore('settings', () => {
         void saveStoredSettings(normalizedUrl.value, data)
       }
     },
-    { deep: false },
+    { deep: true },
   )
 
   function toggleCollapsed() {
@@ -132,6 +276,15 @@ export const useSettingsStore = defineStore('settings', () => {
     showGrid,
     showMinimap,
     panelCollapsed,
+    nodeFontSize,
+    resourcesDir,
+    resolvedResourcesDir,
+    defaultResourcesDir,
+    ttsProviders,
+    defaultTtsId,
+    activeTts,
+    saveTtsProvider,
+    removeTtsProvider,
     serverOnline,
     serverDetail,
     dbPath,

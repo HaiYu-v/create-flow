@@ -1,5 +1,6 @@
 allowBuilds:
   esbuild: true
+  msedge-tts: false
   vue-demi: true
 onlyBuiltDependencies:
   - vue-demi

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RefreshCw, Terminal } from '@lucide/vue'
 import {
   detectLocalClis,
+  fetchCliModels,
   fetchCliSessions,
+  type CliModelInfo,
   type CliSessionInfo,
   type DetectedCli,
 } from '@/services/cloudApi'
@@ -19,7 +21,21 @@ const settings = useSettingsStore()
 
 const detected = ref<DetectedCli[]>([])
 const sessions = ref<CliSessionInfo[]>([])
+const cliModels = ref<CliModelInfo[]>([])
 const loadingSessions = ref(false)
+const loadingModels = ref(false)
+
+const hasGroupedModels = computed(() => cliModels.value.some((m) => Boolean(m.group)))
+const groupedModels = computed(() => {
+  const map = new Map<string, CliModelInfo[]>()
+  for (const m of cliModels.value) {
+    const key = m.group || '默认'
+    const list = map.get(key) ?? []
+    list.push(m)
+    map.set(key, list)
+  }
+  return Array.from(map.entries()).map(([group, list]) => ({ group, list }))
+})
 
 const TOOL_PRESETS: Array<{ tool: CliToolId; label: string; command: string; displayName: string }> = [
   { tool: 'agy', label: 'Antigravity (agy)', command: 'agy', displayName: 'Antigravity CLI' },
@@ -39,11 +55,14 @@ function ensureCli() {
     props.draft.cli = {
       tool: 'agy',
       command: 'agy',
+      model: '',
       sessionMode: 'new',
       sessionId: '',
       extraArgs: '',
       cwd: '',
     }
+  } else if (props.draft.cli.model === undefined) {
+    props.draft.cli.model = ''
   }
   return props.draft.cli
 }
@@ -68,9 +87,25 @@ function selectTool(tool: CliToolId) {
       props.draft.models[0].name = preset.displayName
     }
   }
+  cli.model = ''
   cli.sessionId = ''
+  void loadModels()
   if (cli.sessionMode === 'specific') {
     void loadSessions()
+  }
+}
+
+async function loadModels() {
+  const cli = ensureCli()
+  if (cli.tool === 'custom') {
+    cliModels.value = []
+    return
+  }
+  loadingModels.value = true
+  try {
+    cliModels.value = await fetchCliModels(settings.normalizedUrl, cli.tool)
+  } finally {
+    loadingModels.value = false
   }
 }
 
@@ -99,6 +134,7 @@ function formatDate(ts: number): string {
 onMounted(async () => {
   ensureCli()
   detected.value = await detectLocalClis(settings.normalizedUrl)
+  void loadModels()
   if (props.draft.cli?.sessionMode === 'specific') {
     void loadSessions()
   }
@@ -175,6 +211,54 @@ watch(
           {{ errors.cliCommand }}
         </span>
       </label>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="label-cap">选择模型</span>
+        <button
+          v-if="draft.cli.tool !== 'custom'"
+          type="button"
+          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100"
+          @click="loadModels"
+        >
+          <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+          刷新模型列表
+        </button>
+      </div>
+
+      <select
+        v-if="cliModels.length > 0"
+        v-model="draft.cli.model"
+        class="field h-7 w-full text-[10.5px]"
+      >
+        <option value="">使用 CLI 默认模型</option>
+        <template v-if="hasGroupedModels">
+          <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
+            <option v-for="m in g.list" :key="m.id" :value="m.id">
+              {{ m.name }}
+            </option>
+          </optgroup>
+        </template>
+        <template v-else>
+          <option v-for="m in cliModels" :key="m.id" :value="m.id">
+            {{ m.name }}
+          </option>
+        </template>
+      </select>
+
+      <input
+        v-model="draft.cli.model"
+        class="field mono h-7 w-full text-[10px]"
+        :placeholder="
+          loadingModels
+            ? '正在获取 CLI 模型列表…'
+            : draft.cli.tool === 'custom'
+              ? '模型 ID（可在附加参数中用 {model} 引用）'
+              : '留空使用 CLI 默认模型，或手动输入模型 ID'
+        "
+        spellcheck="false"
+      />
     </div>
 
     <div>

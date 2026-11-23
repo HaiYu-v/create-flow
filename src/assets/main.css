@@ -42,6 +42,7 @@
 
 :root {
   color-scheme: dark;
+  --node-content-font-size: 14px;
   --port-model: #a78bfa;
   --port-clip: #f7ad31;
   --port-vae: #f28b82;
@@ -126,6 +127,13 @@
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  .vue-flow__node textarea,
+  .vue-flow__node .md-preview,
+  .vue-flow__node .news-md,
+  .vue-flow__node [data-node-content] {
+    font-size: var(--node-content-font-size) !important;
   }
 
   ::selection {

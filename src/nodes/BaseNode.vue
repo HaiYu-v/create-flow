@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, RefreshCw, Unlock } from '@lucide/vue'
 import { CATEGORY_META, NODE_DEFS, PORT_COLORS } from '@/data/nodeDefs'
@@ -17,9 +17,20 @@ const props = defineProps<{
 const graph = useGraphStore()
 const models = useModelStore()
 const task = useTaskStore()
-const { viewport } = useVueFlow()
+const { viewport, updateNodeInternals } = useVueFlow()
 const rootEl = ref<HTMLElement | null>(null)
 const def = computed(() => NODE_DEFS[props.data.kind])
+
+watch(
+  () => [
+    def.value.inputs.map((p) => p.id).join(','),
+    def.value.outputs.map((p) => p.id).join(','),
+  ],
+  () => {
+    nextTick(() => updateNodeInternals([props.id]))
+  },
+  { immediate: true },
+)
 
 const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>> = {
   'text-input': { w: 190, h: 128 },
@@ -27,6 +38,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'text-to-image': { w: 220, h: 156 },
   'prompt-template': { w: 200, h: 132 },
   storyboard: { w: 460, h: 240 },
+  'news-fetch': { w: 500, h: 240 },
   preview: { w: 210, h: 140 },
 }
 

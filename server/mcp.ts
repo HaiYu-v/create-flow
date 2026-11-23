@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { ExecutionPlan, PlanLink, PlanStep } from '../src/types/plan'
+import { PUBLISH_PLATFORMS } from '../src/data/publishPlatforms'
 import type { Database, ProjectRecord, ProjectsPayload } from './db'
 import type { WorkflowEngine } from './engine'
 
@@ -56,6 +57,14 @@ const NODE_SPECS = [
     defaultWidgets: { model: '', length: 512, temperature: 0.7 },
   },
   {
+    type: 'text-to-audio',
+    title: '生成语音',
+    category: 'generate',
+    inputs: [{ id: 'text', type: 'TEXT', label: '文本' }],
+    outputs: [{ id: 'AUDIO', type: 'AUDIO', label: '语音' }],
+    defaultWidgets: { ttsProvider: '', voice: '', rate: '', pitch: '' },
+  },
+  {
     type: 'image-to-text',
     title: '看图说话',
     category: 'generate',
@@ -69,16 +78,65 @@ const NODE_SPECS = [
     category: 'generate',
     inputs: [
       { id: 'script', type: 'TEXT', label: '文案', optional: true },
-      { id: 'prompt', type: 'TEXT', label: '统一提示词', optional: true },
+      { id: 'prompt', type: 'TEXT', label: '分镜提示词', optional: true },
     ],
-    outputs: [],
+    outputs: [{ id: 'VIDEO', type: 'VIDEO', label: '视频' }],
     defaultWidgets: {
       textModel: '',
       imageConcurrency: 5,
       autoGenerateImage: false,
+      audioConcurrency: 5,
+      autoGenerateAudio: false,
       items: '[]',
     },
   },
+  {
+    type: 'news-fetch',
+    title: '资讯抓取',
+    category: 'generate',
+    inputs: [{ id: 'prompt', type: 'TEXT', label: '提示词', optional: true }],
+    outputs: [{ id: 'TEXT', type: 'TEXT', label: '全部资讯' }],
+    defaultWidgets: {
+      planModel: '',
+      fetchModel: '',
+      fetchConcurrency: 5,
+      timeoutSec: 300,
+      autoFetch: true,
+      items: '[]',
+    },
+  },
+  {
+    type: 'video-editor',
+    title: '视频剪辑',
+    category: 'transform',
+    inputs: [
+      { id: 'media', type: 'ANY', label: '素材/分镜', optional: true, multiple: true },
+      { id: 'audio', type: 'AUDIO', label: '配音/BGM', optional: true, multiple: true },
+    ],
+    outputs: [{ id: 'VIDEO', type: 'VIDEO', label: '视频' }],
+    defaultWidgets: {
+      project: '{"version":1,"width":1080,"height":1920,"fps":30,"bgColor":"#000000","clips":[]}',
+    },
+  },
+  ...PUBLISH_PLATFORMS.map((p) => ({
+    type: p.kind,
+    title: p.title,
+    category: 'output' as const,
+    inputs: [
+      { id: 'media', type: 'ANY' as const, label: '视频/图片', optional: true },
+      { id: 'cover', type: 'IMAGE' as const, label: '封面', optional: true },
+      { id: 'content', type: 'TEXT' as const, label: '文案', optional: true },
+    ],
+    outputs: [{ id: 'TEXT' as const, type: 'TEXT' as const, label: '发布结果' }],
+    defaultWidgets: {
+      agentModel: '',
+      publishMode: 'review',
+      title: '',
+      tags: '',
+      extraPrompt: '',
+      timeoutSec: 600,
+    },
+  })),
   {
     type: 'prompt-template',
     title: '提示词模板',
@@ -91,14 +149,8 @@ const NODE_SPECS = [
     type: 'preview',
     title: '预览',
     category: 'output',
-    inputs: [
-      { id: 'image', type: 'IMAGE', label: '图片', optional: true },
-      { id: 'text', type: 'TEXT', label: '文本', optional: true },
-    ],
-    outputs: [
-      { id: 'IMAGE', type: 'IMAGE', label: '图片' },
-      { id: 'TEXT', type: 'TEXT', label: '文本' },
-    ],
+    inputs: [{ id: 'in', type: 'ANY', label: '输入', optional: true }],
+    outputs: [{ id: 'OUT', type: 'ANY', label: '输出' }],
     defaultWidgets: {},
   },
   {
@@ -107,6 +159,8 @@ const NODE_SPECS = [
     category: 'output',
     inputs: [
       { id: 'image', type: 'IMAGE', label: '图片', optional: true },
+      { id: 'video', type: 'VIDEO', label: '视频', optional: true },
+      { id: 'audio', type: 'AUDIO', label: '语音', optional: true },
       { id: 'text', type: 'TEXT', label: '文本', optional: true },
     ],
     outputs: [],

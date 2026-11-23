@@ -8,5 +8,8 @@ export interface MenuItem {
   danger?: boolean
   disabled?: boolean
   separator?: boolean
+  divider?: boolean
   header?: string
+  searchable?: boolean
+  children?: MenuItem[]
 }

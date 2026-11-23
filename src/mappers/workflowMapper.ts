@@ -19,13 +19,24 @@ export interface ImageLoopConfig {
   steps: PlanStep[]
 }
 
+export function isStoryboardAudioLoopHandle(handleId: string | null | undefined): boolean {
+  if (!handleId) return false
+  return (
+    handleId === 'audioLoop' ||
+    handleId === 'audioLoop-in' ||
+    handleId === 'audioLoop-out' ||
+    handleId.startsWith('aloop-')
+  )
+}
+
 export function isStoryboardLoopHandle(handleId: string | null | undefined): boolean {
   if (!handleId) return false
   return (
     handleId === 'imageLoop' ||
     handleId === 'imageLoop-in' ||
     handleId === 'imageLoop-out' ||
-    handleId.startsWith('loop-')
+    handleId.startsWith('loop-') ||
+    isStoryboardAudioLoopHandle(handleId)
   )
 }
 
@@ -40,6 +51,9 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return 'TEXT'
   }
+  if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
+    return 'TEXT'
+  }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'TEXT'
   if (handleId) {
@@ -52,6 +66,9 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
 export function outputPortId(node: FlowNode, handleId: string | null | undefined): string {
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return handleId!
+  }
+  if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
+    return handleId
   }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'OUT'
@@ -92,6 +109,10 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   const out: Record<string, string> = { ...(node.data.outputs ?? {}) }
   if (node.data.preview && !out.IMAGE) out.IMAGE = node.data.preview
   if (node.data.previewText && !out.TEXT) out.TEXT = node.data.previewText
+  if (node.data.kind === 'preview' && !out.OUT) {
+    const val = out.VIDEO || out.IMAGE || out.AUDIO || out.TEXT
+    if (val) out.OUT = val
+  }
   if (node.data.kind === 'text-input' && !out.TEXT) {
     out.TEXT = String(node.data.widgets?.text ?? '')
   }
@@ -102,6 +123,22 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   if (node.data.kind === 'storyboard' && !out.ITEMS_JSON) {
     const items = String(node.data.widgets?.items ?? '')
     if (items) out.ITEMS_JSON = items
+  }
+  if (node.data.kind === 'news-fetch') {
+    const items = String(node.data.widgets?.items ?? '')
+    if (items && !out.ITEMS_JSON) out.ITEMS_JSON = items
+    try {
+      const parsed = JSON.parse(items || '[]') as Array<{ id?: string; name?: string; result?: string }>
+      if (Array.isArray(parsed)) {
+        for (const r of parsed) {
+          if (r?.id && r.result && !out[`news-out-${r.id}`]) {
+            out[`news-out-${r.id}`] = String(r.result)
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
   return out
 }
@@ -129,6 +166,12 @@ function buildStepForNode(
 
     // Dynamic per-shot prompt handles on storyboard nodes (`shot-<rowId>`).
     if (node.data.kind === 'storyboard' && edge.targetHandle?.startsWith('shot-')) {
+      inputs[edge.targetHandle] = link
+      continue
+    }
+
+    // Dynamic per-item prompt handles on news-fetch nodes (`news-prompt-<rowId>`).
+    if (node.data.kind === 'news-fetch' && edge.targetHandle?.startsWith('news-prompt-')) {
       inputs[edge.targetHandle] = link
       continue
     }
@@ -166,6 +209,8 @@ interface StoryboardLoopExtraction {
   loopOwnedNodeIds: Set<string>
   unifiedBySb: Map<string, ImageLoopConfig>
   shotsBySb: Map<string, Record<string, ImageLoopConfig>>
+  unifiedAudioBySb: Map<string, ImageLoopConfig>
+  shotAudiosBySb: Map<string, Record<string, ImageLoopConfig>>
   incompleteWarnings: ValidationIssue[]
 }
 
@@ -178,6 +223,8 @@ function extractStoryboardLoops(
   const loopOwnedNodeIds = new Set<string>()
   const unifiedBySb = new Map<string, ImageLoopConfig>()
   const shotsBySb = new Map<string, Record<string, ImageLoopConfig>>()
+  const unifiedAudioBySb = new Map<string, ImageLoopConfig>()
+  const shotAudiosBySb = new Map<string, Record<string, ImageLoopConfig>>()
   const incompleteWarnings: ValidationIssue[] = []
 
   const extractSingleLoop = (
@@ -304,6 +351,11 @@ function extractStoryboardLoops(
       unifiedBySb.set(sb.id, unified)
     }
 
+    const unifiedAudio = extractSingleLoop(sb, 'audioLoop', '统一语音循环')
+    if (unifiedAudio) {
+      unifiedAudioBySb.set(sb.id, unifiedAudio)
+    }
+
     const rowIds = new Set<string>()
     const rawItems = sb.data.widgets?.items
     if (typeof rawItems === 'string' && rawItems.trim()) {
@@ -325,27 +377,51 @@ function extractStoryboardLoops(
       if (e.target === sb.id && e.targetHandle?.startsWith('loop-')) {
         rowIds.add(storyboardLoopBase(e.targetHandle).slice(5))
       }
+      if (e.source === sb.id && e.sourceHandle?.startsWith('aloop-')) {
+        rowIds.add(storyboardLoopBase(e.sourceHandle).slice(6))
+      }
+      if (e.target === sb.id && e.targetHandle?.startsWith('aloop-')) {
+        rowIds.add(storyboardLoopBase(e.targetHandle).slice(6))
+      }
     }
 
     const rowLoops: Record<string, ImageLoopConfig> = {}
+    const rowAudioLoops: Record<string, ImageLoopConfig> = {}
     for (const rowId of rowIds) {
       const loop = extractSingleLoop(sb, `loop-${rowId}`, `分镜(${rowId})生图循环`)
       if (loop) rowLoops[rowId] = loop
+      const aloop = extractSingleLoop(sb, `aloop-${rowId}`, `分镜(${rowId})语音循环`)
+      if (aloop) rowAudioLoops[rowId] = aloop
     }
     if (Object.keys(rowLoops).length > 0) {
       shotsBySb.set(sb.id, rowLoops)
     }
+    if (Object.keys(rowAudioLoops).length > 0) {
+      shotAudiosBySb.set(sb.id, rowAudioLoops)
+    }
   }
 
-  return { loopEdgeIds, loopOwnedNodeIds, unifiedBySb, shotsBySb, incompleteWarnings }
+  return {
+    loopEdgeIds,
+    loopOwnedNodeIds,
+    unifiedBySb,
+    shotsBySb,
+    unifiedAudioBySb,
+    shotAudiosBySb,
+    incompleteWarnings,
+  }
 }
 
 export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled'): ExecutionPlan {
   const execNodes = nodes.filter((node) => node.data.kind !== 'group')
-  const { loopEdgeIds, loopOwnedNodeIds, unifiedBySb, shotsBySb } = extractStoryboardLoops(
-    execNodes,
-    edges,
-  )
+  const {
+    loopEdgeIds,
+    loopOwnedNodeIds,
+    unifiedBySb,
+    shotsBySb,
+    unifiedAudioBySb,
+    shotAudiosBySb,
+  } = extractStoryboardLoops(execNodes, edges)
 
   const outerNodes = execNodes.filter((n) => !loopOwnedNodeIds.has(n.id))
   const outerEdges = edges.filter(
@@ -364,8 +440,12 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     if (node.data.kind === 'storyboard') {
       const unified = unifiedBySb.get(node.id)
       const shotLoops = shotsBySb.get(node.id)
+      const unifiedAudio = unifiedAudioBySb.get(node.id)
+      const shotAudioLoops = shotAudiosBySb.get(node.id)
       if (unified) step.params.unifiedImageLoop = JSON.stringify(unified)
       if (shotLoops) step.params.shotImageLoops = JSON.stringify(shotLoops)
+      if (unifiedAudio) step.params.unifiedAudioLoop = JSON.stringify(unifiedAudio)
+      if (shotAudioLoops) step.params.shotAudioLoops = JSON.stringify(shotAudioLoops)
     }
 
     steps.push(step)

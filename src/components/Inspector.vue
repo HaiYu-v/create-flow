@@ -20,6 +20,7 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useModelStore } from '@/stores/useModelStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { imageCapsOf } from '@/types/model'
 import type { StepExecutor, WidgetValue } from '@/types/graph'
 
@@ -30,6 +31,7 @@ const projects = useProjectStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 const models = useModelStore()
+const settings = useSettingsStore()
 
 const tab = ref<'node' | 'workflow' | 'cache'>('node')
 
@@ -350,6 +352,49 @@ function duplicate() {
             </div>
           </div>
         </div>
+
+        <!-- 全局设置（始终显示在「节点」页下方） -->
+        <section class="px-3 pb-4 pt-1">
+          <div class="rounded-xl border border-line bg-ui-850/60 p-3">
+            <div class="mb-2.5 flex items-center justify-between">
+              <span class="label-cap">全局设置</span>
+              <button
+                v-if="settings.nodeFontSize !== 14"
+                class="text-[10px] text-ui-400 transition hover:text-ui-100"
+                @click="settings.nodeFontSize = 14"
+              >
+                恢复默认
+              </button>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] text-ui-300">节点内容字号</span>
+                <span class="mono text-[11px] font-medium text-ui-100">
+                  {{ settings.nodeFontSize }}px
+                </span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  v-model.number="settings.nodeFontSize"
+                  type="range"
+                  min="10"
+                  max="24"
+                  step="1"
+                  class="h-1.5 flex-1 cursor-pointer accent-[var(--color-accent)]"
+                />
+                <input
+                  v-model.number="settings.nodeFontSize"
+                  type="number"
+                  min="10"
+                  max="24"
+                  step="1"
+                  class="field mono h-6 w-12 px-1 text-center text-[10.5px] text-ui-200"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
       </template>
 
       <!-- ---------- workflow tab ---------- -->

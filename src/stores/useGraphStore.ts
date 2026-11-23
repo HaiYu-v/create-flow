@@ -1,13 +1,15 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Connection } from '@vue-flow/core'
 import { NODE_DEFS, PORT_COLORS, defaultWidgets } from '@/data/nodeDefs'
 import { useModelStore } from '@/stores/useModelStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import {
   buildPlan,
   countIssues,
+  isStoryboardAudioLoopHandle,
   isStoryboardLoopHandle,
   resolvePortType,
   storyboardLoopBase,
@@ -54,6 +56,7 @@ function makeEdge(
     type: 'default',
     selectable: true,
     interactionWidth: 20,
+    zIndex: 0,
     data: { portType },
     style: edgeStyle(portType),
   }
@@ -142,11 +145,15 @@ export const useGraphStore = defineStore('graph', () => {
         const sourceHandle =
           sourceNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.sourceHandle)
             ? `${storyboardLoopBase(edge.sourceHandle)}-out`
-            : edge.sourceHandle
+            : sourceNode?.type === 'preview'
+              ? 'OUT'
+              : edge.sourceHandle
         const targetHandle =
           targetNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.targetHandle)
             ? `${storyboardLoopBase(edge.targetHandle)}-in`
-            : edge.targetHandle
+            : targetNode?.type === 'preview'
+              ? 'in'
+              : edge.targetHandle
         const portType = sourceNode
           ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
             ? 'TEXT'
@@ -191,15 +198,33 @@ export const useGraphStore = defineStore('graph', () => {
   const plan = computed(() => {
     const raw = buildPlan(nodes.value, edges.value, workflowName.value)
     const models = useModelStore()
+    const settings = useSettingsStore()
     const findOwner = (id: string) =>
       id
         ? models.providers.find((provider) => provider.models.some((model) => model.id === id))
         : undefined
 
-    const enrichStepModel = <T extends { params: Record<string, string | number | boolean> }>(
+    const enrichStepModel = <T extends { type?: string; params: Record<string, string | number | boolean> }>(
       step: T,
     ): T => {
       const extra: Record<string, string> = {}
+
+      if (step.type === 'text-to-audio') {
+        const chosenId = typeof step.params.ttsProvider === 'string' ? step.params.ttsProvider : ''
+        const provider =
+          settings.ttsProviders.find((p) => p.id === chosenId) ?? settings.activeTts
+        extra.ttsProtocol = provider.protocol
+        extra.ttsProviderName = provider.name
+        extra.ttsVoice =
+          (typeof step.params.voice === 'string' && step.params.voice.trim()) || provider.voice
+        extra.ttsRate =
+          (typeof step.params.rate === 'string' && step.params.rate.trim()) || provider.rate || '+0%'
+        extra.ttsPitch =
+          (typeof step.params.pitch === 'string' && step.params.pitch.trim()) || provider.pitch || '+0Hz'
+        if (provider.baseURL) extra.ttsBaseURL = provider.baseURL
+        if (provider.apiKeyEnv) extra.ttsApiKeyEnv = provider.apiKeyEnv
+        if (provider.model) extra.ttsModel = provider.model
+      }
       const modelId = typeof step.params.model === 'string' ? step.params.model : ''
       const owner = findOwner(modelId)
       if (owner) {
@@ -224,6 +249,42 @@ export const useGraphStore = defineStore('graph', () => {
         }
       }
 
+      const planModelId = typeof step.params.planModel === 'string' ? step.params.planModel : ''
+      const planOwner = findOwner(planModelId)
+      if (planOwner) {
+        extra.planModelProvider = planOwner.id
+        extra.planModelProtocol = planOwner.protocol
+        extra.planApiBaseUrl = planOwner.baseURL
+        extra.planApiKeyEnv = planOwner.apiKeyEnv
+        if (planOwner.protocol === 'local-cli' && planOwner.cli) {
+          extra.planCliConfig = JSON.stringify(planOwner.cli)
+        }
+      }
+
+      const fetchModelId = typeof step.params.fetchModel === 'string' ? step.params.fetchModel : ''
+      const fetchOwner = findOwner(fetchModelId)
+      if (fetchOwner) {
+        extra.fetchModelProvider = fetchOwner.id
+        extra.fetchModelProtocol = fetchOwner.protocol
+        extra.fetchApiBaseUrl = fetchOwner.baseURL
+        extra.fetchApiKeyEnv = fetchOwner.apiKeyEnv
+        if (fetchOwner.protocol === 'local-cli' && fetchOwner.cli) {
+          extra.fetchCliConfig = JSON.stringify(fetchOwner.cli)
+        }
+      }
+
+      const agentModelId = typeof step.params.agentModel === 'string' ? step.params.agentModel : ''
+      const agentOwner = findOwner(agentModelId)
+      if (agentOwner) {
+        extra.agentModelProvider = agentOwner.id
+        extra.agentModelProtocol = agentOwner.protocol
+        extra.agentApiBaseUrl = agentOwner.baseURL
+        extra.agentApiKeyEnv = agentOwner.apiKeyEnv
+        if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
+          extra.agentCliConfig = JSON.stringify(agentOwner.cli)
+        }
+      }
+
       if (Object.keys(extra).length === 0) return step
       return {
         ...step,
@@ -241,6 +302,44 @@ export const useGraphStore = defineStore('graph', () => {
 
     const steps = raw.steps.map((rawStep) => {
       const step = enrichStepModel(rawStep)
+
+      if (step.type === 'news-fetch' && typeof step.params.items === 'string') {
+        try {
+          const rows = JSON.parse(step.params.items) as Array<{ model?: string }>
+          if (Array.isArray(rows)) {
+            const rowOwners: Record<
+              string,
+              { provider: string; protocol: string; baseURL: string; apiKeyEnv: string; cliConfig?: string }
+            > = {}
+            for (const row of rows) {
+              const mid = typeof row.model === 'string' ? row.model.trim() : ''
+              if (!mid || rowOwners[mid]) continue
+              const rowOwner = findOwner(mid)
+              if (rowOwner) {
+                rowOwners[mid] = {
+                  provider: rowOwner.id,
+                  protocol: rowOwner.protocol,
+                  baseURL: rowOwner.baseURL,
+                  apiKeyEnv: rowOwner.apiKeyEnv,
+                  ...(rowOwner.protocol === 'local-cli' && rowOwner.cli
+                    ? { cliConfig: JSON.stringify(rowOwner.cli) }
+                    : {}),
+                }
+              }
+            }
+            if (Object.keys(rowOwners).length > 0) {
+              return {
+                ...step,
+                params: { ...step.params, rowModelConfigs: JSON.stringify(rowOwners) },
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        return step
+      }
+
       if (step.type !== 'storyboard') return step
 
       const extra: Record<string, string> = {}
@@ -260,6 +359,26 @@ export const useGraphStore = defineStore('graph', () => {
             enriched[k] = enrichLoop(v)
           }
           extra.shotImageLoops = JSON.stringify(enriched)
+        } catch {
+          /* ignore */
+        }
+      }
+      if (typeof step.params.unifiedAudioLoop === 'string') {
+        try {
+          const parsed = JSON.parse(step.params.unifiedAudioLoop) as ImageLoopConfig
+          extra.unifiedAudioLoop = JSON.stringify(enrichLoop(parsed))
+        } catch {
+          /* ignore */
+        }
+      }
+      if (typeof step.params.shotAudioLoops === 'string') {
+        try {
+          const parsed = JSON.parse(step.params.shotAudioLoops) as Record<string, ImageLoopConfig>
+          const enriched: Record<string, ImageLoopConfig> = {}
+          for (const [k, v] of Object.entries(parsed)) {
+            enriched[k] = enrichLoop(v)
+          }
+          extra.shotAudioLoops = JSON.stringify(enriched)
         } catch {
           /* ignore */
         }
@@ -301,6 +420,45 @@ export const useGraphStore = defineStore('graph', () => {
     selectedEdgeId.value = id
     if (id) selectedNodeId.value = null
   }
+
+  /**
+   * Z-index hierarchy:
+   * -10 : group containers
+   *   0 : normal edges (below all nodes)
+   *  10 : unselected nodes
+   *  50 : edges connected to the selected node (or directly selected edge) — above other nodes, below selected node
+   * 100 : currently selected node
+   */
+  function syncZIndices() {
+    const selNode = selectedNodeId.value
+    const selEdge = selectedEdgeId.value
+    const selIsGroup = selNode
+      ? nodes.value.some((n) => n.id === selNode && n.data.kind === 'group')
+      : false
+
+    for (const node of nodes.value) {
+      const targetZ =
+        node.data.kind === 'group'
+          ? -10
+          : !selIsGroup && node.id === selNode
+            ? 100
+            : 10
+      if (node.zIndex !== targetZ) node.zIndex = targetZ
+    }
+
+    for (const edge of edges.value) {
+      const attachedToSelected =
+        !selIsGroup && selNode !== null && (edge.source === selNode || edge.target === selNode)
+      const targetZ = attachedToSelected || edge.id === selEdge ? 50 : 0
+      if (edge.zIndex !== targetZ) edge.zIndex = targetZ
+    }
+  }
+
+  watch(
+    [selectedNodeId, selectedEdgeId, () => nodes.value.length, () => edges.value.length],
+    syncZIndices,
+    { immediate: true },
+  )
 
   function requestFocus(id: string) {
     focusRequest.value = { id, token: Date.now() + Math.random() }
@@ -673,19 +831,29 @@ export const useGraphStore = defineStore('graph', () => {
       if (node.data.kind === 'storyboard' && typeof handle === 'string' && handle.startsWith('shot-')) {
         return { id: handle, label: '分镜提示词', type: 'TEXT' as PortType, optional: true, multiple: false }
       }
+      if (node.data.kind === 'news-fetch' && typeof handle === 'string' && handle.startsWith('news-prompt-')) {
+        return { id: handle, label: '资讯提示词', type: 'TEXT' as PortType, optional: true, multiple: false }
+      }
       return NODE_DEFS[node.data.kind]?.inputs.find((port) => port.id === handle) ?? null
     }
-    const findOutputPort = (node: FlowNode, handle: string | null | undefined) =>
-      NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
+    const findOutputPort = (node: FlowNode, handle: string | null | undefined) => {
+      if (node.data.kind === 'news-fetch' && typeof handle === 'string' && handle.startsWith('news-out-')) {
+        return { id: handle, label: '资讯结果', type: 'TEXT' as PortType }
+      }
+      return NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
+    }
 
     const aIsLoop = nodeA.data.kind === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
     const bIsLoop = nodeB.data.kind === 'storyboard' && isStoryboardLoopHandle(targetHandle)
 
-    // Case 1: One endpoint is a Storyboard in-loop port (accepts BOTH outgoing TEXT → input and incoming IMAGE ← output).
+    // Case 1: One endpoint is a Storyboard in-loop port (accepts outgoing TEXT → input and incoming IMAGE/AUDIO ← output).
     if (aIsLoop || bIsLoop) {
-      if (aIsLoop && bIsLoop) return { ok: false, reason: '两个生图循环端口不能直接互连' }
+      if (aIsLoop && bIsLoop) return { ok: false, reason: '两个内循环端口不能直接互连' }
       const sbNode = aIsLoop ? nodeA : nodeB
       const rawLoopHandle = (aIsLoop ? sourceHandle : targetHandle) as string
+      const isAudioLoop = isStoryboardAudioLoopHandle(rawLoopHandle)
+      const expectedReturnType: PortType = isAudioLoop ? 'AUDIO' : 'IMAGE'
+      const loopLabel = isAudioLoop ? '语音循环' : '生图循环'
       const loopBase = storyboardLoopBase(rawLoopHandle)
       const loopOutHandle = `${loopBase}-out`
       const loopInHandle = `${loopBase}-in`
@@ -694,7 +862,7 @@ export const useGraphStore = defineStore('graph', () => {
 
       const otherInput = findInputPort(otherNode, otherHandle)
       if (otherInput) {
-        if (otherInput.type !== 'TEXT') {
+        if (otherInput.type !== 'TEXT' && otherInput.type !== 'ANY') {
           return { ok: false, reason: `类型不匹配：TEXT → ${otherInput.type}` }
         }
         captureHistorySnapshot()
@@ -719,8 +887,11 @@ export const useGraphStore = defineStore('graph', () => {
 
       const otherOutput = findOutputPort(otherNode, otherHandle)
       if (otherOutput) {
-        if (otherOutput.type !== 'IMAGE') {
-          return { ok: false, reason: `生图循环回传需要图片输出（当前为 ${otherOutput.type}）` }
+        if (otherOutput.type !== expectedReturnType && otherOutput.type !== 'ANY') {
+          return {
+            ok: false,
+            reason: `${loopLabel}回传需要${isAudioLoop ? '语音' : '图片'}输出（当前为 ${otherOutput.type}）`,
+          }
         }
         captureHistorySnapshot()
         edges.value = edges.value.filter(
@@ -732,14 +903,19 @@ export const useGraphStore = defineStore('graph', () => {
           makeEdge(
             id,
             { source: otherNode.id, sourceHandle: otherHandle, target: sbNode.id, targetHandle: loopInHandle },
-            'IMAGE',
+            expectedReturnType,
           ),
         ]
         touch()
         return { ok: true }
       }
 
-      return { ok: false, reason: '请连接到生图组件的文本输入或图片输出端口' }
+      return {
+        ok: false,
+        reason: isAudioLoop
+          ? '请连接到生成语音组件的文本输入或语音输出端口'
+          : '请连接到生图组件的文本输入或图片输出端口',
+      }
     }
 
     // Case 2: Normal output → input connection (supports dragging from either end under Loose mode).
@@ -763,12 +939,13 @@ export const useGraphStore = defineStore('graph', () => {
     if (!targetPort) return { ok: false, reason: '目标端口不接受连接' }
 
     const sourceType = resolvePortType(srcNode, srcHandle)
-    if (sourceType !== targetPort.type) {
+    if (sourceType !== 'ANY' && targetPort.type !== 'ANY' && sourceType !== targetPort.type) {
       return {
         ok: false,
         reason: `类型不匹配：${sourceType} → ${targetPort.type}`,
       }
     }
+    const edgePortType: PortType = sourceType !== 'ANY' ? sourceType : targetPort.type
 
     captureHistorySnapshot()
     if (targetPort.multiple) {
@@ -800,7 +977,7 @@ export const useGraphStore = defineStore('graph', () => {
           sourceHandle: srcHandle,
           targetHandle: dstHandle,
         },
-        sourceType,
+        edgePortType,
       ),
     ]
     touch()

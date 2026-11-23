@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
   Cpu,
@@ -38,18 +38,29 @@ const THEMES: Array<{ id: ThemeId; label: string; color: string; desc: string }>
   { id: 'light', label: '浅色', color: '#f4f4f5', desc: '亮色背景' },
 ]
 
-async function testConnection() {
-  settings.checking = true
+async function syncServerInfo() {
   const result = await pingServer(settings.normalizedUrl)
-  settings.checking = false
   settings.serverOnline = result.ok
   settings.serverDetail = result.detail
+  if (result.resourcesDir) settings.resolvedResourcesDir = result.resourcesDir
+  if (result.defaultResourcesDir) settings.defaultResourcesDir = result.defaultResourcesDir
+  return result
+}
+
+async function testConnection() {
+  settings.checking = true
+  const result = await syncServerInfo()
+  settings.checking = false
   toast.push(
     result.ok ? 'success' : 'error',
     result.ok ? '服务连接正常' : '无法连接服务',
     result.detail,
   )
 }
+
+watch(open, (isOpen) => {
+  if (isOpen) void syncServerInfo()
+})
 
 function onKeydown(event: KeyboardEvent) {
   if (!open.value) return
@@ -178,6 +189,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   <Zap v-else :size="11" />
                   测试
                 </button>
+              </div>
+            </SettingRow>
+
+            <SettingRow
+              title="素材存储目录"
+              desc="流水线生成的图片、语音、视频及抓取下载的文件统一存放于此目录（留空则默认保存到项目 resources 目录）。"
+            >
+              <div class="flex flex-col items-end gap-1.5">
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="settings.resourcesDir"
+                    class="field mono h-8 w-[240px] text-[10.5px]"
+                    spellcheck="false"
+                    :placeholder="settings.defaultResourcesDir || 'resources'"
+                    @change="syncServerInfo"
+                  />
+                  <button
+                    v-if="settings.resourcesDir"
+                    class="btn h-8 px-2.5 text-[10.5px]"
+                    title="恢复默认 resources 目录"
+                    @click="settings.resourcesDir = ''; syncServerInfo()"
+                  >
+                    默认
+                  </button>
+                </div>
+                <span
+                  v-if="settings.resolvedResourcesDir"
+                  class="mono max-w-[300px] truncate text-[9.5px] text-ui-500"
+                  :title="settings.resolvedResourcesDir"
+                >
+                  当前生效：{{ settings.resolvedResourcesDir }}
+                </span>
               </div>
             </SettingRow>
           </template>

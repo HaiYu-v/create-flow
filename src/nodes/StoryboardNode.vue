@@ -7,11 +7,13 @@ import {
   ImagePlus,
   LoaderCircle,
   Lock,
+  Mic,
   Plus,
   Repeat,
   Sparkles,
   Trash2,
   Unlock,
+  Volume2,
   X,
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
@@ -29,10 +31,49 @@ export interface StoryboardItem {
   id: string
   name: string
   desc: string
+  attrs?: Record<string, string>
   model?: string
   image: string
+  audio?: string
   lockText?: boolean
   lockImage?: boolean
+  lockAudio?: boolean
+}
+
+function findSubtitleKey(attrs?: Record<string, string>): string | null {
+  if (!attrs) return null
+  const keys = Object.keys(attrs)
+  if (keys.length === 0) return null
+  const exact = keys.find((k) => k.trim() === '字幕' || k.toLowerCase().trim() === 'subtitle')
+  if (exact) return exact
+  const sub = keys.find((k) => /字幕|subtitle/i.test(k))
+  if (sub) return sub
+  const alt = keys.find((k) => /旁白|台词|配音|口播|解说|narration|voiceover|caption|tts/i.test(k))
+  return alt ?? null
+}
+
+function normalizeAttrs(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!raw) return out
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>
+        const k = String(rec.key ?? rec.name ?? '').trim()
+        const v = String(rec.value ?? rec.val ?? '').trim()
+        if (k) out[k] = v
+      }
+    }
+    return out
+  }
+  if (typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const key = k.trim()
+      if (!key) continue
+      out[key] = v === null || v === undefined ? '' : typeof v === 'string' ? v.trim() : String(v)
+    }
+  }
+  return out
 }
 
 const props = defineProps<{
@@ -80,9 +121,25 @@ const imageConcurrency = computed({
   },
 })
 
+const audioConcurrency = computed({
+  get: () => {
+    const n = Number(props.data.widgets.audioConcurrency)
+    return Number.isFinite(n) && n >= 1 ? Math.min(20, Math.round(n)) : 5
+  },
+  set: (value: number) => {
+    const clamped = Math.max(1, Math.min(20, Math.round(Number(value) || 5)))
+    graph.updateWidget(props.id, 'audioConcurrency', clamped)
+  },
+})
+
 const autoGenerateImage = computed({
   get: () => props.data.widgets.autoGenerateImage === true,
   set: (value: boolean) => graph.updateWidget(props.id, 'autoGenerateImage', value),
+})
+
+const autoGenerateAudio = computed({
+  get: () => props.data.widgets.autoGenerateAudio === true,
+  set: (value: boolean) => graph.updateWidget(props.id, 'autoGenerateAudio', value),
 })
 
 const textModelGroups = computed(() =>
@@ -122,6 +179,7 @@ function loopInfo(baseHandle: string) {
 }
 
 const unifiedLoopInfo = computed(() => loopInfo('imageLoop'))
+const unifiedAudioLoopInfo = computed(() => loopInfo('audioLoop'))
 
 const shotPromptMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {}
@@ -154,10 +212,13 @@ const items = computed<StoryboardItem[]>(() => {
           id: String(row.id || `s${idx + 1}`),
           name: String(row.name ?? ''),
           desc: String(row.desc || row.prompt || ''),
+          attrs: normalizeAttrs(row.attrs),
           model: String(row.model ?? ''),
           image: String(row.image ?? ''),
+          audio: String(row.audio ?? ''),
           lockText: row.lockText === true,
           lockImage: row.lockImage === true,
+          lockAudio: row.lockAudio === true,
         }))
       }
     } catch {
@@ -172,6 +233,9 @@ const allTextLocked = computed(
 )
 const allImageLocked = computed(
   () => items.value.length > 0 && items.value.every((row) => row.lockImage === true),
+)
+const allAudioLocked = computed(
+  () => items.value.length > 0 && items.value.every((row) => row.lockAudio === true),
 )
 
 const layoutMetrics = computed(() => {
@@ -356,6 +420,12 @@ function toggleAllImageLock() {
   saveItems(items.value.map((row) => ({ ...row, lockImage: nextLocked })))
 }
 
+function toggleAllAudioLock() {
+  if (items.value.length === 0) return
+  const nextLocked = !allAudioLocked.value
+  saveItems(items.value.map((row) => ({ ...row, lockAudio: nextLocked })))
+}
+
 function addRow() {
   const idx = items.value.length + 1
   saveItems([
@@ -364,12 +434,64 @@ function addRow() {
       id: `s${Date.now().toString(36)}`,
       name: `分镜 ${idx}`,
       desc: '',
+      attrs: {},
       model: '',
       image: '',
       lockText: false,
       lockImage: false,
     },
   ])
+}
+
+function attrEntries(row: StoryboardItem): Array<[string, string]> {
+  return Object.entries(row.attrs ?? {})
+}
+
+function addRowAttr(index: number) {
+  const row = items.value[index]
+  if (!row) return
+  const next = { ...(row.attrs ?? {}) }
+  let seq = Object.keys(next).length + 1
+  let key = `属性${seq}`
+  while (Object.prototype.hasOwnProperty.call(next, key)) {
+    seq += 1
+    key = `属性${seq}`
+  }
+  next[key] = ''
+  updateRow(index, { attrs: next })
+  nextTick(scheduleMeasure)
+}
+
+function updateRowAttrKey(index: number, oldKey: string, rawNewKey: string) {
+  const row = items.value[index]
+  if (!row) return
+  const newKey = rawNewKey.trim()
+  if (!newKey || newKey === oldKey) return
+  const next: Record<string, string> = {}
+  for (const [k, v] of Object.entries(row.attrs ?? {})) {
+    if (k === oldKey) {
+      next[newKey] = v
+    } else if (!Object.prototype.hasOwnProperty.call(next, k)) {
+      next[k] = v
+    }
+  }
+  updateRow(index, { attrs: next })
+}
+
+function updateRowAttrValue(index: number, key: string, value: string) {
+  const row = items.value[index]
+  if (!row) return
+  const next = { ...(row.attrs ?? {}), [key]: value }
+  updateRow(index, { attrs: next })
+}
+
+function removeRowAttr(index: number, key: string) {
+  const row = items.value[index]
+  if (!row) return
+  const next = { ...(row.attrs ?? {}) }
+  delete next[key]
+  updateRow(index, { attrs: next })
+  nextTick(scheduleMeasure)
 }
 
 function removeRow(index: number) {
@@ -379,10 +501,13 @@ function removeRow(index: number) {
     const shotHandle = `shot-${row.id}`
     const loopIn = `loop-${row.id}-in`
     const loopOut = `loop-${row.id}-out`
+    const aloopIn = `aloop-${row.id}-in`
+    const aloopOut = `aloop-${row.id}-out`
     const stale = graph.edges.filter(
       (e) =>
-        (e.target === props.id && (e.targetHandle === shotHandle || e.targetHandle === loopIn)) ||
-        (e.source === props.id && e.sourceHandle === loopOut),
+        (e.target === props.id &&
+          (e.targetHandle === shotHandle || e.targetHandle === loopIn || e.targetHandle === aloopIn)) ||
+        (e.source === props.id && (e.sourceHandle === loopOut || e.sourceHandle === aloopOut)),
     )
     for (const edge of stale) graph.removeEdge(edge.id)
   }
@@ -414,10 +539,10 @@ async function generateShotText(index: number) {
   const shotExt = resolveHandleText(`shot-${row.id}`)
   const owner = models.find(chosenTextModel)?.provider
 
-  const prompt = `你是一名专业影视分镜师。请为第 ${index + 1} 个分镜生成中文分镜名和中文分镜画面描述（直接用于生图，包含景别、主体动作、环境、光影、氛围）。
-${unified ? `统一视觉风格：${unified}\n` : ''}${script ? `参考文案：\n${script}\n` : ''}${shotExt ? `本分镜参考输入：${shotExt}\n` : ''}${row.name || row.desc ? `当前分镜信息：名称「${row.name}」，描述「${row.desc}」\n` : ''}
+  const prompt = `你是一名专业影视分镜师。请为第 ${index + 1} 个分镜生成中文分镜名、中文分镜画面描述（直接用于生图，包含景别、主体动作、环境、光影、氛围）以及额外 key-value 属性（如景别、运镜、时长、旁白、色调、音效等；若提示词指定了属性键名，必须严格按指定键名生成）。
+${unified ? `统一提示词与属性要求：${unified}\n` : ''}${script ? `参考文案：\n${script}\n` : ''}${shotExt ? `本分镜参考输入：${shotExt}\n` : ''}${row.name || row.desc ? `当前分镜信息：名称「${row.name}」，描述「${row.desc}」\n` : ''}
 请严格只输出一个 JSON 对象，不要包含其他文字：
-{"name": "4-8字中文分镜名", "desc": "完整中文画面描述"}`
+{"name": "4-8字中文分镜名", "desc": "完整中文画面描述", "attrs": {"属性名": "属性值"}}`
 
   const key = `${row.id}:text`
   loadingKey.value = key
@@ -489,11 +614,19 @@ ${unified ? `统一视觉风格：${unified}\n` : ''}${script ? `参考文案：
           const match = cleaned.match(/\{[\s\S]*\}/)
           if (match) {
             try {
-              const obj = JSON.parse(match[0]) as { name?: string; desc?: string }
+              const obj = JSON.parse(match[0]) as {
+                name?: string
+                desc?: string
+                attrs?: unknown
+                attributes?: unknown
+              }
+              const parsedAttrs = normalizeAttrs(obj.attrs ?? obj.attributes)
               updateRow(index, {
                 name: obj.name?.trim() || row.name,
                 desc: obj.desc?.trim() || row.desc,
+                ...(Object.keys(parsedAttrs).length > 0 ? { attrs: parsedAttrs } : {}),
               })
+              nextTick(scheduleMeasure)
               toast.push('success', `分镜 #${index + 1} 文案已生成`)
               return
             } catch {
@@ -530,12 +663,10 @@ async function generateShotImage(index: number) {
   }
   if (loadingKey.value) return
 
-  const unified = resolveHandleText('prompt')
-  const shotText = resolveHandleText(`shot-${row.id}`) || row.desc.trim()
-  const fullPrompt = [unified, shotText].filter(Boolean).join('，')
+  const fullPrompt = resolveHandleText(`shot-${row.id}`) || row.desc.trim()
 
   if (!fullPrompt) {
-    toast.push('warning', '请先填写分镜描述或接入外部提示词')
+    toast.push('warning', '请先填写分镜描述或接入本行提示词')
     return
   }
 
@@ -639,6 +770,124 @@ async function generateShotImage(index: number) {
     toast.push('error', '生图失败', error instanceof Error ? error.message : String(error))
   }
 }
+
+async function generateShotAudio(index: number) {
+  const row = items.value[index]
+  if (!row) return
+  if (row.lockAudio) {
+    toast.push('warning', `分镜 #${index + 1} 语音已锁定`, '请先解锁再生成语音')
+    return
+  }
+  if (loadingKey.value) return
+
+  const subKey = findSubtitleKey(row.attrs)
+  const subtitle = subKey ? (row.attrs?.[subKey] ?? '').trim() : ''
+  if (!subtitle) {
+    toast.push('warning', `分镜 #${index + 1} 缺少字幕属性`, '请在额外属性中添加「字幕」（或旁白/台词/配音）后再生成语音')
+    return
+  }
+
+  const sbStep = graph.plan.steps.find((s) => s.id === props.id)
+  let loop: ImageLoopConfig | null = null
+  if (sbStep) {
+    if (typeof sbStep.params.shotAudioLoops === 'string') {
+      try {
+        const map = JSON.parse(sbStep.params.shotAudioLoops) as Record<string, ImageLoopConfig>
+        if (map[row.id]) loop = map[row.id]
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!loop && typeof sbStep.params.unifiedAudioLoop === 'string') {
+      try {
+        loop = JSON.parse(sbStep.params.unifiedAudioLoop) as ImageLoopConfig
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  if (!loop || loop.steps.length === 0) {
+    toast.push(
+      'warning',
+      '请先连线内循环语音组件',
+      '将「生成语音」组件的输入和输出都连到分镜的「语音循环」端口后再生成语音',
+    )
+    return
+  }
+
+  const key = `${row.id}:audio`
+  loadingKey.value = key
+
+  const textInputId = '__sb_subtitle__'
+  const planSteps = [
+    {
+      id: textInputId,
+      type: 'text-input' as const,
+      title: '分镜字幕',
+      executor: 'auto' as const,
+      params: { text: subtitle },
+      inputs: {},
+    },
+    ...loop.steps.map((s) =>
+      s.id === loop!.entryNodeId
+        ? {
+            ...s,
+            inputs: {
+              ...s.inputs,
+              [loop!.entryPort]: [textInputId, 'TEXT'] as [string, string],
+            },
+          }
+        : s,
+    ),
+  ]
+
+  try {
+    const res = await submitPlan(settings.normalizedUrl, {
+      version: 1,
+      name: `storyboard-audio-${row.name || index + 1}`,
+      steps: planSteps,
+    })
+
+    let latestAudio = ''
+    const exitId = loop.exitNodeId
+    const exitPort = loop.exitPort
+    const stop = subscribeRunEvents(
+      settings.normalizedUrl,
+      res.taskId,
+      (ev) => {
+        if (ev.nodeId === exitId && ev.outputs) {
+          const url = ev.outputs[exitPort] || ev.outputs.AUDIO || Object.values(ev.outputs)[0]
+          if (url) latestAudio = url
+        }
+        if (ev.type === 'done') {
+          stop()
+          loadingKey.value = null
+          if (latestAudio) {
+            updateRow(index, { audio: latestAudio })
+            nextTick(scheduleMeasure)
+            toast.push('success', `分镜 #${index + 1} 语音已生成`)
+          } else {
+            toast.push('warning', `分镜 #${index + 1} 未返回语音`)
+          }
+        } else if (ev.type === 'error' || ev.type === 'cancelled') {
+          stop()
+          loadingKey.value = null
+          if (ev.type === 'error') {
+            toast.push('error', `分镜 #${index + 1} 语音生成失败`, ev.message ?? '')
+          }
+        }
+      },
+      () => {
+        stop()
+        loadingKey.value = null
+      },
+    )
+  } catch (error) {
+    loadingKey.value = null
+    toast.push('error', '语音生成失败', error instanceof Error ? error.message : String(error))
+  }
+}
 </script>
 
 <template>
@@ -685,12 +934,54 @@ async function generateShotImage(index: number) {
           }}
         </span>
       </div>
+
+      <div
+        class="relative flex h-[15px] items-center gap-1"
+        title="统一内循环语音端口：把生成语音组件的文本输入（从此点连出）和语音输出（连回此点）都连在这个点上，自动匹配字幕属性"
+      >
+        <Handle
+          type="target"
+          :position="Position.Left"
+          id="audioLoop-in"
+          class="pointer-events-none opacity-0"
+          :style="{ '--handle-color': PORT_COLORS.AUDIO, left: '-11px' }"
+        />
+        <Handle
+          type="source"
+          :position="Position.Left"
+          id="audioLoop-out"
+          :style="{
+            '--handle-color': PORT_COLORS.AUDIO,
+            left: '-11px',
+            boxShadow: '0 0 0 2px rgba(247, 173, 49, 0.45)',
+          }"
+        />
+        <Volume2 :size="9.5" :class="unifiedAudioLoopInfo.complete ? 'text-warn' : 'text-ui-500'" />
+        <span
+          class="text-[10px] leading-none"
+          :class="
+            unifiedAudioLoopInfo.complete
+              ? 'text-warn'
+              : unifiedAudioLoopInfo.partial
+                ? 'text-warn/80'
+                : 'text-ui-300'
+          "
+        >
+          {{
+            unifiedAudioLoopInfo.complete
+              ? `语音循环 · ${unifiedAudioLoopInfo.label}`
+              : unifiedAudioLoopInfo.partial
+                ? '语音循环（待闭环）'
+                : '语音循环'
+          }}
+        </span>
+      </div>
     </template>
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 模型配置：分镜文本模型 + 生图并发数 + 自动生图开关 -->
-        <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_64px_56px] gap-1.5">
+        <!-- 模型配置：分镜文本模型 + 生图并发 + 自动生图 + 语音并发 + 自动语音 -->
+        <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_56px_54px_56px_54px] gap-1.5">
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">分镜文本模型</div>
             <select
@@ -743,6 +1034,42 @@ async function generateShotImage(index: number) {
               />
             </button>
           </div>
+          <div>
+            <div class="mb-0.5 text-[9px] text-ui-500">语音并发</div>
+            <input
+              type="number"
+              min="1"
+              max="20"
+              step="1"
+              :value="audioConcurrency"
+              class="nodrag nopan field mono h-[22px] w-full px-1.5 text-center text-[10px] text-ui-200"
+              title="分镜批量生成语音时同时发起的最大并发数（默认 5）"
+              @mousedown.stop
+              @change="audioConcurrency = Number(($event.target as HTMLInputElement).value)"
+            />
+          </div>
+          <div class="flex flex-col items-center">
+            <div class="mb-0.5 text-[9px] text-ui-500">自动语音</div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="autoGenerateAudio"
+              class="nodrag nopan relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full border transition"
+              :class="
+                autoGenerateAudio
+                  ? 'border-warn/60 bg-warn/80'
+                  : 'border-line bg-ui-900'
+              "
+              :title="autoGenerateAudio ? '已开启：自动匹配字幕属性批量生成语音' : '已关闭：不自动生成语音'"
+              @mousedown.stop
+              @click.stop="autoGenerateAudio = !autoGenerateAudio"
+            >
+              <span
+                class="inline-block size-3.5 rounded-full bg-white shadow transition-transform"
+                :class="autoGenerateAudio ? 'translate-x-[21px]' : 'translate-x-[3px]'"
+              />
+            </button>
+          </div>
         </div>
 
         <!-- 分镜列表与统一锁定控制 -->
@@ -786,6 +1113,23 @@ async function generateShotImage(index: number) {
               </button>
 
               <button
+                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded px-1.5 text-[9.5px] transition disabled:opacity-35"
+                :class="
+                  allAudioLocked
+                    ? 'bg-warn/15 text-warn hover:bg-warn/25'
+                    : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                "
+                :disabled="items.length === 0"
+                :title="allAudioLocked ? '点击解锁所有行的语音' : '点击锁定所有行的语音'"
+                @mousedown.stop
+                @click.stop="toggleAllAudioLock"
+              >
+                <Lock v-if="allAudioLocked" :size="9" />
+                <Unlock v-else :size="9" />
+                <span>锁定语音</span>
+              </button>
+
+              <button
                 class="nodrag nopan inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[9.5px] text-accent-hi transition hover:bg-[var(--overlay-hover)]"
                 @mousedown.stop
                 @click.stop="addRow"
@@ -797,13 +1141,14 @@ async function generateShotImage(index: number) {
           </div>
 
           <div class="-mx-2.5 flex min-h-0 flex-1 flex-col overflow-visible bg-ui-900/70">
-            <!-- 表头（3 列：分镜名与操作 1 : 分镜描述 3 : 图片 3） -->
+            <!-- 表头（4 列：分镜名 | 分镜描述 | 图片 | 额外属性） -->
             <div
-              class="grid shrink-0 grid-cols-[minmax(124px,1fr)_minmax(0,3fr)_minmax(0,3fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
+              class="grid shrink-0 grid-cols-[minmax(124px,1fr)_minmax(0,2.5fr)_minmax(0,2.5fr)_minmax(144px,1.8fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
             >
               <span>分镜名</span>
               <span>分镜描述</span>
               <span class="text-center">图片</span>
+              <span>额外属性</span>
             </div>
 
             <!-- 行（虚拟滚动） -->
@@ -831,7 +1176,7 @@ async function generateShotImage(index: number) {
                     :key="row.id"
                     data-sb-row
                     :data-sb-row-id="row.id"
-                    class="group/row relative grid grid-cols-[minmax(124px,1fr)_minmax(0,3fr)_minmax(0,3fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [contain:layout_style]"
+                    class="group/row relative grid grid-cols-[minmax(124px,1fr)_minmax(0,2.5fr)_minmax(0,2.5fr)_minmax(144px,1.8fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [contain:layout_style]"
                   >
                 <!-- 每行左上：独立提示词接入点 -->
                 <Handle
@@ -863,6 +1208,27 @@ async function generateShotImage(index: number) {
                   :title="`分镜 #${idx + 1} 独立内循环生图端口（生图组件输入与输出均连此点）`"
                 />
 
+                <!-- 每行左上（第三点）：独立内循环语音端口（生成语音组件的输入与输出都连在这个点上） -->
+                <Handle
+                  type="target"
+                  :position="Position.Left"
+                  :id="`aloop-${row.id}-in`"
+                  class="pointer-events-none opacity-0"
+                  :style="{ '--handle-color': PORT_COLORS.AUDIO, left: '-1px', top: '48px' }"
+                />
+                <Handle
+                  type="source"
+                  :position="Position.Left"
+                  :id="`aloop-${row.id}-out`"
+                  :style="{
+                    '--handle-color': PORT_COLORS.AUDIO,
+                    left: '-1px',
+                    top: '48px',
+                    boxShadow: '0 0 0 2px rgba(247, 173, 49, 0.45)',
+                  }"
+                  :title="`分镜 #${idx + 1} 独立内循环语音端口（生成语音组件输入与输出均连此点）`"
+                />
+
                 <!-- 列 1：分镜名 + 下方 5 个操作按钮 -->
                 <div class="flex min-w-0 flex-col justify-center gap-1.5">
                   <div class="flex min-w-0 items-center gap-1">
@@ -878,82 +1244,116 @@ async function generateShotImage(index: number) {
                     />
                   </div>
 
-                  <!-- 5 个操作：锁定文案、生成文案、锁定图片、生成图片、删除分镜 -->
-                  <div class="flex flex-nowrap items-center gap-1">
-                    <button
-                      class="nodrag nopan grid size-[20px] place-items-center rounded transition"
-                      :class="
-                        row.lockText
-                          ? 'bg-warn/20 text-warn hover:bg-warn/30'
-                          : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                      "
-                      :title="row.lockText ? '解锁本行文案' : '锁定本行文案'"
-                      @mousedown.stop
-                      @click.stop="updateRow(idx, { lockText: !row.lockText })"
-                    >
-                      <Lock v-if="row.lockText" :size="9.5" />
-                      <FileText v-else :size="9.5" />
-                    </button>
+                  <!-- 两行操作按钮：第一行 文案/图片，第二行 语音/删除 -->
+                  <div class="flex flex-col gap-1">
+                    <div class="flex flex-nowrap items-center gap-1">
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded transition"
+                        :class="
+                          row.lockText
+                            ? 'bg-warn/20 text-warn hover:bg-warn/30'
+                            : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                        "
+                        :title="row.lockText ? '解锁本行文案' : '锁定本行文案'"
+                        @mousedown.stop
+                        @click.stop="updateRow(idx, { lockText: !row.lockText })"
+                      >
+                        <Lock v-if="row.lockText" :size="9.5" />
+                        <FileText v-else :size="9.5" />
+                      </button>
 
-                    <button
-                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-accent/20 text-accent-hi transition hover:bg-accent/35 disabled:opacity-35"
-                      :title="row.lockText ? '文案已锁定' : '生成本行文案'"
-                      :disabled="loadingKey === `${row.id}:text` || row.lockText"
-                      @mousedown.stop
-                      @click.stop="generateShotText(idx)"
-                    >
-                      <LoaderCircle
-                        v-if="loadingKey === `${row.id}:text`"
-                        :size="10"
-                        class="animate-spin-slow"
-                      />
-                      <Sparkles v-else :size="10" />
-                    </button>
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded bg-accent/20 text-accent-hi transition hover:bg-accent/35 disabled:opacity-35"
+                        :title="row.lockText ? '文案已锁定' : '生成本行文案'"
+                        :disabled="loadingKey === `${row.id}:text` || row.lockText"
+                        @mousedown.stop
+                        @click.stop="generateShotText(idx)"
+                      >
+                        <LoaderCircle
+                          v-if="loadingKey === `${row.id}:text`"
+                          :size="10"
+                          class="animate-spin-slow"
+                        />
+                        <Sparkles v-else :size="10" />
+                      </button>
 
-                    <button
-                      class="nodrag nopan grid size-[20px] place-items-center rounded transition"
-                      :class="
-                        row.lockImage
-                          ? 'bg-warn/20 text-warn hover:bg-warn/30'
-                          : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                      "
-                      :title="row.lockImage ? '解锁本行图片' : '锁定本行图片'"
-                      @mousedown.stop
-                      @click.stop="updateRow(idx, { lockImage: !row.lockImage })"
-                    >
-                      <Lock v-if="row.lockImage" :size="9.5" />
-                      <ImageIcon v-else :size="9.5" />
-                    </button>
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded transition"
+                        :class="
+                          row.lockImage
+                            ? 'bg-warn/20 text-warn hover:bg-warn/30'
+                            : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                        "
+                        :title="row.lockImage ? '解锁本行图片' : '锁定本行图片'"
+                        @mousedown.stop
+                        @click.stop="updateRow(idx, { lockImage: !row.lockImage })"
+                      >
+                        <Lock v-if="row.lockImage" :size="9.5" />
+                        <ImageIcon v-else :size="9.5" />
+                      </button>
 
-                    <button
-                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-success/20 text-success transition hover:bg-success/35 disabled:opacity-35"
-                      :title="row.lockImage ? '图片已锁定' : '生成本行图片'"
-                      :disabled="loadingKey === `${row.id}:image` || row.lockImage"
-                      @mousedown.stop
-                      @click.stop="generateShotImage(idx)"
-                    >
-                      <LoaderCircle
-                        v-if="loadingKey === `${row.id}:image`"
-                        :size="10"
-                        class="animate-spin-slow"
-                      />
-                      <ImagePlus v-else :size="10" />
-                    </button>
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded bg-success/20 text-success transition hover:bg-success/35 disabled:opacity-35"
+                        :title="row.lockImage ? '图片已锁定' : '生成本行图片'"
+                        :disabled="loadingKey === `${row.id}:image` || row.lockImage"
+                        @mousedown.stop
+                        @click.stop="generateShotImage(idx)"
+                      >
+                        <LoaderCircle
+                          v-if="loadingKey === `${row.id}:image`"
+                          :size="10"
+                          class="animate-spin-slow"
+                        />
+                        <ImagePlus v-else :size="10" />
+                      </button>
+                    </div>
 
-                    <button
-                      class="nodrag nopan grid size-[20px] place-items-center rounded bg-[var(--overlay-soft)] text-ui-500 transition hover:bg-danger/20 hover:text-danger"
-                      title="删除分镜"
-                      @mousedown.stop
-                      @click.stop="removeRow(idx)"
-                    >
-                      <Trash2 :size="9.5" />
-                    </button>
+                    <div class="flex flex-nowrap items-center gap-1">
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded transition"
+                        :class="
+                          row.lockAudio
+                            ? 'bg-warn/20 text-warn hover:bg-warn/30'
+                            : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                        "
+                        :title="row.lockAudio ? '解锁本行语音' : '锁定本行语音'"
+                        @mousedown.stop
+                        @click.stop="updateRow(idx, { lockAudio: !row.lockAudio })"
+                      >
+                        <Lock v-if="row.lockAudio" :size="9.5" />
+                        <Mic v-else :size="9.5" />
+                      </button>
+
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded bg-warn/20 text-warn transition hover:bg-warn/35 disabled:opacity-35"
+                        :title="row.lockAudio ? '语音已锁定' : '按字幕属性生成本行语音'"
+                        :disabled="loadingKey === `${row.id}:audio` || row.lockAudio"
+                        @mousedown.stop
+                        @click.stop="generateShotAudio(idx)"
+                      >
+                        <LoaderCircle
+                          v-if="loadingKey === `${row.id}:audio`"
+                          :size="10"
+                          class="animate-spin-slow"
+                        />
+                        <Volume2 v-else :size="10" />
+                      </button>
+
+                      <button
+                        class="nodrag nopan grid size-[20px] place-items-center rounded bg-[var(--overlay-soft)] text-ui-500 transition hover:bg-danger/20 hover:text-danger"
+                        title="删除分镜"
+                        @mousedown.stop
+                        @click.stop="removeRow(idx)"
+                      >
+                        <Trash2 :size="9.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 <textarea
                   :value="row.desc"
-                  class="nodrag nopan h-full min-h-[60px] w-full self-stretch resize-none rounded border border-line bg-ui-900/80 px-1.5 py-1 text-[9.5px] leading-snug text-ui-200 placeholder:text-ui-600 focus:border-accent/60 focus:outline-none"
+                  class="nodrag nopan h-full min-h-[60px] w-full self-stretch resize-none rounded border border-line bg-ui-900/80 px-1.5 py-1 text-[11px] leading-relaxed text-ui-200 placeholder:text-ui-600 focus:border-accent/60 focus:outline-none"
                   :class="row.lockText && 'opacity-70'"
                   :placeholder="
                     shotPromptMap[row.id]
@@ -965,8 +1365,9 @@ async function generateShotImage(index: number) {
                   @input="updateRow(idx, { desc: ($event.target as HTMLTextAreaElement).value })"
                 />
 
+                <!-- 列 3：图片 -->
                 <button
-                  class="nodrag nopan block w-full overflow-hidden rounded-md border border-line bg-ui-950/80 transition hover:border-accent/60"
+                  class="nodrag nopan block w-full self-center overflow-hidden rounded-md border border-line bg-ui-950/80 transition hover:border-accent/60"
                   :class="!row.image && 'grid aspect-video place-items-center'"
                   :title="row.image ? '点击放大查看分镜图片' : '等待生成'"
                   @mousedown.stop
@@ -983,6 +1384,86 @@ async function generateShotImage(index: number) {
                   />
                   <ImageIcon v-else :size="14" class="text-ui-600" />
                 </button>
+
+                <!-- 列 4：额外属性（铺满单元格高度与宽度，扁平上下布局） -->
+                <div
+                  class="nodrag nopan flex h-full min-h-[60px] w-full min-w-0 flex-col gap-2 self-stretch overflow-y-auto rounded border border-line bg-ui-900/80 px-2 py-1.5"
+                  :class="row.lockText && 'opacity-70'"
+                  @mousedown.stop
+                  @wheel.stop
+                >
+                  <div v-if="attrEntries(row).length > 0" class="w-full flex-1 space-y-2">
+                    <div
+                      v-for="([attrKey, attrVal], aIdx) in attrEntries(row)"
+                      :key="`${attrKey}-${aIdx}`"
+                      class="group/attr flex w-full flex-col gap-0.5"
+                    >
+                      <div class="flex w-full items-center gap-1">
+                        <input
+                          :value="attrKey"
+                          class="min-w-0 flex-1 bg-transparent text-[9.5px] font-medium text-ui-400 placeholder:text-ui-600 focus:text-ui-100 focus:outline-none"
+                          placeholder="属性名"
+                          spellcheck="false"
+                          @change="updateRowAttrKey(idx, attrKey, ($event.target as HTMLInputElement).value)"
+                        />
+                        <button
+                          class="grid size-4 shrink-0 place-items-center rounded text-ui-600 opacity-0 transition hover:bg-danger/20 hover:text-danger group-hover/attr:opacity-100"
+                          title="删除该属性"
+                          @click.stop="removeRowAttr(idx, attrKey)"
+                        >
+                          <X :size="9" />
+                        </button>
+                      </div>
+                      <div class="grid w-full">
+                        <div
+                          aria-hidden="true"
+                          data-node-content
+                          class="invisible col-start-1 row-start-1 w-full whitespace-pre-wrap break-words py-0.5 text-[10.5px] leading-relaxed"
+                        >{{ attrVal || ' ' }}&#8203;</div>
+                        <textarea
+                          :value="attrVal"
+                          rows="1"
+                          class="col-start-1 row-start-1 w-full resize-none overflow-hidden bg-transparent py-0.5 text-[10.5px] leading-relaxed text-ui-100 placeholder:text-ui-600 focus:outline-none"
+                          placeholder="属性值"
+                          spellcheck="false"
+                          @input="updateRowAttrValue(idx, attrKey, ($event.target as HTMLTextAreaElement).value)"
+                        />
+                      </div>
+
+                      <!-- 生成的录音放在字幕属性下面 -->
+                      <audio
+                        v-if="row.audio && attrKey === findSubtitleKey(row.attrs)"
+                        :src="row.audio"
+                        controls
+                        class="nodrag nopan mt-1 h-7 w-full"
+                        @mousedown.stop
+                        @loadedmetadata="scheduleMeasure"
+                      />
+                    </div>
+                  </div>
+                  <div v-else class="flex flex-1 items-center justify-center py-1 text-center text-[9.5px] text-ui-600">
+                    根据提示词生成
+                  </div>
+
+                  <!-- 若有录音但尚未匹配到字幕属性键，兜底显示在底部 -->
+                  <audio
+                    v-if="row.audio && !findSubtitleKey(row.attrs)"
+                    :src="row.audio"
+                    controls
+                    class="nodrag nopan h-7 w-full shrink-0"
+                    @mousedown.stop
+                    @loadedmetadata="scheduleMeasure"
+                  />
+
+                  <button
+                    class="inline-flex h-[18px] w-full shrink-0 items-center justify-center gap-0.5 rounded text-[9px] text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    title="手动添加一条 key-value 属性"
+                    @click.stop="addRowAttr(idx)"
+                  >
+                    <Plus :size="9" />
+                    <span>属性</span>
+                  </button>
+                </div>
                   </div>
                 </div>
               </div>

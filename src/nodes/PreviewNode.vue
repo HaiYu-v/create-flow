@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Eye } from '@lucide/vue'
+import { Eye, FileCode2, FileText, Film, Maximize2, Music, Paperclip } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import ResultPreviewModal from '@/components/ResultPreviewModal.vue'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
+import { parseFetchResult } from '@/utils/resultParser'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = defineProps<{
@@ -12,14 +15,27 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
+const settings = useSettingsStore()
 const scrollBox = ref<HTMLElement | null>(null)
+const modalOpen = ref(false)
+const modalAssetSource = ref<string | null>(null)
+
 const running = computed(() => props.data.state === 'running')
 const hasImage = computed(() => Boolean(props.data.preview || props.data.outputs?.IMAGE))
 const imageSrc = computed(() => props.data.preview || props.data.outputs?.IMAGE || '')
 const audioSrc = computed(() => props.data.outputs?.AUDIO || '')
 const videoSrc = computed(() => props.data.outputs?.VIDEO || '')
-const hasText = computed(() => Boolean(props.data.previewText))
-const renderedHtml = computed(() => renderMarkdown(props.data.previewText ?? ''))
+const textContent = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
+const hasText = computed(() => Boolean(textContent.value))
+const parsedText = computed(() => parseFetchResult(textContent.value, settings.normalizedUrl))
+const renderedHtml = computed(() =>
+  renderMarkdown(parsedText.value.markdownWithLocalImages || textContent.value),
+)
+
+function openModal(assetSource?: string | null) {
+  modalAssetSource.value = assetSource ?? null
+  modalOpen.value = true
+}
 
 watch(
   () => props.data.previewText,
@@ -71,11 +87,66 @@ watch(
         <div
           v-else-if="hasText"
           ref="scrollBox"
-          class="md-preview nodrag nopan min-h-[48px] flex-1 select-text overflow-y-auto px-2.5 py-2 text-[11px] leading-[1.65] text-ui-200"
+          class="group/prev md-preview nodrag nopan relative min-h-[48px] flex-1 select-text overflow-y-auto px-2.5 py-2 text-[11px] leading-[1.65] text-ui-200"
           :class="!data.height && 'max-h-[260px]'"
           @mousedown.stop
           @wheel.stop
         >
+          <button
+            class="nodrag nopan sticky float-right right-0 top-0 z-10 ml-1 grid size-5 place-items-center rounded bg-ui-850/90 text-ui-400 opacity-75 transition hover:text-ui-100 group-hover/prev:opacity-100"
+            title="展开大窗预览（文本与文件）"
+            @click.stop="openModal()"
+          >
+            <Maximize2 :size="10" />
+          </button>
+
+          <!-- 检测到的图片缩略图 -->
+          <div
+            v-if="parsedText.images.length > 0"
+            class="mb-2 grid grid-cols-2 gap-1.5"
+          >
+            <button
+              v-for="img in parsedText.images.slice(0, 4)"
+              :key="img.id"
+              class="relative aspect-[16/10] overflow-hidden rounded border border-line bg-black/30"
+              :title="`点击预览：${img.name}`"
+              @click.stop="openModal(img.source)"
+            >
+              <img
+                :src="img.previewUrl"
+                :alt="img.name"
+                loading="lazy"
+                class="size-full object-cover"
+              />
+              <span
+                class="absolute inset-x-0 bottom-0 truncate bg-black/65 px-1 py-0.5 text-[8.5px] text-white/85"
+              >
+                {{ img.name }}
+              </span>
+            </button>
+          </div>
+
+          <!-- 检测到的其他文件 -->
+          <div
+            v-if="parsedText.otherFiles.length > 0"
+            class="mb-2 flex flex-wrap gap-1"
+          >
+            <button
+              v-for="file in parsedText.otherFiles.slice(0, 6)"
+              :key="file.id"
+              class="inline-flex max-w-full items-center gap-1 rounded border border-line bg-ui-900 px-1.5 py-0.5 text-[9.5px] text-ui-200 transition hover:border-accent/60"
+              :title="`点击预览：${file.source}`"
+              @click.stop="openModal(file.source)"
+            >
+              <Film v-if="file.kind === 'video'" :size="10" class="shrink-0 text-accent-hi" />
+              <Music v-else-if="file.kind === 'audio'" :size="10" class="shrink-0 text-accent-hi" />
+              <FileText v-else-if="file.kind === 'pdf'" :size="10" class="shrink-0 text-accent-hi" />
+              <FileCode2 v-else-if="file.kind === 'text'" :size="10" class="shrink-0 text-accent-hi" />
+              <Paperclip v-else :size="10" class="shrink-0 text-accent-hi" />
+              <span class="truncate">{{ file.name }}</span>
+            </button>
+          </div>
+
           <div v-html="renderedHtml" />
           <span
             v-if="running"
@@ -95,6 +166,15 @@ watch(
           <div v-if="running" class="shimmer pointer-events-none absolute inset-0" />
         </div>
       </div>
+
+      <ResultPreviewModal
+        :open="modalOpen"
+        :title="data.title || '预览结果'"
+        :entries="[{ id, title: data.title || '预览结果', content: textContent }]"
+        :initial-entry-id="id"
+        :initial-asset-source="modalAssetSource"
+        @close="modalOpen = false"
+      />
     </template>
   </BaseNode>
 </template>

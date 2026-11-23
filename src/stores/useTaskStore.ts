@@ -32,6 +32,7 @@ export const useTaskStore = defineStore('task', () => {
   let runToken = 0
   let logSeq = 0
   let unsubscribe: (() => void) | null = null
+  let currentRunLabel: string | null = null
 
   const elapsed = computed(() => {
     if (!startedAt.value) return 0
@@ -120,7 +121,10 @@ export const useTaskStore = defineStore('task', () => {
           if (event.outputs) node.data.outputs = { ...event.outputs }
           if (event.previewUrl !== undefined) node.data.preview = event.previewUrl
           if (event.previewText !== undefined) node.data.previewText = event.previewText
-          if (node.data.kind === 'storyboard' && event.outputs?.ITEMS_JSON) {
+          if (
+            (node.data.kind === 'storyboard' || node.data.kind === 'news-fetch') &&
+            event.outputs?.ITEMS_JSON
+          ) {
             node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
             graph.dirty = true
           }
@@ -136,19 +140,30 @@ export const useTaskStore = defineStore('task', () => {
       progress.value = 100
       status.value = 'success'
       finishedAt.value = Date.now()
-      toast.push('success', '工作流执行完成', `用时 ${formatDuration(elapsed.value)}`)
+      toast.push(
+        'success',
+        currentRunLabel ? `「${currentRunLabel}」重新生成完成` : '工作流执行完成',
+        `用时 ${formatDuration(elapsed.value)}`,
+      )
+      currentRunLabel = null
     } else if (event.type === 'error') {
       closeStream()
       activeNodeId.value = null
       status.value = 'error'
       errorMessage.value = event.message ?? '执行失败'
       finishedAt.value = Date.now()
-      toast.push('error', '工作流执行失败', errorMessage.value)
+      toast.push(
+        'error',
+        currentRunLabel ? `「${currentRunLabel}」重新生成失败` : '工作流执行失败',
+        errorMessage.value,
+      )
+      currentRunLabel = null
     } else if (event.type === 'cancelled') {
       closeStream()
       activeNodeId.value = null
       status.value = 'idle'
       finishedAt.value = Date.now()
+      currentRunLabel = null
     }
   }
 
@@ -182,6 +197,7 @@ export const useTaskStore = defineStore('task', () => {
     graph.resetRuntimeState()
 
     const token = ++runToken
+    currentRunLabel = null
     status.value = 'running'
     log('info', `提交到 ${settings.normalizedUrl}`)
 
@@ -238,25 +254,84 @@ export const useTaskStore = defineStore('task', () => {
     const targetStep = stepMap.get(nodeId)
     if (!targetStep) return
 
-    const needed = new Set<string>([nodeId])
+    const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'prompt-template'])
+    const OUTPUT_TYPES = new Set<PlanStep['type']>(['preview', 'save-file'])
+
+    // Determine which nodes MUST re-run fresh (never served from cache):
+    const forceRerun = new Set<string>([nodeId])
+
+    if (OUTPUT_TYPES.has(targetStep.type)) {
+      // Clicking refresh on a preview/save node means: regenerate its unlocked upstream generator(s).
+      let foundUnlockedGenerator = false
+      const walkToGenerators = (id: string, seen = new Set<string>()) => {
+        if (seen.has(id)) return
+        seen.add(id)
+        const st = stepMap.get(id)
+        if (!st) return
+        for (const [srcId] of Object.values(st.inputs)) {
+          const srcNode = nodeMap.get(srcId)
+          const srcStep = stepMap.get(srcId)
+          if (!srcStep || srcNode?.data.locked === true) continue
+          forceRerun.add(srcId)
+          if (OUTPUT_TYPES.has(srcStep.type) || srcStep.type === 'prompt-template') {
+            walkToGenerators(srcId, seen)
+          } else {
+            foundUnlockedGenerator = true
+          }
+        }
+      }
+      walkToGenerators(nodeId)
+      if (!foundUnlockedGenerator && Object.keys(targetStep.inputs).length > 0) {
+        toast.push('info', '上游节点已锁定', '请先解锁上游生成节点后再重新生成')
+        return
+      }
+    } else if (PURE_TYPES.has(targetStep.type)) {
+      // Clicking refresh on an input/template node propagates regeneration to its unlocked downstream nodes.
+      const walkDownstream = (id: string) => {
+        for (const step of fullPlan.steps) {
+          if (forceRerun.has(step.id)) continue
+          if (nodeMap.get(step.id)?.data.locked === true) continue
+          if (Object.values(step.inputs).some(([srcId]) => srcId === id)) {
+            forceRerun.add(step.id)
+            walkDownstream(step.id)
+          }
+        }
+      }
+      walkDownstream(nodeId)
+    }
+
+    // Also include direct unlocked downstream preview / save-file nodes of any regenerated node.
+    for (const step of fullPlan.steps) {
+      if (!OUTPUT_TYPES.has(step.type)) continue
+      if (nodeMap.get(step.id)?.data.locked === true) continue
+      if (Object.values(step.inputs).some(([srcId]) => forceRerun.has(srcId))) {
+        forceRerun.add(step.id)
+      }
+    }
+
+    const needed = new Set<string>(forceRerun)
     const cachedSteps = new Map<string, PlanStep>()
+    const upstreamVisited = new Set<string>()
 
     const collectUpstream = (id: string) => {
+      if (upstreamVisited.has(id)) return
+      upstreamVisited.add(id)
       const step = stepMap.get(id)
       if (!step) return
       for (const [srcId] of Object.values(step.inputs)) {
+        if (forceRerun.has(srcId)) {
+          collectUpstream(srcId)
+          continue
+        }
         if (needed.has(srcId)) continue
         const srcNode = nodeMap.get(srcId)
         const srcStep = stepMap.get(srcId)
         if (!srcStep) continue
-        // If upstream is locked or already has cached outputs from a previous run, reuse without re-calling upstream.
+        // Reuse upstream cache only if explicitly locked, OR if it's a non-pure generator that already has outputs.
         if (srcNode) {
           const cached = collectCachedOutputs(srcNode)
           const hasCache = Object.keys(cached).length > 0
-          if (
-            srcNode.data.locked === true ||
-            (srcStep.type !== 'text-input' && srcStep.type !== 'image-input' && hasCache)
-          ) {
+          if (srcNode.data.locked === true || (!PURE_TYPES.has(srcStep.type) && hasCache)) {
             needed.add(srcId)
             cachedSteps.set(srcId, {
               ...srcStep,
@@ -271,20 +346,13 @@ export const useTaskStore = defineStore('task', () => {
         collectUpstream(srcId)
       }
     }
-    collectUpstream(nodeId)
-
-    // Also include direct downstream preview / save-file nodes (unless locked) so regenerated output displays immediately.
-    for (const step of fullPlan.steps) {
-      if (step.type !== 'preview' && step.type !== 'save-file') continue
-      if (nodeMap.get(step.id)?.data.locked === true) continue
-      if (Object.values(step.inputs).some(([srcId]) => srcId === nodeId)) {
-        needed.add(step.id)
-      }
+    for (const id of Array.from(forceRerun)) {
+      collectUpstream(id)
     }
 
     const subSteps: PlanStep[] = fullPlan.steps
       .filter((s) => needed.has(s.id))
-      .map((s) => cachedSteps.get(s.id) ?? s)
+      .map((s) => cachedSteps.get(s.id) ?? { ...s, locked: false, cachedOutputs: undefined })
 
     const subPlan: ExecutionPlan = {
       version: 1,
@@ -314,6 +382,7 @@ export const useTaskStore = defineStore('task', () => {
     progress.value = 0
 
     const token = ++runToken
+    currentRunLabel = targetStep.title
     status.value = 'running'
     log('info', `重新生成「${targetStep.title}」`)
 

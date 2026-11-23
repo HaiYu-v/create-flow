@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 import { dataLocalDir, type Database, type MediaKind, type MediaRecord } from './db'
 
 interface MediaBridge {
@@ -11,6 +12,34 @@ interface MediaBridge {
 }
 
 let bridge: MediaBridge | null = null
+let customResourcesDir = ''
+
+function expandDirPath(raw: string): string {
+  const trimmed = raw.trim().replace(/^["']+|["']+$/g, '')
+  if (!trimmed) return ''
+  if (trimmed === '~') return homedir()
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return join(homedir(), trimmed.slice(2))
+  }
+  return isAbsolute(trimmed) ? resolve(trimmed) : resolve(process.cwd(), trimmed)
+}
+
+export function defaultResourcesDir(): string {
+  return resolve(process.cwd(), 'resources')
+}
+
+export function legacyMediaDir(): string {
+  return join(dataLocalDir(), 'CreateFlow', 'media')
+}
+
+export function setCustomResourcesDir(dir?: string) {
+  customResourcesDir = typeof dir === 'string' ? dir.trim() : ''
+  try {
+    mkdirSync(resolveMediaDir(), { recursive: true })
+  } catch {
+    /* ignore invalid path until user finishes typing */
+  }
+}
 
 export function setMediaCacheBridge(db: Database, baseUrl: string, onUpdated: () => void) {
   bridge = { db, baseUrl: baseUrl.replace(/\/+$/, ''), onUpdated }
@@ -18,9 +47,21 @@ export function setMediaCacheBridge(db: Database, baseUrl: string, onUpdated: ()
 }
 
 export function resolveMediaDir(): string {
-  const custom = process.env.CREATEFLOW_MEDIA_DIR?.trim()
-  if (custom) return custom
-  return join(dataLocalDir(), 'CreateFlow', 'media')
+  const fromSetting = expandDirPath(customResourcesDir)
+  if (fromSetting) return fromSetting
+  const fromEnv = expandDirPath(process.env.CREATEFLOW_MEDIA_DIR ?? '')
+  if (fromEnv) return fromEnv
+  return defaultResourcesDir()
+}
+
+function locateCachedFile(filename: string): string | null {
+  const primary = join(resolveMediaDir(), filename)
+  if (existsSync(primary)) return primary
+  const fallbackDefault = join(defaultResourcesDir(), filename)
+  if (fallbackDefault !== primary && existsSync(fallbackDefault)) return fallbackDefault
+  const legacy = join(legacyMediaDir(), filename)
+  if (legacy !== primary && existsSync(legacy)) return legacy
+  return null
 }
 
 function extFromMime(mime: string, kind: MediaKind): string {
@@ -106,28 +147,81 @@ export async function cacheGeneratedMedia(input: {
   return mediaUrlFor(id)
 }
 
+/** Persists an in-memory Buffer directly to local disk & SQLite without base64 round-tripping. */
+export async function cacheMediaBuffer(input: {
+  kind: MediaKind
+  buffer: Buffer
+  mime?: string
+  prompt?: string
+  model?: string
+  nodeTitle?: string
+}): Promise<string> {
+  if (!bridge) throw new Error('媒体缓存尚未初始化')
+  const mime =
+    input.mime ||
+    (input.kind === 'audio' ? 'audio/mpeg' : input.kind === 'video' ? 'video/mp4' : 'image/png')
+  const ext = extFromMime(mime, input.kind)
+  const id = `${input.kind.slice(0, 3)}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+  const filename = `${id}.${ext}`
+  const dir = resolveMediaDir()
+  mkdirSync(dir, { recursive: true })
+  await writeFile(join(dir, filename), input.buffer)
+
+  const record: MediaRecord = {
+    id,
+    kind: input.kind,
+    filename,
+    mime,
+    size: input.buffer.byteLength,
+    prompt: (input.prompt ?? '').slice(0, 1000),
+    model: input.model ?? '',
+    nodeTitle: input.nodeTitle ?? '',
+    createdAt: Date.now(),
+  }
+
+  bridge.db.insertMedia(record)
+  bridge.onUpdated()
+  return mediaUrlFor(id)
+}
+
 export async function readCachedMedia(
   db: Database,
   id: string,
 ): Promise<{ record: MediaRecord; data: Buffer } | null> {
   const record = db.getMedia(id)
   if (!record) return null
+  const filePath = locateCachedFile(record.filename)
+  if (!filePath) return null
   try {
-    const data = await readFile(join(resolveMediaDir(), record.filename))
+    const data = await readFile(filePath)
     return { record, data }
   } catch {
     return null
   }
 }
 
+/** Resolves a local `/api/media/:id` URL back to its real absolute file path on disk (for Computer Use file upload). */
+export function resolveCachedMediaLocalPath(url: string): string | null {
+  if (!bridge || !url) return null
+  const m = url.match(/\/api\/media\/([^/?#]+)/)
+  if (!m) return null
+  const id = decodeURIComponent(m[1])
+  const record = bridge.db.getMedia(id)
+  if (!record) return null
+  return locateCachedFile(record.filename) ?? join(resolveMediaDir(), record.filename)
+}
+
 export async function deleteCachedMedia(db: Database, id: string): Promise<boolean> {
   const record = db.getMedia(id)
   if (!record) return false
   db.deleteMedia(id)
-  try {
-    await unlink(join(resolveMediaDir(), record.filename))
-  } catch {
-    /* file already gone */
+  const filePath = locateCachedFile(record.filename)
+  if (filePath) {
+    try {
+      await unlink(filePath)
+    } catch {
+      /* file already gone */
+    }
   }
   bridge?.onUpdated()
   return true

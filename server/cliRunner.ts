@@ -1,11 +1,13 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync } from 'node:fs'
+import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../src/types/model'
+import { resolveMediaDir } from './mediaCache'
 
 export interface DetectedCli {
   tool: CliToolId
@@ -19,6 +21,12 @@ export interface CliSessionInfo {
   id: string
   title: string
   updatedAt: number
+}
+
+export interface CliModelInfo {
+  id: string
+  name: string
+  group?: string
 }
 
 const KNOWN_CLIS: Array<{ tool: CliToolId; label: string; command: string }> = [
@@ -394,6 +402,204 @@ export async function listCliSessions(tool: CliToolId): Promise<CliSessionInfo[]
   return []
 }
 
+async function listAgyModels(): Promise<CliModelInfo[]> {
+  const bin = (await locateBinary('agy')) || 'agy'
+  return new Promise((resolve) => {
+    execFile(bin, ['models'], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
+      if (err || !stdout) {
+        resolve([])
+        return
+      }
+      const models: CliModelInfo[] = []
+      const seen = new Set<string>()
+      for (const rawLine of stdout.split(/\r?\n/)) {
+        const line = rawLine.trim()
+        if (!line || line.toLowerCase().startsWith('fetching')) continue
+        const parts = line.split('\t')
+        const id = parts[0]?.trim()
+        const name = parts[1]?.trim() || id
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        models.push({ id, name })
+      }
+      resolve(models)
+    })
+  })
+}
+
+async function listCodexModels(): Promise<CliModelInfo[]> {
+  const codexRoot = join(homedir(), '.codex')
+  const models: CliModelInfo[] = []
+  const seen = new Set<string>()
+
+  // 1. Read default model from ~/.codex/config.toml if present
+  const cfgPath = join(codexRoot, 'config.toml')
+  if (existsSync(cfgPath)) {
+    try {
+      const cfg = await readFile(cfgPath, 'utf-8')
+      const m = cfg.match(/^\s*model\s*=\s*["']([^"']+)["']/m)
+      if (m?.[1]) {
+        const id = m[1].trim()
+        seen.add(id)
+        models.push({ id, name: `${id}（默认）` })
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 2. Read ~/.codex/models_cache.json
+  const cachePath = join(codexRoot, 'models_cache.json')
+  if (existsSync(cachePath)) {
+    try {
+      const parsed = JSON.parse(await readFile(cachePath, 'utf-8')) as {
+        models?: Array<{ slug?: string; id?: string; display_name?: string; name?: string; visibility?: string }>
+      }
+      for (const item of parsed.models ?? []) {
+        if (item.visibility === 'hide') continue
+        const id = (item.slug || item.id || '').trim()
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        models.push({ id, name: (item.display_name || item.name || id).trim() })
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return models
+}
+
+async function listDshModels(): Promise<CliModelInfo[]> {
+  const dshProfiles = join(homedir(), '.dsh', 'profiles')
+  const headlessPath = join(dshProfiles, 'headless', 'cordis.patch.yml')
+  const desktopPath = join(dshProfiles, 'desktop', 'cordis.patch.yml')
+  const targetPath = existsSync(headlessPath) ? headlessPath : existsSync(desktopPath) ? desktopPath : ''
+  if (!targetPath) return []
+
+  const text = await readFile(targetPath, 'utf-8').catch(() => '')
+  if (!text) return []
+
+  // Indentation-aware scanner for `id: llm-pi-ai` -> `providers:` -> `<provider>:` -> `models:` -> `- id: / name:`
+  const lines = text.split(/\r?\n/)
+  const models: CliModelInfo[] = []
+  const seen = new Set<string>()
+
+  let inLlmPiAi = false
+  let inProviders = false
+  let providersIndent = -1
+  let currentProvider = ''
+  let currentProviderLabel = ''
+  let providerIndent = -1
+  let inModels = false
+  let modelsIndent = -1
+  let pendingId = ''
+  let pendingName = ''
+
+  const flushModel = () => {
+    if (!currentProvider || !pendingId) return
+    const fullId = `${currentProvider}::${pendingId}`
+    if (!seen.has(fullId)) {
+      seen.add(fullId)
+      models.push({
+        id: fullId,
+        name: pendingName || pendingId,
+        group: currentProviderLabel || currentProvider,
+      })
+    }
+    pendingId = ''
+    pendingName = ''
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+
+    // Top-level patch entry
+    if (indent === 0 && trimmed.startsWith('- ')) {
+      flushModel()
+      inLlmPiAi = /id:\s*["']?llm-pi-ai["']?(?:\s|$|#)/.test(trimmed)
+      inProviders = false
+      currentProvider = ''
+      inModels = false
+      continue
+    }
+    if (!inLlmPiAi) continue
+
+    if (!inProviders) {
+      if (trimmed === 'providers:') {
+        inProviders = true
+        providersIndent = indent
+      }
+      continue
+    }
+
+    if (indent <= providersIndent) {
+      flushModel()
+      inProviders = false
+      continue
+    }
+
+    // Provider key line directly inside `providers:`
+    if (providerIndent < 0 || indent === providerIndent) {
+      const pMatch = trimmed.match(/^([A-Za-z0-9_.-]+):$/)
+      if (pMatch) {
+        flushModel()
+        providerIndent = indent
+        currentProvider = pMatch[1]
+        currentProviderLabel = currentProvider
+        inModels = false
+        modelsIndent = -1
+        continue
+      }
+    }
+
+    if (!currentProvider) continue
+
+    if (indent > providerIndent && !inModels) {
+      const dnMatch = trimmed.match(/^displayName:\s*["']?([^"'#]+)["']?/)
+      if (dnMatch) {
+        currentProviderLabel = dnMatch[1].trim()
+        continue
+      }
+      if (trimmed === 'models:') {
+        inModels = true
+        modelsIndent = indent
+        continue
+      }
+    }
+
+    if (inModels) {
+      if (indent <= modelsIndent) {
+        flushModel()
+        inModels = false
+        continue
+      }
+      const idMatch = trimmed.match(/^-\s*id:\s*["']?([^"'#]+)["']?/)
+      if (idMatch) {
+        flushModel()
+        pendingId = idMatch[1].trim()
+        continue
+      }
+      const nameMatch = trimmed.match(/^name:\s*["']?([^"'#]+)["']?/)
+      if (nameMatch && pendingId && !pendingName) {
+        pendingName = nameMatch[1].trim()
+      }
+    }
+  }
+  flushModel()
+
+  return models
+}
+
+export async function listCliModels(tool: CliToolId): Promise<CliModelInfo[]> {
+  if (tool === 'agy') return listAgyModels()
+  if (tool === 'codex') return listCodexModels()
+  if (tool === 'dsh') return listDshModels()
+  return []
+}
+
 function splitArgs(raw?: string): string[] {
   if (!raw?.trim()) return []
   const out: string[] = []
@@ -415,11 +621,17 @@ export async function runCliPrompt(options: {
   const command = cli.command.trim() || cli.tool
   const extra = splitArgs(cli.extraArgs)
 
+  const chosenModel = cli.model?.trim() || ''
   let args: string[] = []
   let pipeStdin = true
+  let tempPatchPath: string | null = null
 
   if (cli.tool === 'agy') {
+    const hasModelOverride = extra.some((a) => a === '--model' || a.startsWith('--model='))
     args = ['--output-format', 'text', '--dangerously-skip-permissions']
+    if (chosenModel && !hasModelOverride) {
+      args.push('--model', chosenModel)
+    }
     if (cli.sessionMode === 'continue') {
       args.push('--continue')
     } else if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
@@ -431,16 +643,48 @@ export async function runCliPrompt(options: {
     args.push(`-p=${prompt}`)
     pipeStdin = false
   } else if (cli.tool === 'codex') {
+    const hasSandboxOverride = extra.some(
+      (a) =>
+        a === '-s' ||
+        a === '--sandbox' ||
+        a.startsWith('--sandbox=') ||
+        a === '--dangerously-bypass-approvals-and-sandbox',
+    )
+    const hasModelOverride = extra.some(
+      (a) => a === '-m' || a === '--model' || a.startsWith('--model='),
+    )
+    const sandboxArgs = hasSandboxOverride ? [] : ['--dangerously-bypass-approvals-and-sandbox']
+    const modelArgs = chosenModel && !hasModelOverride ? ['-m', chosenModel] : []
     if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
-      args = ['exec', 'resume', ...extra, cli.sessionId.trim(), '-']
+      args = ['exec', 'resume', '--skip-git-repo-check', ...sandboxArgs, ...modelArgs, ...extra, cli.sessionId.trim(), '-']
     } else if (cli.sessionMode === 'continue') {
-      args = ['exec', 'resume', '--last', ...extra, '-']
+      args = ['exec', 'resume', '--skip-git-repo-check', '--last', ...sandboxArgs, ...modelArgs, ...extra, '-']
     } else {
-      args = ['exec', '--skip-git-repo-check', ...extra, '-']
+      args = ['exec', '--skip-git-repo-check', ...sandboxArgs, ...modelArgs, ...extra, '-']
     }
     pipeStdin = true
   } else if (cli.tool === 'dsh') {
-    args = ['headless', '--approval-policy', 'never']
+    const hasPermissionOverride = extra.some(
+      (a) => a === '--permission-mode' || a.startsWith('--permission-mode='),
+    )
+    const patchArgs: string[] = []
+    if (chosenModel) {
+      const sepIdx = chosenModel.indexOf('::')
+      const providerLine = sepIdx > 0 ? `    provider: ${JSON.stringify(chosenModel.slice(0, sepIdx))}\n` : ''
+      const modelId = sepIdx > 0 ? chosenModel.slice(sepIdx + 2) : chosenModel
+      const patchContent = `- id: agent-default-model\n  config:\n${providerLine}    model: ${JSON.stringify(modelId)}\n`
+      tempPatchPath = join(tmpdir(), `createflow-dsh-model-${randomBytes(6).toString('hex')}.yml`)
+      await writeFile(tempPatchPath, patchContent, 'utf-8')
+      patchArgs.push('--patch', tempPatchPath)
+    }
+    args = [
+      '--profile',
+      'headless',
+      ...patchArgs,
+      ...(hasPermissionOverride ? [] : ['--permission-mode', 'danger-full-access']),
+      '--approval-policy',
+      'never',
+    ]
     if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
       args.push('--session-id', cli.sessionId.trim())
     } else if (cli.sessionMode === 'continue') {
@@ -453,7 +697,7 @@ export async function runCliPrompt(options: {
     args.push('-')
     pipeStdin = true
   } else {
-    // custom CLI: support {prompt} and {session} placeholders in extraArgs, else pipe prompt to stdin
+    // custom CLI: support {prompt}, {session}, {model} placeholders in extraArgs, else pipe prompt to stdin
     let usedPromptPlaceholder = false
     args = extra.map((arg) => {
       if (arg.includes('{prompt}')) {
@@ -463,9 +707,20 @@ export async function runCliPrompt(options: {
       if (arg.includes('{session}')) {
         return arg.replaceAll('{session}', cli.sessionId.trim())
       }
+      if (arg.includes('{model}')) {
+        return arg.replaceAll('{model}', chosenModel)
+      }
       return arg
     })
     pipeStdin = !usedPromptPlaceholder
+  }
+
+  const cleanupTempPatch = () => {
+    if (tempPatchPath) {
+      const p = tempPatchPath
+      tempPatchPath = null
+      void unlink(p).catch(() => {})
+    }
   }
 
   const resolvedCommand =
@@ -475,8 +730,14 @@ export async function runCliPrompt(options: {
 
   return new Promise((resolve, reject) => {
     const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolvedCommand)
+    const defaultCwd = resolveMediaDir()
+    try {
+      mkdirSync(defaultCwd, { recursive: true })
+    } catch {
+      /* ignore */
+    }
     const child = spawn(resolvedCommand, args, {
-      cwd: cli.cwd?.trim() || process.cwd(),
+      cwd: cli.cwd?.trim() || defaultCwd,
       shell: useShell,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -487,12 +748,21 @@ export async function runCliPrompt(options: {
     let lastEmit = 0
     let settled = false
 
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      child.kill()
-      reject(new Error(`本地 CLI（${command}）执行超时（${Math.round(timeoutMs / 1000)}s）`))
-    }, timeoutMs)
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            if (settled) return
+            settled = true
+            cleanupTempPatch()
+            child.kill()
+            reject(new Error(`本地 CLI（${command}）执行超时（${Math.round(timeoutMs / 1000)}s）`))
+          }, timeoutMs)
+        : null
+
+    const clearTimer = () => {
+      if (timer) clearTimeout(timer)
+      cleanupTempPatch()
+    }
 
     child.stdout.on('data', (chunk: Buffer) => {
       const piece = chunk.toString('utf-8')
@@ -513,14 +783,14 @@ export async function runCliPrompt(options: {
     child.on('error', (err) => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      clearTimer()
       reject(new Error(`无法启动本地 CLI「${command}」：${err.message}`))
     })
 
     child.on('close', (code) => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      clearTimer()
       const finalText = stdout.trim()
       if (code !== 0 && !finalText) {
         const detail = stderr.trim().slice(0, 300) || `退出码 ${code}`

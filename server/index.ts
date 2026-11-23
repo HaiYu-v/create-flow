@@ -1,13 +1,27 @@
+import { createReadStream, existsSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { basename, extname, isAbsolute, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
-import { detectInstalledClis, listCliSessions } from './cliRunner'
+import { detectInstalledClis, listCliModels, listCliSessions } from './cliRunner'
 import { listCredentials, removeCredential, resolveCredential, setCredential } from './credentials'
 import { Database, type ProjectsPayload } from './db'
 import { discoverModels, type DiscoverInput } from './discovery'
 import { WorkflowEngine } from './engine'
 import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
-import { deleteCachedMedia, mediaUrlFor, readCachedMedia, setMediaCacheBridge } from './mediaCache'
+import {
+  defaultResourcesDir,
+  deleteCachedMedia,
+  mediaUrlFor,
+  readCachedMedia,
+  resolveMediaDir,
+  setCustomResourcesDir,
+  setMediaCacheBridge,
+} from './mediaCache'
+import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from './ttsRunner'
+import { renderVideoEditorProject } from './videoEditorRenderer'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)
@@ -24,6 +38,11 @@ function emitWorkspace(ev: WorkspaceEvent) {
       /* ignore */
     }
   }
+}
+
+const initialSettings = db.loadSettings() as { resourcesDir?: string } | null
+if (initialSettings?.resourcesDir) {
+  setCustomResourcesDir(initialSettings.resourcesDir)
 }
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
@@ -50,6 +69,64 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const raw = Buffer.concat(chunks).toString('utf-8').trim()
   if (!raw) return undefined
   return JSON.parse(raw)
+}
+
+function resolveLocalFilePath(raw: string): string | null {
+  let trimmed = raw.trim().replace(/^["'`]+|["'`]+$/g, '')
+  if (!trimmed) return null
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      trimmed = fileURLToPath(trimmed)
+    } catch {
+      return null
+    }
+  }
+  if (isAbsolute(trimmed)) {
+    const full = resolve(trimmed)
+    return existsSync(full) ? full : null
+  }
+  const inResources = resolve(resolveMediaDir(), trimmed)
+  if (existsSync(inResources)) return inResources
+  const inCwd = resolve(process.cwd(), trimmed)
+  return existsSync(inCwd) ? inCwd : null
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.flac': 'audio/flac',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+}
+
+function guessMimeType(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  return MIME_BY_EXT[ext] ?? 'application/octet-stream'
 }
 
 const server = createServer(async (req, res) => {
@@ -89,6 +166,8 @@ const server = createServer(async (req, res) => {
         version: '0.1.0',
         mcpUrl: `http://${HOST}:${PORT}/mcp`,
         dbPath: db.path,
+        resourcesDir: resolveMediaDir(),
+        defaultResourcesDir: defaultResourcesDir(),
       })
       return
     }
@@ -113,9 +192,10 @@ const server = createServer(async (req, res) => {
         return
       }
       if (req.method === 'PUT') {
-        const body = await readJsonBody(req)
+        const body = (await readJsonBody(req)) as { resourcesDir?: string } | undefined
         db.saveSettings(body)
-        sendJson(res, 200, { ok: true })
+        setCustomResourcesDir(body?.resourcesDir)
+        sendJson(res, 200, { ok: true, resourcesDir: resolveMediaDir() })
         return
       }
     }
@@ -201,9 +281,31 @@ const server = createServer(async (req, res) => {
           return
         }
         setCors(res)
+        const total = hit.data.byteLength
+        const range = req.headers.range
+        if (range) {
+          const match = range.match(/bytes=(\d*)-(\d*)/)
+          const start = match?.[1] ? Number(match[1]) : 0
+          const end = match?.[2] ? Math.min(Number(match[2]), total - 1) : total - 1
+          if (start >= total || start > end) {
+            res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+            res.end()
+            return
+          }
+          res.writeHead(206, {
+            'Content-Type': hit.record.mime,
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(end - start + 1),
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          })
+          res.end(hit.data.subarray(start, end + 1))
+          return
+        }
         res.writeHead(200, {
           'Content-Type': hit.record.mime,
-          'Content-Length': String(hit.data.byteLength),
+          'Content-Length': String(total),
+          'Accept-Ranges': 'bytes',
           'Cache-Control': 'public, max-age=31536000, immutable',
         })
         res.end(hit.data)
@@ -214,6 +316,80 @@ const server = createServer(async (req, res) => {
         sendJson(res, ok ? 200 : 404, { ok })
         return
       }
+    }
+
+    // --- Local File Preview (for fetched files: images, video, audio, pdf, text) ---
+    if (req.method === 'GET' && pathname === '/api/local-file/text') {
+      const rawPath = url.searchParams.get('path') ?? ''
+      const fullPath = resolveLocalFilePath(rawPath)
+      if (!fullPath) {
+        sendJson(res, 404, { error: `找不到本地文件：${rawPath}` })
+        return
+      }
+      const info = await stat(fullPath).catch(() => null)
+      if (!info || !info.isFile()) {
+        sendJson(res, 400, { error: '目标不是普通文件' })
+        return
+      }
+      const MAX_BYTES = 512 * 1024
+      const buf = await readFile(fullPath)
+      const truncated = buf.byteLength > MAX_BYTES
+      const content = (truncated ? buf.subarray(0, MAX_BYTES) : buf).toString('utf-8')
+      sendJson(res, 200, {
+        ok: true,
+        name: basename(fullPath),
+        path: fullPath,
+        size: info.size,
+        ext: extname(fullPath).toLowerCase(),
+        content,
+        truncated,
+      })
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/local-file') {
+      const rawPath = url.searchParams.get('path') ?? ''
+      const fullPath = resolveLocalFilePath(rawPath)
+      if (!fullPath) {
+        sendJson(res, 404, { error: `找不到本地文件：${rawPath}` })
+        return
+      }
+      const info = await stat(fullPath).catch(() => null)
+      if (!info || !info.isFile()) {
+        sendJson(res, 400, { error: '目标不是普通文件' })
+        return
+      }
+      const mime = guessMimeType(fullPath)
+      const range = req.headers.range
+      setCors(res)
+      if (range) {
+        const match = range.match(/bytes=(\d*)-(\d*)/)
+        const start = match?.[1] ? Number(match[1]) : 0
+        const end = match?.[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1
+        if (start >= info.size || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${info.size}` })
+          res.end()
+          return
+        }
+        res.writeHead(206, {
+          'Content-Type': mime,
+          'Content-Range': `bytes ${start}-${end}/${info.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(end - start + 1),
+          'Cache-Control': 'no-cache',
+        })
+        createReadStream(fullPath, { start, end }).pipe(res)
+        return
+      }
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(info.size),
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(fullPath))}`,
+        'Cache-Control': 'no-cache',
+      })
+      createReadStream(fullPath).pipe(res)
+      return
     }
 
     // --- Local CLI Detection & Sessions ---
@@ -227,6 +403,92 @@ const server = createServer(async (req, res) => {
       const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
       const sessions = await listCliSessions(tool)
       sendJson(res, 200, { sessions })
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/cli/models') {
+      const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
+      const models = await listCliModels(tool)
+      sendJson(res, 200, { models })
+      return
+    }
+
+    // --- TTS (Edge Neural Voices & Preview) ---
+    if (req.method === 'GET' && pathname === '/api/tts/voices') {
+      const refresh = url.searchParams.get('refresh') === '1'
+      try {
+        const voices = await listEdgeVoices(refresh)
+        sendJson(res, 200, { voices })
+      } catch (err) {
+        sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tts/preview') {
+      const body = (await readJsonBody(req)) as
+        | {
+            protocol?: 'edge' | 'openai-tts'
+            text?: string
+            voice?: string
+            rate?: string
+            pitch?: string
+            baseURL?: string
+            apiKeyEnv?: string
+            apiKey?: string
+            model?: string
+          }
+        | undefined
+      try {
+        const text = body?.text || '你好，这是语音合成音色试听。'
+        const audio =
+          body?.protocol === 'openai-tts'
+            ? await synthesizeOpenAiTts({
+                text,
+                baseURL: body.baseURL || '',
+                apiKey:
+                  body.apiKey?.trim() ||
+                  (body.apiKeyEnv ? resolveCredential(body.apiKeyEnv) ?? '' : ''),
+                model: body.model,
+                voice: body.voice,
+              })
+            : await synthesizeEdgeTts({
+                text,
+                voice: body?.voice,
+                rate: body?.rate,
+                pitch: body?.pitch,
+              })
+        setCors(res)
+        res.writeHead(200, {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': String(audio.byteLength),
+          'Cache-Control': 'no-cache',
+        })
+        res.end(audio)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Video Editor FFmpeg Render ---
+    if (req.method === 'POST' && pathname === '/api/video-editor/render') {
+      const body = (await readJsonBody(req)) as
+        | { project?: Parameters<typeof renderVideoEditorProject>[0]['project']; nodeTitle?: string }
+        | undefined
+      if (!body?.project) {
+        sendJson(res, 400, { error: '缺少剪辑工程数据 project' })
+        return
+      }
+      try {
+        const result = await renderVideoEditorProject({
+          project: body.project,
+          nodeTitle: body.nodeTitle,
+        })
+        sendJson(res, 200, { ok: true, ...result })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
       return
     }
 

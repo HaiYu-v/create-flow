@@ -11,7 +11,12 @@ import type { CliConfig } from '../src/types/model'
 import type { PlanStep } from '../src/types/plan'
 import { runCliPrompt } from './cliRunner'
 import { resolveCredential } from './credentials'
-import { cacheGeneratedMedia } from './mediaCache'
+import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from './mediaCache'
+import { synthesizeEdgeTts, synthesizeOpenAiTts } from './ttsRunner'
+import { composeStoryboardVideo } from './videoComposer'
+import { renderVideoEditorProject } from './videoEditorRenderer'
+import { parseEditorProject } from '../src/types/videoEditor'
+import { isPublishNodeKind, PUBLISH_PLATFORM_MAP } from '../src/data/publishPlatforms'
 
 export interface AutoExecuteResult {
   handled: boolean
@@ -173,7 +178,12 @@ async function callAiText(
       throw new Error(`节点「${step.title}」缺少本地 CLI 配置`)
     }
     const finalPrompt = imageUrl ? `${prompt}\n\n[参考图片]: ${imageUrl}` : prompt
-    const res = await runCliPrompt({ cli, prompt: finalPrompt, onStreamText })
+    const rawTimeout = step.params?.timeoutMs
+    const timeoutMs =
+      rawTimeout !== undefined && Number.isFinite(Number(rawTimeout))
+        ? Math.max(0, Number(rawTimeout))
+        : undefined
+    const res = await runCliPrompt({ cli, prompt: finalPrompt, onStreamText, timeoutMs })
     return {
       handled: true,
       outputs: { TEXT: res.text },
@@ -496,10 +506,63 @@ interface ShotRow {
   id: string
   name: string
   desc: string
+  attrs?: Record<string, string>
   model?: string
   image: string
+  audio?: string
   lockText?: boolean
   lockImage?: boolean
+  lockAudio?: boolean
+}
+
+function parseShotDurationSec(attrs?: Record<string, string>): number | undefined {
+  if (!attrs) return undefined
+  for (const [k, v] of Object.entries(attrs)) {
+    if (/时长|秒|duration/i.test(k) && v?.trim()) {
+      const m = v.trim().match(/(\d+(?:\.\d+)?)/)
+      if (m) {
+        const n = Number.parseFloat(m[1])
+        if (Number.isFinite(n) && n >= 0.3 && n <= 120) return n
+      }
+    }
+  }
+  return undefined
+}
+
+function findSubtitleText(attrs?: Record<string, string>): string {
+  if (!attrs) return ''
+  const entries = Object.entries(attrs).filter(([, v]) => Boolean(v?.trim()))
+  if (entries.length === 0) return ''
+  const exact = entries.find(([k]) => k.trim() === '字幕' || k.toLowerCase().trim() === 'subtitle')
+  if (exact) return exact[1].trim()
+  const sub = entries.find(([k]) => /字幕|subtitle/i.test(k))
+  if (sub) return sub[1].trim()
+  const alt = entries.find(([k]) => /旁白|台词|配音|口播|解说|narration|voiceover|caption|tts/i.test(k))
+  return alt ? alt[1].trim() : ''
+}
+
+function normalizeShotAttrs(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!raw) return out
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>
+        const k = String(rec.key ?? rec.name ?? '').trim()
+        const v = String(rec.value ?? rec.val ?? '').trim()
+        if (k) out[k] = v
+      }
+    }
+    return out
+  }
+  if (typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const key = k.trim()
+      if (!key) continue
+      out[key] = v === null || v === undefined ? '' : typeof v === 'string' ? v.trim() : String(v)
+    }
+  }
+  return out
 }
 
 /**
@@ -524,10 +587,12 @@ async function runStoryboardReactAgent(
     const cliPrompt = `你是一名专业的影视分镜师。请严格按照以下文案的完整结构与叙事节奏逐一拆解分镜：
 1. 完整覆盖文案中的所有章节、段落、情节或要点，严禁删减或压缩数量，顺序与文案完全一致。
 2. 每个分镜聚焦一个清晰可拍的具体画面。
-${sys ? `3. 统一视觉风格要求：${sys}\n` : ''}
+3. 根据提示词要求为每个分镜生成结构化的额外属性（key-value 键值对，例如景别、运镜、时长、旁白、色调、音效等；若提示词指定了特定属性字段，必须严格按指定键名生成）。
+${sys ? `4. 统一提示词与属性要求：${sys}\n` : ''}
 请严格只输出一个标准 JSON 数组（不要输出其他解释文字），每个元素包含：
 - "name": 分镜名称（4-10字）
 - "desc": 中文分镜描述（50-100字，直接用于生图）
+- "attrs": 额外属性对象（key-value 字符串映射，如 {"景别": "特写", "运镜": "缓慢推进"}）
 
 文案内容：
 ${script}`
@@ -548,10 +613,13 @@ ${script}`
           id: existing?.id || `s${idx + 1}`,
           name: String(g.name ?? `分镜 ${idx + 1}`),
           desc: String(g.desc || g.prompt || ''),
+          attrs: normalizeShotAttrs(g.attrs ?? g.attributes ?? g.extra),
           model: existing?.model ?? '',
           image: existing?.lockImage ? existing.image : '',
+          audio: existing?.lockAudio ? existing.audio ?? '' : '',
           lockText: false,
           lockImage: existing?.lockImage === true,
+          lockAudio: existing?.lockAudio === true,
         })
       }
     }
@@ -582,7 +650,7 @@ ${script}`
 
   const tools = {
     get_storyboard: tool({
-      description: '查看当前分镜列表（含 1 起始序号、分镜名、画面描述及文案/图片锁定状态）。',
+      description: '查看当前分镜列表（含 1 起始序号、分镜名、画面描述、额外属性及文案/图片锁定状态）。',
       inputSchema: z.object({}),
       execute: async () => ({
         total: working.length,
@@ -591,6 +659,7 @@ ${script}`
           id: r.id,
           name: r.name,
           desc: r.desc,
+          attrs: r.attrs ?? {},
           lockText: r.lockText === true,
           lockImage: r.lockImage === true,
         })),
@@ -605,14 +674,19 @@ ${script}`
           .string()
           .min(1)
           .describe('中文分镜画面描述（50-100字，直接用于生图，包含景别、主体人物与动作、环境道具、光影与氛围）'),
+        attrs: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('可选，根据提示词要求生成的额外 key-value 属性（如 {"景别": "特写", "运镜": "推镜", "时长": "3s"}）'),
         insertAt: z.number().int().min(1).optional().describe('可选，1 起始插入位置'),
       }),
-      execute: async ({ name, desc, insertAt }) => {
+      execute: async ({ name, desc, attrs, insertAt }) => {
         seq += 1
         const item: ShotRow = {
           id: `s${Date.now().toString(36)}${seq}`,
           name: name.trim(),
           desc: desc.trim(),
+          attrs: normalizeShotAttrs(attrs),
           model: '',
           image: '',
           lockText: false,
@@ -630,7 +704,7 @@ ${script}`
     }),
 
     update_shot: tool({
-      description: '更新指定序号（1 起始）的未锁定分镜名称与描述。若该行文案已锁定会被拒绝。',
+      description: '更新指定序号（1 起始）的未锁定分镜名称、描述与额外属性。若该行文案已锁定会被拒绝。',
       inputSchema: z.object({
         index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
         name: z.string().min(1).describe('新的分镜名称（4-10字）'),
@@ -638,8 +712,12 @@ ${script}`
           .string()
           .min(1)
           .describe('新的中文分镜画面描述（50-100字，直接用于生图，包含景别、主体人物与动作、环境道具、光影与氛围）'),
+        attrs: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('可选，根据提示词要求生成的额外 key-value 属性'),
       }),
-      execute: async ({ index, name, desc }) => {
+      execute: async ({ index, name, desc, attrs }) => {
         const target = working[index - 1]
         if (!target) {
           return { ok: false, error: `分镜 #${index} 不存在（当前共 ${working.length} 条）` }
@@ -649,6 +727,9 @@ ${script}`
         }
         target.name = name.trim()
         target.desc = desc.trim()
+        if (attrs !== undefined) {
+          target.attrs = normalizeShotAttrs(attrs)
+        }
         if (!target.lockImage) {
           target.image = ''
         }
@@ -698,9 +779,10 @@ ${script}`
 2. 仔细通读输入文案，严格按照文案的完整结构（所有章节、段落、核心情节/画面节点）逐一拆解分镜：
    - 严禁随意删减、跳过或强行压缩分镜数量；文案有多少个独立段落/场景/情节节点，就拆解出对应数量的分镜，顺序与文案完全一致。
    - 每个分镜只聚焦一个清晰可拍的具体画面，不要把多个完全不同的情节塞进同一个分镜。
+   - 根据提示词要求，在 add_shot / update_shot 的 attrs 字段中生成每个分镜的 key-value 额外属性（例如景别、运镜、时长、旁白、色调、音效等；若提示词明确指定了属性键名，必须严格按指定键名填写）。
    - 已有的未锁定占位/旧分镜可直接用 update_shot 覆盖，不够的用 add_shot 逐条补齐，多余的未锁定分镜用 remove_shot 删除。
    - 任何 lockText=true 的分镜绝对不要修改或删除，围绕它们做好前后衔接即可。
-3. 拆解完成后，先核对分镜列表是否完整覆盖文案每一段；确认无遗漏后调用 finish_storyboard 结束。${sys ? `\n\n统一视觉风格要求：${sys}` : ''}`
+3. 拆解完成后，先核对分镜列表是否完整覆盖文案每一段；确认无遗漏后调用 finish_storyboard 结束。${sys ? `\n\n统一提示词与属性要求：${sys}` : ''}`
 
   const result = await generateText({
     model,
@@ -734,10 +816,13 @@ ${script}`
           id: existing?.id || `s${idx + 1}`,
           name: String(g.name ?? `分镜 ${idx + 1}`),
           desc: String(g.desc || g.prompt || ''),
+          attrs: normalizeShotAttrs(g.attrs ?? g.attributes ?? g.extra),
           model: existing?.model ?? '',
           image: existing?.lockImage ? existing.image : '',
+          audio: existing?.lockAudio ? existing.audio ?? '' : '',
           lockText: false,
           lockImage: existing?.lockImage === true,
+          lockAudio: existing?.lockAudio === true,
         })
       }
     }
@@ -792,6 +877,74 @@ async function executeImageLoop(
   return { handled: true, outputs: { IMAGE: image }, previewUrl: image }
 }
 
+/** Execute an in-loop TTS audio generation subgraph wired into a storyboard node. */
+async function executeAudioLoop(
+  loop: ImageLoopConfig,
+  subtitleText: string,
+  runId: string,
+): Promise<AutoExecuteResult> {
+  const outputsByNode = new Map<string, Record<string, string>>()
+
+  for (const innerStep of loop.steps) {
+    const resolved: Record<string, string> = {}
+    for (const [inputKey, [srcId, srcPort]] of Object.entries(innerStep.inputs)) {
+      const srcOut = outputsByNode.get(srcId)
+      if (!srcOut) continue
+      const val = srcOut[srcPort] ?? srcOut[srcPort.toUpperCase()] ?? Object.values(srcOut)[0]
+      if (val !== undefined) resolved[inputKey] = val
+    }
+    if (innerStep.id === loop.entryNodeId) {
+      resolved[loop.entryPort] = subtitleText
+    }
+    const res = await runAutoExecutor(innerStep, resolved, runId)
+    if (!res.handled) {
+      return res
+    }
+    outputsByNode.set(innerStep.id, res.outputs ?? {})
+  }
+
+  const exitOut = outputsByNode.get(loop.exitNodeId) ?? {}
+  const audio = exitOut[loop.exitPort] ?? exitOut.AUDIO ?? Object.values(exitOut)[0]
+  if (!audio) {
+    throw new Error('内循环语音组件未输出语音')
+  }
+  return { handled: true, outputs: { AUDIO: audio } }
+}
+
+/** Global serial mutex for Computer Use publish nodes so parallel branches never fight over mouse/keyboard. */
+let publishMutexTail: Promise<void> = Promise.resolve()
+
+async function withPublishMutex<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = publishMutexTail
+  let release!: () => void
+  publishMutexTail = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+  }
+}
+
+async function resolveUploadFilePath(raw?: string): Promise<string> {
+  const val = (raw ?? '').trim()
+  if (!val) return ''
+  const cached = resolveCachedMediaLocalPath(val)
+  if (cached) return cached
+  if (val.startsWith('data:')) {
+    const kind = val.startsWith('data:video/')
+      ? 'video'
+      : val.startsWith('data:audio/')
+        ? 'audio'
+        : 'image'
+    const cachedUrl = await cacheGeneratedMedia({ kind, source: val, nodeTitle: '发布作品' })
+    return resolveCachedMediaLocalPath(cachedUrl) ?? val
+  }
+  return val
+}
+
 export async function runAutoExecutor(
   step: PlanStep,
   resolvedInputs: Record<string, string>,
@@ -836,17 +989,58 @@ export async function runAutoExecutor(
     }
 
     case 'preview': {
-      const image = resolvedInputs.image
-      const text = resolvedInputs.text
+      let image = resolvedInputs.image
+      let video = resolvedInputs.video
+      let audio = resolvedInputs.audio
+      let text = resolvedInputs.text
+      const unified = resolvedInputs.in
+
+      if (unified && !image && !video && !audio && !text) {
+        const lower = unified.trim().toLowerCase()
+        const cleanUrl = lower.split(/[?#]/)[0]
+        if (
+          lower.startsWith('data:video/') ||
+          /\/api\/media\/vid-/i.test(lower) ||
+          /\.(mp4|webm|mov|m4v)$/.test(cleanUrl)
+        ) {
+          video = unified
+        } else if (
+          lower.startsWith('data:audio/') ||
+          /\/api\/media\/aud-/i.test(lower) ||
+          /\.(mp3|wav|ogg|m4a|flac)$/.test(cleanUrl)
+        ) {
+          audio = unified
+        } else if (
+          lower.startsWith('data:image/') ||
+          /\/api\/media\/ima-/i.test(lower) ||
+          /\/api\/media\/img-/i.test(lower) ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(cleanUrl)
+        ) {
+          image = unified
+        } else {
+          text = unified
+        }
+      }
+
+      const passthrough = video || image || audio || text || unified || ''
       return {
         handled: true,
         outputs: {
+          ...(passthrough ? { OUT: passthrough } : {}),
           ...(image ? { IMAGE: image } : {}),
+          ...(video ? { VIDEO: video } : {}),
+          ...(audio ? { AUDIO: audio } : {}),
           ...(text ? { TEXT: text } : {}),
         },
         previewUrl: image || undefined,
         previewText: text || undefined,
-        logMessage: image ? '已更新图片预览' : '已更新文本预览',
+        logMessage: video
+          ? '已更新视频预览'
+          : image
+            ? '已更新图片预览'
+            : audio
+              ? '已更新语音预览'
+              : '已更新文本预览',
       }
     }
 
@@ -856,7 +1050,65 @@ export async function runAutoExecutor(
       await mkdir(dir, { recursive: true })
 
       const image = resolvedInputs.image
+      const video = resolvedInputs.video
+      const audio = resolvedInputs.audio
       const text = resolvedInputs.text
+
+      if (video) {
+        if (video.startsWith('data:video/')) {
+          const match = video.match(/^data:video\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
+          if (match) {
+            const ext = match[1] === 'quicktime' ? 'mov' : match[1]
+            const filePath = join(dir, formatFileName(naming, ext))
+            await writeFile(filePath, Buffer.from(match[2], 'base64'))
+            return {
+              handled: true,
+              outputs: { FILE: filePath },
+              logMessage: `已保存视频到 ${filePath}`,
+            }
+          }
+        } else if (/^https?:\/\//i.test(video)) {
+          const resp = await fetch(video)
+          if (resp.ok) {
+            const arr = await resp.arrayBuffer()
+            const filePath = join(dir, formatFileName(naming, 'mp4'))
+            await writeFile(filePath, Buffer.from(arr))
+            return {
+              handled: true,
+              outputs: { FILE: filePath },
+              logMessage: `已保存视频到 ${filePath}`,
+            }
+          }
+        }
+      }
+
+      if (audio) {
+        if (audio.startsWith('data:audio/')) {
+          const match = audio.match(/^data:audio\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
+          if (match) {
+            const ext = match[1] === 'mpeg' ? 'mp3' : match[1]
+            const filePath = join(dir, formatFileName(naming, ext))
+            await writeFile(filePath, Buffer.from(match[2], 'base64'))
+            return {
+              handled: true,
+              outputs: { FILE: filePath },
+              logMessage: `已保存语音到 ${filePath}`,
+            }
+          }
+        } else if (/^https?:\/\//i.test(audio)) {
+          const resp = await fetch(audio)
+          if (resp.ok) {
+            const arr = await resp.arrayBuffer()
+            const filePath = join(dir, formatFileName(naming, 'mp3'))
+            await writeFile(filePath, Buffer.from(arr))
+            return {
+              handled: true,
+              outputs: { FILE: filePath },
+              logMessage: `已保存语音到 ${filePath}`,
+            }
+          }
+        }
+      }
 
       if (image && image.startsWith('data:image/')) {
         const match = image.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
@@ -893,10 +1145,13 @@ export async function runAutoExecutor(
             id: String(item.id || `s${idx + 1}`),
             name: String(item.name ?? ''),
             desc: String(item.desc || item.prompt || ''),
+            attrs: normalizeShotAttrs(item.attrs),
             model: String(item.model ?? ''),
             image: String(item.image ?? ''),
+            audio: String(item.audio ?? ''),
             lockText: item.lockText === true,
             lockImage: item.lockImage === true,
+            lockAudio: item.lockAudio === true,
           }))
         }
       } catch {
@@ -971,9 +1226,8 @@ export async function runAutoExecutor(
           .map((row) => {
             if (row.lockImage) return null
             const shotExternal = resolvedInputs[`shot-${row.id}`]?.trim()
-            const bodyPrompt = shotExternal || row.desc.trim()
-            if (!bodyPrompt) return null
-            const fullShotPrompt = [sys, bodyPrompt].filter(Boolean).join('，')
+            const fullShotPrompt = shotExternal || row.desc.trim()
+            if (!fullShotPrompt) return null
             const loop = shotLoops[row.id] ?? unifiedLoop
             if (!loop) return null
             return { row, fullShotPrompt, loop }
@@ -1015,6 +1269,99 @@ export async function runAutoExecutor(
         }
       }
 
+      // Phase 3: 仅当开启「自动语音」开关时，通过内循环语音组件并发合成每条分镜的字幕语音
+      const autoGenerateAudio = step.params?.autoGenerateAudio === true
+      let generatedAudioCount = 0
+      const audioErrors: string[] = []
+      let noAudioLoopWired = false
+      if (autoGenerateAudio) {
+        const concurrency = Math.max(1, Math.min(20, Number(step.params?.audioConcurrency) || 5))
+        let unifiedAudioLoop: ImageLoopConfig | null = null
+        let shotAudioLoops: Record<string, ImageLoopConfig> = {}
+
+        const unifiedAudioRaw = paramStr(step, 'unifiedAudioLoop')
+        if (unifiedAudioRaw) {
+          try {
+            unifiedAudioLoop = JSON.parse(unifiedAudioRaw) as ImageLoopConfig
+          } catch {
+            /* ignore */
+          }
+        }
+        const shotsAudioRaw = paramStr(step, 'shotAudioLoops')
+        if (shotsAudioRaw) {
+          try {
+            shotAudioLoops = JSON.parse(shotsAudioRaw) as Record<string, ImageLoopConfig>
+          } catch {
+            /* ignore */
+          }
+        }
+
+        const audioTasks = rows
+          .map((row) => {
+            if (row.lockAudio) return null
+            const subtitle = findSubtitleText(row.attrs)
+            if (!subtitle) return null
+            const loop = shotAudioLoops[row.id] ?? unifiedAudioLoop
+            if (!loop) return null
+            return { row, subtitle, loop }
+          })
+          .filter((task): task is NonNullable<typeof task> => task !== null)
+
+        if (audioTasks.length === 0 && !unifiedAudioLoop && Object.keys(shotAudioLoops).length === 0) {
+          noAudioLoopWired = true
+        }
+
+        let cursor = 0
+        const workerCount = Math.min(concurrency, audioTasks.length)
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < audioTasks.length) {
+              const current = audioTasks[cursor++]
+              if (!current) break
+              const { row, subtitle, loop } = current
+              try {
+                const audioRes = await executeAudioLoop(loop, subtitle, runId)
+                if (audioRes.handled && audioRes.outputs?.AUDIO) {
+                  row.audio = audioRes.outputs.AUDIO
+                  generatedAudioCount += 1
+                  onStepOutputs?.({ ITEMS_JSON: JSON.stringify(rows) })
+                } else if (!audioRes.handled) {
+                  audioErrors.push(`${row.name || row.id}：${audioRes.reason || '语音生成未完成'}`)
+                }
+              } catch (err) {
+                audioErrors.push(
+                  `${row.name || row.id}：${err instanceof Error ? err.message : String(err)}`,
+                )
+              }
+            }
+          }),
+        )
+
+        if (generatedAudioCount === 0 && audioErrors.length > 0) {
+          throw new Error(`分镜语音生成失败：${audioErrors[0]}`)
+        }
+      }
+
+      // Phase 4: 将已有图片的分镜串联，叠加对应录音与字幕，合成为 MP4 视频输出
+      let videoUrl = ''
+      let videoNote = ''
+      const shotsWithImages = rows.filter((r) => Boolean(r.image?.trim()))
+      if (shotsWithImages.length > 0) {
+        const composed = await composeStoryboardVideo({
+          shots: shotsWithImages.map((r) => ({
+            id: r.id,
+            name: r.name,
+            image: r.image,
+            audio: r.audio,
+            subtitle: findSubtitleText(r.attrs),
+            durationSec: parseShotDurationSec(r.attrs),
+          })),
+          nodeTitle: step.title,
+        })
+        videoUrl = composed.url
+        videoNote = `已合成 ${composed.shotCount} 镜视频（${composed.durationSec.toFixed(1)}s）`
+      }
+
       const combined = rows
         .map((r, i) => {
           const p = resolvedInputs[`shot-${r.id}`]?.trim() || r.desc.trim()
@@ -1035,6 +1382,10 @@ export async function runAutoExecutor(
         noLoopWired ? '未连线内循环生图组件，跳过生图' : '',
         generatedCount > 0 ? `已输出 ${generatedCount} 张图片` : '',
         imageErrors.length > 0 ? `${imageErrors.length} 张生图失败` : '',
+        noAudioLoopWired ? '未连线内循环语音组件，跳过语音' : '',
+        generatedAudioCount > 0 ? `已合成 ${generatedAudioCount} 条语音` : '',
+        audioErrors.length > 0 ? `${audioErrors.length} 条语音失败` : '',
+        videoNote,
       ].filter(Boolean)
 
       return {
@@ -1043,6 +1394,7 @@ export async function runAutoExecutor(
           TEXT: textOut,
           ITEMS_JSON: JSON.stringify(rows),
           ...(firstImage ? { IMAGE: firstImage } : {}),
+          ...(videoUrl ? { VIDEO: videoUrl } : {}),
         },
         previewUrl: firstImage,
         previewText: textOut,
@@ -1053,8 +1405,344 @@ export async function runAutoExecutor(
       }
     }
 
+    case 'news-fetch': {
+      interface NewsRow {
+        id: string
+        name: string
+        desc: string
+        model?: string
+        result: string
+        lockPlan?: boolean
+        lockResult?: boolean
+      }
+
+      const mainPrompt = resolvedInputs.prompt?.trim() ?? ''
+      const itemsRaw = paramStr(step, 'items', '[]')
+      let rows: NewsRow[] = []
+      try {
+        const parsed = JSON.parse(itemsRaw) as Array<Record<string, unknown>>
+        if (Array.isArray(parsed)) {
+          rows = parsed.map((item, idx) => ({
+            id: String(item.id || `n${idx + 1}`),
+            name: String(item.name ?? ''),
+            desc: String(item.desc ?? ''),
+            model: String(item.model ?? ''),
+            result: String(item.result ?? ''),
+            lockPlan: item.lockPlan === true,
+            lockResult: item.lockResult === true,
+          }))
+        }
+      } catch {
+        rows = []
+      }
+
+      // Phase 1: 使用规划模型生成待抓取的资讯列表
+      const rawTimeoutSec = Number(step.params?.timeoutSec)
+      const timeoutMs =
+        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0
+          ? Math.round(rawTimeoutSec * 1000)
+          : 300_000
+      const allPlanLocked = rows.length > 0 && rows.every((r) => r.lockPlan === true)
+      const planModelId = paramStr(step, 'planModel')
+      let planNote = ''
+      if (allPlanLocked) {
+        planNote = '列表已全部锁定，跳过规划'
+      } else if (!mainPrompt) {
+        planNote = '未传入提示词，保留当前资讯列表'
+      } else if (!planModelId) {
+        planNote = '未选择列表规划模型，保留当前资讯列表'
+      } else {
+        const planStep: PlanStep = {
+          ...step,
+          params: {
+            ...step.params,
+            model: planModelId,
+            length: 8192,
+            temperature: 0.7,
+            timeoutMs,
+            modelProvider: paramStr(step, 'planModelProvider', paramStr(step, 'modelProvider')),
+            modelProtocol: paramStr(step, 'planModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions')),
+            apiBaseUrl: paramStr(step, 'planApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+            apiKeyEnv: paramStr(step, 'planApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+            ...(paramStr(step, 'planCliConfig') ? { cliConfig: paramStr(step, 'planCliConfig') } : {}),
+          },
+        }
+        const planPrompt = `你是一名专业的资讯编辑与信息检索规划师。请根据用户的需求，规划出需要抓取的资讯清单。
+
+请严格只输出一个标准 JSON 数组（不要输出任何解释或多余文字），每个元素包含以下中文字段：
+- "name": 资讯标题/主题名称（简明扼要，4-14字）
+- "desc": 抓取要求与关注要点（说明需要重点收集的事实、数据、来源或维度）
+
+用户需求：
+${mainPrompt}`
+
+        const planRes = await callAiText(planPrompt, undefined, planStep, runId)
+        if (!planRes.handled) {
+          throw new Error(planRes.reason || '列表规划模型未配置 API Key，无法生成资讯列表')
+        }
+        const generated = parseStoryboardJsonArray(planRes.outputs?.TEXT ?? '')
+        if (generated.length === 0) {
+          throw new Error(`列表规划模型（${planModelId}）未返回有效的资讯 JSON 数组`)
+        }
+        const count = Math.max(rows.length, generated.length)
+        const merged: NewsRow[] = []
+        for (let idx = 0; idx < count; idx += 1) {
+          const existing = rows[idx]
+          const g = generated[idx]
+          if (existing?.lockPlan) {
+            merged.push(existing)
+          } else if (g) {
+            merged.push({
+              id: existing?.id || `n${Date.now().toString(36)}${idx + 1}`,
+              name: String(g.name ?? `资讯 ${idx + 1}`),
+              desc: String(g.desc ?? ''),
+              model: existing?.model ?? '',
+              result: existing?.lockResult ? existing.result : '',
+              lockPlan: false,
+              lockResult: existing?.lockResult === true,
+            })
+          }
+        }
+        rows = merged
+        onStepOutputs?.({ ITEMS_JSON: JSON.stringify(rows) })
+        planNote = `已规划 ${rows.length} 条资讯`
+      }
+
+      // Phase 2: 并发执行每条资讯抓取
+      const autoFetch = step.params?.autoFetch !== false
+      let fetchedCount = 0
+      const fetchErrors: string[] = []
+      if (autoFetch) {
+        const concurrency = Math.max(1, Math.min(20, Number(step.params?.fetchConcurrency) || 5))
+        let rowModelMap: Record<
+          string,
+          { provider: string; protocol: string; baseURL: string; apiKeyEnv: string; cliConfig?: string }
+        > = {}
+        const rowCfgRaw = paramStr(step, 'rowModelConfigs')
+        if (rowCfgRaw) {
+          try {
+            rowModelMap = JSON.parse(rowCfgRaw)
+          } catch {
+            /* ignore */
+          }
+        }
+
+        const tasks = rows
+          .map((row) => {
+            if (row.lockResult) return null
+            const chosenModel = row.model?.trim() || paramStr(step, 'fetchModel')
+            if (!chosenModel) return null
+            const rowExtPrompt = resolvedInputs[`news-prompt-${row.id}`]?.trim() ?? ''
+            if (!row.name.trim() && !row.desc.trim() && !rowExtPrompt) return null
+            return { row, chosenModel, rowExtPrompt }
+          })
+          .filter((t): t is NonNullable<typeof t> => t !== null)
+
+        let cursor = 0
+        const workerCount = Math.min(concurrency, tasks.length)
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < tasks.length) {
+              const current = tasks[cursor++]
+              if (!current) break
+              const { row, chosenModel, rowExtPrompt } = current
+              const customOwner = rowModelMap[chosenModel]
+              const fetchStep: PlanStep = {
+                ...step,
+                type: 'text-to-text',
+                title: `${step.title} · ${row.name || row.id}`,
+                params: {
+                  model: chosenModel,
+                  length: 4096,
+                  temperature: 0.4,
+                  timeoutMs,
+                  modelProvider: customOwner?.provider || paramStr(step, 'fetchModelProvider', paramStr(step, 'modelProvider')),
+                  modelProtocol: customOwner?.protocol || paramStr(step, 'fetchModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions')),
+                  apiBaseUrl: customOwner?.baseURL || paramStr(step, 'fetchApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+                  apiKeyEnv: customOwner?.apiKeyEnv || paramStr(step, 'fetchApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+                  ...(customOwner?.cliConfig
+                    ? { cliConfig: customOwner.cliConfig }
+                    : paramStr(step, 'fetchCliConfig')
+                      ? { cliConfig: paramStr(step, 'fetchCliConfig') }
+                      : {}),
+                },
+              }
+              const itemPrompt = `你是一个静默执行并直接交付结果的抓取器。
+
+【严格交付要求】
+1. 只输出最终要交付的结果本身，严禁输出任何开场白、交付说明、执行步骤、状态汇报、解释或总结文字。
+2. 若需交付文案/文字资讯：直接输出干净的分段文案，多段之间用空行分隔。
+3. 若需交付图片、视频、音频、文档等文件：若可保存到本地，请统一保存到目录「${resolveMediaDir()}」中，然后只输出最终文件的本地绝对路径（每行一个，不要加编号、表格或说明）；否则只输出可直接访问的文件直链 URL（每行一个）。
+4. 若同时包含文件与文案，先逐行输出文件路径/直链，空一行后再输出最终文案。
+
+${mainPrompt ? `总体要求：${mainPrompt}\n` : ''}${rowExtPrompt ? `本条额外提示词：${rowExtPrompt}\n` : ''}资讯名称：${row.name}
+资讯描述：${row.desc}`
+
+              try {
+                const res = await callAiText(itemPrompt, undefined, fetchStep, runId)
+                if (res.handled && res.outputs?.TEXT) {
+                  row.result = res.outputs.TEXT.trim()
+                  fetchedCount += 1
+                  onStepOutputs?.({
+                    ITEMS_JSON: JSON.stringify(rows),
+                    [`news-out-${row.id}`]: row.result,
+                  })
+                } else if (!res.handled) {
+                  fetchErrors.push(`${row.name || row.id}：${res.reason || '未配置抓取模型 API Key'}`)
+                }
+              } catch (err) {
+                fetchErrors.push(
+                  `${row.name || row.id}：${err instanceof Error ? err.message : String(err)}`,
+                )
+              }
+            }
+          }),
+        )
+
+        if (fetchedCount === 0 && fetchErrors.length > 0) {
+          throw new Error(`资讯抓取失败：${fetchErrors[0]}`)
+        }
+      }
+
+      const perRowOutputs: Record<string, string> = {}
+      for (const r of rows) {
+        if (r.result) perRowOutputs[`news-out-${r.id}`] = r.result
+      }
+      const combinedText = rows
+        .map((r, i) => {
+          const body = r.result.trim() || r.desc.trim()
+          return body ? `## ${i + 1}. ${r.name || `资讯 ${i + 1}`}\n\n${body}` : ''
+        })
+        .filter(Boolean)
+        .join('\n\n---\n\n')
+
+      const notes = [
+        planNote,
+        !autoFetch ? '未开启自动抓取' : '',
+        fetchedCount > 0 ? `已抓取 ${fetchedCount} 条资讯` : '',
+        fetchErrors.length > 0 ? `${fetchErrors.length} 条抓取失败` : '',
+      ].filter(Boolean)
+
+      return {
+        handled: true,
+        outputs: {
+          TEXT: combinedText,
+          ITEMS_JSON: JSON.stringify(rows),
+          ...perRowOutputs,
+        },
+        previewText: combinedText,
+        logMessage:
+          notes.length > 0
+            ? `已完成 ${rows.length} 条资讯（${notes.join('，')}）`
+            : `已完成 ${rows.length} 条资讯`,
+      }
+    }
+
+    case 'video-editor': {
+      const project = parseEditorProject(paramStr(step, 'project'))
+      if (project.clips.length === 0) {
+        // Fallback: if timeline is empty but an upstream video/image was connected, render it directly
+        const fallbackMedia = Object.entries(resolvedInputs)
+          .filter(([k, v]) => (k === 'media' || k.startsWith('media#')) && v.trim())
+          .map(([, v]) => v.trim())
+        const fallbackAudios = Object.entries(resolvedInputs)
+          .filter(([k, v]) => (k === 'audio' || k.startsWith('audio#')) && v.trim())
+          .map(([, v]) => v.trim())
+
+        let cursor = 0
+        fallbackMedia.forEach((src, i) => {
+          const lower = src.toLowerCase().split(/[?#]/)[0]
+          const isVideo =
+            lower.startsWith('data:video/') ||
+            /\/api\/media\/vid-/i.test(lower) ||
+            /\.(mp4|webm|mov|m4v)$/.test(lower)
+          project.clips.push({
+            id: `auto-v-${i + 1}`,
+            kind: isVideo ? 'video' : 'image',
+            track: 0,
+            name: `素材 ${i + 1}`,
+            src,
+            start: cursor,
+            duration: 3.5,
+            trimStart: 0,
+            opacity: 1,
+            volume: 1,
+            motion: isVideo ? 'none' : 'auto-alternate',
+          })
+          cursor += 3.5
+        })
+        let aCursor = 0
+        fallbackAudios.forEach((src, i) => {
+          project.clips.push({
+            id: `auto-a-${i + 1}`,
+            kind: 'audio',
+            track: 0,
+            name: `音频 ${i + 1}`,
+            src,
+            start: aCursor,
+            duration: 3.5,
+            trimStart: 0,
+            volume: 1,
+          })
+          aCursor += 3.5
+        })
+      }
+
+      if (project.clips.length === 0) {
+        throw new Error(`节点「${step.title}」时间轴为空，请先打开剪辑器导入素材`)
+      }
+
+      const rendered = await renderVideoEditorProject({
+        project,
+        nodeTitle: step.title,
+      })
+
+      return {
+        handled: true,
+        outputs: { VIDEO: rendered.url },
+        logMessage: `FFmpeg 多轨导出完成（${rendered.clipCount} 个片段，${rendered.durationSec.toFixed(1)}s）`,
+      }
+    }
+
     case 'text-to-text':
       return callAiText(resolvedInputs.prompt ?? '', undefined, step, runId, onStreamText)
+
+    case 'text-to-audio': {
+      const text = (resolvedInputs.text ?? Object.values(resolvedInputs)[0] ?? '').trim()
+      if (!text) {
+        throw new Error(`节点「${step.title}」缺少要合成的文本输入`)
+      }
+      const protocol = paramStr(step, 'ttsProtocol', 'edge')
+      const voice = paramStr(step, 'ttsVoice', paramStr(step, 'voice', 'zh-CN-XiaoxiaoNeural'))
+      const rate = paramStr(step, 'ttsRate', paramStr(step, 'rate', '+0%'))
+      const pitch = paramStr(step, 'ttsPitch', paramStr(step, 'pitch', '+0Hz'))
+      const providerName = paramStr(step, 'ttsProviderName', protocol === 'edge' ? 'Edge TTS' : 'TTS')
+
+      let buf: Buffer
+      if (protocol === 'openai-tts') {
+        const baseURL = paramStr(step, 'ttsBaseURL')
+        const apiKeyEnv = paramStr(step, 'ttsApiKeyEnv')
+        const apiKey = apiKeyEnv ? resolveCredential(apiKeyEnv) ?? '' : ''
+        const model = paramStr(step, 'ttsModel', 'tts-1')
+        buf = await synthesizeOpenAiTts({ text, baseURL, apiKey, model, voice })
+      } else {
+        buf = await synthesizeEdgeTts({ text, voice, rate, pitch })
+      }
+
+      const audioUrl = await cacheGeneratedMedia({
+        kind: 'audio',
+        source: `data:audio/mpeg;base64,${buf.toString('base64')}`,
+        prompt: text,
+        model: `${providerName}:${voice}`,
+        nodeTitle: step.title,
+      })
+
+      return {
+        handled: true,
+        outputs: { AUDIO: audioUrl },
+        logMessage: `${providerName}（${voice}）语音合成完成（${Math.round(buf.byteLength / 1024)} KB）`,
+      }
+    }
 
     case 'image-to-text':
       return callAiText(
@@ -1088,10 +1776,92 @@ export async function runAutoExecutor(
       return callAiImage(resolvedInputs.prompt ?? '', step, runId, refImages)
     }
 
-    default:
+    default: {
+      if (isPublishNodeKind(step.type)) {
+        const platform = PUBLISH_PLATFORM_MAP[step.type]
+        const agentModelId = paramStr(step, 'agentModel')
+        const mediaPath = await resolveUploadFilePath(resolvedInputs.media)
+        const coverPath = await resolveUploadFilePath(resolvedInputs.cover)
+        const contentText = (resolvedInputs.content ?? '').trim()
+        const title = paramStr(step, 'title')
+        const tags = paramStr(step, 'tags')
+        const extraPrompt = paramStr(step, 'extraPrompt')
+        const publishMode = paramStr(step, 'publishMode', 'review')
+        const rawTimeoutSec = Number(step.params?.timeoutSec)
+        const timeoutSec = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? Math.min(3600, Math.round(rawTimeoutSec)) : 600
+        const timeoutMs = timeoutSec * 1000
+
+        if (!agentModelId) {
+          return {
+            handled: false,
+            reason: `节点「${step.title}」未指定本地执行 CLI，已转为等待外部带 Computer Use 能力的 MCP Agent 认领（平台：${platform.platformName}${mediaPath ? `，素材：${mediaPath}` : ''}）`,
+          }
+        }
+
+        const modeInstruction =
+          publishMode === 'publish'
+            ? '完成上传与信息填写后，点击「发布」按钮完成正式发布，并汇报发布结果与作品链接（如有）。'
+            : publishMode === 'draft'
+              ? '完成上传与信息填写后，点击「保存草稿 / 存草稿」，严禁直接正式发布。'
+              : '完成上传与所有信息填写后，停留在发布页面等待人工最后确认并点击发布，严禁替用户点击最终的「发布」按钮。'
+
+        const publishPrompt = `你正在执行「${platform.platformName}」作品发布任务，请使用你的桌面操作（Computer Use）能力操控本机已登录的真实浏览器完成以下操作：
+
+【目标平台】
+- 平台名称：${platform.platformName}
+- 发布页地址：${platform.uploadUrl}
+- 推荐操作流程：${platform.sop}
+
+【待发布素材（本机真实绝对路径，在系统文件选择框中直接粘贴路径即可上传）】
+- 作品文件（视频/图片）：${mediaPath || '（未接入，如页面需要请提示用户）'}
+- 封面图片：${coverPath || '（未提供，使用平台默认封面）'}
+
+【作品信息】
+- 作品标题：${title || '（未单独指定，请从下方正文/文案中提炼合适标题）'}
+- 话题标签：${tags || '（无）'}
+- 正文/文案：
+${contentText || '（无）'}
+${extraPrompt ? `\n【额外发布指令】\n${extraPrompt}\n` : ''}
+【发布策略（必须严格遵守）】
+- ${modeInstruction}
+
+【风控与异常处理】
+- 如果遇到需要扫码登录、短信验证、滑块/图形验证码，请立即停止点击，直接回复说明卡在什么验证步骤，等待人工处理。
+- 完成后简洁汇报最终状态（已填好待确认 / 已存草稿 / 已发布 + 链接或异常原因）。`
+
+        const agentStep: PlanStep = {
+          ...step,
+          type: 'text-to-text',
+          params: {
+            model: agentModelId,
+            length: 2048,
+            temperature: 0.2,
+            timeoutMs,
+            modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+            modelProtocol: paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'local-cli')),
+            apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+            apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+            ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+          },
+        }
+
+        const res = await withPublishMutex(() =>
+          callAiText(publishPrompt, undefined, agentStep, runId, onStreamText),
+        )
+        if (!res.handled) return res
+        const receipt = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || `已完成「${platform.platformName}」发布操作`
+        return {
+          handled: true,
+          outputs: { TEXT: receipt },
+          previewText: receipt,
+          logMessage: `${platform.title}：${receipt.slice(0, 80)}`,
+        }
+      }
+
       return {
         handled: false,
         reason: `未知节点类型 ${String(step.type)}，转由外部 Agent 处理`,
       }
+    }
   }
 }

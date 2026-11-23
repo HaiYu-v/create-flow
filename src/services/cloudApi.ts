@@ -21,6 +21,8 @@ export async function pingServer(baseUrl: string): Promise<PingResult> {
       version: data.version,
       mcpUrl: data.mcpUrl,
       dbPath: data.dbPath,
+      resourcesDir: data.resourcesDir,
+      defaultResourcesDir: data.defaultResourcesDir,
     }
   } catch (error) {
     return {
@@ -285,6 +287,12 @@ export interface CliSessionInfo {
   updatedAt: number
 }
 
+export interface CliModelInfo {
+  id: string
+  name: string
+  group?: string
+}
+
 export async function detectLocalClis(baseUrl: string): Promise<DetectedCli[]> {
   const root = cleanBaseUrl(baseUrl)
   const response = await fetch(`${root}/api/cli/detect`, { signal: AbortSignal.timeout(5000) })
@@ -305,4 +313,96 @@ export async function fetchCliSessions(
   if (!response.ok) return []
   const data = (await response.json()) as { sessions?: CliSessionInfo[] }
   return data.sessions ?? []
+}
+
+export async function fetchCliModels(
+  baseUrl: string,
+  tool: 'agy' | 'codex' | 'dsh' | 'custom',
+): Promise<CliModelInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/cli/models?tool=${encodeURIComponent(tool)}`,
+    { signal: AbortSignal.timeout(16000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { models?: CliModelInfo[] }
+  return data.models ?? []
+}
+
+/* ── Edge TTS 音色与试听 ───────────────────────────────── */
+
+export interface TtsVoiceInfo {
+  id: string
+  name: string
+  locale: string
+  gender: string
+}
+
+export async function fetchTtsVoices(baseUrl: string, refresh = false): Promise<TtsVoiceInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/tts/voices${refresh ? '?refresh=1' : ''}`,
+    { signal: AbortSignal.timeout(12000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { voices?: TtsVoiceInfo[] }
+  return data.voices ?? []
+}
+
+export async function synthesizeTtsPreview(
+  baseUrl: string,
+  payload: {
+    protocol?: 'edge' | 'openai-tts'
+    text: string
+    voice: string
+    rate?: string
+    pitch?: string
+    baseURL?: string
+    apiKeyEnv?: string
+    apiKey?: string
+    model?: string
+  },
+): Promise<Blob> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/tts/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!response.ok) {
+    const errText = await response.text().catch(() => `HTTP ${response.status}`)
+    throw new Error(errText || `HTTP ${response.status}`)
+  }
+  return response.blob()
+}
+
+/* ── 视频剪辑器 FFmpeg 导出渲染 ────────────────────────── */
+
+export async function renderVideoEditor(
+  baseUrl: string,
+  payload: { project: unknown; nodeTitle?: string },
+): Promise<{ url: string; durationSec: number; clipCount: number }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/video-editor/render`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(300_000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean
+    url?: string
+    durationSec?: number
+    clipCount?: number
+    error?: string
+  }
+  if (!response.ok || !data.url) {
+    throw new Error(data.error || `导出失败（HTTP ${response.status}）`)
+  }
+  return {
+    url: data.url,
+    durationSec: data.durationSec ?? 0,
+    clipCount: data.clipCount ?? 0,
+  }
 }

@@ -53,6 +53,8 @@ export interface PingResult {
   version?: string
   mcpUrl?: string
   dbPath?: string
+  resourcesDir?: string
+  defaultResourcesDir?: string
 }
 
 export type { NodeRuntimeState, PortType, StepExecutor }

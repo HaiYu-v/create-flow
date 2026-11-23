@@ -46,6 +46,7 @@ function normalizeProvider(raw: Partial<ModelProvider>): ModelProvider {
     cli = {
       tool,
       command: tool === 'custom' ? '' : tool,
+      model: '',
       sessionMode: 'new',
       sessionId: '',
       extraArgs: '',

@@ -3,7 +3,7 @@ import type { ImageCapabilities, ModelKind } from '@/types/model'
 import type { Edge, Node } from '@vue-flow/core'
 
 /** Only four data types travel along edges — the whole graph stays readable. */
-export type PortType = 'TEXT' | 'IMAGE' | 'AUDIO' | 'FILE'
+export type PortType = 'TEXT' | 'IMAGE' | 'AUDIO' | 'VIDEO' | 'FILE' | 'ANY'
 
 export type NodeCategory = 'input' | 'generate' | 'transform' | 'output'
 
@@ -12,8 +12,17 @@ export type NodeKind =
   | 'image-input'
   | 'text-to-image'
   | 'text-to-text'
+  | 'text-to-audio'
   | 'image-to-text'
   | 'storyboard'
+  | 'news-fetch'
+  | 'video-editor'
+  | 'publish-kuaishou'
+  | 'publish-xiaohongshu'
+  | 'publish-douyin'
+  | 'publish-bilibili'
+  | 'publish-wechat-mp'
+  | 'publish-pdd'
   | 'prompt-template'
   | 'preview'
   | 'save-file'

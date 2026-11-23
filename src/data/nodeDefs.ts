@@ -5,12 +5,17 @@ import {
   Group,
   Image as ImageIcon,
   ImagePlus,
+  Newspaper,
   Save,
   ScanEye,
+  Scissors,
+  Send,
   Sparkles,
   Type,
+  Volume2,
 } from '@lucide/vue'
 import type { NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
+import { PUBLISH_PLATFORMS, type PublishNodeKind } from './publishPlatforms'
 
 export const CATEGORY_META: Record<
   NodeCategory,
@@ -26,8 +31,42 @@ export const PORT_COLORS: Record<PortType, string> = {
   TEXT: '#4d93f8',
   IMAGE: '#e879f9',
   AUDIO: '#f7ad31',
+  VIDEO: '#4ed17e',
   FILE: '#81858c',
+  ANY: '#adb2b8',
 }
+
+const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEntries(
+  PUBLISH_PLATFORMS.map((p) => [
+    p.kind,
+    {
+      kind: p.kind,
+      title: p.title,
+      typeName: p.kind
+        .split('-')
+        .map((s) => s[0].toUpperCase() + s.slice(1))
+        .join(''),
+      category: 'output' as NodeCategory,
+      icon: Send,
+      description: `通过本地 Computer Use 智能体操作真实浏览器向「${p.platformName}」发布作品（自动串行防抢焦点）。`,
+      width: 316,
+      inputs: [
+        { id: 'media', label: '视频/图片', type: 'ANY' as PortType, optional: true },
+        { id: 'cover', label: '封面', type: 'IMAGE' as PortType, optional: true },
+        { id: 'content', label: '文案', type: 'TEXT' as PortType, optional: true },
+      ],
+      outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
+      widgets: [
+        { key: 'agentModel', label: '执行智能体', kind: 'model' as const, modelKind: 'text' as const, default: '' },
+        { key: 'publishMode', label: '发布策略', kind: 'select' as const, default: 'review', options: ['review', 'draft', 'publish'] },
+        { key: 'title', label: '作品标题', kind: 'text' as const, default: '', placeholder: '留空则从文案自动提取' },
+        { key: 'tags', label: '话题标签', kind: 'text' as const, default: '', placeholder: '#话题1 #话题2' },
+        { key: 'extraPrompt', label: '额外发布指令', kind: 'textarea' as const, rows: 2, default: '', placeholder: '如：定时明天18点、勾选原创声明…' },
+        { key: 'timeoutSec', label: '超时(秒)', kind: 'number' as const, default: 600, min: 0, max: 3600, step: 30 },
+      ],
+    },
+  ]),
+) as Record<PublishNodeKind, NodeDefinition>
 
 export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
   'text-input': {
@@ -188,6 +227,24 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
+  'text-to-audio': {
+    kind: 'text-to-audio',
+    title: '生成语音',
+    typeName: 'TextToAudio',
+    category: 'generate',
+    icon: Volume2,
+    description: '将输入文本合成为语音音频，支持 Edge TTS 及其他已配置的 TTS 服务与音色。',
+    width: 280,
+    inputs: [{ id: 'text', label: '文本', type: 'TEXT' }],
+    outputs: [{ id: 'AUDIO', label: '语音', type: 'AUDIO' }],
+    widgets: [
+      { key: 'ttsProvider', label: 'TTS 服务', kind: 'select', default: '', options: [] },
+      { key: 'voice', label: '音色', kind: 'select', default: '', options: [] },
+      { key: 'rate', label: '语速', kind: 'select', default: '', options: [] },
+      { key: 'pitch', label: '音调', kind: 'select', default: '', options: [] },
+    ],
+  },
+
   storyboard: {
     kind: 'storyboard',
     title: '分镜',
@@ -195,16 +252,18 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     category: 'generate',
     icon: Film,
     description: '支持文本模型 ReAct 自动拆解分镜，并通过内循环连线生图组件统一或单条独立生图与预览。',
-    width: 680,
+    width: 780,
     inputs: [
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
-      { id: 'prompt', label: '统一提示词', type: 'TEXT', optional: true },
+      { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
-    outputs: [],
+    outputs: [{ id: 'VIDEO', label: '视频', type: 'VIDEO' }],
     widgets: [
       { key: 'textModel', label: '分镜文本模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'imageConcurrency', label: '生图并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
       { key: 'autoGenerateImage', label: '自动生图', kind: 'toggle', default: false },
+      { key: 'audioConcurrency', label: '语音并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
+      { key: 'autoGenerateAudio', label: '自动语音', kind: 'toggle', default: false },
       {
         key: 'items',
         label: '分镜列表',
@@ -237,6 +296,58 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
+  'news-fetch': {
+    kind: 'news-fetch',
+    title: '资讯抓取',
+    typeName: 'NewsFetch',
+    category: 'generate',
+    icon: Newspaper,
+    description: '先用规划模型生成待抓取资讯列表，再用抓取模型并发执行抓取，支持统一输出与单条独立输入/输出。',
+    width: 720,
+    inputs: [{ id: 'prompt', label: '提示词', type: 'TEXT', optional: true }],
+    outputs: [{ id: 'TEXT', label: '全部资讯', type: 'TEXT' }],
+    widgets: [
+      { key: 'planModel', label: '列表规划模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'fetchModel', label: '统一抓取模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'fetchConcurrency', label: '抓取并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 300, min: 0, max: 3600, step: 30 },
+      { key: 'autoFetch', label: '自动抓取', kind: 'toggle', default: true },
+      {
+        key: 'items',
+        label: '资讯列表',
+        kind: 'textarea',
+        rows: 4,
+        default: '[]',
+      },
+    ],
+  },
+
+  'video-editor': {
+    kind: 'video-editor',
+    title: '视频剪辑',
+    typeName: 'VideoEditor',
+    category: 'transform',
+    icon: Scissors,
+    description: '专业多轨视频剪辑工作台：WebAV 60fps 实时画布拖拽缩放、音频波形时间轴与本机 FFmpeg 高质量导出。',
+    width: 340,
+    inputs: [
+      { id: 'media', label: '素材/分镜', type: 'ANY', optional: true, multiple: true },
+      { id: 'audio', label: '配音/BGM', type: 'AUDIO', optional: true, multiple: true },
+    ],
+    outputs: [{ id: 'VIDEO', label: '视频', type: 'VIDEO' }],
+    widgets: [
+      {
+        key: 'project',
+        label: '剪辑工程',
+        kind: 'textarea',
+        rows: 3,
+        default: '{"version":1,"width":1080,"height":1920,"fps":30,"bgColor":"#000000","clips":[]}',
+      },
+    ],
+  },
+
+  ...PUBLISH_NODE_DEFS,
+
   'prompt-template': {
     kind: 'prompt-template',
     title: '提示词模板',
@@ -265,16 +376,10 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'Preview',
     category: 'output',
     icon: Eye,
-    description: '查看并透传图片或文本结果，配合锁定可作为工作流缓存节点。',
+    description: '查看并透传任意图片、视频、语音或文本结果，配合锁定可作为工作流缓存节点。',
     width: 320,
-    inputs: [
-      { id: 'image', label: '图片', type: 'IMAGE', optional: true },
-      { id: 'text', label: '文本', type: 'TEXT', optional: true },
-    ],
-    outputs: [
-      { id: 'IMAGE', label: '图片', type: 'IMAGE' },
-      { id: 'TEXT', label: '文本', type: 'TEXT' },
-    ],
+    inputs: [{ id: 'in', label: '输入', type: 'ANY', optional: true }],
+    outputs: [{ id: 'OUT', label: '输出', type: 'ANY' }],
     widgets: [],
   },
 
@@ -288,6 +393,8 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 252,
     inputs: [
       { id: 'image', label: '图片', type: 'IMAGE', optional: true },
+      { id: 'video', label: '视频', type: 'VIDEO', optional: true },
+      { id: 'audio', label: '语音', type: 'AUDIO', optional: true },
       { id: 'text', label: '文本', type: 'TEXT', optional: true },
     ],
     outputs: [],

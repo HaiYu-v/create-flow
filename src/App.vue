@@ -16,6 +16,7 @@ import {
   Maximize2,
   Plus,
   Redo2,
+  Send,
   Sparkles,
   Trash,
   Undo2,
@@ -40,12 +41,17 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import BaseNode from '@/nodes/BaseNode.vue'
 import GroupNode from '@/nodes/GroupNode.vue'
 import ImageInputNode from '@/nodes/ImageInputNode.vue'
+import NewsFetchNode from '@/nodes/NewsFetchNode.vue'
 import PreviewNode from '@/nodes/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
+import PublishNode from '@/nodes/PublishNode.vue'
 import StoryboardNode from '@/nodes/StoryboardNode.vue'
 import TextInputNode from '@/nodes/TextInputNode.vue'
+import TextToAudioNode from '@/nodes/TextToAudioNode.vue'
 import TextToImageNode from '@/nodes/TextToImageNode.vue'
+import VideoEditorNode from '@/nodes/VideoEditorNode.vue'
 import { CATEGORY_META, NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
+import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -88,8 +94,17 @@ const nodeTypes = {
   'image-input': markRaw(ImageInputNode),
   'text-to-image': markRaw(TextToImageNode),
   'text-to-text': markRaw(BaseNode),
+  'text-to-audio': markRaw(TextToAudioNode),
   'image-to-text': markRaw(BaseNode),
   storyboard: markRaw(StoryboardNode),
+  'news-fetch': markRaw(NewsFetchNode),
+  'video-editor': markRaw(VideoEditorNode),
+  'publish-kuaishou': markRaw(PublishNode),
+  'publish-xiaohongshu': markRaw(PublishNode),
+  'publish-douyin': markRaw(PublishNode),
+  'publish-bilibili': markRaw(PublishNode),
+  'publish-wechat-mp': markRaw(PublishNode),
+  'publish-pdd': markRaw(PublishNode),
   'prompt-template': markRaw(PromptTemplateNode),
   preview: markRaw(PreviewNode),
   'save-file': markRaw(BaseNode),
@@ -186,19 +201,48 @@ const menuItems = computed<MenuItem[]>(() => {
   }
 
   if (state.kind === 'pane') {
+    const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
+    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor'])
+    const normalDefs = NODE_LIST.filter(
+      (def) => !specialKinds.has(def.kind) && !publishKinds.has(def.kind),
+    )
+    const specialDefs = NODE_LIST.filter((def) => specialKinds.has(def.kind))
+    const publishDefs = PUBLISH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
     return [
       { id: 'add-header', header: '添加节点' },
-      ...NODE_LIST.map((def) => ({
+      ...normalDefs.map((def) => ({
         id: `add:${def.kind}`,
         label: def.title,
         icon: def.icon,
       })),
-      { id: 'sep-1', separator: true },
+      {
+        id: 'special-components',
+        label: '特殊组件',
+        icon: Sparkles,
+        searchable: true,
+        children: [
+          ...specialDefs.map((def) => ({
+            id: `add:${def.kind}`,
+            label: def.title,
+            icon: def.icon,
+          })),
+          {
+            id: 'special-publish',
+            label: '发布作品',
+            icon: Send,
+            children: publishDefs.map((def) => ({
+              id: `add:${def.kind}`,
+              label: def.title,
+              icon: def.icon,
+            })),
+          },
+        ],
+      },
+      { id: 'sep-1', divider: true },
       { id: 'tidy', label: '整理布局', icon: LayoutGrid },
       { id: 'fit', label: '适应视图', icon: Maximize2 },
       { id: 'minimap', label: settings.showMinimap ? '隐藏小地图' : '显示小地图', icon: Map },
       { id: 'sep-2', separator: true },
-      { id: 'example', label: '载入示例工作流', icon: Sparkles },
       { id: 'clear', label: '清空画布', icon: Eraser, danger: true },
     ]
   }
@@ -837,7 +881,8 @@ onBeforeUnmount(() => {
             :zoom-on-double-click="false"
             :connection-mode="ConnectionMode.Loose"
             :connection-radius="42"
-            :elevate-edges-on-select="true"
+            :elevate-edges-on-select="false"
+            :elevate-nodes-on-select="false"
             @init="onInit"
             @connect="onConnect"
             @node-drag-start="graph.captureHistorySnapshot()"
