@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import Sortable from 'sortablejs'
 import { Lock, Workflow, X } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useTabsStore } from '@/stores/useTabsStore'
+import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 import type { WorkbenchTab } from '@/stores/useTabsStore'
 
@@ -11,10 +13,12 @@ const tabs = useTabsStore()
 const projects = useProjectStore()
 
 const menu = ref<{ x: number; y: number; key: string } | null>(null)
-const dragIndex = ref<number | null>(null)
 const renamingKey = ref<string | null>(null)
 const renameValue = ref('')
 const renameInput = ref<HTMLInputElement | null>(null)
+const tabListRef = ref<HTMLElement | null>(null)
+let tabSortable: Sortable | null = null
+let unlockAxis: (() => void) | null = null
 
 const menuItems = computed<MenuItem[]>(() => {
   const target = menu.value ? tabs.tabs.find((tab) => tab.key === menu.value!.key) : null
@@ -89,50 +93,75 @@ function onMenuSelect(action: string) {
   if (action === 'all') syncAfter(tabs.closeAll())
 }
 
-function onDragStart(event: DragEvent, index: number) {
-  if (tabs.tabs[index]?.locked) {
-    event.preventDefault()
-    return
-  }
-  dragIndex.value = index
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('text/plain', String(index))
-  }
-}
+onMounted(() => {
+  if (!tabListRef.value) return
+  tabSortable = Sortable.create(tabListRef.value, {
+    animation: 220,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    direction: 'horizontal',
+    swapThreshold: 0.65,
+    forceFallback: true,
+    fallbackOnBody: true,
+    fallbackTolerance: 3,
+    draggable: '[data-sortable-tab]',
+    filter: 'input, button, [data-locked="true"]',
+    preventOnFilter: false,
+    ghostClass: 'sortable-ghost',
+    fallbackClass: 'sortable-fallback',
+    onStart() {
+      unlockAxis?.()
+      unlockAxis = lockSortableFallbackAxis('x')
+    },
+    onMove(evt) {
+      if ((evt.related as HTMLElement | null)?.dataset?.locked === 'true') {
+        return false
+      }
+      return true
+    },
+    onEnd(evt) {
+      unlockAxis?.()
+      unlockAxis = null
+      const from = evt.oldDraggableIndex ?? evt.oldIndex
+      const to = evt.newDraggableIndex ?? evt.newIndex
+      if (from === undefined || to === undefined || from === to) return
+      // Revert DOM mutation so Vue's keyed v-for stays cleanly in sync
+      const parent = evt.from
+      const item = evt.item
+      item.remove()
+      const remaining = Array.from(parent.querySelectorAll('[data-sortable-tab]'))
+      const anchor =
+        remaining[from] ??
+        (remaining.length > 0 ? remaining[remaining.length - 1].nextSibling : null)
+      parent.insertBefore(item, anchor)
+      tabs.move(from, to)
+    },
+  })
+})
 
-function onDragOver(event: DragEvent, index: number) {
-  if (dragIndex.value === null) return
-  event.preventDefault()
-  if (dragIndex.value === index) return
-  tabs.move(dragIndex.value, index)
-  dragIndex.value = index
-}
-
-function onDragEnd() {
-  dragIndex.value = null
-}
+onBeforeUnmount(() => {
+  unlockAxis?.()
+  unlockAxis = null
+  tabSortable?.destroy()
+  tabSortable = null
+})
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2">
+  <div ref="tabListRef" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2">
     <div
-      v-for="(tab, index) in tabs.tabs"
+      v-for="tab in tabs.tabs"
       :key="tab.key"
-      class="group relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 transition"
+      data-sortable-tab
+      :data-locked="tab.locked ? 'true' : undefined"
+      class="group relative flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border px-2 transition-colors"
       :class="
         tab.key === tabs.activeKey
           ? 'border-[var(--tab-active-border)] bg-[var(--tab-active-bg)] text-ui-100'
           : 'border-transparent text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-200'
       "
       :title="tab.title"
-      draggable="true"
       @click="activate(tab.key)"
       @contextmenu="onTabMenu($event, tab.key)"
-      @dragstart="onDragStart($event, index)"
-      @dragover="onDragOver($event, index)"
-      @drop.prevent="onDragEnd"
-      @dragend="onDragEnd"
     >
       <Workflow
         :size="11"

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { generateText, hasToolCall, stepCountIs, streamText, tool } from 'ai'
+import { generateText, hasToolCall, stepCountIs, streamText, tool, type Tool } from 'ai'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
@@ -17,6 +17,12 @@ import { composeStoryboardVideo } from './videoComposer'
 import { renderVideoEditorProject } from './videoEditorRenderer'
 import { parseEditorProject } from '../src/types/videoEditor'
 import { isPublishNodeKind, PUBLISH_PLATFORM_MAP } from '../src/data/publishPlatforms'
+import { buildDirectSearchUrl, isSearchNodeKind, SEARCH_PLATFORM_MAP } from '../src/data/searchPlatforms'
+import { BROWSER_SPEC_MAP, isBrowserId, isSiteId } from '../src/data/siteSessions'
+import { resolvePublishTags } from '../src/data/publishTags'
+import { launchSiteSession } from './siteSessionRunner'
+import { withMaterialMcpTools } from './materialMcpClient'
+import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
 
 export interface AutoExecuteResult {
   handled: boolean
@@ -171,6 +177,7 @@ async function callAiText(
   step: PlanStep,
   runId: string,
   onStreamText?: (fullText: string) => void,
+  tools?: Record<string, Tool>,
 ): Promise<AutoExecuteResult> {
   if (paramStr(step, 'modelProtocol') === 'local-cli') {
     const cli = parseCliConfig(paramStr(step, 'cliConfig'))
@@ -216,6 +223,7 @@ async function callAiText(
         model,
         maxOutputTokens,
         temperature,
+        ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
         messages: [
           {
             role: 'user',
@@ -230,6 +238,7 @@ async function callAiText(
         model,
         maxOutputTokens,
         temperature,
+        ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
         prompt,
       })
 
@@ -954,11 +963,59 @@ export async function runAutoExecutor(
 ): Promise<AutoExecuteResult> {
   switch (step.type) {
     case 'text-input': {
+      const rawItems = paramStr(step, 'items')
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed) && parsed.length >= 2) {
+            const kvMap: Record<string, string> = {}
+            parsed.forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return
+              const obj = entry as Record<string, unknown>
+              const k = String(obj.key ?? '').trim() || `${step.title.trim() || step.id}_${idx + 1}`
+              kvMap[k] = String(obj.value ?? '')
+            })
+            const jsonText = JSON.stringify(kvMap, null, 2)
+            return {
+              handled: true,
+              outputs: { TEXT: jsonText, ...kvMap },
+              previewText: jsonText,
+            }
+          }
+        } catch {
+          /* fall back to single text */
+        }
+      }
       const text = String(step.params?.text ?? '')
       return { handled: true, outputs: { TEXT: text }, previewText: text }
     }
 
     case 'image-input': {
+      const rawItems = paramStr(step, 'items')
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed) && parsed.length >= 2) {
+            const kvMap: Record<string, string> = {}
+            let firstImg = ''
+            parsed.forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return
+              const obj = entry as Record<string, unknown>
+              const k = String(obj.key ?? '').trim() || `${step.title.trim() || step.id}_${idx + 1}`
+              const v = String(obj.value ?? '')
+              kvMap[k] = v
+              if (!firstImg && v.trim()) firstImg = v.trim()
+            })
+            return {
+              handled: true,
+              outputs: { IMAGE: firstImg, IMAGES_JSON: JSON.stringify(kvMap), ...kvMap },
+              previewUrl: firstImg || undefined,
+            }
+          }
+        } catch {
+          /* fall back to single file */
+        }
+      }
       const file = String(step.params?.file ?? '')
       return { handled: true, outputs: { IMAGE: file }, previewUrl: file || undefined }
     }
@@ -1041,6 +1098,1014 @@ export async function runAutoExecutor(
             : audio
               ? '已更新语音预览'
               : '已更新文本预览',
+      }
+    }
+
+    case 'api-request': {
+      const method = paramStr(step, 'method', 'GET').toUpperCase()
+      const urlTemplate = paramStr(step, 'url') || (resolvedInputs.url ?? '').trim()
+      if (!urlTemplate) {
+        throw new Error(`节点「${step.title}」缺少请求 URL`)
+      }
+      const authTypeRaw = paramStr(step, 'authType')
+      const credRef = paramStr(step, 'credentialRef')
+      const authType =
+        authTypeRaw === 'bearer' || authTypeRaw === 'apikey' || authTypeRaw === 'none'
+          ? authTypeRaw
+          : credRef
+            ? 'bearer'
+            : 'none'
+      const authHeaderName = paramStr(step, 'authHeaderName', 'X-API-Key')
+      const secret = authType !== 'none' && credRef ? resolveCredential(credRef) : undefined
+      if (authType !== 'none' && credRef && !secret) {
+        throw new Error(`节点「${step.title}」引用的密钥「${credRef}」未设置，请前往「设置 → 密钥」存入`)
+      }
+
+      const rawConcurrency = Number(step.params?.concurrency)
+      const concurrency = Number.isFinite(rawConcurrency)
+        ? Math.max(1, Math.min(20, Math.round(rawConcurrency)))
+        : 1
+      const batchMode = paramStr(step, 'batchMode', 'auto')
+      const rawTimeoutSec = Number(step.params?.timeoutSec)
+      const timeoutMs =
+        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 1
+          ? Math.min(600, Math.round(rawTimeoutSec)) * 1000
+          : 30_000
+      const headersRaw = paramStr(step, 'headers')
+      const headerRowsRaw = paramStr(step, 'headerRows')
+      const queryParamsRaw = paramStr(step, 'queryParams')
+      const formRowsRaw = paramStr(step, 'formRows')
+      const bodyType = paramStr(
+        step,
+        'bodyType',
+        method === 'GET' || method === 'DELETE' ? 'none' : 'json',
+      )
+      const bodyTemplate = paramStr(step, 'body')
+      const upstreamData = (resolvedInputs.data ?? resolvedInputs.body ?? '').trim()
+      const upstreamBody = (resolvedInputs.body ?? resolvedInputs.data ?? '').trim()
+      const upstreamUrl = (resolvedInputs.url ?? '').trim()
+      const extractPath = paramStr(step, 'extractPath')
+
+      const namedInputs: Record<string, string> = {}
+      for (const [k, v] of Object.entries(resolvedInputs)) {
+        if (!k.includes('#')) {
+          namedInputs[k] = v
+        }
+      }
+
+      const extractByPath = (obj: unknown, pathExpr: string): unknown => {
+        if (!pathExpr) return obj
+        let cur: unknown = obj
+        for (const seg of pathExpr.split('.').map((s) => s.trim()).filter(Boolean)) {
+          if (cur === null || cur === undefined) return undefined
+          if (Array.isArray(cur)) {
+            const idx = Number(seg)
+            cur = Number.isInteger(idx) ? cur[idx] : undefined
+          } else if (typeof cur === 'object') {
+            cur = (cur as Record<string, unknown>)[seg]
+          } else {
+            return undefined
+          }
+        }
+        return cur
+      }
+
+      const renderVars = (tpl: string, itemVal: string): string => {
+        let out = tpl
+          .replaceAll('{{item}}', itemVal)
+          .replaceAll('{{data}}', upstreamData)
+          .replaceAll('{{body}}', upstreamBody)
+          .replaceAll('{{url}}', upstreamUrl)
+        if (secret) out = out.replaceAll('{{SECRET}}', secret)
+        out = out.replace(/\{\{([^{}]+)\}\}/g, (full, rawKey: string) => {
+          const key = rawKey.trim()
+          if (!key) return full
+          if (key in namedInputs) return namedInputs[key]
+          const dotIdx = key.indexOf('.')
+          if (dotIdx > 0) {
+            const head = key.slice(0, dotIdx)
+            const subPath = key.slice(dotIdx + 1)
+            if (head in namedInputs && subPath) {
+              try {
+                const parsed = JSON.parse(namedInputs[head]) as unknown
+                const extracted = extractByPath(parsed, subPath)
+                if (extracted !== undefined && extracted !== null) {
+                  return typeof extracted === 'string' ? extracted : JSON.stringify(extracted)
+                }
+              } catch {
+                /* not JSON, fall through */
+              }
+            }
+          }
+          const v = resolveCredential(key)
+          return v ?? full
+        })
+        return out
+      }
+
+      const parseKvRows = (raw: string): Array<{ key: string; value: string; enabled: boolean }> => {
+        if (!raw) return []
+        try {
+          const parsed = JSON.parse(raw) as unknown
+          if (!Array.isArray(parsed)) return []
+          return parsed
+            .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+            .map((r) => ({
+              key: String(r.key ?? '').trim(),
+              value: String(r.value ?? ''),
+              enabled: r.enabled !== false,
+            }))
+            .filter((r) => r.enabled && r.key)
+        } catch {
+          return []
+        }
+      }
+
+      const appendQueryParams = (baseUrl: string, itemVal: string): string => {
+        const rows = parseKvRows(queryParamsRaw)
+        if (rows.length === 0) return baseUrl
+        try {
+          const u = new URL(baseUrl)
+          for (const r of rows) {
+            u.searchParams.append(renderVars(r.key, itemVal), renderVars(r.value, itemVal))
+          }
+          return u.toString()
+        } catch {
+          const qs = rows
+            .map((r) => `${encodeURIComponent(renderVars(r.key, itemVal))}=${encodeURIComponent(renderVars(r.value, itemVal))}`)
+            .join('&')
+          return baseUrl.includes('?') ? `${baseUrl}&${qs}` : `${baseUrl}?${qs}`
+        }
+      }
+
+      const parseHeaders = (itemVal: string): Record<string, string> => {
+        const result: Record<string, string> = {}
+        for (const row of parseKvRows(headerRowsRaw)) {
+          result[renderVars(row.key, itemVal)] = renderVars(row.value, itemVal)
+        }
+        const expanded = renderVars(headersRaw, itemVal).trim()
+        if (expanded) {
+          if (expanded.startsWith('{')) {
+            try {
+              const obj = JSON.parse(expanded) as Record<string, unknown>
+              for (const [k, v] of Object.entries(obj)) {
+                if (v !== undefined && v !== null) result[k] = String(v)
+              }
+            } catch {
+              /* fall through */
+            }
+          }
+          if (!expanded.startsWith('{')) {
+            for (const line of expanded.split(/\r?\n/)) {
+              const idx = line.indexOf(':')
+              if (idx <= 0) continue
+              const k = line.slice(0, idx).trim()
+              const v = line.slice(idx + 1).trim()
+              if (k) result[k] = v
+            }
+          }
+        }
+        if (secret) {
+          if (authType === 'bearer') {
+            const hasAuth = Object.keys(result).some((k) => k.toLowerCase() === 'authorization')
+            if (!hasAuth) result.Authorization = `Bearer ${secret}`
+          } else if (authType === 'apikey') {
+            const headerKey = authHeaderName || 'X-API-Key'
+            const hasKey = Object.keys(result).some((k) => k.toLowerCase() === headerKey.toLowerCase())
+            if (!hasKey) result[headerKey] = secret
+          }
+        }
+        return result
+      }
+
+      const usesItemPlaceholder = [urlTemplate, queryParamsRaw, headerRowsRaw, headersRaw, formRowsRaw, bodyTemplate].some(
+        (s) => s.includes('{{item}}'),
+      )
+
+      let items: string[] = ['']
+      if (batchMode === 'auto' && upstreamData && (usesItemPlaceholder || !bodyTemplate)) {
+        let parsedArr: unknown[] | null = null
+        if (upstreamData.startsWith('[')) {
+          try {
+            const arr = JSON.parse(upstreamData) as unknown
+            if (Array.isArray(arr)) parsedArr = arr
+          } catch {
+            parsedArr = null
+          }
+        }
+        if (parsedArr && parsedArr.length > 0) {
+          items = parsedArr.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)))
+        } else {
+          const lines = upstreamData.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+          if (lines.length > 1) items = lines
+          else items = [upstreamData]
+        }
+      } else if (batchMode === 'auto' && upstreamUrl) {
+        const lines = upstreamUrl.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+        if (lines.length > 1) items = lines
+      }
+
+      const results = new Array<string>(items.length)
+      let cursor = 0
+      let completed = 0
+      const workerCount = Math.min(concurrency, items.length)
+
+      const runOne = async (idx: number, itemVal: string): Promise<string> => {
+        const rawUrl = renderVars(
+          upstreamUrl && !paramStr(step, 'url') ? itemVal || upstreamUrl : urlTemplate,
+          itemVal,
+        ).trim()
+        const targetUrl = appendQueryParams(rawUrl, itemVal)
+        const reqHeaders = parseHeaders(itemVal)
+        let reqBody: string | undefined
+        if (method !== 'GET' && method !== 'DELETE' && bodyType !== 'none') {
+          if (bodyType === 'form') {
+            const params = new URLSearchParams()
+            for (const row of parseKvRows(formRowsRaw)) {
+              params.append(renderVars(row.key, itemVal), renderVars(row.value, itemVal))
+            }
+            reqBody = params.toString()
+            const hasCt = Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-type')
+            if (!hasCt) reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded'
+          } else {
+            const rawBody = bodyTemplate ? renderVars(bodyTemplate, itemVal) : itemVal || upstreamBody
+            reqBody = rawBody
+            const hasCt = Object.keys(reqHeaders).some((k) => k.toLowerCase() === 'content-type')
+            if (!hasCt && (bodyType === 'json' || rawBody.trim().startsWith('{'))) {
+              reqHeaders['Content-Type'] = 'application/json'
+            }
+          }
+        }
+        const resp = await fetch(targetUrl, {
+          method,
+          headers: reqHeaders,
+          body: reqBody,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        const respText = await resp.text()
+        if (!resp.ok) {
+          throw new Error(`第 ${idx + 1} 条请求失败 (${resp.status}): ${respText.slice(0, 200)}`)
+        }
+        if (extractPath) {
+          try {
+            const json = JSON.parse(respText) as unknown
+            const extracted = extractByPath(json, extractPath)
+            return extracted === undefined
+              ? ''
+              : typeof extracted === 'string'
+                ? extracted
+                : JSON.stringify(extracted, null, 2)
+          } catch {
+            return respText
+          }
+        }
+        try {
+          const json = JSON.parse(respText) as unknown
+          return JSON.stringify(json, null, 2)
+        } catch {
+          return respText
+        }
+      }
+
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < items.length) {
+            const idx = cursor++
+            results[idx] = await runOne(idx, items[idx])
+            completed++
+            onStreamText?.(
+              items.length > 1
+                ? `已完成 ${completed}/${items.length} 条请求（并发 ${workerCount}）…`
+                : results[idx].slice(0, 400),
+            )
+          }
+        }),
+      )
+
+      const finalOut =
+        results.length === 1
+          ? results[0]
+          : results.map((r, i) => `### 结果 ${i + 1}\n${r}`).join('\n\n')
+      return {
+        handled: true,
+        outputs: { JSON: finalOut, TEXT: finalOut, OUT: finalOut, VISUAL_CONFIG: paramStr(step, 'visualConfig') },
+        previewText: finalOut,
+        logMessage: `${method} 请求完成：共 ${items.length} 条（并发 ${workerCount}）`,
+      }
+    }
+
+    case 'api-filter': {
+      const userCriteria = ((resolvedInputs.criteria ?? '').trim() || paramStr(step, 'criteria')).trim()
+      if (!userCriteria) {
+        throw new Error(`节点「${step.title}」缺少筛选要求，请连接上游文本到「筛选要求」端口`)
+      }
+      const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
+      const modelId = paramStr(step, 'model')
+      if (!modelId) {
+        throw new Error(`节点「${step.title}」未选择判断模型`)
+      }
+      const apiDoc = paramStr(step, 'apiDoc')
+      const rawMaxKeep = Number(step.params?.maxKeep)
+      const maxKeep = Number.isFinite(rawMaxKeep) && rawMaxKeep > 0 ? Math.min(500, Math.round(rawMaxKeep)) : 0
+      const rawMaxSteps = Number(step.params?.maxSteps)
+      const maxSteps = Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 15
+
+      const locatePrimaryArray = (
+        root: unknown,
+      ): { path: string[]; items: unknown[]; meta: Record<string, unknown> } | null => {
+        const extractScalarMeta = (obj: unknown, prefix = '', depth = 0): Record<string, unknown> => {
+          const out: Record<string, unknown> = {}
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj) || depth > 2) return out
+          for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+            const p = prefix ? `${prefix}.${k}` : k
+            if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+              out[p] = typeof v === 'string' && v.length > 160 ? `${v.slice(0, 160)}…` : v
+            } else if (typeof v === 'object' && !Array.isArray(v) && depth < 2) {
+              Object.assign(out, extractScalarMeta(v, p, depth + 1))
+            }
+          }
+          return out
+        }
+
+        if (Array.isArray(root)) {
+          return { path: [], items: root, meta: {} }
+        }
+        if (root && typeof root === 'object') {
+          const queue: Array<{ path: string[]; val: unknown; depth: number }> = [
+            { path: [], val: root, depth: 0 },
+          ]
+          while (queue.length > 0) {
+            const cur = queue.shift()!
+            if (Array.isArray(cur.val)) {
+              return { path: cur.path, items: cur.val, meta: extractScalarMeta(root) }
+            }
+            if (cur.val && typeof cur.val === 'object' && cur.depth < 4) {
+              for (const [k, v] of Object.entries(cur.val as Record<string, unknown>)) {
+                if (v && typeof v === 'object') {
+                  queue.push({ path: [...cur.path, k], val: v, depth: cur.depth + 1 })
+                }
+              }
+            }
+          }
+        }
+        return null
+      }
+
+      const compactForPrompt = (val: unknown, depth = 0): unknown => {
+        if (val === null || val === undefined) return val
+        if (typeof val === 'string') {
+          if (val.startsWith('data:image/')) return '[base64_image]'
+          return val.length > 240 ? `${val.slice(0, 240)}…` : val
+        }
+        if (typeof val === 'number' || typeof val === 'boolean') return val
+        if (Array.isArray(val)) {
+          if (depth >= 2) return `[Array(${val.length})]`
+          return val.slice(0, 5).map((x) => compactForPrompt(x, depth + 1))
+        }
+        if (typeof val === 'object') {
+          if (depth >= 3) return '[Object]'
+          const out: Record<string, unknown> = {}
+          const entries = Object.entries(val as Record<string, unknown>).slice(0, 18)
+          for (const [k, v] of entries) {
+            out[k] = compactForPrompt(v, depth + 1)
+          }
+          return out
+        }
+        return String(val)
+      }
+
+      // Check if one or more `api-request` nodes are bound as ReAct tools
+      interface BoundApiTool {
+        nodeId: string
+        name: string
+        step: PlanStep
+      }
+      let boundApiTools: BoundApiTool[] = []
+      const rawToolsJson = paramStr(step, 'apiToolsJson')
+      if (rawToolsJson) {
+        try {
+          const parsed = JSON.parse(rawToolsJson) as unknown
+          if (Array.isArray(parsed)) {
+            boundApiTools = parsed.filter(
+              (t): t is BoundApiTool =>
+                Boolean(t && typeof t === 'object' && typeof (t as BoundApiTool).nodeId === 'string' && (t as BoundApiTool).step),
+            )
+          }
+        } catch {
+          boundApiTools = []
+        }
+      }
+
+      // === Mode A: ReAct Agent Loop with connected `api-request` nodes as callable tools ===
+      if (boundApiTools.length > 0) {
+        const cfg = getApiConfig(step)
+        if (!cfg) {
+          return {
+            handled: false,
+            reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
+          }
+        }
+
+        const model = buildLanguageModel(
+          cfg,
+          modelId,
+          paramStr(step, 'modelProvider', 'custom'),
+          runId,
+          `${step.id}-react`,
+        )
+
+        interface CallBatch {
+          callId: number
+          toolName: string
+          rawRoot: unknown
+          arrayPath: string[]
+          items: unknown[]
+        }
+
+        const batches: CallBatch[] = []
+        const keptItems: unknown[] = []
+        const keptFingerprints = new Set<string>()
+        let finishSummary = ''
+
+        const getForwardedInputsForTool = (nodeId: string): Record<string, string> => {
+          const prefix = `__apiTool__${nodeId}__`
+          const out: Record<string, string> = {}
+          for (const [k, v] of Object.entries(resolvedInputs)) {
+            if (k.startsWith(prefix)) {
+              out[k.slice(prefix.length)] = v
+            }
+          }
+          return out
+        }
+
+        const tools = {
+          call_api: tool({
+            description:
+              '调用已连入的 API 请求组件获取一页数据。可通过 vars 注入/覆盖 {{变量名}}，通过 queryOverrides 设置/覆盖 URL Query 参数（如分页 page、cursor），通过 bodyPatch 合并修改 JSON 请求体字段。返回 callId、分页元信息 paginationMeta 以及带 _idx 编号的本页数据摘要。',
+            inputSchema: z.object({
+              toolName: z
+                .string()
+                .optional()
+                .describe('要调用的 API 组件名称；仅接入 1 个 API 组件时可省略'),
+              vars: z
+                .record(z.string(), z.string())
+                .optional()
+                .describe('注入或覆盖 {{变量名}} 的键值对，如 { "page": "2", "cursor": "xxx" }'),
+              queryOverrides: z
+                .record(z.string(), z.string())
+                .optional()
+                .describe('直接新增或覆盖 URL Query 参数，如 { "page": "2", "page_size": "20" }'),
+              bodyPatch: z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe('浅合并到 JSON 请求体中的字段，如 { "page": 2, "cursor": "xxx" }'),
+            }),
+            execute: async ({ toolName, vars, queryOverrides, bodyPatch }) => {
+              const target =
+                (toolName ? boundApiTools.find((t) => t.name === toolName) : undefined) ??
+                boundApiTools[0]
+              if (!target) {
+                return { ok: false, error: '未找到可调用的 API 组件' }
+              }
+
+              const clonedParams: Record<string, string | number | boolean> = { ...target.step.params }
+              clonedParams.concurrency = 1
+              clonedParams.batchMode = 'single'
+
+              // Apply queryOverrides to queryParams
+              if (queryOverrides && Object.keys(queryOverrides).length > 0) {
+                let qRows: Array<{ key: string; value: string; enabled: boolean }> = []
+                try {
+                  const p = JSON.parse(String(clonedParams.queryParams ?? '[]')) as unknown
+                  if (Array.isArray(p)) qRows = p as Array<{ key: string; value: string; enabled: boolean }>
+                } catch {
+                  qRows = []
+                }
+                for (const [k, v] of Object.entries(queryOverrides)) {
+                  const existing = qRows.find((r) => r.key === k)
+                  if (existing) {
+                    existing.value = String(v)
+                    existing.enabled = true
+                  } else {
+                    qRows.push({ key: k, value: String(v), enabled: true })
+                  }
+                }
+                clonedParams.queryParams = JSON.stringify(qRows)
+              }
+
+              // Apply bodyPatch to JSON body
+              if (bodyPatch && Object.keys(bodyPatch).length > 0) {
+                let baseObj: Record<string, unknown> = {}
+                const rawBody = String(clonedParams.body ?? '').trim()
+                if (rawBody) {
+                  try {
+                    const parsedBody = JSON.parse(rawBody) as unknown
+                    if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
+                      baseObj = parsedBody as Record<string, unknown>
+                    }
+                  } catch {
+                    /* ignore non-JSON body */
+                  }
+                }
+                clonedParams.body = JSON.stringify({ ...baseObj, ...bodyPatch }, null, 2)
+                if (!clonedParams.bodyType || clonedParams.bodyType === 'none') {
+                  clonedParams.bodyType = 'json'
+                }
+              }
+
+              const callStep: PlanStep = {
+                ...target.step,
+                params: clonedParams,
+              }
+              const callInputs: Record<string, string> = {
+                ...getForwardedInputsForTool(target.nodeId),
+                ...(vars ?? {}),
+              }
+
+              const callId = batches.length + 1
+              onStreamText?.(
+                `第 ${callId} 次调用「${target.name}」获取数据中…（当前已保留 ${keptItems.length} 条）`,
+              )
+
+              try {
+                const execRes = await runAutoExecutor(callStep, callInputs, `${runId}-c${callId}`)
+                const txt = (execRes.previewText ?? execRes.outputs?.JSON ?? execRes.outputs?.TEXT ?? '').trim()
+                if (!txt) {
+                  return { ok: true, callId, toolName: target.name, itemCount: 0, items: [], rawSnippet: '' }
+                }
+                let parsed: unknown
+                try {
+                  parsed = JSON.parse(txt) as unknown
+                } catch {
+                  return {
+                    ok: true,
+                    callId,
+                    toolName: target.name,
+                    isJson: false,
+                    rawSnippet: txt.slice(0, 1200),
+                  }
+                }
+
+                const located = locatePrimaryArray(parsed)
+                const items = located?.items ?? []
+                const arrayPath = located?.path ?? []
+                batches.push({
+                  callId,
+                  toolName: target.name,
+                  rawRoot: parsed,
+                  arrayPath,
+                  items,
+                })
+
+                onStreamText?.(
+                  `第 ${callId} 次调用「${target.name}」返回 ${items.length} 条，正在评估筛选…（已保留 ${keptItems.length} 条）`,
+                )
+
+                return {
+                  ok: true,
+                  callId,
+                  toolName: target.name,
+                  paginationMeta: located?.meta ?? {},
+                  itemCount: items.length,
+                  items: items.slice(0, 50).map((it, idx) => ({
+                    _idx: idx,
+                    data: compactForPrompt(it),
+                  })),
+                }
+              } catch (err) {
+                return {
+                  ok: false,
+                  callId,
+                  toolName: target.name,
+                  error: err instanceof Error ? err.message : String(err),
+                }
+              }
+            },
+          }),
+
+          keep_items: tool({
+            description:
+              '从某次 call_api 返回的批次中，按 _idx 编号保留符合用户筛选要求的原始数据条目（自动去重）。',
+            inputSchema: z.object({
+              callId: z.number().int().min(1).describe('call_api 返回的 callId'),
+              indices: z.array(z.number().int().min(0)).describe('符合筛选要求的数据 _idx 编号列表'),
+            }),
+            execute: async ({ callId, indices }) => {
+              const batch = batches.find((b) => b.callId === callId)
+              if (!batch) {
+                return { ok: false, error: `未找到 callId=${callId} 对应的数据批次` }
+              }
+              let newlyAdded = 0
+              for (const idx of indices) {
+                if (maxKeep > 0 && keptItems.length >= maxKeep) break
+                if (idx < 0 || idx >= batch.items.length) continue
+                const item = batch.items[idx]
+                const fp = JSON.stringify(item)
+                if (keptFingerprints.has(fp)) continue
+                keptFingerprints.add(fp)
+                keptItems.push(item)
+                newlyAdded++
+              }
+              onStreamText?.(
+                `已调用 API ${batches.length} 次，累计保留 ${keptItems.length}${maxKeep > 0 ? `/${maxKeep}` : ''} 条符合条件的数据…`,
+              )
+              return {
+                ok: true,
+                newlyAdded,
+                keptTotal: keptItems.length,
+                reachedMaxKeep: maxKeep > 0 && keptItems.length >= maxKeep,
+              }
+            },
+          }),
+
+          get_progress: tool({
+            description: '查看当前已调用 API 次数、已保留数据条数及上限。',
+            inputSchema: z.object({}),
+            execute: async () => ({
+              totalCalls: batches.length,
+              keptTotal: keptItems.length,
+              maxKeep,
+              availableTools: boundApiTools.map((t) => ({
+                name: t.name,
+                method: t.step.params.method,
+                url: t.step.params.url,
+              })),
+            }),
+          }),
+
+          finish_filter: tool({
+            description: '当已收集够满足要求的数据、或分页已到达末尾没有更多数据时调用此工具结束筛选。',
+            inputSchema: z.object({
+              summary: z.string().describe('简短中文总结（说明共调用了几页/几次、保留了多少条）'),
+            }),
+            execute: async ({ summary }) => {
+              finishSummary = summary
+              return { done: true, keptTotal: keptItems.length, summary }
+            },
+          }),
+        }
+
+        const toolsDesc = boundApiTools
+          .map(
+            (t) =>
+              `- 「${t.name}」: ${String(t.step.params.method ?? 'GET')} ${String(t.step.params.url ?? '')}`,
+          )
+          .join('\n')
+
+        const systemPrompt = [
+          '你是一个具备 ReAct 工具循环能力的 API 数据采集与筛选 Agent。你可以自主多次调用已连入的 API 请求组件（如翻页/游标分页），逐批审查返回的数据，只保留符合用户筛选条件的条目。',
+          '',
+          '已接入的可调用 API 工具：',
+          toolsDesc,
+          '',
+          apiDoc ? `【用户提供的 API 调用与分页说明】\n${apiDoc}\n` : '',
+          `【数据筛选要求】\n${userCriteria}`,
+          maxKeep > 0 ? `\n【数量上限】最多保留 ${maxKeep} 条；一旦 keptTotal 达到 ${maxKeep} 条请立即调用 finish_filter 结束。` : '',
+          '',
+          '工作流程（ReAct）：',
+          '1. 调用 call_api 获取第 1 页（或按 API 调用说明传入初始参数）。',
+          '2. 仔细审查本页返回的 items，将所有符合筛选要求的 _idx 通过 keep_items 保留。',
+          '3. 根据 paginationMeta（如 has_more、cursor、next_cursor、total、page）以及用户的 API 调用说明与数量要求，决定是否继续调用 call_api 拉取下一页；若没有更多数据、本页返回 0 条、或已达保留数量上限，则立即调用 finish_filter 结束。',
+          '4. 严禁编造数据；所有保留的数据均由 keep_items 直接取自原始 API 响应。',
+        ]
+          .filter(Boolean)
+          .join('\n')
+
+        const result = await generateText({
+          model,
+          system: systemPrompt,
+          prompt: '请开始按要求调用 API 获取数据并筛选保留符合条件的条目。',
+          tools,
+          temperature: 0.1,
+          maxOutputTokens: 4096,
+          stopWhen: [stepCountIs(maxSteps), hasToolCall('finish_filter')],
+        })
+
+        // Rebuild output preserving the wrapper structure of the first successful API batch
+        let resultRoot: unknown = keptItems
+        const firstBatch = batches[0]
+        if (firstBatch && firstBatch.arrayPath.length > 0 && firstBatch.rawRoot && typeof firstBatch.rawRoot === 'object') {
+          const cloned = JSON.parse(JSON.stringify(firstBatch.rawRoot)) as Record<string, unknown>
+          let cursor: Record<string, unknown> = cloned
+          for (let i = 0; i < firstBatch.arrayPath.length - 1; i++) {
+            cursor = cursor[firstBatch.arrayPath[i]] as Record<string, unknown>
+          }
+          cursor[firstBatch.arrayPath[firstBatch.arrayPath.length - 1]] = keptItems
+          resultRoot = cloned
+        }
+
+        const finalOut = JSON.stringify(resultRoot, null, 2)
+        return {
+          handled: true,
+          outputs: { JSON: finalOut, TEXT: finalOut, OUT: finalOut, VISUAL_CONFIG: visualCfgOut },
+          previewText: finalOut,
+          logMessage:
+            finishSummary ||
+            `ReAct 筛选完成：调用 API ${batches.length} 次，共保留 ${keptItems.length} 条（${result.steps.length} 步）`,
+        }
+      }
+
+      // === Mode B: Fallback when static JSON is wired directly without an `api-request` tool ===
+      const rawData = (resolvedInputs.apiTool ?? resolvedInputs.data ?? '').trim()
+      if (!rawData) {
+        throw new Error(`节点「${step.title}」请连入至少一个「API 请求」节点到「API 工具」端口，或提供上游 JSON 数据`)
+      }
+
+      let parsedRoot: unknown
+      try {
+        parsedRoot = JSON.parse(rawData) as unknown
+      } catch {
+        throw new Error(`节点「${step.title}」上游输入不是合法 JSON，无法筛选`)
+      }
+
+      const located = locatePrimaryArray(parsedRoot)
+      const targetPath = located?.path ?? null
+      const targetArray = located?.items ?? null
+
+      if (!targetArray) {
+        throw new Error(`节点「${step.title}」未在 JSON 中找到可筛选的列表数组`)
+      }
+
+      if (targetArray.length === 0) {
+        const emptyOut = JSON.stringify(parsedRoot, null, 2)
+        return {
+          handled: true,
+          outputs: { JSON: emptyOut, TEXT: emptyOut, OUT: emptyOut },
+          previewText: emptyOut,
+          logMessage: '上游列表为空（0 条）',
+        }
+      }
+
+      const CHUNK_SIZE = 30
+      const totalChunks = Math.ceil(targetArray.length / CHUNK_SIZE)
+      const keptIndices = new Set<number>()
+
+      for (let c = 0; c < totalChunks; c++) {
+        const start = c * CHUNK_SIZE
+        const end = Math.min(targetArray.length, start + CHUNK_SIZE)
+        const slice = targetArray.slice(start, end).map((item, offset) => ({
+          _idx: start + offset,
+          data: compactForPrompt(item),
+        }))
+
+        onStreamText?.(
+          totalChunks > 1
+            ? `正在由 AI 筛选第 ${c + 1}/${totalChunks} 批数据（共 ${targetArray.length} 条）…`
+            : `正在由 AI 筛选 ${targetArray.length} 条数据…`,
+        )
+
+        const filterPrompt = [
+          '你是一个严谨的数据筛选助手。请逐条检查下方带有 `_idx` 编号的数据项，严格按照用户的【筛选要求】判断哪些数据符合条件需要保留。',
+          '',
+          `【筛选要求】\n${userCriteria}`,
+          maxKeep > 0 ? `\n【数量上限】最多保留 ${maxKeep} 条最符合要求的数据。` : '',
+          '',
+          `【待筛选数据（共 ${slice.length} 条）】`,
+          JSON.stringify(slice, null, 2),
+          '',
+          '请严格只输出一个合法 JSON 对象（不要任何多余说明或 Markdown 包裹），格式如下：',
+          '{ "keepIndices": [0, 3, 5] }',
+          '说明：keepIndices 中仅填写符合要求的数据的 `_idx` 整数编号；若全部不符合则输出 { "keepIndices": [] }。',
+        ]
+          .filter(Boolean)
+          .join('\n')
+
+        const aiStep: PlanStep = {
+          ...step,
+          type: 'text-to-text',
+          params: {
+            ...step.params,
+            model: modelId,
+            length: 2048,
+            temperature: 0.1,
+          },
+        }
+
+        const aiRes = await callAiText(filterPrompt, undefined, aiStep, runId)
+        if (!aiRes.handled) return aiRes
+        const respRaw = (aiRes.outputs?.TEXT ?? aiRes.previewText ?? '').trim()
+        const fence = respRaw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+        const cand = fence ? fence[1].trim() : respRaw
+        const firstB = cand.indexOf('{')
+        const lastB = cand.lastIndexOf('}')
+        let indices: number[] = []
+        if (firstB >= 0 && lastB > firstB) {
+          try {
+            const obj = JSON.parse(cand.slice(firstB, lastB + 1)) as { keepIndices?: unknown }
+            if (Array.isArray(obj.keepIndices)) {
+              indices = obj.keepIndices
+                .map((n) => Number(n))
+                .filter((n) => Number.isInteger(n) && n >= start && n < end)
+            }
+          } catch {
+            /* ignore */
+          }
+        } else {
+          const arrMatch = cand.match(/\[[\s\d,]*\]/)
+          if (arrMatch) {
+            try {
+              const arr = JSON.parse(arrMatch[0]) as unknown[]
+              indices = arr
+                .map((n) => Number(n))
+                .filter((n) => Number.isInteger(n) && n >= start && n < end)
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+
+        for (const idx of indices) keptIndices.add(idx)
+      }
+
+      let filteredItems = targetArray.filter((_, idx) => keptIndices.has(idx))
+      if (maxKeep > 0 && filteredItems.length > maxKeep) {
+        filteredItems = filteredItems.slice(0, maxKeep)
+      }
+
+      let resultRoot: unknown
+      if (targetPath && targetPath.length > 0) {
+        const cloned = JSON.parse(JSON.stringify(parsedRoot)) as Record<string, unknown>
+        let cursor: Record<string, unknown> = cloned
+        for (let i = 0; i < targetPath.length - 1; i++) {
+          cursor = cursor[targetPath[i]] as Record<string, unknown>
+        }
+        cursor[targetPath[targetPath.length - 1]] = filteredItems
+        resultRoot = cloned
+      } else {
+        resultRoot = filteredItems
+      }
+
+      const finalOut = JSON.stringify(resultRoot, null, 2)
+      return {
+        handled: true,
+        outputs: { JSON: finalOut, TEXT: finalOut, OUT: finalOut, VISUAL_CONFIG: visualCfgOut },
+        previewText: finalOut,
+        logMessage: `AI 筛选完成：从 ${targetArray.length} 条中保留 ${filteredItems.length} 条`,
+      }
+    }
+
+    case 'ego-agent': {
+      const modelId = paramStr(step, 'model')
+      if (!modelId) {
+        throw new Error(`节点「${step.title}」未选择执行模型`)
+      }
+      const rawPrompt = paramStr(step, 'prompt')
+      const rawStartUrl = paramStr(step, 'startUrl')
+      const upstreamData = (resolvedInputs.data ?? '').trim()
+
+      const namedInputs: Record<string, string> = {}
+      for (const [k, v] of Object.entries(resolvedInputs)) {
+        if (!k.includes('#')) namedInputs[k] = v
+      }
+
+      const renderVars = (tpl: string): string =>
+        tpl.replace(/\{\{([^{}]+)\}\}/g, (full, rawKey: string) => {
+          const key = rawKey.trim()
+          if (!key) return full
+          if (key in namedInputs) return namedInputs[key]
+          const cred = resolveCredential(key)
+          return cred ?? full
+        })
+
+      const finalStartUrl = renderVars(rawStartUrl).trim()
+      const finalPrompt = renderVars(rawPrompt).trim() || upstreamData
+      if (!finalPrompt) {
+        throw new Error(`节点「${step.title}」缺少浏览器任务指令`)
+      }
+
+      const rawMaxSteps = Number(step.params?.maxSteps)
+      const maxSteps =
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 15
+      const rawTimeoutSec = Number(step.params?.timeoutSec)
+      const scriptTimeoutMs =
+        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 10
+          ? Math.min(300, Math.round(rawTimeoutSec)) * 1000
+          : 60_000
+
+      // Read live ego-browser skill guide matching the installed Ego version
+      const skillGuide = await getEgoSkillGuide()
+
+      // If user explicitly picked a local CLI model, delegate directly with skill context
+      if (paramStr(step, 'modelProtocol') === 'local-cli') {
+        const cliTask = [
+          '请使用本机已安装的 ego-browser 完成以下浏览器任务，并直接输出结果：',
+          finalStartUrl ? `起始网址：${finalStartUrl}` : '',
+          `任务指令：\n${finalPrompt}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+        const res = await callAiText(cliTask, undefined, { ...step, type: 'text-to-text' }, runId, onStreamText)
+        if (!res.handled) return res
+        const text = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+        return {
+          handled: true,
+          outputs: { TEXT: text, OUT: text },
+          previewText: text,
+          logMessage: `Ego Agent (CLI) 完成：返回 ${text.length} 字`,
+        }
+      }
+
+      const cfg = getApiConfig(step)
+      if (!cfg) {
+        return {
+          handled: false,
+          reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
+        }
+      }
+
+      const model = buildLanguageModel(
+        cfg,
+        modelId,
+        paramStr(step, 'modelProvider', 'custom'),
+        runId,
+        `${step.id}-ego-react`,
+      )
+
+      let scriptCount = 0
+      let finishedResult = ''
+      const stepLog: string[] = []
+
+      const tools = {
+        run_ego_script: tool({
+          description:
+            '在 `ego-browser nodejs` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接复用本机已登录的 Ego 浏览器）。每次调用会返回 stdout / stderr。',
+          inputSchema: z.object({
+            summary: z
+              .string()
+              .optional()
+              .describe('本步操作的简短中文说明（如「打开搜索页并提取列表」）'),
+            code: z
+              .string()
+              .describe(
+                '要执行的 ESM JavaScript 脚本（严格遵循 ego-browser 技能包 API，如 taskSpace / page.goto / page.snapshot / page.click / page.evaluate 等，并用 console.log 输出需要查看的信息）',
+              ),
+          }),
+          execute: async ({ code, summary }) => {
+            scriptCount++
+            const label = summary?.trim() || `执行浏览器脚本 #${scriptCount}`
+            stepLog.push(`[${scriptCount}] ${label}`)
+            onStreamText?.(`${stepLog.join('\n')}\n\n正在执行…`)
+
+            const res = await runEgoNodeScript(code, scriptTimeoutMs)
+            stepLog[stepLog.length - 1] = `[${scriptCount}] ${label} (${res.ok ? '成功' : '失败'})`
+            onStreamText?.(stepLog.join('\n'))
+            return res
+          },
+        }),
+
+        finish: tool({
+          description: '完成所有浏览器操作后调用此工具结束，并输出最终结果给下游节点。',
+          inputSchema: z.object({
+            result: z.string().describe('最终要输出给用户和下游节点的完整结果（Markdown、JSON 或纯文本）'),
+          }),
+          execute: async ({ result }) => {
+            finishedResult = result
+            return { done: true }
+          },
+        }),
+      }
+
+      const systemPrompt = [
+        '你是 CreateFlow 内置的「Ego 浏览器 Agent」，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器完成任务。',
+        '',
+        '核心规则：',
+        '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本；不需要自己拼 shell 命令或处理 PowerShell 转义，直接写纯 JS 代码（支持 top-level await 和中文）即可。',
+        '2. 整个任务尽量复用同一个 TaskSpace（记录第一次返回的 spaceId，后续轮次用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`），避免重复开大量窗口或标签页。',
+        '3. 尽量用 `page.evaluate(...)` 一次性提取列表/结构化数据，减少无效轮次；所有需要查看的返回值请用 `console.log(...)` 打印。',
+        '4. 若遇到需要人工登录、短信验证或滑块/人机验证，请立即停止尝试并调用 `finish` 说明卡在哪一步。',
+        '5. 完成后务必调用 `finish({ result })` 输出干净、可直接供下游使用的最终结果。',
+        '',
+        '=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
+        skillGuide,
+      ].join('\n')
+
+      const userTaskPrompt = [
+        finalStartUrl ? `【起始网址】\n${finalStartUrl}` : '',
+        `【任务指令】\n${finalPrompt}`,
+        upstreamData && !rawPrompt.includes('{{') ? `【上游输入参考数据】\n${upstreamData.slice(0, 6000)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+
+      onStreamText?.('正在启动 Ego 浏览器 Agent…')
+
+      const result = await generateText({
+        model,
+        system: systemPrompt,
+        prompt: userTaskPrompt,
+        tools,
+        temperature: 0.2,
+        maxOutputTokens: 4096,
+        stopWhen: [stepCountIs(maxSteps), hasToolCall('finish')],
+      })
+
+      const finalOut = (finishedResult || result.text || '').trim() || '已完成 Ego 浏览器任务'
+      return {
+        handled: true,
+        outputs: { TEXT: finalOut, OUT: finalOut },
+        previewText: finalOut,
+        logMessage: `Ego 浏览器 Agent 完成：执行 ${scriptCount} 次脚本（${result.steps.length} 步）`,
       }
     }
 
@@ -1776,6 +2841,173 @@ ${mainPrompt ? `总体要求：${mainPrompt}\n` : ''}${rowExtPrompt ? `本条额
       return callAiImage(resolvedInputs.prompt ?? '', step, runId, refImages)
     }
 
+    case 'material-list': {
+      const raw = paramStr(step, 'selectedAssets', '[]')
+      let items: Array<{
+        id?: number
+        name?: string
+        kind?: string
+        ext?: string
+        link?: string
+        description?: string
+        tags?: string[]
+      }> = []
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) items = parsed
+      } catch {
+        items = []
+      }
+      if (items.length === 0) {
+        throw new Error(`节点「${step.title}」尚未选择素材，请先点击「选择素材」勾选`)
+      }
+      const links = items.map((a) => (a.link ?? '').trim()).filter(Boolean)
+      const outPrimary = links.length === 1 ? links[0] : links.join('\n')
+      const mdLines = items.map((a, idx) => {
+        const tagPart = Array.isArray(a.tags) && a.tags.length > 0 ? ` [${a.tags.join(' / ')}]` : ''
+        const descPart = a.description?.trim() ? `\n  - 说明：${a.description.trim()}` : ''
+        return `${idx + 1}. **${a.name || `素材 ${idx + 1}`}**（${a.kind || 'file'}）${tagPart}\n  - 链接：${a.link || '（无）'}${descPart}`
+      })
+      const text = mdLines.join('\n')
+      const perItemOutputs: Record<string, string> = {}
+      for (const a of items) {
+        if (a.id !== undefined && a.link?.trim()) {
+          perItemOutputs[`mat-out-${a.id}`] = a.link.trim()
+        }
+      }
+      return {
+        handled: true,
+        outputs: { OUT: outPrimary, TEXT: text, ...perItemOutputs },
+        previewText: text,
+        logMessage: `素材列表：已输出 ${items.length} 个素材`,
+      }
+    }
+
+    case 'material-extract': {
+      const agentModelId = paramStr(step, 'agentModel')
+      const userPrompt = paramStr(step, 'prompt')
+      const upstreamPrompt = (resolvedInputs.prompt ?? '').trim()
+      const rawLimit = Number(step.params?.limit)
+      const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, Math.round(rawLimit)) : 10
+      const rawTimeoutSec = Number(step.params?.timeoutSec)
+      const timeoutSec =
+        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0
+          ? Math.min(3600, Math.round(rawTimeoutSec))
+          : 180
+      const timeoutMs = timeoutSec * 1000
+
+      if (!userPrompt && !upstreamPrompt) {
+        throw new Error(`节点「${step.title}」缺少提取提示词，请填写提示词或连接上游需求`)
+      }
+      if (!agentModelId) {
+        return {
+          handled: false,
+          reason: `节点「${step.title}」未指定本地 MCP 执行 AI（如 DSH），已转为等待外部 Agent 认领`,
+        }
+      }
+
+      const extractPrompt = `你正在执行本地「素材工作台（Material Workbench）」的素材检索与提取任务请直接调用已注册\`mcp__material__*\` 系列 MCP 工具（本stdio MCP：\`material-workbench.exe --mcp\`，库内存储素材超链接与元数据，不存文件本体），不要自己写脚本或绕MCP
+【提取要求${userPrompt || '根据下方上游需求检索最匹配的相关素材'}
+${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
+【数量限制- 最多返${limit} 条最相关的素材
+【极速执行约束（必须严格遵守，防止超时）1. **仅通过 \`mcp__material__*\` 查询素材库的元数据与超链接（1~2 次工具调用内完成*2. **严禁打开、读取或解析任何本地文件本体（如 \`.html\`、\`.pdf\`、\`.md\`、视图片等）或访问外部网址**（除非上方【提取要求】明确要求读取文件正文内容）3. 拿到 MCP 返回的素材元数据后，**立刻输出 Markdown 列表并结束任*，不要再执行额外的详情读取或扩展操作
+【输出要求- 直接输出清晰、结构化Markdown 列表（不要寒暄或工具调用过程废话），每条包含：素ID、名称、类型（image/video/audio 等）、标签、完整超链接/本地路径、简介及匹配理由- 若库中没有完全匹配的素材，请明确说明并给出最接近的候选或缺失提示。`
+
+      const agentStep: PlanStep = {
+        ...step,
+        type: 'text-to-text',
+        params: {
+          model: agentModelId,
+          length: 8192,
+          temperature: 0.2,
+          timeoutMs,
+          modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+          modelProtocol: paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'local-cli')),
+          apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+          apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+          ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+        },
+      }
+
+      const res =
+        paramStr(agentStep, 'modelProtocol') === 'local-cli'
+          ? await callAiText(extractPrompt, undefined, agentStep, runId, onStreamText)
+          : await withMaterialMcpTools((tools) =>
+              callAiText(extractPrompt, undefined, agentStep, runId, onStreamText, tools),
+            )
+      if (!res.handled) return res
+      const text = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || '已完成素材提取'
+      return {
+        handled: true,
+        outputs: { TEXT: text },
+        previewText: text,
+        logMessage: `素材提取：返回 ${text.length} 字`,
+      }
+    }
+
+    case 'material-save': {
+      const agentModelId = paramStr(step, 'agentModel')
+      const userPrompt = paramStr(step, 'prompt')
+      const rawMedia = (resolvedInputs.media ?? '').trim()
+      const resolvedMedia = rawMedia ? (await resolveUploadFilePath(rawMedia)) || rawMedia : ''
+      const contentText = (resolvedInputs.content ?? '').trim()
+      const rawTimeoutSec = Number(step.params?.timeoutSec)
+      const timeoutSec =
+        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0
+          ? Math.min(3600, Math.round(rawTimeoutSec))
+          : 180
+      const timeoutMs = timeoutSec * 1000
+
+      if (!resolvedMedia && !contentText && !userPrompt) {
+        throw new Error(`节点「${step.title}」没有待存入的素材链接或信息，请连接上游或填写存入提示词`)
+      }
+      if (!agentModelId) {
+        return {
+          handled: false,
+          reason: `节点「${step.title}」未指定本地 MCP 执行 AI（如 DSH），已转为等待外部 Agent 认领`,
+        }
+      }
+
+      const savePrompt = `你正在执行本地「素材工作台（Material Workbench）」的素材入库任务请直接调用已注册\`mcp__material__*\` 系列 MCP 工具（本stdio MCP：\`material-workbench.exe --mcp\`，库内只存超链接和元数据，不存文件本体），不要自己写脚本或直接改 SQLite
+【待存入素材- 素材超链/ 本机路径：${resolvedMedia || '（未单独接入，请从下方素材信息或提示词中提取链接/路径'}
+- 上游素材信息 / 文案${contentText || '（无）'}
+
+【存入提示词 / 归类规则${userPrompt || '将上述素材以合适的名称、类型、简洁描述及已有或新建的合适标签存入素材库'}
+
+【输出要求- 仅调\`mcp__material__*\` 完成存入（不要读取大文件本体或执行多余步骤），存入后立刻输出简洁的入库回执（包含存入的素材 ID、名称、超链接/路径、打上的标签）并结束任务。`
+
+      const agentStep: PlanStep = {
+        ...step,
+        type: 'text-to-text',
+        params: {
+          model: agentModelId,
+          length: 8192,
+          temperature: 0.2,
+          timeoutMs,
+          modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+          modelProtocol: paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'local-cli')),
+          apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+          apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+          ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+        },
+      }
+
+      const res =
+        paramStr(agentStep, 'modelProtocol') === 'local-cli'
+          ? await callAiText(savePrompt, undefined, agentStep, runId, onStreamText)
+          : await withMaterialMcpTools((tools) =>
+              callAiText(savePrompt, undefined, agentStep, runId, onStreamText, tools),
+            )
+      if (!res.handled) return res
+      const text = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || '已完成素材存入'
+      return {
+        handled: true,
+        outputs: { TEXT: text },
+        previewText: text,
+        logMessage: `素材存入：${text.slice(0, 80)}`,
+      }
+    }
+
     default: {
       if (isPublishNodeKind(step.type)) {
         const platform = PUBLISH_PLATFORM_MAP[step.type]
@@ -1784,9 +3016,18 @@ ${mainPrompt ? `总体要求：${mainPrompt}\n` : ''}${rowExtPrompt ? `本条额
         const coverPath = await resolveUploadFilePath(resolvedInputs.cover)
         const contentText = (resolvedInputs.content ?? '').trim()
         const title = paramStr(step, 'title')
-        const tags = paramStr(step, 'tags')
+        const summary = paramStr(step, 'summary')
+        const tags = resolvePublishTags(step.params?.tagGroups, paramStr(step, 'tags')).join(' ')
+        const summaryWithTags = summary && tags ? `${summary}\n${tags}` : summary || ''
         const extraPrompt = paramStr(step, 'extraPrompt')
-        const publishMode = paramStr(step, 'publishMode', 'review')
+        const publishMode = paramStr(step, 'publishMode', 'draft')
+        const scheduleAt = paramStr(step, 'scheduleAt').replace('T', ' ')
+        const siteSessionId = paramStr(step, 'siteSessionId')
+        const rawBrowser = paramStr(step, 'siteSessionBrowser')
+        const rawSite = paramStr(step, 'siteSessionSite')
+        const siteSessionName = paramStr(step, 'siteSessionName')
+        const rawProfileMode = paramStr(step, 'siteSessionProfileMode')
+        const siteSessionProfileDir = paramStr(step, 'siteSessionProfileDirectory')
         const rawTimeoutSec = Number(step.params?.timeoutSec)
         const timeoutSec = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? Math.min(3600, Math.round(rawTimeoutSec)) : 600
         const timeoutMs = timeoutSec * 1000
@@ -1794,60 +3035,171 @@ ${mainPrompt ? `总体要求：${mainPrompt}\n` : ''}${rowExtPrompt ? `本条额
         if (!agentModelId) {
           return {
             handled: false,
-            reason: `节点「${step.title}」未指定本地执行 CLI，已转为等待外部带 Computer Use 能力的 MCP Agent 认领（平台：${platform.platformName}${mediaPath ? `，素材：${mediaPath}` : ''}）`,
+            reason: `节点「${step.title}」未指定本地执行 CLI，已转为等待外部具 Computer Use 能力的 MCP Agent 认领（平台：${platform.platformName}${siteSessionName ? `，账号：${siteSessionName}` : ''}${mediaPath ? `，素材：${mediaPath}` : ''}）`,
           }
         }
 
         const modeInstruction =
           publishMode === 'publish'
             ? '完成上传与信息填写后，点击「发布」按钮完成正式发布，并汇报发布结果与作品链接（如有）。'
-            : publishMode === 'draft'
-              ? '完成上传与信息填写后，点击「保存草稿 / 存草稿」，严禁直接正式发布。'
-              : '完成上传与所有信息填写后，停留在发布页面等待人工最后确认并点击发布，严禁替用户点击最终的「发布」按钮。'
+            : publishMode === 'schedule'
+              ? scheduleAt
+                ? `完成上传与信息填写后，开启/勾选「定时发布」，将发布时间精确设置为「${scheduleAt}」（到分钟），然后点击定时发布/确认按钮完成排期并汇报结果。`
+                : '完成上传与信息填写后，开启/勾选「定时发布」（如未指定具体时间请提示用户），完成定时排期并汇报结果。'
+              : '完成上传与信息填写后，点击「保存草稿 / 存草稿」，严禁直接正式发布。'
 
-        const publishPrompt = `你正在执行「${platform.platformName}」作品发布任务，请使用你的桌面操作（Computer Use）能力操控本机已登录的真实浏览器完成以下操作：
+        const res = await withPublishMutex(async () => {
+          const agentProtocol = paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions'))
 
-【目标平台】
-- 平台名称：${platform.platformName}
-- 发布页地址：${platform.uploadUrl}
-- 推荐操作流程：${platform.sop}
+          const publishPrompt = [
+            `你正在执行「${platform.platformName}」作品发布任务，请通过 ego-browser 直接操控本机已登录的 Ego 浏览器完成以下发布流程：`,
+            '',
+            '【目标平台】',
+            `- 平台名称：${platform.platformName}`,
+            `- 发布页地址：${platform.uploadUrl}`,
+            `- 推荐操作流程：${platform.sop}`,
+            siteSessionName ? `- 目标账号参考：${siteSessionName}` : '',
+            '',
+            '【待发布素材（本机真实绝对路径，在 ego-browser 中通过文件选择器 / FileChooser 传入绝对路径即可上传）】',
+            `- 作品文件（视频/图片）：${mediaPath || '（未接入，如页面需要请提示用户）'}`,
+            `- 封面图片：${coverPath || '（未提供，使用平台默认封面）'}`,
+            '',
+            '【作品信息】',
+            `- 作品标题：${title || '（未单独指定，请从下方正文/文案中提炼合适标题）'}`,
+            `- 作品简介：${summaryWithTags || '（未单独指定，使用下方正文/文案）'}`,
+            `- 话题标签：${tags || '（无）'}`,
+            `- 正文/文案：${contentText || '（无）'}`,
+            extraPrompt ? `\n【额外发布指令】\n${extraPrompt}` : '',
+            '',
+            '【发布策略（必须严格遵守）】',
+            `- ${modeInstruction}`,
+            '',
+            '【风控与异常处理】',
+            '- 如果遇到需要扫码登录、短信验证、滑块/图形验证码，请立即停止操作并调用 finish 说明卡在什么验证步骤，等待人工处理。',
+            '- 完成后请调用 finish 简洁汇报最终状态（已存草稿 / 已定时 / 已发布 + 作品链接或异常原因）。',
+          ]
+            .filter(Boolean)
+            .join('\n')
 
-【待发布素材（本机真实绝对路径，在系统文件选择框中直接粘贴路径即可上传）】
-- 作品文件（视频/图片）：${mediaPath || '（未接入，如页面需要请提示用户）'}
-- 封面图片：${coverPath || '（未提供，使用平台默认封面）'}
+          const agentStep: PlanStep = {
+            ...step,
+            type: 'text-to-text',
+            params: {
+              model: agentModelId,
+              length: 8192,
+              temperature: 0.2,
+              timeoutMs,
+              modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+              modelProtocol: agentProtocol,
+              apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+              apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+              ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+            },
+          }
 
-【作品信息】
-- 作品标题：${title || '（未单独指定，请从下方正文/文案中提炼合适标题）'}
-- 话题标签：${tags || '（无）'}
-- 正文/文案：
-${contentText || '（无）'}
-${extraPrompt ? `\n【额外发布指令】\n${extraPrompt}\n` : ''}
-【发布策略（必须严格遵守）】
-- ${modeInstruction}
+          // Legacy fallback only when user explicitly selected a local CLI
+          if (agentProtocol === 'local-cli') {
+            return callAiText(publishPrompt, undefined, agentStep, runId, onStreamText)
+          }
 
-【风控与异常处理】
-- 如果遇到需要扫码登录、短信验证、滑块/图形验证码，请立即停止点击，直接回复说明卡在什么验证步骤，等待人工处理。
-- 完成后简洁汇报最终状态（已填好待确认 / 已存草稿 / 已发布 + 链接或异常原因）。`
+          // Default: Built-in ReAct loop + ego-browser skill (no external CLI needed!)
+          const cfg = getApiConfig(agentStep)
+          if (!cfg) {
+            return {
+              handled: false,
+              reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
+            }
+          }
 
-        const agentStep: PlanStep = {
-          ...step,
-          type: 'text-to-text',
-          params: {
-            model: agentModelId,
-            length: 2048,
+          const skillGuide = await getEgoSkillGuide()
+          const model = buildLanguageModel(
+            cfg,
+            agentModelId,
+            paramStr(agentStep, 'modelProvider', 'custom'),
+            runId,
+            `${step.id}-publish-ego`,
+          )
+
+          const perScriptTimeoutMs =
+            timeoutMs > 0 ? Math.min(180_000, Math.max(30_000, Math.round(timeoutMs / 2))) : 90_000
+          let scriptCount = 0
+          let finishedResult = ''
+          const stepLog: string[] = []
+
+          const tools = {
+            run_ego_script: tool({
+              description:
+                '在 `ego-browser nodejs` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接复用本机已登录的 Ego 浏览器）。每次调用会返回 stdout / stderr。',
+              inputSchema: z.object({
+                summary: z
+                  .string()
+                  .optional()
+                  .describe('本步操作的简短中文说明（如「打开发布页并上传视频」）'),
+                code: z
+                  .string()
+                  .describe(
+                    '要执行的 ESM JavaScript 脚本（严格遵循 ego-browser 技能包 API，如 taskSpace / page.goto / page.snapshot / page.click / page.fill / FileChooser 等，并用 console.log 输出页面状态）',
+                  ),
+              }),
+              execute: async ({ code, summary }) => {
+                scriptCount++
+                const label = summary?.trim() || `执行发布脚本 #${scriptCount}`
+                stepLog.push(`[${scriptCount}] ${label}`)
+                onStreamText?.(`${stepLog.join('\n')}\n\n正在执行…`)
+
+                const scriptRes = await runEgoNodeScript(code, perScriptTimeoutMs)
+                stepLog[stepLog.length - 1] = `[${scriptCount}] ${label} (${scriptRes.ok ? '成功' : '失败'})`
+                onStreamText?.(stepLog.join('\n'))
+                return scriptRes
+              },
+            }),
+
+            finish: tool({
+              description: '完成发布/存草稿/定时发布后调用此工具结束，并汇报最终回执。',
+              inputSchema: z.object({
+                result: z.string().describe('简洁的发布结果回执（已存草稿 / 已定时 / 已发布 + 链接或异常原因）'),
+              }),
+              execute: async ({ result }) => {
+                finishedResult = result
+                return { done: true }
+              },
+            }),
+          }
+
+          const systemPrompt = [
+            `你是 CreateFlow 内置的「${platform.platformName}」自动发布 Agent，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器完成作品上传与发布。`,
+            '',
+            '核心规则：',
+            '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本；直接写纯 JS 代码（支持 top-level await 和中文）即可，无需处理 shell 转义。',
+            '2. 整个发布任务只使用同一个 TaskSpace（记录首次返回的 spaceId，后续轮次用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`）。',
+            '3. 上传本地视频/封面文件时，使用 ego-browser 文档中的文件选择器（FileChooser）API 传入本机绝对路径，上传完成后等待进度条或预览就绪再填写标题、简介、话题标签。',
+            '4. 严格遵守【发布策略】：若为「存草稿」绝不可误点正式发布；若遇到登录/验证码拦截立即停止并调用 `finish` 说明。',
+            '',
+            '=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
+            skillGuide,
+          ].join('\n')
+
+          onStreamText?.(`正在启动 Ego 浏览器执行「${platform.platformName}」发布…`)
+
+          const reactRes = await generateText({
+            model,
+            system: systemPrompt,
+            prompt: publishPrompt,
+            tools,
             temperature: 0.2,
-            timeoutMs,
-            modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
-            modelProtocol: paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'local-cli')),
-            apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
-            apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
-            ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
-          },
-        }
+            maxOutputTokens: 4096,
+            stopWhen: [stepCountIs(25), hasToolCall('finish')],
+          })
 
-        const res = await withPublishMutex(() =>
-          callAiText(publishPrompt, undefined, agentStep, runId, onStreamText),
-        )
+          const receiptText =
+            (finishedResult || reactRes.text || '').trim() || `已完成「${platform.platformName}」发布操作`
+          return {
+            handled: true,
+            outputs: { TEXT: receiptText },
+            previewText: receiptText,
+            logMessage: `${platform.title}（Ego ReAct ${scriptCount} 步）：${receiptText.slice(0, 80)}`,
+          }
+        })
         if (!res.handled) return res
         const receipt = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || `已完成「${platform.platformName}」发布操作`
         return {
@@ -1858,10 +3210,851 @@ ${extraPrompt ? `\n【额外发布指令】\n${extraPrompt}\n` : ''}
         }
       }
 
+      if (isSearchNodeKind(step.type)) {
+        const platform = SEARCH_PLATFORM_MAP[step.type]
+        const agentModelId = paramStr(step, 'agentModel')
+        const keyword = paramStr(step, 'keyword') || (resolvedInputs.keyword ?? '').trim()
+        const rawLimit = Number(step.params?.limit)
+        const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(100, Math.round(rawLimit)) : 10
+        const extraPrompt = paramStr(step, 'extraPrompt')
+        const siteSessionId = paramStr(step, 'siteSessionId')
+        const rawBrowser = paramStr(step, 'siteSessionBrowser')
+        const rawSite = paramStr(step, 'siteSessionSite')
+        const siteSessionName = paramStr(step, 'siteSessionName')
+        const rawProfileMode = paramStr(step, 'siteSessionProfileMode')
+        const siteSessionProfileDir = paramStr(step, 'siteSessionProfileDirectory')
+        const rawTimeoutSec = Number(step.params?.timeoutSec)
+        const timeoutSec = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? Math.min(3600, Math.round(rawTimeoutSec)) : 300
+        const timeoutMs = timeoutSec * 1000
+
+        if (!keyword) {
+          throw new Error(`节点「${step.title}」缺少搜索词，请在节点内填写或连接上游搜索词`)
+        }
+
+        const filterValues: Record<string, string> = {}
+        const nonDefaultFilterLines: string[] = []
+        for (const f of platform.filters) {
+          const val = paramStr(step, `filter_${f.key}`, f.default)
+          filterValues[f.key] = val
+          if (val !== f.default) {
+            const opt = f.options.find((o) => o.value === val)
+            nonDefaultFilterLines.push(`- ${f.label}：${opt ? opt.label : val}`)
+          }
+        }
+        const directUrl = buildDirectSearchUrl(step.type, keyword, filterValues)
+        const filterInstructionBlock =
+          nonDefaultFilterLines.length > 0
+            ? `【需要手动切换的筛选条件（其余保持页面默认即可，无需点击）】\n${nonDefaultFilterLines.join('\n')}`
+            : `【筛选条件】\n- 全部为默认（综合/不限），**无需打开筛选面板，也无需任何筛选点击**，打开页面后直接提取结果！`
+
+        if (!agentModelId) {
+          return {
+            handled: false,
+            reason: `节点「${step.title}」未指定本地执行 CLI，已转为等待外部 MCP Agent 认领（平台：${platform.platformName}，搜索词：${keyword}）`,
+          }
+        }
+
+        const res = await withPublishMutex(async () => {
+          let sessionContextBlock = ''
+          if (siteSessionId && isBrowserId(rawBrowser) && isSiteId(rawSite)) {
+            const browserLabel = BROWSER_SPEC_MAP[rawBrowser].name
+            sessionContextBlock = `
+【参考登录会话（后台静默抓取，无需主动弹出可见浏览器窗口）- 浏览器：${browserLabel}
+- 账号会话：${siteSessionName || siteSessionId}${siteSessionProfileDir ? `\n- 浏览器配置：${siteSessionProfileDir}` : ''}
+- 请优先在后台静默完成网页抓取/检索，不要打断用户桌面`
+          } else {
+            sessionContextBlock = `
+【执行方式（后台静默模式）- 未指定账号，请直接在后台静默检索并提取结果（无需弹出可见浏览器窗口，不要抢占用户桌面焦点）`
+          }
+
+          const domHint =
+            step.type === 'search-xiaohongshu'
+              ? '\n- 小红书列表页常用 DOM：`section.note-item` 内取 `.title`、`.author .name`、`.like-wrapper .count`、`a[href]`，一次 JS evaluate 即可全部取出。'
+              : ''
+
+          const searchPrompt = `你正在执行「${platform.platformName}」作品搜索与信息提取任务，请尽量2~4 步内快速完成并返回结果
+【直达搜索页（已带搜索词，直接打开URL 即可，无需先去首页找搜索框）- 直达地址：${directUrl}
+- 平台名称：${platform.platformName}
+${sessionContextBlock}
+【搜索目标- 搜索词：${keyword}
+- 提取条数：前 ${limit} ${filterInstructionBlock}
+${extraPrompt ? `\n【额外筛选与提取要求】\n${extraPrompt}\n` : ''}
+【极速提取原则（必须严格遵守，防止超时）1. 直接打开上面的「直达地址」，等待列表渲染完成后，*一JS evaluate 或单次页面文本读*直接拿齐${limit} 条卡片，不要反复截图/snapshot 浪费轮次：${domHint}
+2. 若筛选条件为空（均为默认），**严禁点击筛选面*；若需要筛选，一次性点完所需选项后直接提取，不要每点一下都做整页分析3. **严禁逐个点进单条帖子/视频详情*（除非上方「额外筛选与提取要求」明确要求进入详情页查评论或正文）4. 列表页未直接展示的字段直接填」或省略，拿到列表后**立刻输出 Markdown 列表并结束任*
+【输出要求- 直接输出清晰、结构化Markdown 列表（不要寒暄或过程废话），每条包含列表页可见的：序号、标描述、作者、互动数据（点赞/播放/收藏等）、时发布时间（列表页有则填，无则略过）、链接（如有）- 如果遇到必须登录或人机验证导致完全看不到搜索列表，请明确说明卡在什么步骤。`
+
+          const agentStep: PlanStep = {
+            ...step,
+            type: 'text-to-text',
+            params: {
+              model: agentModelId,
+              length: 8192,
+              temperature: 0.2,
+              timeoutMs,
+              modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+              modelProtocol: paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'local-cli')),
+              apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
+              apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
+              ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+            },
+          }
+
+          return callAiText(searchPrompt, undefined, agentStep, runId, onStreamText)
+        })
+
+        if (!res.handled) return res
+        const text = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || `已完成「${platform.platformName}」搜索：${keyword}`
+        return {
+          handled: true,
+          outputs: { TEXT: text },
+          previewText: text,
+          logMessage: `${platform.title}「${keyword}」：返回 ${text.length} 字`,
+        }
+      }
+
       return {
         handled: false,
         reason: `未知节点类型 ${String(step.type)}，转由外部 Agent 处理`,
       }
     }
+  }
+}
+
+export interface JsonVisualConfigRequest {
+  prompt: string
+  sources: Array<{ path: string; label: string }>
+  currentSourcePath: string
+  availableFields: string[]
+  sampleRows: Record<string, unknown>[]
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+  }
+}
+
+export interface JsonVisualConfigResult {
+  sourcePath?: string
+  selectedFields: string[]
+  fieldLabels: Record<string, string>
+  fieldModes: Record<string, string>
+}
+
+const ALLOWED_VISUAL_MODES = new Set([
+  'auto',
+  'image',
+  'markdown',
+  'text',
+  'link',
+  'video',
+  'audio',
+  'tags',
+])
+
+export async function generateJsonVisualConfig(
+  req: JsonVisualConfigRequest,
+): Promise<JsonVisualConfigResult> {
+  const userPrompt = (req.prompt ?? '').trim()
+  if (!userPrompt) {
+    throw new Error('请输入配置提示词')
+  }
+  const mc = req.modelConfig
+  if (!mc?.model) {
+    throw new Error('请先在「设置 → 模型」配置文本模型')
+  }
+
+  const compactSample = JSON.stringify(req.sampleRows.slice(0, 2), null, 2).slice(0, 4500)
+  const sourcesDesc = req.sources.map((s) => `- "${s.path}" (${s.label})`).join('\n')
+
+  const systemPrompt = [
+    '你是一个 JSON 表格预览配置助手。请根据用户的要求和给定的 JSON 字段/示例数据，返回一个 JSON 配置对象，用于决定表格展示哪些列、每列的中文/自定义表头名称、以及每列的渲染类型。',
+    '',
+    '可选数据源路径 (sources):',
+    sourcesDesc || '- "" (根数组)',
+    `当前数据源路径: "${req.currentSourcePath}"`,
+    '',
+    `当前数据源可用字段路径 (availableFields): ${JSON.stringify(req.availableFields)}`,
+    '',
+    '示例数据（前 2 条）:',
+    compactSample,
+    '',
+    `用户要求: ${userPrompt}`,
+    '',
+    '请严格只输出一个合法 JSON 对象（不要任何多余说明或 Markdown 包裹），格式如下：',
+    '{',
+    '  "sourcePath": "数据源路径（从 sources 中选，若不切换则保持当前路径）",',
+    '  "selectedFields": ["字段路径1", "字段路径2"],',
+    '  "fieldLabels": { "字段路径1": "列标题1", "字段路径2": "列标题2" },',
+    '  "fieldModes": { "字段路径1": "image", "字段路径2": "markdown" }',
+    '}',
+    '',
+    '规则：',
+    '1. selectedFields 中的每一项必须严格取自 availableFields（若切换了 sourcePath，可取该数据源下真实存在的字段路径），按用户希望的列顺序排列。',
+    '2. fieldLabels 为对应字段设置简洁易读的列标题（如中文名称）。',
+    '3. fieldModes 只能使用以下枚举值之一："auto" | "image" | "markdown" | "text" | "link" | "video" | "audio" | "tags"。',
+  ].join('\n')
+
+  const syntheticStep: PlanStep = {
+    id: 'json-visual-config',
+    type: 'text-to-text',
+    title: 'AI 配置表格预览',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 2048,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+    },
+  }
+
+  const res = await callAiText(systemPrompt, undefined, syntheticStep, `visual-${Date.now()}`)
+  if (!res.handled) {
+    throw new Error(res.reason || '所选模型缺少 API Key 或无法调用，请检查模型设置')
+  }
+  const rawText = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+  if (!rawText) {
+    throw new Error('模型未返回有效配置')
+  }
+
+  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenceMatch ? fenceMatch[1].trim() : rawText
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace < 0 || lastBrace <= firstBrace) {
+    throw new Error(`模型返回格式无法解析为 JSON：${rawText.slice(0, 160)}`)
+  }
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>
+  } catch {
+    throw new Error(`模型返回了无效 JSON：${candidate.slice(0, 160)}`)
+  }
+
+  const validSources = new Set(req.sources.map((s) => s.path))
+  const sourcePath =
+    typeof parsed.sourcePath === 'string' && validSources.has(parsed.sourcePath)
+      ? parsed.sourcePath
+      : req.currentSourcePath
+
+  const selectedFields = Array.isArray(parsed.selectedFields)
+    ? parsed.selectedFields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    : []
+
+  const fieldLabels: Record<string, string> = {}
+  if (parsed.fieldLabels && typeof parsed.fieldLabels === 'object' && !Array.isArray(parsed.fieldLabels)) {
+    for (const [k, v] of Object.entries(parsed.fieldLabels as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) fieldLabels[k] = v.trim()
+    }
+  }
+
+  const fieldModes: Record<string, string> = {}
+  if (parsed.fieldModes && typeof parsed.fieldModes === 'object' && !Array.isArray(parsed.fieldModes)) {
+    for (const [k, v] of Object.entries(parsed.fieldModes as Record<string, unknown>)) {
+      if (typeof v === 'string' && ALLOWED_VISUAL_MODES.has(v)) {
+        if (v !== 'auto') fieldModes[k] = v
+      }
+    }
+  }
+
+  return {
+    sourcePath,
+    selectedFields,
+    fieldLabels,
+    fieldModes,
+  }
+}
+
+export interface ApiRequestConfigAiRequest {
+  prompt: string
+  savedCredentialKeys: string[]
+  connectedInputNames?: string[]
+  currentConfig?: {
+    method?: string
+    url?: string
+    queryParams?: Array<{ key: string; value: string; enabled: boolean }>
+    headerRows?: Array<{ key: string; value: string; enabled: boolean }>
+    bodyType?: string
+    formRows?: Array<{ key: string; value: string; enabled: boolean }>
+    body?: string
+    concurrency?: number
+    timeoutSec?: number
+    extractPath?: string
+  }
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+  }
+}
+
+export interface ApiRequestConfigAiResult {
+  method?: string
+  url?: string
+  queryParams?: Array<{ key: string; value: string; enabled: boolean }>
+  headerRows?: Array<{ key: string; value: string; enabled: boolean }>
+  bodyType?: 'none' | 'json' | 'form' | 'raw'
+  formRows?: Array<{ key: string; value: string; enabled: boolean }>
+  body?: string
+  concurrency?: number
+  timeoutSec?: number
+  extractPath?: string
+}
+
+const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+const ALLOWED_BODY_TYPES = new Set(['none', 'json', 'form', 'raw'])
+
+function sanitizeKvList(raw: unknown): Array<{ key: string; value: string; enabled: boolean }> | undefined {
+  if (!Array.isArray(raw)) return undefined
+  return raw
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+    .map((r) => ({
+      key: String(r.key ?? '').trim(),
+      value: String(r.value ?? ''),
+      enabled: r.enabled !== false,
+    }))
+    .filter((r) => r.key || r.value)
+}
+
+export async function generateApiRequestConfig(
+  req: ApiRequestConfigAiRequest,
+): Promise<ApiRequestConfigAiResult> {
+  const userPrompt = (req.prompt ?? '').trim()
+  if (!userPrompt) {
+    throw new Error('请输入 API 请求配置要求（支持自然语言、接口文档或 cURL）')
+  }
+  const mc = req.modelConfig
+  if (!mc?.model) {
+    throw new Error('请先在「设置 → 模型」配置文本模型')
+  }
+
+  const credList =
+    req.savedCredentialKeys?.length > 0
+      ? req.savedCredentialKeys.join(', ')
+      : '（暂无已存密钥）'
+
+  const inputList =
+    req.connectedInputNames && req.connectedInputNames.length > 0
+      ? req.connectedInputNames.join(', ')
+      : '（暂无连入的上游节点）'
+
+  const currentSummary = req.currentConfig
+    ? JSON.stringify(req.currentConfig, null, 2).slice(0, 2000)
+    : '{}'
+
+  const systemPrompt = [
+    '你是一个 HTTP API 请求配置助手。请根据用户的自然语言描述、接口文档片段或 cURL 命令，生成结构化的 API 请求配置 JSON。',
+    '',
+    `已连入的上游节点名（在 URL / Params / Headers / Body 中可用 {{节点名}} 或 {{节点名.字段}} 注入数据）：${inputList}`,
+    `用户已在系统中保存的密钥名称（可用 {{密钥名}} 引用，切勿编造明文密钥）：${credList}`,
+    '',
+    '当前节点已有配置（如用户要求局部修改，请保留未提及的原有字段）：',
+    currentSummary,
+    '',
+    `用户要求：\n${userPrompt}`,
+    '',
+    '请严格只输出一个合法 JSON 对象（不要任何多余说明或 Markdown 包裹），所有字段均可选，格式如下：',
+    '{',
+    '  "method": "GET | POST | PUT | PATCH | DELETE",',
+    '  "url": "https://api.example.com/v1/...",',
+    '  "queryParams": [{ "key": "page", "value": "1", "enabled": true }],',
+    '  "headerRows": [{ "key": "X-API-Key", "value": "{{MY_KEY}}", "enabled": true }],',
+    '  "bodyType": "none | json | form | raw",',
+    '  "formRows": [{ "key": "k", "value": "v", "enabled": true }],',
+    '  "body": "{\\n  \\"keyword\\": \\"测试\\"\\n}",',
+    '  "concurrency": 1,',
+    '  "timeoutSec": 30,',
+    '  "extractPath": ""',
+    '}',
+  ].join('\n')
+
+  const syntheticStep: PlanStep = {
+    id: 'api-request-config',
+    type: 'text-to-text',
+    title: 'AI 配置 API 请求',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 2048,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+    },
+  }
+
+  const res = await callAiText(systemPrompt, undefined, syntheticStep, `apiconf-${Date.now()}`)
+  if (!res.handled) {
+    throw new Error(res.reason || '所选模型缺少 API Key 或无法调用，请检查模型设置')
+  }
+  const rawText = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+  if (!rawText) {
+    throw new Error('模型未返回有效配置')
+  }
+
+  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenceMatch ? fenceMatch[1].trim() : rawText
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace < 0 || lastBrace <= firstBrace) {
+    throw new Error(`模型返回格式无法解析为 JSON：${rawText.slice(0, 160)}`)
+  }
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>
+  } catch {
+    throw new Error(`模型返回了无效 JSON：${candidate.slice(0, 160)}`)
+  }
+
+  const out: ApiRequestConfigAiResult = {}
+  if (typeof parsed.method === 'string') {
+    const m = parsed.method.trim().toUpperCase()
+    if (ALLOWED_METHODS.has(m)) out.method = m
+  }
+  if (typeof parsed.url === 'string') out.url = parsed.url.trim()
+  const qp = sanitizeKvList(parsed.queryParams)
+  if (qp !== undefined) out.queryParams = qp
+  const hr = sanitizeKvList(parsed.headerRows)
+  if (hr !== undefined) out.headerRows = hr
+  const fr = sanitizeKvList(parsed.formRows)
+  if (fr !== undefined) out.formRows = fr
+  if (typeof parsed.bodyType === 'string' && ALLOWED_BODY_TYPES.has(parsed.bodyType)) {
+    out.bodyType = parsed.bodyType as ApiRequestConfigAiResult['bodyType']
+  }
+  if (parsed.body !== undefined && parsed.body !== null) {
+    out.body = typeof parsed.body === 'string' ? parsed.body : JSON.stringify(parsed.body, null, 2)
+  }
+  if (typeof parsed.concurrency === 'number' && Number.isFinite(parsed.concurrency)) {
+    out.concurrency = Math.max(1, Math.min(20, Math.round(parsed.concurrency)))
+  }
+  if (typeof parsed.timeoutSec === 'number' && Number.isFinite(parsed.timeoutSec)) {
+    out.timeoutSec = Math.max(1, Math.min(600, Math.round(parsed.timeoutSec)))
+  }
+  if (typeof parsed.extractPath === 'string') out.extractPath = parsed.extractPath.trim()
+  return out
+}
+
+export interface ApiNodeAgentRequest {
+  prompt: string
+  savedCredentialKeys: string[]
+  connectedInputNames?: string[]
+  currentRequest?: {
+    method?: string
+    url?: string
+    queryParams?: Array<{ key: string; value: string; enabled: boolean }>
+    headerRows?: Array<{ key: string; value: string; enabled: boolean }>
+    bodyType?: 'none' | 'json' | 'form' | 'raw'
+    formRows?: Array<{ key: string; value: string; enabled: boolean }>
+    body?: string
+    concurrency?: number
+    timeoutSec?: number
+    extractPath?: string
+  }
+  currentVisual?: {
+    sourcePath?: string
+    selectedFields?: string[]
+    fieldLabels?: Record<string, string>
+    fieldModes?: Record<string, string>
+    alignX?: 'left' | 'center' | 'right'
+    alignY?: 'top' | 'middle' | 'bottom'
+    sorts?: Array<{ field: string; dir: 'asc' | 'desc' }>
+  }
+  currentResponseText?: string
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+  }
+}
+
+export interface ApiNodeAgentResult {
+  requestConfig?: ApiRequestConfigAiResult
+  visualConfig?: {
+    sourcePath?: string
+    selectedFields?: string[]
+    fieldLabels?: Record<string, string>
+    fieldModes?: Record<string, string>
+    alignX?: 'left' | 'center' | 'right'
+    alignY?: 'top' | 'middle' | 'bottom'
+    sorts?: Array<{ field: string; dir: 'asc' | 'desc' }>
+  }
+  testResponseText?: string
+  switchToVisual?: boolean
+  summary: string
+  steps: number
+}
+
+function inspectJsonResponseSummary(rawText: string): {
+  isJson: boolean
+  sources: Array<{ path: string; count: number; fields: string[]; sample: Record<string, unknown>[] }>
+  rawSnippet: string
+} {
+  const trimmed = rawText.trim()
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) {
+    return { isJson: false, sources: [], rawSnippet: trimmed.slice(0, 800) }
+  }
+  try {
+    const root = JSON.parse(trimmed) as unknown
+    const sources: Array<{ path: string; count: number; fields: string[]; sample: Record<string, unknown>[] }> = []
+    const seen = new Set<string>()
+
+    const collectFields = (items: Record<string, unknown>[]): string[] => {
+      const fSeen = new Set<string>()
+      const out: string[] = []
+      const walk = (obj: Record<string, unknown>, prefix: string, depth: number) => {
+        for (const [k, v] of Object.entries(obj)) {
+          if (out.length >= 48) return
+          const p = prefix ? `${prefix}.${k}` : k
+          if (v !== null && typeof v === 'object' && !Array.isArray(v) && depth < 3) {
+            walk(v as Record<string, unknown>, p, depth + 1)
+          } else if (!fSeen.has(p)) {
+            fSeen.add(p)
+            out.push(p)
+          }
+        }
+      }
+      for (const item of items.slice(0, 5)) walk(item, '', 1)
+      return out
+    }
+
+    const queue: Array<{ path: string; val: unknown; depth: number }> = [{ path: '', val: root, depth: 0 }]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      if (Array.isArray(cur.val)) {
+        if (cur.val.length > 0 && !seen.has(cur.path)) {
+          seen.add(cur.path)
+          const items = cur.val.map((item, idx) =>
+            item !== null && typeof item === 'object' && !Array.isArray(item)
+              ? (item as Record<string, unknown>)
+              : { [`#${idx + 1}`]: item, value: item },
+          )
+          sources.push({
+            path: cur.path,
+            count: cur.val.length,
+            fields: collectFields(items),
+            sample: items.slice(0, 2),
+          })
+        }
+        continue
+      }
+      if (cur.val !== null && typeof cur.val === 'object' && cur.depth < 4) {
+        for (const [k, v] of Object.entries(cur.val as Record<string, unknown>)) {
+          if (v !== null && typeof v === 'object') {
+            queue.push({ path: cur.path ? `${cur.path}.${k}` : k, val: v, depth: cur.depth + 1 })
+          }
+        }
+      }
+    }
+
+    if (sources.length === 0 && root !== null && typeof root === 'object' && !Array.isArray(root)) {
+      const rootObj = root as Record<string, unknown>
+      const obj =
+        rootObj.data && typeof rootObj.data === 'object' && !Array.isArray(rootObj.data)
+          ? { path: 'data', item: rootObj.data as Record<string, unknown> }
+          : { path: '__root__', item: rootObj }
+      sources.push({
+        path: obj.path,
+        count: 1,
+        fields: collectFields([obj.item]),
+        sample: [obj.item],
+      })
+    }
+
+    return { isJson: true, sources, rawSnippet: trimmed.slice(0, 1200) }
+  } catch {
+    return { isJson: false, sources: [], rawSnippet: trimmed.slice(0, 800) }
+  }
+}
+
+export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<ApiNodeAgentResult> {
+  const userPrompt = (req.prompt ?? '').trim()
+  if (!userPrompt) throw new Error('请输入你的配置要求')
+  const mc = req.modelConfig
+  if (!mc?.model) throw new Error('请先在「设置 → 模型」配置文本模型')
+
+  const workingRequest: ApiRequestConfigAiResult = { ...(req.currentRequest ?? {}) }
+  const workingVisual: NonNullable<ApiNodeAgentResult['visualConfig']> = {
+    ...(req.currentVisual ?? {}),
+  }
+  let workingResponseText = req.currentResponseText ?? ''
+  let requestMutated = false
+  let visualMutated = false
+  let testedLive = false
+  let finishSummary = ''
+
+  const syntheticStep: PlanStep = {
+    id: 'api-node-react',
+    type: 'text-to-text',
+    title: 'API 节点 AI 助手',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 4096,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+    },
+  }
+
+  if (mc.modelProtocol === 'local-cli') {
+    const cli = parseCliConfig(mc.cliConfig ?? '')
+    if (!cli) throw new Error('所选本地 CLI 缺少配置')
+    const respInfo = inspectJsonResponseSummary(workingResponseText)
+    const cliPrompt = [
+      '你是 API 请求节点配置助手。请根据用户要求决定修改 API 请求配置、响应表格预览配置，或两者同时修改。',
+      `已连入上游节点名（可用 {{节点名}} 引用）：${req.connectedInputNames?.join(', ') || '无'}`,
+      `已存密钥名（可用 {{密钥名}} 引用）：${req.savedCredentialKeys?.join(', ') || '无'}`,
+      `当前请求配置：${JSON.stringify(workingRequest).slice(0, 1500)}`,
+      `当前响应摘要：${JSON.stringify(respInfo).slice(0, 2500)}`,
+      `用户要求：${userPrompt}`,
+      '严格只输出一个 JSON 对象：{ "requestConfig"?: {...}, "visualConfig"?: { "sourcePath"?: "", "selectedFields"?: [], "fieldLabels"?: {}, "fieldModes"?: {}, "alignX"?: "left"|"center"|"right", "alignY"?: "top"|"middle"|"bottom", "sorts"?: [] }, "summary": "简短中文总结" }',
+    ].join('\n\n')
+    const res = await runCliPrompt({ cli, prompt: cliPrompt })
+    const raw = res.text.trim()
+    const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
+    const cand = fence ? fence[1].trim() : raw
+    const s = cand.indexOf('{')
+    const e = cand.lastIndexOf('}')
+    if (s < 0 || e <= s) throw new Error('本地 CLI 未返回有效 JSON 配置')
+    const parsed = JSON.parse(cand.slice(s, e + 1)) as {
+      requestConfig?: ApiRequestConfigAiResult
+      visualConfig?: ApiNodeAgentResult['visualConfig']
+      summary?: string
+    }
+    return {
+      ...(parsed.requestConfig ? { requestConfig: parsed.requestConfig } : {}),
+      ...(parsed.visualConfig ? { visualConfig: parsed.visualConfig, switchToVisual: true } : {}),
+      summary: parsed.summary || 'AI 已完成配置',
+      steps: 1,
+    }
+  }
+
+  const cfg = getApiConfig(syntheticStep)
+  if (!cfg) {
+    throw new Error('所选模型未配置 API Key，请检查「设置 → 模型」')
+  }
+
+  const model = buildLanguageModel(
+    cfg,
+    mc.model,
+    mc.modelProvider || 'custom',
+    `api-agent-${Date.now()}`,
+    'api-node-react',
+  )
+
+  const kvRowSchema = z.object({
+    key: z.string(),
+    value: z.string(),
+    enabled: z.boolean().optional().default(true),
+  })
+
+  const tools = {
+    get_node_state: tool({
+      description:
+        '查看当前 API 请求节点的完整状态：现有请求配置、已连入上游节点名、已保存密钥名、当前响应内容摘要及 JSON 可用字段。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const respInfo = inspectJsonResponseSummary(workingResponseText)
+        return {
+          connectedInputNames: req.connectedInputNames ?? [],
+          savedCredentialKeys: req.savedCredentialKeys ?? [],
+          currentRequest: workingRequest,
+          currentVisual: workingVisual,
+          hasResponse: Boolean(workingResponseText.trim()),
+          responseSummary: {
+            isJson: respInfo.isJson,
+            sources: respInfo.sources.map((s) => ({
+              path: s.path,
+              count: s.count,
+              fields: s.fields,
+              sample: JSON.stringify(s.sample).slice(0, 2200),
+            })),
+            ...(respInfo.isJson ? {} : { rawSnippet: respInfo.rawSnippet }),
+          },
+        }
+      },
+    }),
+
+    update_api_request: tool({
+      description:
+        '更新 API 请求配置（支持局部更新，只传需要修改的字段）。在 URL / Params / Headers / Body 中可用 {{节点名}} 引用上游数据、用 {{密钥名}} 引用已存密钥。',
+      inputSchema: z.object({
+        method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
+        url: z.string().optional(),
+        queryParams: z.array(kvRowSchema).optional(),
+        headerRows: z.array(kvRowSchema).optional(),
+        bodyType: z.enum(['none', 'json', 'form', 'raw']).optional(),
+        formRows: z.array(kvRowSchema).optional(),
+        body: z.string().optional(),
+        concurrency: z.number().int().min(1).max(20).optional(),
+        timeoutSec: z.number().int().min(1).max(600).optional(),
+        extractPath: z.string().optional(),
+      }),
+      execute: async (patch) => {
+        if (patch.method !== undefined) workingRequest.method = patch.method
+        if (patch.url !== undefined) workingRequest.url = patch.url.trim()
+        if (patch.queryParams !== undefined) workingRequest.queryParams = patch.queryParams
+        if (patch.headerRows !== undefined) workingRequest.headerRows = patch.headerRows
+        if (patch.bodyType !== undefined) workingRequest.bodyType = patch.bodyType
+        if (patch.formRows !== undefined) workingRequest.formRows = patch.formRows
+        if (patch.body !== undefined) workingRequest.body = patch.body
+        if (patch.concurrency !== undefined) workingRequest.concurrency = patch.concurrency
+        if (patch.timeoutSec !== undefined) workingRequest.timeoutSec = patch.timeoutSec
+        if (patch.extractPath !== undefined) workingRequest.extractPath = patch.extractPath.trim()
+        requestMutated = true
+        return { ok: true, updatedRequest: workingRequest }
+      },
+    }),
+
+    test_api_request: tool({
+      description:
+        '使用当前的 API 请求配置发起一次真实测试请求，并返回响应摘要及解析后的 JSON 字段列表，便于继续配置响应表格预览。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const testStep: PlanStep = {
+          id: 'api-node-test',
+          type: 'api-request',
+          title: 'AI 测试请求',
+          executor: 'auto',
+          inputs: {},
+          params: {
+            method: workingRequest.method || 'GET',
+            url: workingRequest.url || '',
+            queryParams: JSON.stringify(workingRequest.queryParams ?? []),
+            headerRows: JSON.stringify(workingRequest.headerRows ?? []),
+            bodyType: workingRequest.bodyType ?? 'none',
+            formRows: JSON.stringify(workingRequest.formRows ?? []),
+            body: workingRequest.body ?? '',
+            concurrency: 1,
+            batchMode: 'single',
+            timeoutSec: Math.min(30, workingRequest.timeoutSec ?? 20),
+            extractPath: workingRequest.extractPath ?? '',
+          },
+        }
+        try {
+          const execRes = await runAutoExecutor(testStep, {}, `api-test-${Date.now()}`)
+          const txt = execRes.previewText ?? execRes.outputs?.JSON ?? execRes.outputs?.TEXT ?? ''
+          workingResponseText = txt
+          testedLive = true
+          const respInfo = inspectJsonResponseSummary(txt)
+          return {
+            ok: true,
+            isJson: respInfo.isJson,
+            sources: respInfo.sources.map((s) => ({
+              path: s.path,
+              count: s.count,
+              fields: s.fields,
+              sample: JSON.stringify(s.sample).slice(0, 2200),
+            })),
+            ...(respInfo.isJson ? {} : { rawSnippet: respInfo.rawSnippet }),
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+    }),
+
+    update_visual_preview: tool({
+      description:
+        '配置 JSON 响应的表格可视化预览：选择数据源路径、展示列顺序、自定义中文/别名表头、每列渲染类型、对齐方式及默认排序。',
+      inputSchema: z.object({
+        sourcePath: z.string().optional().describe('数据源数组路径，如 data、data.items 或空字符串表示根数组'),
+        selectedFields: z.array(z.string()).optional().describe('要展示的字段路径数组（按列顺序排列）'),
+        fieldLabels: z.record(z.string(), z.string()).optional().describe('字段路径 -> 自定义列标题映射'),
+        fieldModes: z
+          .record(z.string(), z.enum(['auto', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags']))
+          .optional()
+          .describe('字段路径 -> 渲染类型映射'),
+        alignX: z.enum(['left', 'center', 'right']).optional(),
+        alignY: z.enum(['top', 'middle', 'bottom']).optional(),
+        sorts: z
+          .array(z.object({ field: z.string(), dir: z.enum(['asc', 'desc']) }))
+          .optional(),
+      }),
+      execute: async (patch) => {
+        if (patch.sourcePath !== undefined) workingVisual.sourcePath = patch.sourcePath
+        if (patch.selectedFields !== undefined) workingVisual.selectedFields = patch.selectedFields
+        if (patch.fieldLabels !== undefined) {
+          workingVisual.fieldLabels = { ...(workingVisual.fieldLabels ?? {}), ...patch.fieldLabels }
+        }
+        if (patch.fieldModes !== undefined) {
+          const nextModes: Record<string, string> = { ...(workingVisual.fieldModes ?? {}) }
+          for (const [k, v] of Object.entries(patch.fieldModes)) {
+            if (v === 'auto') delete nextModes[k]
+            else nextModes[k] = v
+          }
+          workingVisual.fieldModes = nextModes
+        }
+        if (patch.alignX !== undefined) workingVisual.alignX = patch.alignX
+        if (patch.alignY !== undefined) workingVisual.alignY = patch.alignY
+        if (patch.sorts !== undefined) workingVisual.sorts = patch.sorts
+        visualMutated = true
+        return { ok: true, updatedVisual: workingVisual }
+      },
+    }),
+
+    finish: tool({
+      description: '完成所有配置后调用此工具结束，并给出简洁的中文操作总结。',
+      inputSchema: z.object({
+        summary: z.string().describe('一句简短的中文总结，说明已完成哪些配置'),
+      }),
+      execute: async ({ summary }) => {
+        finishSummary = summary
+        return { done: true, summary }
+      },
+    }),
+  }
+
+  const systemPrompt = `你是 CreateFlow「API 请求」节点的智能配置 Agent，通过 ReAct 工具循环帮用户完成 API 请求配置、接口测试与 JSON 响应表格预览配置。
+
+工作流程（ReAct）：
+1. 先调用 get_node_state 了解当前节点配置、已连入上游节点名（可用 {{节点名}} 或 {{节点名.字段}} 注入）、已存密钥名（可用 {{密钥名}} 引用，切勿编造明文密钥）以及是否已有响应数据。
+2. 根据用户意图灵活组合工具：
+   - 若用户要求编写/修改请求（自然语言、接口文档、cURL、改并发/超时/请求头/请求体等），调用 update_api_request。
+   - 若用户同时要求配置响应预览但目前还没有响应数据（或刚改完请求想看真实结果），可调用 test_api_request 发起一次真实请求获取响应结构，再调用 update_visual_preview。
+   - 若用户要求配置/优化响应表格预览（挑字段、改中文列名、图片/Markdown/链接/视频/标签渲染、对齐、排序等），调用 update_visual_preview。
+3. 全部完成后调用 finish 结束，用一句简洁中文总结所做的改动。`
+
+  const result = await generateText({
+    model,
+    system: systemPrompt,
+    prompt: userPrompt,
+    tools,
+    temperature: 0.2,
+    maxOutputTokens: 4096,
+    stopWhen: [stepCountIs(12), hasToolCall('finish')],
+  })
+
+  return {
+    ...(requestMutated ? { requestConfig: workingRequest } : {}),
+    ...(visualMutated ? { visualConfig: workingVisual, switchToVisual: true } : {}),
+    ...(testedLive ? { testResponseText: workingResponseText } : {}),
+    summary: finishSummary || result.text.trim().slice(0, 120) || 'AI 已完成配置',
+    steps: result.steps.length,
   }
 }

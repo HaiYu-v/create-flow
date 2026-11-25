@@ -102,6 +102,58 @@ export const useModelStore = defineStore('models', () => {
     return entries.value.map(({ provider, model }) => ({ provider, model }))
   }
 
+  const CLI_TOOL_GROUP_LABELS: Record<string, string> = {
+    agy: 'Antigravity CLI',
+    codex: 'Codex CLI',
+    dsh: 'DSH CLI',
+    custom: '自定义 CLI',
+  }
+
+  /**
+   * Grouped model options for `<select><optgroup>`:
+   * - Local CLI entries are grouped by CLI tool (`Antigravity CLI` / `Codex CLI` / `DSH CLI` / `自定义 CLI`),
+   *   with each configured session listed underneath.
+   * - API providers keep one group per provider.
+   */
+  function groupedModelsFor(kind: ModelKind, opts?: { cliFirst?: boolean }) {
+    const matched = modelsFor(kind)
+    const apiGroups: Array<{ id: string; name: string; models: ModelEntry[] }> = []
+    const cliGroupMap = new Map<string, { id: string; name: string; models: ModelEntry[] }>()
+
+    for (const provider of providers.value) {
+      const list = matched
+        .filter((entry) => entry.provider.id === provider.id)
+        .map((entry) => entry.model)
+      if (list.length === 0) continue
+
+      if (provider.protocol === 'local-cli') {
+        const tool = provider.cli?.tool || 'custom'
+        const groupId = `cli-group:${tool}`
+        const groupName = CLI_TOOL_GROUP_LABELS[tool] || `${tool.toUpperCase()} CLI`
+        let group = cliGroupMap.get(groupId)
+        if (!group) {
+          group = { id: groupId, name: groupName, models: [] }
+          cliGroupMap.set(groupId, group)
+        }
+        for (const m of list) {
+          group.models.push({
+            ...m,
+            name: provider.name || m.name || m.id,
+          })
+        }
+      } else {
+        apiGroups.push({
+          id: provider.id,
+          name: provider.name,
+          models: list,
+        })
+      }
+    }
+
+    const cliGroups = Array.from(cliGroupMap.values())
+    return opts?.cliFirst ? [...cliGroups, ...apiGroups] : [...apiGroups, ...cliGroups]
+  }
+
   function find(id: string) {
     return entries.value.find(({ model }) => model.id === id) ?? null
   }
@@ -155,6 +207,7 @@ export const useModelStore = defineStore('models', () => {
     providers,
     entries,
     modelsFor,
+    groupedModelsFor,
     find,
     labelOf,
     defaultId,

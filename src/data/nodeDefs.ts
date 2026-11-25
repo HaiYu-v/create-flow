@@ -1,7 +1,12 @@
 import {
   Braces,
   Eye,
+  FileSearch,
   Film,
+  Filter,
+  FolderOpen,
+  FolderPlus,
+  Globe,
   Group,
   Image as ImageIcon,
   ImagePlus,
@@ -13,9 +18,12 @@ import {
   Sparkles,
   Type,
   Volume2,
+  Webhook,
 } from '@lucide/vue'
 import type { NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
+import { PUBLISH_PLATFORM_ICONS, SEARCH_PLATFORM_ICONS } from '@/components/icons/PlatformIcons'
 import { PUBLISH_PLATFORMS, type PublishNodeKind } from './publishPlatforms'
+import { SEARCH_PLATFORMS, type SearchNodeKind } from './searchPlatforms'
 
 export const CATEGORY_META: Record<
   NodeCategory,
@@ -33,6 +41,7 @@ export const PORT_COLORS: Record<PortType, string> = {
   AUDIO: '#f7ad31',
   VIDEO: '#4ed17e',
   FILE: '#81858c',
+  SYNC: '#22d3ee',
   ANY: '#adb2b8',
 }
 
@@ -47,7 +56,7 @@ const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEn
         .map((s) => s[0].toUpperCase() + s.slice(1))
         .join(''),
       category: 'output' as NodeCategory,
-      icon: Send,
+      icon: PUBLISH_PLATFORM_ICONS[p.kind] ?? Send,
       description: `通过本地 Computer Use 智能体操作真实浏览器向「${p.platformName}」发布作品（自动串行防抢焦点）。`,
       width: 316,
       inputs: [
@@ -57,9 +66,13 @@ const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEn
       ],
       outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
       widgets: [
+        { key: 'siteSessionId', label: '账号会话', kind: 'text' as const, default: '' },
         { key: 'agentModel', label: '执行智能体', kind: 'model' as const, modelKind: 'text' as const, default: '' },
-        { key: 'publishMode', label: '发布策略', kind: 'select' as const, default: 'review', options: ['review', 'draft', 'publish'] },
+        { key: 'publishMode', label: '发布策略', kind: 'select' as const, default: 'draft', options: ['draft', 'publish', 'schedule'] },
+        { key: 'scheduleAt', label: '定时发布时间', kind: 'text' as const, default: '' },
         { key: 'title', label: '作品标题', kind: 'text' as const, default: '', placeholder: '留空则从文案自动提取' },
+        { key: 'summary', label: '作品简介', kind: 'text' as const, default: '', placeholder: '留空则使用上游文案' },
+        { key: 'tagGroups', label: '标签组', kind: 'text' as const, default: '' },
         { key: 'tags', label: '话题标签', kind: 'text' as const, default: '', placeholder: '#话题1 #话题2' },
         { key: 'extraPrompt', label: '额外发布指令', kind: 'textarea' as const, rows: 2, default: '', placeholder: '如：定时明天18点、勾选原创声明…' },
         { key: 'timeoutSec', label: '超时(秒)', kind: 'number' as const, default: 600, min: 0, max: 3600, step: 30 },
@@ -67,6 +80,43 @@ const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEn
     },
   ]),
 ) as Record<PublishNodeKind, NodeDefinition>
+
+const SEARCH_NODE_DEFS: Record<SearchNodeKind, NodeDefinition> = Object.fromEntries(
+  SEARCH_PLATFORMS.map((p) => [
+    p.kind,
+    {
+      kind: p.kind,
+      title: p.title,
+      typeName: p.kind
+        .split('-')
+        .map((s) => s[0].toUpperCase() + s.slice(1))
+        .join(''),
+      category: 'input' as NodeCategory,
+      icon: SEARCH_PLATFORM_ICONS[p.kind] ?? Send,
+      description: `在「${p.platformName}」按平台专属筛选条件搜索作品并提取结构化列表。`,
+      width: 316,
+      inputs: [
+        { id: 'keyword', label: '搜索词', type: 'TEXT' as PortType, optional: true },
+      ],
+      outputs: [{ id: 'TEXT', label: '搜索结果', type: 'TEXT' as PortType }],
+      widgets: [
+        { key: 'siteSessionId', label: '账号会话', kind: 'text' as const, default: '' },
+        { key: 'agentModel', label: '执行智能体', kind: 'model' as const, modelKind: 'text' as const, default: '' },
+        { key: 'keyword', label: '搜索词', kind: 'text' as const, default: '', placeholder: '输入搜索关键词（留空则读取上游）' },
+        { key: 'limit', label: '条数', kind: 'number' as const, default: 10, min: 1, max: 100, step: 1 },
+        ...p.filters.map((f) => ({
+          key: `filter_${f.key}`,
+          label: f.label,
+          kind: 'select' as const,
+          default: f.default,
+          options: f.options.map((o) => o.value),
+        })),
+        { key: 'extraPrompt', label: '额外提取要求', kind: 'textarea' as const, rows: 2, default: '', placeholder: '如：只要点赞>1万、附带评论区高频痛点…' },
+        { key: 'timeoutSec', label: '超时(秒)', kind: 'number' as const, default: 300, min: 0, max: 3600, step: 30 },
+      ],
+    },
+  ]),
+) as Record<SearchNodeKind, NodeDefinition>
 
 export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
   'text-input': {
@@ -347,6 +397,146 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
   },
 
   ...PUBLISH_NODE_DEFS,
+  ...SEARCH_NODE_DEFS,
+
+  'material-list': {
+    kind: 'material-list',
+    title: '素材列表',
+    typeName: 'MaterialList',
+    category: 'input',
+    icon: FolderOpen,
+    description: '弹窗浏览本地素材工作台（material.db），按类型与标签筛选并勾选素材输出给下游。',
+    width: 288,
+    inputs: [],
+    outputs: [
+      { id: 'OUT', label: '素材', type: 'ANY' },
+      { id: 'TEXT', label: '素材清单', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'selectedAssets', label: '已选素材', kind: 'text', default: '[]' },
+    ],
+  },
+
+  'material-extract': {
+    kind: 'material-extract',
+    title: '素材提取',
+    typeName: 'MaterialExtract',
+    category: 'generate',
+    icon: FileSearch,
+    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具检索并返回相关素材。',
+    width: 304,
+    inputs: [
+      { id: 'prompt', label: '需求/文案', type: 'TEXT', optional: true },
+    ],
+    outputs: [{ id: 'TEXT', label: '提取结果', type: 'TEXT' }],
+    widgets: [
+      { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'limit', label: '条数', kind: 'number', default: 10, min: 1, max: 50, step: 1 },
+      { key: 'prompt', label: '提取提示词', kind: 'textarea', rows: 3, default: '', placeholder: '描述需要找的素材类型、主题、标签或用途…' },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 180, min: 0, max: 3600, step: 30 },
+    ],
+  },
+
+  'material-save': {
+    kind: 'material-save',
+    title: '素材存入',
+    typeName: 'MaterialSave',
+    category: 'output',
+    icon: FolderPlus,
+    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具将素材超链接与元数据存入素材库。',
+    width: 304,
+    inputs: [
+      { id: 'media', label: '素材链接/文件', type: 'ANY', optional: true },
+      { id: 'content', label: '素材信息/文案', type: 'TEXT', optional: true },
+    ],
+    outputs: [{ id: 'TEXT', label: '存入结果', type: 'TEXT' }],
+    widgets: [
+      { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'prompt', label: '存入提示词', kind: 'textarea', rows: 3, default: '', placeholder: '描述入库规则、标签归类与命名规范…' },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 180, min: 0, max: 3600, step: 30 },
+    ],
+  },
+
+  'api-request': {
+    kind: 'api-request',
+    title: 'API 请求',
+    typeName: 'ApiRequest',
+    category: 'transform',
+    icon: Webhook,
+    description: '通用 HTTP API 请求节点：支持自定义方法、请求头、密钥注入、JSON 字段提取以及多条并发池执行。',
+    width: 316,
+    inputs: [
+      { id: 'data', label: '数据', type: 'ANY', optional: true, multiple: true },
+    ],
+    outputs: [
+      { id: 'JSON', label: '响应 JSON', type: 'TEXT' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+    ],
+    widgets: [
+      { key: 'method', label: '方法', kind: 'select', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
+      { key: 'url', label: '请求地址', kind: 'text', default: '', placeholder: 'https://api.example.com/v1/...（支持 {{item}}）' },
+      { key: 'queryParams', label: 'Query 参数', kind: 'textarea', rows: 2, default: '' },
+      { key: 'headerRows', label: '请求头列表', kind: 'textarea', rows: 2, default: '' },
+      { key: 'bodyType', label: 'Body 类型', kind: 'select', default: 'none', options: ['none', 'json', 'form', 'raw'] },
+      { key: 'formRows', label: 'Form 字段', kind: 'textarea', rows: 2, default: '' },
+      { key: 'concurrency', label: '并发数', kind: 'number', default: 1, min: 1, max: 20, step: 1 },
+      { key: 'batchMode', label: '批量模式', kind: 'select', default: 'auto', options: ['auto', 'single'] },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 1, max: 600, step: 5 },
+      { key: 'headers', label: '请求头', kind: 'textarea', rows: 2, default: '', placeholder: 'JSON 或每行 Key: Value（支持 {{SECRET}}）' },
+      { key: 'body', label: '请求体', kind: 'textarea', rows: 3, default: '', placeholder: 'JSON 或文本（支持 {{item}} / {{body}}）' },
+      { key: 'extractPath', label: '提取路径', kind: 'text', default: '', placeholder: '可选，如 data.url 或 choices.0.message.content' },
+    ],
+  },
+
+  'api-filter': {
+    kind: 'api-filter',
+    title: '筛选 API 数据',
+    typeName: 'ApiFilter',
+    category: 'transform',
+    icon: Filter,
+    description: 'ReAct 智能数据筛选节点：把连入的 API 请求组件作为工具自主调用（支持多页翻页），按外部输入的筛选要求保留符合条件的数据。',
+    width: 348,
+    inputs: [
+      { id: 'apiTool', label: 'API 工具', type: 'ANY', optional: true, multiple: true },
+      { id: 'criteria', label: '筛选要求', type: 'TEXT' },
+      { id: 'visualConfig', label: '表格配置', type: 'SYNC', optional: true },
+    ],
+    outputs: [
+      { id: 'JSON', label: '筛选 JSON', type: 'TEXT' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+    ],
+    widgets: [
+      { key: 'model', label: '判断模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'apiDoc', label: 'API 调用说明', kind: 'textarea', rows: 3, default: '', placeholder: '例如：分页参数为 page（从 1 开始）或 cursor（取上一页 data.cursor），当 has_more 为 false 时停止' },
+      { key: 'maxKeep', label: '最多保留', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
+      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 15, min: 2, max: 50, step: 1 },
+      { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
+    ],
+  },
+
+  'ego-agent': {
+    kind: 'ego-agent',
+    title: 'Ego 浏览器 Agent',
+    typeName: 'EgoAgent',
+    category: 'generate',
+    icon: Globe,
+    description: '内置 ego-browser 技能包的 ReAct 浏览器 Agent：直接用在线模型自主操控本机已登录的 Ego 浏览器完成网页抓取、填表、发布等任务，无需外部 CLI。',
+    width: 336,
+    inputs: [
+      { id: 'data', label: '输入数据', type: 'ANY', optional: true, multiple: true },
+    ],
+    outputs: [
+      { id: 'TEXT', label: '执行结果', type: 'TEXT' },
+      { id: 'OUT', label: '输出', type: 'ANY' },
+    ],
+    widgets: [
+      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'startUrl', label: '起始网址', kind: 'text', default: '', placeholder: '可选，如 https://www.xiaohongshu.com' },
+      { key: 'prompt', label: '任务指令', kind: 'textarea', rows: 4, default: '', placeholder: '描述要让 Ego 浏览器完成的任务，可用 {{节点名}} 引用上游数据…' },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 15, min: 2, max: 50, step: 1 },
+      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 60, min: 10, max: 300, step: 10 },
+    ],
+  },
 
   'prompt-template': {
     kind: 'prompt-template',

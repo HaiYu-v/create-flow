@@ -3,13 +3,17 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
   Cpu,
+  Globe,
   Grid2x2,
+  KeyRound,
   LoaderCircle,
   Palette,
   X,
   Zap,
 } from '@lucide/vue'
+import CredentialSettings from './settings/CredentialSettings.vue'
 import ModelSettings from './settings/ModelSettings.vue'
+import SiteSessionSettings from './settings/SiteSessionSettings.vue'
 import SettingRow from './SettingRow.vue'
 import SettingSwitch from './SettingSwitch.vue'
 import { pingServer } from '@/services/cloudApi'
@@ -22,7 +26,7 @@ const open = defineModel<boolean>('open', { default: false })
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-type SectionId = 'appearance' | 'canvas' | 'models' | 'execution'
+type SectionId = 'appearance' | 'canvas' | 'models' | 'credentials' | 'site-sessions' | 'execution'
 
 const section = ref<SectionId>('appearance')
 
@@ -30,6 +34,8 @@ const SECTIONS: Array<{ id: SectionId; label: string; icon: typeof Palette }> = 
   { id: 'appearance', label: '外观', icon: Palette },
   { id: 'canvas', label: '画布', icon: Grid2x2 },
   { id: 'models', label: '模型', icon: Cpu },
+  { id: 'credentials', label: '密钥', icon: KeyRound },
+  { id: 'site-sessions', label: '网站会话', icon: Globe },
   { id: 'execution', label: '执行', icon: Zap },
 ]
 
@@ -85,7 +91,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div
         class="animate-rise grid w-[min(820px,calc(100vw-48px))] grid-cols-[188px_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line-strong bg-ui-850 shadow-float"
         :class="
-          section === 'models'
+          section === 'models' || section === 'site-sessions' || section === 'credentials'
             ? 'h-[min(760px,calc(100vh-48px))]'
             : 'h-[min(470px,calc(100vh-48px))]'
         "
@@ -169,6 +175,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
           <!-- 模型 -->
           <ModelSettings v-else-if="section === 'models'" />
+
+          <!-- 密钥 -->
+          <CredentialSettings v-else-if="section === 'credentials'" />
+
+          <!-- 网站会话 -->
+          <SiteSessionSettings v-else-if="section === 'site-sessions'" />
 
           <!-- 执行 -->
           <template v-else>

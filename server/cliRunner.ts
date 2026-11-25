@@ -611,6 +611,25 @@ function splitArgs(raw?: string): string[] {
   return out
 }
 
+async function buildDshMaterialMcpPatch(): Promise<string> {
+  try {
+    const headlessPatchPath = join(homedir(), '.dsh', 'profiles', 'headless', 'cordis.patch.yml')
+    if (existsSync(headlessPatchPath)) {
+      const headlessRaw = await readFile(headlessPatchPath, 'utf-8')
+      if (headlessRaw.includes('id: mcp-material')) return ''
+    }
+    const desktopPatchPath = join(homedir(), '.dsh', 'profiles', 'desktop', 'cordis.patch.yml')
+    if (!existsSync(desktopPatchPath)) return ''
+    const desktopRaw = await readFile(desktopPatchPath, 'utf-8')
+    const match = desktopRaw.match(
+      /- insert:\s*\r?\n\s*- id: mcp-material[\s\S]*?(?=\r?\n-\s|\s*$)/,
+    )
+    return match ? `${match[0].trimEnd()}\n` : ''
+  } catch {
+    return ''
+  }
+}
+
 export async function runCliPrompt(options: {
   cli: CliConfig
   prompt: string
@@ -667,14 +686,20 @@ export async function runCliPrompt(options: {
     const hasPermissionOverride = extra.some(
       (a) => a === '--permission-mode' || a.startsWith('--permission-mode='),
     )
-    const patchArgs: string[] = []
+    const patchBlocks: string[] = []
     if (chosenModel) {
       const sepIdx = chosenModel.indexOf('::')
       const providerLine = sepIdx > 0 ? `    provider: ${JSON.stringify(chosenModel.slice(0, sepIdx))}\n` : ''
       const modelId = sepIdx > 0 ? chosenModel.slice(sepIdx + 2) : chosenModel
-      const patchContent = `- id: agent-default-model\n  config:\n${providerLine}    model: ${JSON.stringify(modelId)}\n`
-      tempPatchPath = join(tmpdir(), `createflow-dsh-model-${randomBytes(6).toString('hex')}.yml`)
-      await writeFile(tempPatchPath, patchContent, 'utf-8')
+      patchBlocks.push(`- id: agent-default-model\n  config:\n${providerLine}    model: ${JSON.stringify(modelId)}\n`)
+    }
+    const mcpPatch = await buildDshMaterialMcpPatch()
+    if (mcpPatch) patchBlocks.push(mcpPatch)
+
+    const patchArgs: string[] = []
+    if (patchBlocks.length > 0) {
+      tempPatchPath = join(tmpdir(), `createflow-dsh-patch-${randomBytes(6).toString('hex')}.yml`)
+      await writeFile(tempPatchPath, patchBlocks.join('\n'), 'utf-8')
       patchArgs.push('--patch', tempPatchPath)
     }
     args = [
@@ -747,50 +772,36 @@ export async function runCliPrompt(options: {
     let stderr = ''
     let lastEmit = 0
     let settled = false
-
-    const timer =
-      timeoutMs > 0
-        ? setTimeout(() => {
-            if (settled) return
-            settled = true
-            cleanupTempPatch()
-            child.kill()
-            reject(new Error(`本地 CLI（${command}）执行超时（${Math.round(timeoutMs / 1000)}s）`))
-          }, timeoutMs)
-        : null
+    let exitGraceTimer: ReturnType<typeof setTimeout> | null = null
+    let idleTimer: ReturnType<typeof setTimeout> | null = null
+    let hardTimer: ReturnType<typeof setTimeout> | null = null
 
     const clearTimer = () => {
-      if (timer) clearTimeout(timer)
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = null
+      }
+      if (hardTimer) {
+        clearTimeout(hardTimer)
+        hardTimer = null
+      }
+      if (exitGraceTimer) {
+        clearTimeout(exitGraceTimer)
+        exitGraceTimer = null
+      }
       cleanupTempPatch()
     }
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      const piece = chunk.toString('utf-8')
-      stdout += piece
-      if (onStreamText) {
-        const now = Date.now()
-        if (now - lastEmit >= 60) {
-          lastEmit = now
-          onStreamText(stdout)
-        }
+    const finalize = (code: number | null) => {
+      if (settled) return
+      settled = true
+      clearTimer()
+      try {
+        child.stdout.destroy()
+        child.stderr.destroy()
+      } catch {
+        /* ignore */
       }
-    })
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf-8')
-    })
-
-    child.on('error', (err) => {
-      if (settled) return
-      settled = true
-      clearTimer()
-      reject(new Error(`无法启动本地 CLI「${command}」：${err.message}`))
-    })
-
-    child.on('close', (code) => {
-      if (settled) return
-      settled = true
-      clearTimer()
       const finalText = stdout.trim()
       if (code !== 0 && !finalText) {
         const detail = stderr.trim().slice(0, 300) || `退出码 ${code}`
@@ -819,6 +830,89 @@ export async function runCliPrompt(options: {
       }
       onStreamText?.(finalText)
       resolve({ text: finalText, commandLabel: command })
+    }
+
+    const onTimeout = (label: string) => {
+      if (settled) return
+      const partial = stdout.trim()
+      if (partial) {
+        try {
+          child.kill()
+        } catch {
+          /* ignore */
+        }
+        finalize(0)
+        return
+      }
+      settled = true
+      clearTimer()
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+      const errTail = stderr.trim().slice(-200)
+      reject(
+        new Error(
+          `本地 CLI（${command}）${label}${errTail ? `：${errTail}` : ''}`,
+        ),
+      )
+    }
+
+    // Idle timeout: resets whenever stdout/stderr shows active progress so long multi-step
+    // agent runs (e.g. searching + writing HTML) aren't killed right before printing output.
+    const armIdleTimer = () => {
+      if (timeoutMs <= 0 || settled) return
+      if (idleTimer) clearTimeout(idleTimer)
+      idleTimer = setTimeout(
+        () => onTimeout(`无响应超时（${Math.round(timeoutMs / 1000)}s 无新输出）`),
+        timeoutMs,
+      )
+    }
+
+    if (timeoutMs > 0) {
+      armIdleTimer()
+      const hardCapMs = Math.max(timeoutMs * 4, 1_800_000)
+      hardTimer = setTimeout(
+        () => onTimeout(`总时长超限（${Math.round(hardCapMs / 1000)}s）`),
+        hardCapMs,
+      )
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      armIdleTimer()
+      const piece = chunk.toString('utf-8')
+      stdout += piece
+      if (onStreamText) {
+        const now = Date.now()
+        if (now - lastEmit >= 60) {
+          lastEmit = now
+          onStreamText(stdout)
+        }
+      }
+    })
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      armIdleTimer()
+      stderr += chunk.toString('utf-8')
+    })
+
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimer()
+      reject(new Error(`无法启动本地 CLI「${command}」：${err.message}`))
+    })
+
+    // On Windows, if the CLI spawns a browser/MCP child that inherits stdout/stderr handles,
+    // `close` will hang even after the CLI itself has exited. Settle shortly after `exit`.
+    child.on('exit', (code) => {
+      if (settled || exitGraceTimer) return
+      exitGraceTimer = setTimeout(() => finalize(code), 500)
+    })
+
+    child.on('close', (code) => {
+      finalize(code)
     })
 
     if (pipeStdin) {

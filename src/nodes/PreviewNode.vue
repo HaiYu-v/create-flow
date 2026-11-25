@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Eye, FileCode2, FileText, Film, Maximize2, Music, Paperclip } from '@lucide/vue'
+import { Code2, Eye, FileCode2, FileText, Film, Globe, Maximize2, Music, Paperclip } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import HtmlFrame from '@/components/HtmlFrame.vue'
 import ResultPreviewModal from '@/components/ResultPreviewModal.vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
-import { parseFetchResult } from '@/utils/resultParser'
+import { extractRawHtml, parseFetchResult } from '@/utils/resultParser'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = defineProps<{
@@ -25,9 +26,16 @@ const hasImage = computed(() => Boolean(props.data.preview || props.data.outputs
 const imageSrc = computed(() => props.data.preview || props.data.outputs?.IMAGE || '')
 const audioSrc = computed(() => props.data.outputs?.AUDIO || '')
 const videoSrc = computed(() => props.data.outputs?.VIDEO || '')
+const htmlOutputUrl = computed(() => props.data.outputs?.HTML || '')
 const textContent = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
 const hasText = computed(() => Boolean(textContent.value))
 const parsedText = computed(() => parseFetchResult(textContent.value, settings.normalizedUrl))
+const rawHtml = computed(() => extractRawHtml(textContent.value))
+const htmlFile = computed(
+  () => parsedText.value.otherFiles.find((f) => f.kind === 'html') ?? null,
+)
+const hasInlineHtml = computed(() => Boolean(htmlOutputUrl.value || rawHtml.value || htmlFile.value))
+const showHtmlSource = ref(false)
 const renderedHtml = computed(() =>
   renderMarkdown(parsedText.value.markdownWithLocalImages || textContent.value),
 )
@@ -85,6 +93,38 @@ watch(
         </div>
 
         <div
+          v-else-if="hasInlineHtml && !showHtmlSource"
+          class="group/prev nodrag nopan relative min-h-[180px] flex-1 overflow-hidden bg-white"
+          :class="!data.height && 'h-[240px]'"
+          @mousedown.stop
+          @wheel.stop
+        >
+          <div class="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
+            <button
+              class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-black/70 px-1.5 text-[9.5px] text-white/90 backdrop-blur-sm transition hover:bg-black/90"
+              title="切换查看源码 / 文本"
+              @click.stop="showHtmlSource = true"
+            >
+              <Code2 :size="10" />
+              <span>源码</span>
+            </button>
+            <button
+              class="nodrag nopan grid size-5 place-items-center rounded bg-black/70 text-white/90 backdrop-blur-sm transition hover:bg-black/90"
+              title="展开大窗预览 HTML"
+              @click.stop="openModal(htmlFile?.source ?? null)"
+            >
+              <Maximize2 :size="10" />
+            </button>
+          </div>
+          <HtmlFrame
+            :src="htmlOutputUrl || htmlFile?.previewUrl"
+            :srcdoc="rawHtml ?? undefined"
+            :title="htmlFile?.name || data.title || 'HTML 预览'"
+            :fill="true"
+          />
+        </div>
+
+        <div
           v-else-if="hasText"
           ref="scrollBox"
           class="group/prev md-preview nodrag nopan relative min-h-[48px] flex-1 select-text overflow-y-auto px-2.5 py-2 text-[11px] leading-[1.65] text-ui-200"
@@ -92,13 +132,24 @@ watch(
           @mousedown.stop
           @wheel.stop
         >
-          <button
-            class="nodrag nopan sticky float-right right-0 top-0 z-10 ml-1 grid size-5 place-items-center rounded bg-ui-850/90 text-ui-400 opacity-75 transition hover:text-ui-100 group-hover/prev:opacity-100"
-            title="展开大窗预览（文本与文件）"
-            @click.stop="openModal()"
-          >
-            <Maximize2 :size="10" />
-          </button>
+          <div class="sticky float-right right-0 top-0 z-10 ml-1 flex items-center gap-1">
+            <button
+              v-if="hasInlineHtml"
+              class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-ui-850/90 px-1.5 text-[9.5px] text-accent-hi opacity-85 transition hover:opacity-100"
+              title="切换渲染后的 HTML 预览"
+              @click.stop="showHtmlSource = false"
+            >
+              <Globe :size="10" />
+              <span>渲染</span>
+            </button>
+            <button
+              class="nodrag nopan grid size-5 place-items-center rounded bg-ui-850/90 text-ui-400 opacity-75 transition hover:text-ui-100 group-hover/prev:opacity-100"
+              title="展开大窗预览（文本与文件）"
+              @click.stop="openModal()"
+            >
+              <Maximize2 :size="10" />
+            </button>
+          </div>
 
           <!-- 检测到的图片缩略图 -->
           <div
@@ -141,6 +192,7 @@ watch(
               <Film v-if="file.kind === 'video'" :size="10" class="shrink-0 text-accent-hi" />
               <Music v-else-if="file.kind === 'audio'" :size="10" class="shrink-0 text-accent-hi" />
               <FileText v-else-if="file.kind === 'pdf'" :size="10" class="shrink-0 text-accent-hi" />
+              <Globe v-else-if="file.kind === 'html'" :size="10" class="shrink-0 text-accent-hi" />
               <FileCode2 v-else-if="file.kind === 'text'" :size="10" class="shrink-0 text-accent-hi" />
               <Paperclip v-else :size="10" class="shrink-0 text-accent-hi" />
               <span class="truncate">{{ file.name }}</span>

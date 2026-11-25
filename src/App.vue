@@ -6,9 +6,11 @@ import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import {
+  ClipboardPaste,
   Copy,
   Crosshair,
   Eraser,
+  FolderKanban,
   Group,
   LayoutGrid,
   Lock,
@@ -16,6 +18,7 @@ import {
   Maximize2,
   Plus,
   Redo2,
+  Search,
   Send,
   Sparkles,
   Trash,
@@ -38,13 +41,19 @@ import TabStrip from '@/components/TabStrip.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import WelcomeDialog from '@/components/WelcomeDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import ApiFilterNode from '@/nodes/ApiFilterNode.vue'
+import ApiRequestNode from '@/nodes/ApiRequestNode.vue'
 import BaseNode from '@/nodes/BaseNode.vue'
+import EgoAgentNode from '@/nodes/EgoAgentNode.vue'
 import GroupNode from '@/nodes/GroupNode.vue'
 import ImageInputNode from '@/nodes/ImageInputNode.vue'
+import MaterialAiNode from '@/nodes/MaterialAiNode.vue'
+import MaterialListNode from '@/nodes/MaterialListNode.vue'
 import NewsFetchNode from '@/nodes/NewsFetchNode.vue'
 import PreviewNode from '@/nodes/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
 import PublishNode from '@/nodes/PublishNode.vue'
+import SearchWorkNode from '@/nodes/SearchWorkNode.vue'
 import StoryboardNode from '@/nodes/StoryboardNode.vue'
 import TextInputNode from '@/nodes/TextInputNode.vue'
 import TextToAudioNode from '@/nodes/TextToAudioNode.vue'
@@ -52,6 +61,7 @@ import TextToImageNode from '@/nodes/TextToImageNode.vue'
 import VideoEditorNode from '@/nodes/VideoEditorNode.vue'
 import { CATEGORY_META, NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
 import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
+import { SEARCH_PLATFORMS } from '@/data/searchPlatforms'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -99,15 +109,17 @@ const nodeTypes = {
   storyboard: markRaw(StoryboardNode),
   'news-fetch': markRaw(NewsFetchNode),
   'video-editor': markRaw(VideoEditorNode),
-  'publish-kuaishou': markRaw(PublishNode),
-  'publish-xiaohongshu': markRaw(PublishNode),
-  'publish-douyin': markRaw(PublishNode),
-  'publish-bilibili': markRaw(PublishNode),
-  'publish-wechat-mp': markRaw(PublishNode),
-  'publish-pdd': markRaw(PublishNode),
+  'material-list': markRaw(MaterialListNode),
+  'material-extract': markRaw(MaterialAiNode),
+  'material-save': markRaw(MaterialAiNode),
+  ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, markRaw(PublishNode)])),
+  ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, markRaw(SearchWorkNode)])),
   'prompt-template': markRaw(PromptTemplateNode),
   preview: markRaw(PreviewNode),
   'save-file': markRaw(BaseNode),
+  'api-request': markRaw(ApiRequestNode),
+  'api-filter': markRaw(ApiFilterNode),
+  'ego-agent': markRaw(EgoAgentNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject
 
@@ -154,6 +166,13 @@ interface MarqueeState {
 const marquee = ref<MarqueeState | null>(null)
 const multiSelectedIds = ref<string[]>([])
 let suppressNextContextMenu = false
+const lastPointer = { x: 0, y: 0, valid: false }
+
+function onCanvasMouseMove(event: MouseEvent) {
+  lastPointer.x = event.clientX
+  lastPointer.y = event.clientY
+  lastPointer.valid = true
+}
 
 const marqueeBox = computed(() => {
   const m = marquee.value
@@ -174,8 +193,10 @@ const menuItems = computed<MenuItem[]>(() => {
     return [
       { id: 'sel-header', header: `已框选 ${count} 个节点` },
       { id: 'group-selected', label: `固定为组（${count} 个节点）`, icon: Group },
+      { id: 'copy-selected', label: `复制选中节点（${count} 个）`, icon: Copy, shortcut: '⌘C' },
       { id: 'sep-sel', separator: true },
       { id: 'clear-selection', label: '取消选择', icon: X },
+      { id: 'delete-selected', label: `删除选中节点（${count} 个）`, icon: Trash, shortcut: 'Del', danger: true },
     ]
   }
 
@@ -183,6 +204,7 @@ const menuItems = computed<MenuItem[]>(() => {
     const group = graph.nodes.find((n) => n.id === state.nodeId)
     const isLocked = group?.data.locked === true
     return [
+      { id: 'copy-group', label: '复制分组', icon: Copy, shortcut: '⌘C' },
       {
         id: 'toggle-group-lock',
         label: isLocked ? '解锁组内节点' : '锁定组内节点',
@@ -202,19 +224,50 @@ const menuItems = computed<MenuItem[]>(() => {
 
   if (state.kind === 'pane') {
     const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
-    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor'])
+    const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
+    const materialKinds = new Set<NodeKind>(['material-list', 'material-extract', 'material-save'])
+    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor', 'api-filter', 'ego-agent'])
     const normalDefs = NODE_LIST.filter(
-      (def) => !specialKinds.has(def.kind) && !publishKinds.has(def.kind),
+      (def) =>
+        !specialKinds.has(def.kind) &&
+        !publishKinds.has(def.kind) &&
+        !searchKinds.has(def.kind) &&
+        !materialKinds.has(def.kind),
+    )
+    const materialDefs = (['material-list', 'material-extract', 'material-save'] as NodeKind[]).map(
+      (k) => NODE_DEFS[k],
     )
     const specialDefs = NODE_LIST.filter((def) => specialKinds.has(def.kind))
     const publishDefs = PUBLISH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
+    const searchDefs = SEARCH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
     return [
+      ...(graph.hasClipboard
+        ? [
+            {
+              id: 'paste',
+              label: `粘贴（${graph.clipboardCount} 个节点）`,
+              icon: ClipboardPaste,
+              shortcut: '⌘V',
+            },
+            { id: 'sep-paste', separator: true },
+          ]
+        : []),
       { id: 'add-header', header: '添加节点' },
       ...normalDefs.map((def) => ({
         id: `add:${def.kind}`,
         label: def.title,
         icon: def.icon,
       })),
+      {
+        id: 'material-management',
+        label: '素材管理',
+        icon: FolderKanban,
+        children: materialDefs.map((def) => ({
+          id: `add:${def.kind}`,
+          label: def.title,
+          icon: def.icon,
+        })),
+      },
       {
         id: 'special-components',
         label: '特殊组件',
@@ -226,6 +279,16 @@ const menuItems = computed<MenuItem[]>(() => {
             label: def.title,
             icon: def.icon,
           })),
+          {
+            id: 'special-search',
+            label: '搜索作品',
+            icon: Search,
+            children: searchDefs.map((def) => ({
+              id: `add:${def.kind}`,
+              label: def.title,
+              icon: def.icon,
+            })),
+          },
           {
             id: 'special-publish',
             label: '发布作品',
@@ -248,7 +311,7 @@ const menuItems = computed<MenuItem[]>(() => {
   }
 
   return [
-    { id: 'duplicate', label: '复制节点', icon: Copy, shortcut: '⌘D' },
+    { id: 'copy-node', label: '复制节点', icon: Copy, shortcut: '⌘C' },
     { id: 'focus', label: '定位到节点', icon: Crosshair },
     { id: 'disconnect', label: '断开所有连线', icon: Unplug },
     { id: 'sep-3', separator: true },
@@ -383,6 +446,9 @@ function onDrop(event: DragEvent) {
         created.data.outputs = { AUDIO: item.url }
       } else if (item.kind === 'video') {
         created.data.outputs = { VIDEO: item.url }
+      } else if (item.kind === 'html') {
+        created.data.outputs = { HTML: item.url, TEXT: item.url }
+        created.data.previewText = item.url
       }
       graph.dirty = true
       toast.push('success', '已拖入预览节点', `「${title}」已锁定缓存`)
@@ -607,9 +673,60 @@ async function requestDelete(nodeId: string) {
   toast.push('info', '已删除节点', target.data.title)
 }
 
+async function requestDeleteMultiple(ids: string[]) {
+  if (ids.length === 0) return
+  const ok = await confirm.ask({
+    title: `删除选中的 ${ids.length} 个节点？`,
+    message: '相关连线（以及分组内子节点）会一并移除，可通过 Ctrl+Z 撤销。',
+    confirmLabel: '删除节点',
+  })
+  if (!ok) return
+  const removed = graph.removeNodes(ids)
+  clearMultiSelection()
+  if (removed > 0) {
+    toast.push('info', `已删除 ${removed} 个节点`)
+  }
+}
+
+function copyToClipboard(ids: string[]) {
+  if (ids.length === 0) return
+  const count = graph.copyNodes(ids)
+  if (count > 0) {
+    toast.push('info', `已复制 ${count} 个节点`, '按 Ctrl+V 或右键画布粘贴到鼠标位置（支持跨流水线）')
+  }
+}
+
+function pasteFromClipboard(targetPos?: { x: number; y: number }) {
+  if (!graph.hasClipboard) return
+  let pos = targetPos
+  if (!pos) {
+    if (lastPointer.valid) {
+      pos = projectPoint(lastPointer.x, lastPointer.y)
+    } else if (canvas.value) {
+      const rect = canvas.value.getBoundingClientRect()
+      pos = projectPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    } else {
+      pos = { x: 160, y: 120 }
+    }
+  }
+  const createdIds = graph.pasteClipboard(pos)
+  if (createdIds.length === 0) return
+  multiSelectedIds.value = createdIds.length > 1 ? createdIds : []
+  const createdSet = new Set(createdIds)
+  for (const n of graph.nodes) {
+    n.selected = createdSet.has(n.id)
+  }
+  toast.push('success', `已粘贴 ${createdIds.length} 个节点`)
+}
+
 function onMenuSelect(id: string) {
   const state = menu.value
   if (!state) return
+
+  if (id === 'paste') {
+    pasteFromClipboard(state.flow)
+    return
+  }
 
   if (id.startsWith('add:')) {
     const kind = id.slice(4) as NodeKind
@@ -626,6 +743,10 @@ function onMenuSelect(id: string) {
       if (created) {
         toast.push('success', '已固定为分组', `${created.data.title} · ${state.selectedIds.length} 个节点`)
       }
+    } else if (id === 'copy-selected' && state.selectedIds?.length) {
+      copyToClipboard(state.selectedIds)
+    } else if (id === 'delete-selected' && state.selectedIds?.length) {
+      void requestDeleteMultiple(state.selectedIds)
     } else if (id === 'clear-selection') {
       clearMultiSelection()
     }
@@ -634,7 +755,9 @@ function onMenuSelect(id: string) {
 
   if (state.kind === 'group' && state.nodeId) {
     const groupId = state.nodeId
-    if (id === 'toggle-group-lock') {
+    if (id === 'copy-group') {
+      copyToClipboard([groupId])
+    } else if (id === 'toggle-group-lock') {
       graph.toggleGroupLock(groupId)
     } else if (id === 'focus') {
       graph.requestFocus(groupId)
@@ -655,8 +778,8 @@ function onMenuSelect(id: string) {
   if (state.kind === 'node' && state.nodeId) {
     const nodeId = state.nodeId
     switch (id) {
-      case 'duplicate':
-        graph.duplicateNode(nodeId)
+      case 'copy-node':
+        copyToClipboard([nodeId])
         break
       case 'focus':
         graph.requestFocus(nodeId)
@@ -713,6 +836,82 @@ function isTyping(target: EventTarget | null) {
   )
 }
 
+type PanDir = 'up' | 'down' | 'left' | 'right'
+
+const PAN_KEY_MAP: Record<string, PanDir> = {
+  w: 'up',
+  arrowup: 'up',
+  s: 'down',
+  arrowdown: 'down',
+  a: 'left',
+  arrowleft: 'left',
+  d: 'right',
+  arrowright: 'right',
+}
+
+const heldPanDirs = new Set<PanDir>()
+let panFast = false
+let panRafId: number | null = null
+let panLastTime = 0
+
+function stopPanLoop() {
+  heldPanDirs.clear()
+  panFast = false
+  if (panRafId !== null) {
+    cancelAnimationFrame(panRafId)
+    panRafId = null
+  }
+}
+
+function stepPan(now: number) {
+  if (heldPanDirs.size === 0 || !flow.value || settingsOpen.value || confirm.open || jsonOpen.value) {
+    stopPanLoop()
+    return
+  }
+  const dt = Math.min(0.05, Math.max(0.001, (now - panLastTime) / 1000))
+  panLastTime = now
+
+  let vx = 0
+  let vy = 0
+  if (heldPanDirs.has('left')) vx += 1
+  if (heldPanDirs.has('right')) vx -= 1
+  if (heldPanDirs.has('up')) vy += 1
+  if (heldPanDirs.has('down')) vy -= 1
+
+  if (vx !== 0 || vy !== 0) {
+    if (vx !== 0 && vy !== 0) {
+      vx *= Math.SQRT1_2
+      vy *= Math.SQRT1_2
+    }
+    const speed = panFast ? 1350 : 720
+    const vp = flow.value.getViewport()
+    flow.value.setViewport({
+      x: vp.x + vx * speed * dt,
+      y: vp.y + vy * speed * dt,
+      zoom: vp.zoom,
+    })
+  }
+
+  panRafId = requestAnimationFrame(stepPan)
+}
+
+function startPanLoop() {
+  if (panRafId !== null) return
+  panLastTime = performance.now()
+  panRafId = requestAnimationFrame(stepPan)
+}
+
+function onKeyup(event: KeyboardEvent) {
+  if (event.key === 'Shift') panFast = false
+  const dir = PAN_KEY_MAP[event.key.toLowerCase()]
+  if (!dir) return
+  heldPanDirs.delete(dir)
+  if (heldPanDirs.size === 0 && panRafId !== null) {
+    cancelAnimationFrame(panRafId)
+    panRafId = null
+  }
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (settingsOpen.value) return
   if (confirm.open) return
@@ -738,6 +937,19 @@ function onKeydown(event: KeyboardEvent) {
   }
   if (isTyping(event.target)) return
 
+  // WASD / Arrow keys: smooth viewport panning (ignore when modifiers or modal dialogs are active)
+  const panDir = PAN_KEY_MAP[key]
+  if (panDir && !meta && !event.altKey && !jsonOpen.value && !document.querySelector('[role="dialog"]')) {
+    event.preventDefault()
+    panFast = event.shiftKey
+    heldPanDirs.add(panDir)
+    startPanLoop()
+    return
+  }
+  if (event.key === 'Shift' && heldPanDirs.size > 0) {
+    panFast = true
+  }
+
   if (meta && key === 'z') {
     event.preventDefault()
     if (event.shiftKey) {
@@ -753,12 +965,48 @@ function onKeydown(event: KeyboardEvent) {
     return
   }
 
-  if (meta && key === 'd' && graph.selectedNodeId) {
-    event.preventDefault()
-    graph.duplicateNode(graph.selectedNodeId)
-    return
+  if (meta && key === 'c') {
+    // Let native text copy work when the user has highlighted text (e.g. in response preview)
+    if (window.getSelection()?.toString()) return
+    if (multiSelectedIds.value.length > 0) {
+      event.preventDefault()
+      copyToClipboard(multiSelectedIds.value)
+      return
+    }
+    if (graph.selectedNodeId) {
+      event.preventDefault()
+      copyToClipboard([graph.selectedNodeId])
+      return
+    }
+  }
+  if (meta && key === 'v') {
+    if (graph.hasClipboard) {
+      event.preventDefault()
+      pasteFromClipboard()
+      return
+    }
+  }
+  if (meta && key === 'd') {
+    if (multiSelectedIds.value.length > 1) {
+      event.preventDefault()
+      const createdIds = graph.duplicateNodes(multiSelectedIds.value)
+      multiSelectedIds.value = createdIds
+      const createdSet = new Set(createdIds)
+      for (const n of graph.nodes) n.selected = createdSet.has(n.id)
+      return
+    }
+    if (graph.selectedNodeId) {
+      event.preventDefault()
+      graph.duplicateNode(graph.selectedNodeId)
+      return
+    }
   }
   if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (multiSelectedIds.value.length > 1) {
+      event.preventDefault()
+      void requestDeleteMultiple(multiSelectedIds.value)
+      return
+    }
     if (graph.selectedEdgeId) {
       event.preventDefault()
       graph.removeEdge(graph.selectedEdgeId)
@@ -834,10 +1082,15 @@ async function checkEngineStatus() {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('keyup', onKeyup)
+  window.addEventListener('blur', stopPanLoop)
   void checkEngineStatus()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keyup', onKeyup)
+  window.removeEventListener('blur', stopPanLoop)
+  stopPanLoop()
   stopWorkspaceEvents?.()
 })
 </script>
@@ -860,6 +1113,7 @@ onBeforeUnmount(() => {
         <main
           ref="canvas"
           class="relative min-w-0 flex-1 overflow-hidden bg-ui-950"
+          @mousemove="onCanvasMouseMove"
           @mousedown="onCanvasMouseDown"
           @dragover="onDragOver"
           @dragleave="onDragLeave"

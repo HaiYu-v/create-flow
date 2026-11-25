@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -75,7 +75,8 @@ function extFromMime(mime: string, kind: MediaKind): string {
   if (lower === 'audio/ogg') return 'ogg'
   if (lower === 'video/mp4') return 'mp4'
   if (lower === 'video/webm') return 'webm'
-  return kind === 'audio' ? 'mp3' : kind === 'video' ? 'mp4' : 'png'
+  if (lower === 'text/html') return 'html'
+  return kind === 'audio' ? 'mp3' : kind === 'video' ? 'mp4' : kind === 'html' ? 'html' : 'png'
 }
 
 export function mediaUrlFor(id: string): string {
@@ -102,13 +103,27 @@ export async function cacheGeneratedMedia(input: {
   if (source.startsWith(`${bridge.baseUrl}/api/media/`)) return source
 
   let buffer: Buffer
-  let mime = kind === 'audio' ? 'audio/mpeg' : kind === 'video' ? 'video/mp4' : 'image/png'
+  let mime =
+    kind === 'audio'
+      ? 'audio/mpeg'
+      : kind === 'video'
+        ? 'video/mp4'
+        : kind === 'html'
+          ? 'text/html; charset=utf-8'
+          : 'image/png'
 
   if (source.startsWith('data:')) {
     const match = source.match(/^data:([^;]+);base64,(.+)$/)
-    if (!match) return source
-    mime = match[1]
-    buffer = Buffer.from(match[2], 'base64')
+    if (match) {
+      mime = match[1]
+      buffer = Buffer.from(match[2], 'base64')
+    } else if (kind === 'html' && source.startsWith('data:text/html')) {
+      const comma = source.indexOf(',')
+      if (comma === -1) return source
+      buffer = Buffer.from(decodeURIComponent(source.slice(comma + 1)), 'utf-8')
+    } else {
+      return source
+    }
   } else if (source.startsWith('http://') || source.startsWith('https://')) {
     try {
       const resp = await fetch(source)
@@ -116,6 +131,14 @@ export async function cacheGeneratedMedia(input: {
       const ct = resp.headers.get('content-type')
       if (ct) mime = ct.split(';')[0].trim()
       buffer = Buffer.from(await resp.arrayBuffer())
+    } catch {
+      return source
+    }
+  } else if (kind === 'html' && /^\s*(?:<!doctype\s+html|<html[\s>])/i.test(source)) {
+    buffer = Buffer.from(source, 'utf-8')
+  } else if (kind === 'html' && existsSync(source)) {
+    try {
+      buffer = await readFile(source)
     } catch {
       return source
     }
@@ -159,7 +182,13 @@ export async function cacheMediaBuffer(input: {
   if (!bridge) throw new Error('媒体缓存尚未初始化')
   const mime =
     input.mime ||
-    (input.kind === 'audio' ? 'audio/mpeg' : input.kind === 'video' ? 'video/mp4' : 'image/png')
+    (input.kind === 'audio'
+      ? 'audio/mpeg'
+      : input.kind === 'video'
+        ? 'video/mp4'
+        : input.kind === 'html'
+          ? 'text/html; charset=utf-8'
+          : 'image/png')
   const ext = extFromMime(mime, input.kind)
   const id = `${input.kind.slice(0, 3)}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
   const filename = `${id}.${ext}`
@@ -225,4 +254,40 @@ export async function deleteCachedMedia(db: Database, id: string): Promise<boole
   }
   bridge?.onUpdated()
   return true
+}
+
+/**
+ * Scan the active resources directory for `.html`/`.htm` files not yet indexed
+ * in `media_cache` (e.g. HTML reports written by CLI/agent runs) and register them.
+ */
+export function syncResourcesHtmlCache(db: Database): void {
+  const dir = resolveMediaDir()
+  if (!existsSync(dir)) return
+  try {
+    const existingNames = new Set(db.listMedia(500).map((m) => m.filename))
+    for (const entry of readdirSync(dir)) {
+      if (!/\.(?:html|htm)$/i.test(entry)) continue
+      if (existingNames.has(entry)) continue
+      const fullPath = join(dir, entry)
+      try {
+        const st = statSync(fullPath)
+        if (!st.isFile()) continue
+        db.insertMedia({
+          id: `htm-${randomUUID().slice(0, 12)}`,
+          kind: 'html',
+          filename: entry,
+          mime: 'text/html; charset=utf-8',
+          size: st.size,
+          prompt: fullPath,
+          model: 'html',
+          nodeTitle: entry.replace(/\.(?:html|htm)$/i, ''),
+          createdAt: Math.round(st.mtimeMs || Date.now()),
+        })
+      } catch {
+        /* ignore unreadable file */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
 }

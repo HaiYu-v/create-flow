@@ -1,5 +1,12 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
+import {
+  isBrowserId,
+  isSiteId,
+  type SiteId,
+  type SiteLoginStatus,
+  type SiteSessionConfig,
+} from '@/data/siteSessions'
 import { fetchStoredSettings, saveStoredSettings } from '@/services/cloudApi'
 
 export type ThemeId = 'dark' | 'light'
@@ -30,6 +37,7 @@ interface Persisted {
   resourcesDir: string
   ttsProviders: TtsProviderConfig[]
   defaultTtsId: string
+  siteSessions: SiteSessionConfig[]
   /** Legacy fields (auto-migrated into ttsProviders) */
   ttsVoice?: string
   ttsRate?: string
@@ -79,6 +87,48 @@ function normalizeTtsProviders(
   ]
 }
 
+function normalizeSiteSessions(raw: unknown): SiteSessionConfig[] {
+  if (!Array.isArray(raw)) return []
+  const out: SiteSessionConfig[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Partial<SiteSessionConfig>
+    if (!isBrowserId(rec.browser) || !isSiteId(rec.site)) continue
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const loginStatus: SiteLoginStatus | undefined =
+      rec.loginStatus === 'logged_in' ||
+      rec.loginStatus === 'logged_out' ||
+      rec.loginStatus === 'error' ||
+      rec.loginStatus === 'unknown'
+        ? rec.loginStatus
+        : undefined
+    out.push({
+      id,
+      browser: rec.browser,
+      site: rec.site,
+      name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '默认账号',
+      note: typeof rec.note === 'string' ? rec.note.trim() : '',
+      profileMode: rec.profileMode === 'isolated' ? 'isolated' : 'native',
+      ...(typeof rec.profileDirectory === 'string' && rec.profileDirectory.trim()
+        ? { profileDirectory: rec.profileDirectory.trim() }
+        : {}),
+      createdAt: typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now(),
+      ...(typeof rec.lastLoginAt === 'number' && Number.isFinite(rec.lastLoginAt)
+        ? { lastLoginAt: rec.lastLoginAt }
+        : {}),
+      ...(loginStatus ? { loginStatus } : {}),
+      ...(typeof rec.loginDetail === 'string' && rec.loginDetail ? { loginDetail: rec.loginDetail } : {}),
+      ...(typeof rec.lastCheckedAt === 'number' && Number.isFinite(rec.lastCheckedAt)
+        ? { lastCheckedAt: rec.lastCheckedAt }
+        : {}),
+    })
+  }
+  return out
+}
+
 function makeClientId(): string {
   return `createflow-${Math.random().toString(36).slice(2, 10)}`
 }
@@ -101,6 +151,7 @@ function load(): Persisted {
     resourcesDir: '',
     ttsProviders: defaultList,
     defaultTtsId: defaultList[0].id,
+    siteSessions: [],
   }
   try {
     const raw = localStorage.getItem(KEY)
@@ -122,6 +173,7 @@ function load(): Persisted {
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       ttsProviders,
       defaultTtsId,
+      siteSessions: normalizeSiteSessions(parsed.siteSessions),
     }
   } catch {
     return fallback
@@ -143,6 +195,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const defaultResourcesDir = ref('')
   const ttsProviders = ref<TtsProviderConfig[]>(initial.ttsProviders)
   const defaultTtsId = ref(initial.defaultTtsId)
+  const siteSessions = ref<SiteSessionConfig[]>(initial.siteSessions)
 
   const serverOnline = ref<boolean | null>(null)
   const serverDetail = ref('未检测')
@@ -193,6 +246,7 @@ export const useSettingsStore = defineStore('settings', () => {
       resourcesDir: resourcesDir.value.trim(),
       ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
       defaultTtsId: defaultTtsId.value,
+      siteSessions: siteSessions.value.map((s) => ({ ...s })),
     }
   }
 
@@ -224,6 +278,9 @@ export const useSettingsStore = defineStore('settings', () => {
             ? saved.defaultTtsId
             : list[0].id
       }
+      if (Array.isArray(saved.siteSessions)) {
+        siteSessions.value = normalizeSiteSessions(saved.siteSessions)
+      }
     } finally {
       hydrating = false
     }
@@ -247,8 +304,61 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function saveSiteSession(next: SiteSessionConfig) {
+    const copy: SiteSessionConfig = { ...next }
+    const idx = siteSessions.value.findIndex((s) => s.id === copy.id)
+    if (idx === -1) {
+      siteSessions.value = [...siteSessions.value, copy]
+    } else {
+      siteSessions.value = siteSessions.value.map((s, i) => (i === idx ? copy : s))
+    }
+  }
+
+  function removeSiteSession(id: string) {
+    siteSessions.value = siteSessions.value.filter((s) => s.id !== id)
+  }
+
+  function markSiteSessionLogin(id: string) {
+    siteSessions.value = siteSessions.value.map((s) =>
+      s.id === id ? { ...s, lastLoginAt: Date.now() } : s,
+    )
+  }
+
+  function updateSiteSessionStatus(
+    id: string,
+    status: SiteLoginStatus,
+    detail: string,
+    checkedAt = Date.now(),
+  ) {
+    siteSessions.value = siteSessions.value.map((s) =>
+      s.id === id
+        ? {
+            ...s,
+            loginStatus: status,
+            loginDetail: detail,
+            lastCheckedAt: checkedAt,
+          }
+        : s,
+    )
+  }
+
+  function siteSessionsFor(site: SiteId): SiteSessionConfig[] {
+    return siteSessions.value.filter((s) => s.site === site)
+  }
+
   watch(
-    [baseUrl, uiTheme, showGrid, showMinimap, panelCollapsed, nodeFontSize, resourcesDir, ttsProviders, defaultTtsId],
+    [
+      baseUrl,
+      uiTheme,
+      showGrid,
+      showMinimap,
+      panelCollapsed,
+      nodeFontSize,
+      resourcesDir,
+      ttsProviders,
+      defaultTtsId,
+      siteSessions,
+    ],
     () => {
       const data = snapshot()
       try {
@@ -285,6 +395,12 @@ export const useSettingsStore = defineStore('settings', () => {
     activeTts,
     saveTtsProvider,
     removeTtsProvider,
+    siteSessions,
+    saveSiteSession,
+    removeSiteSession,
+    markSiteSessionLogin,
+    updateSiteSessionStatus,
+    siteSessionsFor,
     serverOnline,
     serverDetail,
     dbPath,

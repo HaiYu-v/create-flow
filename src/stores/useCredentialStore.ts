@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import {
   deleteCredential as deleteRemoteCredential,
   listCredentials,
+  renameCredential as renameRemoteCredential,
   setCredential as setRemoteCredential,
 } from '@/services/cloudApi'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -52,7 +53,17 @@ export const useCredentialStore = defineStore('credentials', () => {
     previews.value = next
   }
 
-  return { previews, loaded, error, configured, previewOf, refresh, save, remove }
+  async function rename(oldRef: string, newRef: string) {
+    const settings = useSettingsStore()
+    const info = await renameRemoteCredential(settings.normalizedUrl, oldRef, newRef)
+    const next = { ...previews.value }
+    delete next[oldRef]
+    next[info.ref] = info.preview
+    previews.value = next
+    return info
+  }
+
+  return { previews, loaded, error, configured, previewOf, refresh, save, remove, rename }
 })
 
 if (import.meta.hot) {

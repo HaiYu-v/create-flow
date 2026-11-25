@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   Eye,
   Film,
+  Globe,
   HardDrive,
   Image as ImageIcon,
   Music,
@@ -11,6 +12,7 @@ import {
   X,
 } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
+import HtmlFrame from '@/components/HtmlFrame.vue'
 import type { MediaCacheItem, MediaKind } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -31,6 +33,7 @@ const FILTERS: Array<{ id: 'all' | MediaKind; label: string }> = [
   { id: 'image', label: '图片' },
   { id: 'audio', label: '音频' },
   { id: 'video', label: '视频' },
+  { id: 'html', label: 'HTML' },
 ]
 
 const menuItems = computed<MenuItem[]>(() => [
@@ -83,6 +86,9 @@ function insertAsPreview(item: MediaCacheItem) {
     created.data.outputs = { AUDIO: item.url }
   } else if (item.kind === 'video') {
     created.data.outputs = { VIDEO: item.url }
+  } else if (item.kind === 'html') {
+    created.data.outputs = { HTML: item.url, TEXT: item.url }
+    created.data.previewText = item.url
   }
   graph.dirty = true
   toast.push('success', '已添加到画布', `预览节点「${title}」已锁定缓存`)
@@ -203,6 +209,27 @@ async function onMenuSelect(action: string) {
         </div>
 
         <div
+          v-else-if="item.kind === 'html'"
+          class="relative aspect-video w-full cursor-pointer overflow-hidden bg-ui-900"
+          @click="lightbox = item"
+        >
+          <HtmlFrame
+            :src="item.url"
+            :title="item.nodeTitle || item.filename"
+            :width="1280"
+            :height="720"
+            :fill="false"
+            class="pointer-events-none"
+          />
+          <span
+            class="mono absolute left-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/65 px-1 py-[1px] text-[8px] text-white/80"
+          >
+            <Globe :size="8" />
+            HTML
+          </span>
+        </div>
+
+        <div
           v-else
           class="flex aspect-video w-full flex-col items-center justify-center gap-1.5 bg-ui-900 px-2"
         >
@@ -254,7 +281,18 @@ async function onMenuSelect(action: string) {
               <X :size="13" />
             </button>
           </div>
+          <div
+            v-if="lightbox.kind === 'html'"
+            class="h-[75vh] w-[80vw]"
+          >
+            <HtmlFrame
+              :src="lightbox.url"
+              :title="lightbox.nodeTitle || lightbox.filename"
+              :fill="true"
+            />
+          </div>
           <img
+            v-else
             :src="lightbox.url"
             :alt="lightbox.filename"
             class="block max-h-[75vh] max-w-[80vw] object-contain"

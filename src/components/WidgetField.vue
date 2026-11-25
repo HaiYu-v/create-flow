@@ -21,18 +21,8 @@ const fill = computed(() => {
   return `${((numeric.value - min) / Math.max(max - min, 0.0001)) * 100}%`
 })
 
-/** Grouped options for a model picker: one <optgroup> per provider. */
-const modelGroups = computed(() =>
-  models.providers
-    .map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      models: models.modelsFor(props.widget.modelKind ?? 'text').filter(
-        (entry) => entry.provider.id === provider.id,
-      ).map((entry) => entry.model),
-    }))
-    .filter((group) => group.models.length > 0),
-)
+/** Grouped options for a model picker: CLI sessions grouped by CLI tool, API models grouped by provider. */
+const modelGroups = computed(() => models.groupedModelsFor(props.widget.modelKind ?? 'text'))
 
 
 function update(value: WidgetValue) {

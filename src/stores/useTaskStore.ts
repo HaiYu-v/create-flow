@@ -369,10 +369,9 @@ export const useTaskStore = defineStore('task', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
-      if (node.data.kind === 'preview') {
-        node.data.preview = undefined
-        node.data.previewText = undefined
-      }
+      node.data.outputs = undefined
+      node.data.preview = undefined
+      node.data.previewText = undefined
     }
 
     closeStream()

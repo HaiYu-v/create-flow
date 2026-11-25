@@ -16,7 +16,7 @@ import {
   validateGraph,
   type ImageLoopConfig,
 } from '@/mappers/workflowMapper'
-import type { FlowEdge, FlowNode, NodeKind, StepExecutor, WidgetValue } from '@/types/graph'
+import type { FlowEdge, FlowNode, GraphNodeData, NodeKind, StepExecutor, WidgetValue } from '@/types/graph'
 import type { SerializedWorkflow } from '@/types/workflow'
 import type { PortType } from '@/types/graph'
 
@@ -38,7 +38,8 @@ function edgeStyle(portType: PortType) {
   return {
     stroke: PORT_COLORS[portType],
     strokeWidth: 1.8,
-    opacity: 0.9,
+    opacity: portType === 'SYNC' ? 0.95 : 0.9,
+    ...(portType === 'SYNC' ? { strokeDasharray: '5 4' } : {}),
   }
 }
 
@@ -62,9 +63,37 @@ function makeEdge(
   }
 }
 
+export interface ClipboardNodeItem {
+  origId: string
+  type: NodeKind
+  relX: number
+  relY: number
+  parentOrigId?: string
+  extent?: FlowNode['extent']
+  style?: FlowNode['style']
+  zIndex?: number
+  data: GraphNodeData
+}
+
+export interface ClipboardEdgeItem {
+  sourceOrigId: string
+  targetOrigId: string
+  sourceHandle: string
+  targetHandle: string
+  portType: PortType
+}
+
+export interface GraphClipboard {
+  nodes: ClipboardNodeItem[]
+  edges: ClipboardEdgeItem[]
+}
+
 export const useGraphStore = defineStore('graph', () => {
   const nodes: Ref<FlowNode[]> = ref([])
   const edges: Ref<FlowEdge[]> = ref([])
+  const clipboard = ref<GraphClipboard | null>(null)
+  const hasClipboard = computed(() => Boolean(clipboard.value && clipboard.value.nodes.length > 0))
+  const clipboardCount = computed(() => clipboard.value?.nodes.length ?? 0)
   const workflowName = ref('untitled-workflow')
   const selectedNodeId = ref<string | null>(null)
   const selectedEdgeId = ref<string | null>(null)
@@ -282,6 +311,22 @@ export const useGraphStore = defineStore('graph', () => {
         extra.agentApiKeyEnv = agentOwner.apiKeyEnv
         if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
           extra.agentCliConfig = JSON.stringify(agentOwner.cli)
+        }
+      }
+
+      const siteSessionId =
+        typeof step.params.siteSessionId === 'string' ? step.params.siteSessionId.trim() : ''
+      if (siteSessionId) {
+        const session = settings.siteSessions.find((s) => s.id === siteSessionId)
+        if (session) {
+          extra.siteSessionId = session.id
+          extra.siteSessionBrowser = session.browser
+          extra.siteSessionSite = session.site
+          extra.siteSessionName = session.name
+          extra.siteSessionProfileMode = session.profileMode === 'isolated' ? 'isolated' : 'native'
+          if (session.profileDirectory) {
+            extra.siteSessionProfileDirectory = session.profileDirectory
+          }
         }
       }
 
@@ -742,6 +787,98 @@ export const useGraphStore = defineStore('graph', () => {
     const source = nodes.value.find((node) => node.id === id)
     if (!source) return
     captureHistorySnapshot()
+
+    if (source.data.kind === 'group') {
+      const existingList = [...nodes.value]
+      const newGroupId = nextNodeId(existingList)
+      const groupCopy: FlowNode = {
+        id: newGroupId,
+        type: source.type,
+        position: { x: source.position.x + 56, y: source.position.y + 56 },
+        ...(source.style ? { style: typeof source.style === 'object' ? { ...source.style } : source.style } : {}),
+        ...(source.zIndex !== undefined ? { zIndex: source.zIndex } : {}),
+        data: {
+          ...source.data,
+          title: `${source.data.title} 副本`,
+          widgets: { ...source.data.widgets },
+          locked: false,
+          state: 'idle',
+          progress: 0,
+          preview: undefined,
+          previewText: undefined,
+          outputs: undefined,
+          elapsedMs: undefined,
+          error: undefined,
+        },
+      }
+      existingList.push(groupCopy)
+
+      const children = nodes.value.filter((n) => n.parentNode === source.id)
+      const idMap = new Map<string, string>()
+      const childCopies: FlowNode[] = []
+
+      for (const child of children) {
+        const newChildId = nextNodeId(existingList)
+        idMap.set(child.id, newChildId)
+        const childCopy: FlowNode = {
+          id: newChildId,
+          type: child.type,
+          position: { x: child.position.x, y: child.position.y },
+          parentNode: newGroupId,
+          ...(child.extent ? { extent: child.extent } : {}),
+          ...(child.zIndex !== undefined ? { zIndex: child.zIndex } : {}),
+          data: {
+            ...child.data,
+            widgets: { ...child.data.widgets },
+            locked: false,
+            state: 'idle',
+            progress: 0,
+            preview: undefined,
+            previewText: undefined,
+            outputs: undefined,
+            elapsedMs: undefined,
+            error: undefined,
+          },
+        }
+        existingList.push(childCopy)
+        childCopies.push(childCopy)
+      }
+
+      const newEdges: FlowEdge[] = []
+      let edgeSeq = 0
+      for (const edge of edges.value) {
+        const mappedSource = idMap.get(edge.source)
+        const mappedTarget = idMap.get(edge.target)
+        if (!mappedSource || !mappedTarget) continue
+        const sourceHandle = String(edge.sourceHandle ?? '')
+        const targetHandle = String(edge.targetHandle ?? '')
+        const edgeId = `e-${mappedSource}-${sourceHandle}-${mappedTarget}-${targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
+        const portType: PortType = edge.data?.portType ?? 'TEXT'
+        const cloned = makeEdge(
+          edgeId,
+          {
+            source: mappedSource,
+            target: mappedTarget,
+            sourceHandle,
+            targetHandle,
+          },
+          portType,
+        )
+        newEdges.push(cloned)
+      }
+
+      // Keep groups before child nodes so Vue Flow renders parenting cleanly
+      const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
+      const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
+      nodes.value = [...prevGroups, groupCopy, ...prevOthers, ...childCopies]
+      if (newEdges.length > 0) {
+        edges.value = [...edges.value, ...newEdges]
+      }
+      selectedNodeId.value = newGroupId
+      touch()
+      return
+    }
+
     const copy: FlowNode = {
       id: nextNodeId(nodes.value),
       type: source.type,
@@ -750,9 +887,12 @@ export const useGraphStore = defineStore('graph', () => {
         ...source.data,
         title: `${source.data.title} 副本`,
         widgets: { ...source.data.widgets },
+        locked: false,
         state: 'idle',
         progress: 0,
         preview: undefined,
+        previewText: undefined,
+        outputs: undefined,
         elapsedMs: undefined,
         error: undefined,
       },
@@ -760,6 +900,319 @@ export const useGraphStore = defineStore('graph', () => {
     nodes.value = [...nodes.value, copy]
     selectedNodeId.value = copy.id
     touch()
+  }
+
+  function duplicateNodes(ids: string[]): string[] {
+    const idSet = new Set(ids)
+    // Expand any selected group to include its children
+    for (const id of Array.from(idSet)) {
+      const node = nodes.value.find((n) => n.id === id)
+      if (node?.data.kind === 'group') {
+        for (const child of nodes.value) {
+          if (child.parentNode === node.id) idSet.add(child.id)
+        }
+      }
+    }
+
+    const targets = nodes.value.filter((n) => idSet.has(n.id))
+    if (targets.length === 0) return []
+    if (targets.length === 1) {
+      duplicateNode(targets[0].id)
+      return selectedNodeId.value ? [selectedNodeId.value] : []
+    }
+
+    captureHistorySnapshot()
+
+    // Ensure groups are cloned before children so parentNode remapping works cleanly
+    const ordered = [
+      ...targets.filter((n) => n.data.kind === 'group'),
+      ...targets.filter((n) => n.data.kind !== 'group'),
+    ]
+
+    const existingList = [...nodes.value]
+    const idMap = new Map<string, string>()
+    const groupCopies: FlowNode[] = []
+    const otherCopies: FlowNode[] = []
+
+    for (const src of ordered) {
+      const newId = nextNodeId(existingList)
+      idMap.set(src.id, newId)
+
+      const mappedParent = src.parentNode ? idMap.get(src.parentNode) : undefined
+      let pos = { x: src.position.x + 56, y: src.position.y + 56 }
+      if (mappedParent) {
+        // Keep exact relative position inside the cloned parent group
+        pos = { x: src.position.x, y: src.position.y }
+      } else if (src.parentNode) {
+        // Child selected without its parent group: detach to absolute canvas position + offset
+        const parent = nodes.value.find((n) => n.id === src.parentNode)
+        pos = {
+          x: (parent?.position.x ?? 0) + src.position.x + 56,
+          y: (parent?.position.y ?? 0) + src.position.y + 56,
+        }
+      }
+
+      const copy: FlowNode = {
+        id: newId,
+        type: src.type,
+        position: pos,
+        ...(mappedParent ? { parentNode: mappedParent } : {}),
+        ...(mappedParent && src.extent ? { extent: src.extent } : {}),
+        ...(src.style ? { style: typeof src.style === 'object' ? { ...src.style } : src.style } : {}),
+        ...(src.zIndex !== undefined ? { zIndex: src.zIndex } : {}),
+        data: {
+          ...src.data,
+          title: src.data.kind === 'group' ? `${src.data.title} 副本` : src.data.title,
+          widgets: { ...src.data.widgets },
+          locked: false,
+          state: 'idle',
+          progress: 0,
+          preview: undefined,
+          previewText: undefined,
+          outputs: undefined,
+          elapsedMs: undefined,
+          error: undefined,
+        },
+      }
+      existingList.push(copy)
+      if (copy.data.kind === 'group') groupCopies.push(copy)
+      else otherCopies.push(copy)
+    }
+
+    const newEdges: FlowEdge[] = []
+    let edgeSeq = 0
+    for (const edge of edges.value) {
+      const mappedSource = idMap.get(edge.source)
+      const mappedTarget = idMap.get(edge.target)
+      if (!mappedSource || !mappedTarget) continue
+      const sourceHandle = String(edge.sourceHandle ?? '')
+      const targetHandle = String(edge.targetHandle ?? '')
+      const edgeId = `e-${mappedSource}-${sourceHandle}-${mappedTarget}-${targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
+      const portType: PortType = edge.data?.portType ?? 'TEXT'
+      newEdges.push(
+        makeEdge(
+          edgeId,
+          { source: mappedSource, target: mappedTarget, sourceHandle, targetHandle },
+          portType,
+        ),
+      )
+    }
+
+    const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
+    const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
+    nodes.value = [...prevGroups, ...groupCopies, ...prevOthers, ...otherCopies]
+    if (newEdges.length > 0) {
+      edges.value = [...edges.value, ...newEdges]
+    }
+
+    const createdIds = [...groupCopies, ...otherCopies].map((n) => n.id)
+    selectedNodeId.value = createdIds[0] ?? null
+    touch()
+    return createdIds
+  }
+
+  function removeNodes(ids: string[]): number {
+    const removeSet = new Set(ids)
+    for (const id of Array.from(removeSet)) {
+      const node = nodes.value.find((n) => n.id === id)
+      if (node?.data.kind === 'group') {
+        for (const child of nodes.value) {
+          if (child.parentNode === node.id) removeSet.add(child.id)
+        }
+      }
+    }
+    const existingCount = nodes.value.filter((n) => removeSet.has(n.id)).length
+    if (existingCount === 0) return 0
+
+    captureHistorySnapshot()
+    const affectedParents = new Set<string>()
+    for (const n of nodes.value) {
+      if (removeSet.has(n.id) && n.parentNode && !removeSet.has(n.parentNode)) {
+        affectedParents.add(n.parentNode)
+      }
+    }
+
+    nodes.value = nodes.value.filter((n) => !removeSet.has(n.id))
+    edges.value = edges.value.filter((e) => !removeSet.has(e.source) && !removeSet.has(e.target))
+    if (selectedNodeId.value && removeSet.has(selectedNodeId.value)) {
+      selectedNodeId.value = null
+    }
+    for (const parentId of affectedParents) {
+      fitGroupBounds(parentId)
+    }
+    touch()
+    return existingCount
+  }
+
+  function copyNodes(ids: string[]): number {
+    const idSet = new Set(ids)
+    for (const id of Array.from(idSet)) {
+      const node = nodes.value.find((n) => n.id === id)
+      if (node?.data.kind === 'group') {
+        for (const child of nodes.value) {
+          if (child.parentNode === node.id) idSet.add(child.id)
+        }
+      }
+    }
+
+    const targets = nodes.value.filter((n) => idSet.has(n.id))
+    if (targets.length === 0) return 0
+
+    const ordered = [
+      ...targets.filter((n) => n.data.kind === 'group'),
+      ...targets.filter((n) => n.data.kind !== 'group'),
+    ]
+
+    // Compute bounding box (minX, minY) across all top-level copied items
+    const absPosOf = (n: FlowNode): { x: number; y: number } => {
+      if (n.parentNode) {
+        const parent = nodes.value.find((p) => p.id === n.parentNode)
+        return {
+          x: (parent?.position.x ?? 0) + n.position.x,
+          y: (parent?.position.y ?? 0) + n.position.y,
+        }
+      }
+      return { x: n.position.x, y: n.position.y }
+    }
+
+    let minX = Infinity
+    let minY = Infinity
+    for (const n of ordered) {
+      if (n.parentNode && idSet.has(n.parentNode)) continue
+      const abs = absPosOf(n)
+      if (abs.x < minX) minX = abs.x
+      if (abs.y < minY) minY = abs.y
+    }
+    if (!Number.isFinite(minX)) minX = 0
+    if (!Number.isFinite(minY)) minY = 0
+
+    const copiedNodes: ClipboardNodeItem[] = ordered.map((src) => {
+      const parentCopied = Boolean(src.parentNode && idSet.has(src.parentNode))
+      const abs = absPosOf(src)
+      return {
+        origId: src.id,
+        type: src.data.kind,
+        relX: parentCopied ? src.position.x : abs.x - minX,
+        relY: parentCopied ? src.position.y : abs.y - minY,
+        ...(parentCopied && src.parentNode ? { parentOrigId: src.parentNode } : {}),
+        ...(parentCopied && src.extent ? { extent: src.extent } : {}),
+        ...(src.style ? { style: typeof src.style === 'object' ? { ...src.style } : src.style } : {}),
+        ...(src.zIndex !== undefined ? { zIndex: src.zIndex } : {}),
+        data: {
+          ...src.data,
+          widgets: { ...src.data.widgets },
+          locked: false,
+          state: 'idle',
+          progress: 0,
+          preview: undefined,
+          previewText: undefined,
+          outputs: undefined,
+          elapsedMs: undefined,
+          error: undefined,
+        },
+      }
+    })
+
+    const copiedEdges: ClipboardEdgeItem[] = []
+    for (const edge of edges.value) {
+      if (!idSet.has(edge.source) || !idSet.has(edge.target)) continue
+      copiedEdges.push({
+        sourceOrigId: edge.source,
+        targetOrigId: edge.target,
+        sourceHandle: String(edge.sourceHandle ?? ''),
+        targetHandle: String(edge.targetHandle ?? ''),
+        portType: edge.data?.portType ?? 'TEXT',
+      })
+    }
+
+    clipboard.value = { nodes: copiedNodes, edges: copiedEdges }
+    return copiedNodes.length
+  }
+
+  function pasteClipboard(targetPos: { x: number; y: number }): string[] {
+    const buf = clipboard.value
+    if (!buf || buf.nodes.length === 0) return []
+
+    captureHistorySnapshot()
+
+    const existingList = [...nodes.value]
+    const idMap = new Map<string, string>()
+    const groupCopies: FlowNode[] = []
+    const otherCopies: FlowNode[] = []
+
+    const ordered = [
+      ...buf.nodes.filter((n) => n.data.kind === 'group'),
+      ...buf.nodes.filter((n) => n.data.kind !== 'group'),
+    ]
+
+    const anchorX = Math.round(targetPos.x)
+    const anchorY = Math.round(targetPos.y)
+
+    for (const item of ordered) {
+      const newId = nextNodeId(existingList)
+      idMap.set(item.origId, newId)
+      const mappedParent = item.parentOrigId ? idMap.get(item.parentOrigId) : undefined
+
+      const copy: FlowNode = {
+        id: newId,
+        type: item.type,
+        position: mappedParent
+          ? { x: item.relX, y: item.relY }
+          : { x: anchorX + item.relX, y: anchorY + item.relY },
+        ...(mappedParent ? { parentNode: mappedParent } : {}),
+        ...(mappedParent && item.extent ? { extent: item.extent } : {}),
+        ...(item.style ? { style: typeof item.style === 'object' ? { ...item.style } : item.style } : {}),
+        ...(item.zIndex !== undefined ? { zIndex: item.zIndex } : {}),
+        data: {
+          ...item.data,
+          widgets: { ...item.data.widgets },
+          locked: false,
+          state: 'idle',
+          progress: 0,
+          preview: undefined,
+          previewText: undefined,
+          outputs: undefined,
+          elapsedMs: undefined,
+          error: undefined,
+        },
+      }
+      existingList.push(copy)
+      if (copy.data.kind === 'group') groupCopies.push(copy)
+      else otherCopies.push(copy)
+    }
+
+    const newEdges: FlowEdge[] = []
+    let edgeSeq = 0
+    for (const edge of buf.edges) {
+      const mappedSource = idMap.get(edge.sourceOrigId)
+      const mappedTarget = idMap.get(edge.targetOrigId)
+      if (!mappedSource || !mappedTarget) continue
+      const edgeId = `e-${mappedSource}-${edge.sourceHandle}-${mappedTarget}-${edge.targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
+      newEdges.push(
+        makeEdge(
+          edgeId,
+          {
+            source: mappedSource,
+            target: mappedTarget,
+            sourceHandle: edge.sourceHandle,
+            targetHandle: edge.targetHandle,
+          },
+          edge.portType,
+        ),
+      )
+    }
+
+    const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
+    const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
+    nodes.value = [...prevGroups, ...groupCopies, ...prevOthers, ...otherCopies]
+    if (newEdges.length > 0) {
+      edges.value = [...edges.value, ...newEdges]
+    }
+
+    const createdIds = [...groupCopies, ...otherCopies].map((n) => n.id)
+    selectedNodeId.value = createdIds[0] ?? null
+    touch()
+    return createdIds
   }
 
   function updateWidget(id: string, key: string, value: WidgetValue) {
@@ -839,6 +1292,9 @@ export const useGraphStore = defineStore('graph', () => {
     const findOutputPort = (node: FlowNode, handle: string | null | undefined) => {
       if (node.data.kind === 'news-fetch' && typeof handle === 'string' && handle.startsWith('news-out-')) {
         return { id: handle, label: '资讯结果', type: 'TEXT' as PortType }
+      }
+      if (node.data.kind === 'material-list' && typeof handle === 'string' && handle.startsWith('mat-out-')) {
+        return { id: handle, label: '素材', type: 'ANY' as PortType }
       }
       return NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
     }
@@ -1088,10 +1544,9 @@ export const useGraphStore = defineStore('graph', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
-      if (node.data.kind === 'preview') {
-        node.data.preview = undefined
-        node.data.previewText = undefined
-      }
+      node.data.outputs = undefined
+      node.data.preview = undefined
+      node.data.previewText = undefined
     }
   }
 
@@ -1126,6 +1581,13 @@ export const useGraphStore = defineStore('graph', () => {
     addNode,
     removeNode,
     duplicateNode,
+    duplicateNodes,
+    removeNodes,
+    clipboard,
+    hasClipboard,
+    clipboardCount,
+    copyNodes,
+    pasteClipboard,
     groupNodes,
     toggleGroupLock,
     ungroup,

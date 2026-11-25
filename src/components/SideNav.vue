@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import Sortable from 'sortablejs'
 import {
   Boxes,
   Copy,
   Ellipsis,
   Gauge,
+  Lock,
+  LockOpen,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   Settings,
   Sun,
@@ -19,6 +23,7 @@ import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
 const props = withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false })
@@ -34,17 +39,88 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
+const editingId = ref<string | null>(null)
+const editingName = ref('')
+const renameInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
+const projectListRef = ref<HTMLElement | null>(null)
+let projectSortable: Sortable | null = null
+let unlockAxis: (() => void) | null = null
+
+onMounted(() => {
+  if (!projectListRef.value) return
+  projectSortable = Sortable.create(projectListRef.value, {
+    animation: 220,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    direction: 'vertical',
+    swapThreshold: 0.65,
+    forceFallback: true,
+    fallbackOnBody: true,
+    fallbackTolerance: 3,
+    draggable: '[data-sortable-project]',
+    filter: 'input, button',
+    preventOnFilter: false,
+    ghostClass: 'sortable-ghost',
+    chosenClass: 'bg-[var(--overlay-hover)]',
+    fallbackClass: 'sortable-fallback',
+    onStart() {
+      unlockAxis?.()
+      unlockAxis = lockSortableFallbackAxis('y')
+    },
+    onEnd(evt) {
+      unlockAxis?.()
+      unlockAxis = null
+      const from = evt.oldDraggableIndex ?? evt.oldIndex
+      const to = evt.newDraggableIndex ?? evt.newIndex
+      if (from === undefined || to === undefined || from === to) return
+      // Revert DOM mutation so Vue's keyed v-for stays cleanly in sync
+      const parent = evt.from
+      const item = evt.item
+      item.remove()
+      const remaining = Array.from(parent.querySelectorAll('[data-sortable-project]'))
+      const anchor =
+        remaining[from] ??
+        (remaining.length > 0 ? remaining[remaining.length - 1].nextSibling : null)
+      parent.insertBefore(item, anchor)
+      projects.reorder(from, to)
+    },
+  })
+})
+
+onBeforeUnmount(() => {
+  unlockAxis?.()
+  unlockAxis = null
+  projectSortable?.destroy()
+  projectSortable = null
+})
 
 const MENU = [
   { key: 'nodes', title: '节点库', icon: Boxes, disabled: true },
   { key: 'runs', title: '运行状态', icon: Gauge, disabled: true },
 ]
 
-const menuItems = computed<MenuItem[]>(() => [
-  { id: 'duplicate', label: '复制流水线', icon: Copy },
-  { id: 'sep', separator: true },
-  { id: 'delete', label: '删除流水线', icon: Trash, danger: true },
-])
+const menuItems = computed<MenuItem[]>(() => {
+  const target = menu.value
+    ? projects.projects.find((item) => item.id === menu.value!.id)
+    : null
+  const locked = Boolean(target?.locked)
+  return [
+    { id: 'rename', label: '重命名', icon: Pencil },
+    {
+      id: 'lock',
+      label: locked ? '解锁流水线' : '锁定流水线',
+      icon: locked ? LockOpen : Lock,
+    },
+    { id: 'duplicate', label: '复制流水线', icon: Copy },
+    { id: 'sep', separator: true },
+    {
+      id: 'delete',
+      label: locked ? '删除流水线（已锁定）' : '删除流水线',
+      icon: Trash,
+      danger: true,
+      disabled: locked,
+    },
+  ]
+})
 
 function createProject() {
   const project = projects.create()
@@ -52,7 +128,37 @@ function createProject() {
 }
 
 function openProject(id: string) {
+  if (editingId.value === id) return
   projects.select(id)
+}
+
+async function startRename(id: string) {
+  const project = projects.projects.find((item) => item.id === id)
+  if (!project) return
+  if (props.collapsed) emit('toggle')
+  editingId.value = id
+  editingName.value = project.name
+  await nextTick()
+  const el = Array.isArray(renameInputRef.value)
+    ? renameInputRef.value[0]
+    : renameInputRef.value
+  el?.focus()
+  el?.select()
+}
+
+function commitRename() {
+  const id = editingId.value
+  if (!id) return
+  const next = editingName.value.trim()
+  editingId.value = null
+  if (!next) return
+  const project = projects.projects.find((item) => item.id === id)
+  if (!project || project.name === next) return
+  projects.rename(id, next)
+}
+
+function cancelRename() {
+  editingId.value = null
 }
 
 function onProjectMenu(event: MouseEvent, id: string) {
@@ -69,6 +175,19 @@ async function onMenuSelect(action: string) {
   const target = menu.value
   if (!target) return
 
+  if (action === 'rename') {
+    void startRename(target.id)
+    return
+  }
+
+  if (action === 'lock') {
+    const project = projects.projects.find((item) => item.id === target.id)
+    if (!project) return
+    const locked = projects.toggleLock(target.id)
+    toast.push('info', locked ? '已锁定流水线' : '已解锁流水线', project.name)
+    return
+  }
+
   if (action === 'duplicate') {
     const copy = projects.duplicate(target.id)
     if (copy) toast.push('info', '已复制流水线', copy.name)
@@ -77,15 +196,16 @@ async function onMenuSelect(action: string) {
 
   if (action === 'delete') {
     const project = projects.projects.find((item) => item.id === target.id)
-    if (!project) return
+    if (!project || project.locked) return
     const ok = await confirm.ask({
       title: `删除流水线「${project.name}」？`,
       message: '这条流水线会从项目组里移除，操作无法撤销。',
       confirmLabel: '删除流水线',
     })
     if (!ok) return
-    projects.remove(target.id)
-    toast.push('info', '已删除流水线', project.name)
+    if (projects.remove(target.id)) {
+      toast.push('info', '已删除流水线', project.name)
+    }
   }
 }
 
@@ -167,13 +287,13 @@ function toggleTheme() {
       </button>
     </nav>
 
-    <!-- project group -->
+    <!-- pipelines -->
     <div class="flex min-h-0 flex-1 flex-col">
       <div
         class="flex shrink-0 items-center"
         :class="props.collapsed ? 'justify-center py-1' : 'justify-between pb-1 pl-3 pr-2 pt-1.5'"
       >
-        <span v-if="!props.collapsed" class="label-cap">项目组</span>
+        <span v-if="!props.collapsed" class="label-cap">流水线</span>
         <button
           class="grid size-6 place-items-center rounded-md text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
           title="新建流水线"
@@ -184,20 +304,25 @@ function toggleTheme() {
         </button>
       </div>
 
-      <div class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+      <div ref="projectListRef" class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
         <div
           v-for="project in projects.projects"
           :key="project.id"
+          data-sortable-project
           role="button"
           tabindex="0"
-          class="group relative flex h-8 w-full cursor-pointer items-center rounded-lg transition"
+          class="group relative flex h-8 w-full cursor-pointer select-none items-center rounded-lg transition-colors"
           :class="[
             props.collapsed ? 'justify-center px-0' : 'gap-2 px-2.5',
             project.id === projects.activeId
               ? 'bg-[var(--overlay-hover)] text-ui-100'
               : 'text-ui-400 hover:bg-[var(--overlay-faint)]',
           ]"
-          :title="props.collapsed ? project.name : undefined"
+          :title="
+            props.collapsed
+              ? `${project.name}${project.locked ? '（已锁定）' : ''}`
+              : undefined
+          "
           @click="openProject(project.id)"
           @keydown.enter.prevent="openProject(project.id)"
           @keydown.space.prevent="openProject(project.id)"
@@ -213,17 +338,50 @@ function toggleTheme() {
             :class="project.id === projects.activeId ? 'text-accent-hi' : 'text-ui-500'"
           />
           <template v-if="!props.collapsed">
-            <span class="min-w-0 flex-1 truncate text-[12px]">{{ project.name }}</span>
-            <span class="mono shrink-0 text-[9px] text-ui-600">
-              {{ project.workflow.nodes.length }}
-            </span>
-            <button
-              class="grid size-5 shrink-0 place-items-center rounded text-ui-500 opacity-0 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100 group-hover:opacity-100"
-              :aria-label="`流水线「${project.name}」的操作`"
-              @click.stop="onRowMenu($event, project.id)"
+            <input
+              v-if="editingId === project.id"
+              ref="renameInputRef"
+              v-model="editingName"
+              type="text"
+              class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[12px] text-ui-100 outline-none ring-1 ring-accent"
+              @click.stop
+              @keydown.space.stop
+              @keydown.enter.stop.prevent="commitRename"
+              @keydown.escape.stop.prevent="cancelRename"
+              @blur="commitRename"
+            />
+            <span
+              v-else
+              class="min-w-0 flex-1 truncate text-[12px]"
+              @dblclick.stop="startRename(project.id)"
             >
-              <Ellipsis :size="12" />
-            </button>
+              {{ project.name }}
+            </span>
+            <Lock
+              v-if="project.locked && editingId !== project.id"
+              :size="11"
+              class="shrink-0 text-amber-400/80"
+              title="已锁定，不可删除"
+            />
+            <div
+              v-if="editingId !== project.id"
+              class="relative grid size-5 shrink-0 place-items-center"
+            >
+              <span
+                class="mono text-[9.5px] text-ui-500 transition group-hover:opacity-0"
+                :class="menu?.id === project.id && 'opacity-0'"
+              >
+                {{ project.workflow.nodes.length }}
+              </span>
+              <button
+                class="absolute inset-0 grid place-items-center rounded text-ui-400 opacity-0 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100 group-hover:opacity-100"
+                :class="menu?.id === project.id && '!opacity-100'"
+                :aria-label="`流水线「${project.name}」的操作`"
+                @click.stop="onRowMenu($event, project.id)"
+              >
+                <Ellipsis :size="12" />
+              </button>
+            </div>
           </template>
         </div>
 

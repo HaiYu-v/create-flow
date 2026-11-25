@@ -1,0 +1,299 @@
+export type FieldRenderKind =
+  | 'auto'
+  | 'image'
+  | 'markdown'
+  | 'text'
+  | 'link'
+  | 'video'
+  | 'audio'
+  | 'tags'
+
+export type ResolvedRenderKind = Exclude<FieldRenderKind, 'auto'>
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico)(\?.*|#.*)?$/i
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|m3u8)(\?.*|#.*)?$/i
+const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac)(\?.*|#.*)?$/i
+
+const IMAGE_KEY_RE = /(img|image|cover|avatar|thumb|poster|pic|photo|icon|banner|logo)/i
+const VIDEO_KEY_RE = /(video|play_?url|mp4|stream)/i
+const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound)/i
+const MD_KEY_RE = /(markdown|md|content|desc|description|summary|body|article|note|text|prompt|answer|reply|message)/i
+
+export function isHttpUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  return /^https?:\/\/\S+$/i.test(s)
+}
+
+export function isImageUrl(val: unknown, keyHint?: string): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s) return false
+  if (s.startsWith('data:image/') || /\/api\/media\/(img|ima)-/i.test(s)) return true
+  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (IMAGE_EXT_RE.test(s)) return true
+  if (keyHint && IMAGE_KEY_RE.test(keyHint)) return true
+  // Common image CDN patterns without file extension
+  if (
+    /sns-webpic|xhscdn\.com|p\d+-sign|douyinpic\.com|hdslb\.com\/bfs|qpic\.cn|mmbiz\.qpic\.cn|alicdn\.com.*!|twimg\.com\/media/i.test(
+      s,
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+export function isVideoUrl(val: unknown, keyHint?: string): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s) return false
+  if (s.startsWith('data:video/') || /\/api\/media\/vid-/i.test(s)) return true
+  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (VIDEO_EXT_RE.test(s)) return true
+  if (keyHint && VIDEO_KEY_RE.test(keyHint)) return true
+  return false
+}
+
+export function isAudioUrl(val: unknown, keyHint?: string): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s) return false
+  if (s.startsWith('data:audio/') || /\/api\/media\/aud-/i.test(s)) return true
+  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (AUDIO_EXT_RE.test(s)) return true
+  if (keyHint && AUDIO_KEY_RE.test(keyHint)) return true
+  return false
+}
+
+export function looksLikeMarkdown(val: unknown, keyHint?: string): boolean {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (s.length < 16) return false
+  if (/^https?:\/\/\S+$/i.test(s)) return false
+  if (
+    /(^|\n)\s{0,3}(#{1,4}\s+|[-*+]\s+|\d+\.\s+|>\s+|```)/.test(s) ||
+    /\*\*[^*]+\*\*/.test(s) ||
+    /\[[^\]]+\]\(https?:\/\/[^\s)]+\)/.test(s)
+  ) {
+    return true
+  }
+  if (s.includes('\n') && s.length >= 40) return true
+  if (keyHint && MD_KEY_RE.test(keyHint) && s.length >= 60) return true
+  return false
+}
+
+export function extractImageUrls(val: unknown, keyHint?: string): string[] {
+  if (typeof val === 'string') {
+    const s = val.trim()
+    return s && (isImageUrl(s, keyHint) || isHttpUrl(s)) ? [s] : []
+  }
+  if (Array.isArray(val)) {
+    const out: string[] = []
+    for (const item of val) {
+      if (typeof item === 'string' && isHttpUrl(item)) {
+        out.push(item.trim())
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>
+        const urlCandidate =
+          obj.url ?? obj.src ?? obj.url_default ?? obj.info_list ?? obj.image ?? obj.cover
+        if (typeof urlCandidate === 'string' && isHttpUrl(urlCandidate)) {
+          out.push(urlCandidate.trim())
+        }
+      }
+    }
+    return out
+  }
+  return []
+}
+
+export function inferFieldRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
+  if (typeof val === 'string') {
+    if (isImageUrl(val, keyHint)) return 'image'
+    if (isVideoUrl(val, keyHint)) return 'video'
+    if (isAudioUrl(val, keyHint)) return 'audio'
+    if (isHttpUrl(val)) return 'link'
+    if (looksLikeMarkdown(val, keyHint)) return 'markdown'
+    return 'text'
+  }
+  if (Array.isArray(val) && val.length > 0) {
+    const imgs = extractImageUrls(val, keyHint)
+    if (imgs.length > 0 && (imgs.length >= val.length / 2 || (keyHint && IMAGE_KEY_RE.test(keyHint)))) {
+      return 'image'
+    }
+    if (val.every((x) => typeof x === 'string' && x.length <= 40)) {
+      return 'tags'
+    }
+  }
+  return 'text'
+}
+
+export interface DataSourceOption {
+  path: string
+  label: string
+  items: Record<string, unknown>[]
+  isArray: boolean
+}
+
+function normalizeItems(raw: unknown): Record<string, unknown>[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item, idx) =>
+      item !== null && typeof item === 'object' && !Array.isArray(item)
+        ? (item as Record<string, unknown>)
+        : { [`#${idx + 1}`]: item, value: item },
+    )
+  }
+  if (raw !== null && typeof raw === 'object') {
+    return [raw as Record<string, unknown>]
+  }
+  return []
+}
+
+/**
+ * Breadth-first discovery of visualizable arrays and primary objects in a JSON payload.
+ */
+export function discoverDataSources(root: unknown): DataSourceOption[] {
+  const results: DataSourceOption[] = []
+  const seen = new Set<string>()
+
+  const queue: Array<{ path: string; val: unknown; depth: number }> = [
+    { path: '', val: root, depth: 0 },
+  ]
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    if (Array.isArray(cur.val)) {
+      if (cur.val.length > 0 && !seen.has(cur.path)) {
+        seen.add(cur.path)
+        const items = normalizeItems(cur.val)
+        results.push({
+          path: cur.path,
+          label: `${cur.path || '根数组'} (${cur.val.length})`,
+          items,
+          isArray: true,
+        })
+      }
+      continue
+    }
+
+    if (cur.val !== null && typeof cur.val === 'object' && cur.depth < 4) {
+      for (const [k, v] of Object.entries(cur.val as Record<string, unknown>)) {
+        if (v !== null && typeof v === 'object') {
+          queue.push({
+            path: cur.path ? `${cur.path}.${k}` : k,
+            val: v,
+            depth: cur.depth + 1,
+          })
+        }
+      }
+    }
+  }
+
+  // Fallback to primary object or root object ONLY when no array was found
+  if (results.length === 0 && root !== null && typeof root === 'object' && !Array.isArray(root)) {
+    const rootObj = root as Record<string, unknown>
+    if (
+      rootObj.data &&
+      typeof rootObj.data === 'object' &&
+      !Array.isArray(rootObj.data)
+    ) {
+      results.push({
+        path: 'data',
+        label: 'data',
+        items: [rootObj.data as Record<string, unknown>],
+        isArray: false,
+      })
+    } else {
+      results.push({
+        path: '__root__',
+        label: '对象',
+        items: [rootObj],
+        isArray: false,
+      })
+    }
+  }
+
+  return results
+}
+
+const PREFERRED_FIELD_RE =
+  /(cover|image|img|avatar|thumb|poster|pic|title|name|nickname|author|desc|description|content|summary|text|url|link|video|audio|tags|likes|count|price)/i
+
+export function pickDefaultFields(
+  allKeys: string[],
+  items: Record<string, unknown>[],
+  maxCount = 5,
+): string[] {
+  if (allKeys.length <= maxCount) return [...allKeys]
+  const sample = items.slice(0, 5)
+  const scored = allKeys.map((k, idx) => {
+    let score = 0
+    if (PREFERRED_FIELD_RE.test(k)) score += 30
+    for (const row of sample) {
+      const v = row[k]
+      if (v === undefined || v === null || v === '') continue
+      const kind = inferFieldRenderKind(v, k)
+      if (kind === 'image') score += 45
+      else if (kind === 'video' || kind === 'audio') score += 40
+      else if (kind === 'markdown') score += 35
+      else if (kind === 'link') score += 20
+      else if (kind === 'tags') score += 20
+      else if (typeof v === 'string' && v.length > 0 && v.length < 300) score += 10
+      break
+    }
+    return { k, score, idx }
+  })
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx)
+  return scored
+    .slice(0, maxCount)
+    .sort((a, b) => a.idx - b.idx)
+    .map((s) => s.k)
+}
+
+export function getByPath(obj: Record<string, unknown>, path: string): unknown {
+  if (path in obj) return obj[path]
+  let cur: unknown = obj
+  for (const seg of path.split('.')) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined
+    cur = (cur as Record<string, unknown>)[seg]
+  }
+  return cur
+}
+
+export function collectFieldPaths(items: Record<string, unknown>[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const sample = items.slice(0, 8)
+
+  const walk = (obj: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [k, v] of Object.entries(obj)) {
+      if (out.length >= 48) return
+      const path = prefix ? `${prefix}.${k}` : k
+      if (v === null || v === undefined || Array.isArray(v)) {
+        if (!seen.has(path)) {
+          seen.add(path)
+          out.push(path)
+        }
+        continue
+      }
+      if (typeof v === 'object') {
+        if (depth < 3) {
+          walk(v as Record<string, unknown>, path, depth + 1)
+        } else if (!seen.has(path)) {
+          seen.add(path)
+          out.push(path)
+        }
+        continue
+      }
+      if (!seen.has(path)) {
+        seen.add(path)
+        out.push(path)
+      }
+    }
+  }
+
+  for (const item of sample) {
+    walk(item, '', 1)
+  }
+  return out
+}

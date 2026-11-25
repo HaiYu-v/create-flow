@@ -4,9 +4,10 @@ export type PublishNodeKind =
   | 'publish-douyin'
   | 'publish-bilibili'
   | 'publish-wechat-mp'
+  | 'publish-wechat-channels'
   | 'publish-pdd'
 
-export type PublishMode = 'review' | 'draft' | 'publish'
+export type PublishMode = 'draft' | 'publish' | 'schedule'
 
 export interface PublishPlatformSpec {
   kind: PublishNodeKind
@@ -65,13 +66,22 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     sop: '打开微信公众平台 → 进入“内容管理 / 新的创作”（写新图文或发视频/小绿书）→ 填写标题与正文内容 → 若提供媒体或封面图，通过本地上传选择对应绝对路径插入正文与封面。',
   },
   {
+    kind: 'publish-wechat-channels',
+    title: '微信视频号发布',
+    platformName: '微信视频号助手',
+    shortLabel: '视频号',
+    accent: '#fa9d3b',
+    uploadUrl: 'https://channels.weixin.qq.com/platform/post/create',
+    sop: '打开微信视频号助手「发表动态」页 → 点击上传视频/图文并在系统文件框粘贴本地绝对路径上传 → 填写视频描述与 #话题、短标题 → 若提供封面则点击更换封面上传本地封面图 → 按需勾选原创声明或定时发表。',
+  },
+  {
     kind: 'publish-pdd',
-    title: '拼多多发布',
-    platformName: '拼多多商家 / 多多视频后台',
-    shortLabel: '拼多多',
+    title: '多多视频发布',
+    platformName: '多多视频创作者平台（拼多多）',
+    shortLabel: '多多视频',
     accent: '#e02e24',
-    uploadUrl: 'https://mms.pinduoduo.com/',
-    sop: '打开拼多多商家后台（或多多视频创作者发布页）→ 进入视频/图文发布入口 → 通过文件框粘贴本地绝对路径上传素材 → 填写标题、描述、标签及封面（如有）。',
+    uploadUrl: 'https://live.pinduoduo.com/',
+    sop: '打开多多视频创作者平台（live.pinduoduo.com）→ 进入视频管理 / 发布视频入口 → 通过系统文件框粘贴本地绝对路径上传视频素材 → 填写视频标题、描述、标签及封面（如有），按需关联商品。',
   },
 ]
 

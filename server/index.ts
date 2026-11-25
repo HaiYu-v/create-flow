@@ -6,10 +6,24 @@ import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
 import { detectInstalledClis, listCliModels, listCliSessions } from './cliRunner'
-import { listCredentials, removeCredential, resolveCredential, setCredential } from './credentials'
+import {
+  listCredentials,
+  removeCredential,
+  renameCredential,
+  resolveCredential,
+  setCredential,
+} from './credentials'
 import { Database, type ProjectsPayload } from './db'
 import { discoverModels, type DiscoverInput } from './discovery'
 import { WorkflowEngine } from './engine'
+import {
+  generateApiRequestConfig,
+  generateJsonVisualConfig,
+  runApiNodeReactAgent,
+  type ApiNodeAgentRequest,
+  type ApiRequestConfigAiRequest,
+  type JsonVisualConfigRequest,
+} from './executors'
 import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
 import {
   defaultResourcesDir,
@@ -19,9 +33,18 @@ import {
   resolveMediaDir,
   setCustomResourcesDir,
   setMediaCacheBridge,
+  syncResourcesHtmlCache,
 } from './mediaCache'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from './ttsRunner'
+import {
+  checkSiteSessionLogin,
+  detectInstalledBrowsers,
+  launchSiteSession,
+  removeSessionProfileDir,
+} from './siteSessionRunner'
+import { isBrowserId, isSiteId } from '../src/data/siteSessions'
 import { renderVideoEditorProject } from './videoEditorRenderer'
+import { loadMaterialWorkbenchSnapshot } from './materialWorkbench'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)
@@ -51,7 +74,7 @@ setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
 
 function setCors(res: ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id')
 }
 
@@ -254,6 +277,19 @@ const server = createServer(async (req, res) => {
         }
         return
       }
+      if (req.method === 'PATCH') {
+        const body = (await readJsonBody(req)) as { newRef?: string } | undefined
+        if (!body?.newRef) {
+          sendJson(res, 400, { error: '缺少新凭据名称' })
+          return
+        }
+        try {
+          sendJson(res, 200, renameCredential(ref, body.newRef))
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
       if (req.method === 'DELETE') {
         removeCredential(ref)
         sendJson(res, 200, { ok: true })
@@ -261,8 +297,116 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    // --- Site Sessions (Browser Profiles) ---
+    if (req.method === 'GET' && pathname === '/api/site-sessions/browsers') {
+      sendJson(res, 200, { browsers: detectInstalledBrowsers() })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/site-sessions/launch') {
+      const body = (await readJsonBody(req)) as {
+        browser?: unknown
+        site?: unknown
+        sessionId?: unknown
+        profileMode?: unknown
+        profileDirectory?: unknown
+        url?: unknown
+      } | undefined
+      if (
+        !body ||
+        !isBrowserId(body.browser) ||
+        !isSiteId(body.site) ||
+        typeof body.sessionId !== 'string' ||
+        !body.sessionId.trim()
+      ) {
+        sendJson(res, 400, { error: '参数无效：需要 browser、site、sessionId' })
+        return
+      }
+      try {
+        const result = await launchSiteSession({
+          browser: body.browser,
+          site: body.site,
+          sessionId: body.sessionId.trim(),
+          profileMode: body.profileMode === 'isolated' ? 'isolated' : 'native',
+          profileDirectory: typeof body.profileDirectory === 'string' ? body.profileDirectory : undefined,
+          url: typeof body.url === 'string' ? body.url : undefined,
+        })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/site-sessions/check') {
+      const body = (await readJsonBody(req)) as {
+        browser?: unknown
+        site?: unknown
+        sessionId?: unknown
+        profileMode?: unknown
+        profileDirectory?: unknown
+      } | undefined
+      if (
+        !body ||
+        !isBrowserId(body.browser) ||
+        !isSiteId(body.site) ||
+        typeof body.sessionId !== 'string' ||
+        !body.sessionId.trim()
+      ) {
+        sendJson(res, 400, { error: '参数无效：需要 browser、site、sessionId' })
+        return
+      }
+      try {
+        const result = await checkSiteSessionLogin({
+          browser: body.browser,
+          site: body.site,
+          sessionId: body.sessionId.trim(),
+          profileMode: body.profileMode === 'isolated' ? 'isolated' : 'native',
+          profileDirectory: typeof body.profileDirectory === 'string' ? body.profileDirectory : undefined,
+        })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, {
+          ok: false,
+          status: 'error',
+          detail: err instanceof Error ? err.message : String(err),
+          checkedAt: Date.now(),
+        })
+      }
+      return
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/site-sessions/profile') {
+      const body = (await readJsonBody(req)) as {
+        browser?: unknown
+        site?: unknown
+        sessionId?: unknown
+      } | undefined
+      if (
+        !body ||
+        !isBrowserId(body.browser) ||
+        !isSiteId(body.site) ||
+        typeof body.sessionId !== 'string' ||
+        !body.sessionId.trim()
+      ) {
+        sendJson(res, 400, { error: '参数无效' })
+        return
+      }
+      const removed = removeSessionProfileDir(body.browser, body.site, body.sessionId.trim())
+      sendJson(res, 200, { ok: true, removed })
+      return
+    }
+
+    // --- Material Workbench (Local Asset Library) ---
+    if (req.method === 'GET' && pathname === '/api/materials/workbench') {
+      const snap = loadMaterialWorkbenchSnapshot()
+      sendJson(res, snap.ok ? 200 : 404, snap)
+      return
+    }
+
     // --- Local Media Cache ---
     if (req.method === 'GET' && pathname === '/api/media') {
+      syncResourcesHtmlCache(db)
       const items = db.listMedia(300).map((item) => ({
         ...item,
         url: mediaUrlFor(item.id),
@@ -500,6 +644,42 @@ const server = createServer(async (req, res) => {
         sendJson(res, 200, result)
       } catch (err) {
         sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- AI JSON Visual Table Config ---
+    if (req.method === 'POST' && pathname === '/api/ai/json-visual-config') {
+      const input = (await readJsonBody(req)) as JsonVisualConfigRequest
+      try {
+        const config = await generateJsonVisualConfig(input)
+        sendJson(res, 200, { config })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- AI API Request Config ---
+    if (req.method === 'POST' && pathname === '/api/ai/api-request-config') {
+      const input = (await readJsonBody(req)) as ApiRequestConfigAiRequest
+      try {
+        const config = await generateApiRequestConfig(input)
+        sendJson(res, 200, { config })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- AI API Node ReAct Agent ---
+    if (req.method === 'POST' && pathname === '/api/ai/api-node-agent') {
+      const input = (await readJsonBody(req)) as ApiNodeAgentRequest
+      try {
+        const result = await runApiNodeReactAgent(input)
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       }
       return
     }

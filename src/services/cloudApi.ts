@@ -1,4 +1,5 @@
 import type { ExecutionPlan, PingResult, SubmitResult, TaskProgressEvent } from '@/types/plan'
+import type { BrowserId, SiteId, SiteLoginStatus } from '@/data/siteSessions'
 
 function cleanBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '')
@@ -209,6 +210,22 @@ export async function deleteCredential(baseUrl: string, ref: string): Promise<vo
   await fetch(`${root}/api/credentials/${encodeURIComponent(ref)}`, { method: 'DELETE' })
 }
 
+export async function renameCredential(
+  baseUrl: string,
+  oldRef: string,
+  newRef: string,
+): Promise<CredentialInfo> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/credentials/${encodeURIComponent(oldRef)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ newRef }),
+  })
+  const data = (await response.json().catch(() => ({}))) as CredentialInfo & { error?: string }
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`)
+  return { ref: data.ref, preview: data.preview }
+}
+
 /* ── 模型发现（llm/discoverModels） ───────────────────── */
 
 export interface DiscoveredModel {
@@ -240,7 +257,7 @@ export async function discoverModels(
 
 /* ── 本地媒体缓存（图片 / 音频 / 视频） ───────────────── */
 
-export type MediaKind = 'image' | 'audio' | 'video'
+export type MediaKind = 'image' | 'audio' | 'video' | 'html'
 
 export interface MediaCacheItem {
   id: string
@@ -404,5 +421,239 @@ export async function renderVideoEditor(
     url: data.url,
     durationSec: data.durationSec ?? 0,
     clipCount: data.clipCount ?? 0,
+  }
+}
+
+/* ── 网站会话（多浏览器隔离登录） ──────────────────────── */
+
+export interface DetectedBrowserProfile {
+  directory: string
+  name: string
+}
+
+export interface DetectedBrowserInfo {
+  id: 'chrome' | 'edge' | 'ego'
+  name: string
+  shortName: string
+  installed: boolean
+  executablePath: string | null
+  userDataDir?: string | null
+  profiles?: DetectedBrowserProfile[]
+}
+
+export async function fetchInstalledBrowsers(baseUrl: string): Promise<DetectedBrowserInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/site-sessions/browsers`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) return []
+    const data = (await response.json()) as { browsers?: DetectedBrowserInfo[] }
+    return Array.isArray(data.browsers) ? data.browsers : []
+  } catch {
+    return []
+  }
+}
+
+export async function launchSiteSessionBrowser(
+  baseUrl: string,
+  payload: {
+    browser: BrowserId
+    site: SiteId
+    sessionId: string
+    profileMode?: 'native' | 'isolated'
+    profileDirectory?: string
+    url?: string
+  },
+): Promise<{
+  ok: boolean
+  browserName: string
+  executablePath: string
+  profileMode: 'native' | 'isolated'
+  profileDir: string
+  url: string
+}> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/site-sessions/launch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean
+    browserName?: string
+    executablePath?: string
+    profileMode?: 'native' | 'isolated'
+    profileDir?: string
+    url?: string
+    error?: string
+  }
+  if (!response.ok || !data.ok) {
+    throw new Error(data.error || `启动浏览器失败（HTTP ${response.status}）`)
+  }
+  return {
+    ok: true,
+    browserName: data.browserName ?? payload.browser,
+    executablePath: data.executablePath ?? '',
+    profileMode: data.profileMode === 'isolated' ? 'isolated' : 'native',
+    profileDir: data.profileDir ?? '',
+    url: data.url ?? '',
+  }
+}
+
+export async function checkSiteSessionStatus(
+  baseUrl: string,
+  payload: {
+    browser: BrowserId
+    site: SiteId
+    sessionId: string
+    profileMode?: 'native' | 'isolated'
+    profileDirectory?: string
+  },
+): Promise<{
+  ok: boolean
+  status: SiteLoginStatus
+  detail: string
+  currentUrl?: string
+  checkedAt: number
+}> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/site-sessions/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean
+    status?: SiteLoginStatus
+    detail?: string
+    currentUrl?: string
+    checkedAt?: number
+    error?: string
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: 'error',
+      detail: data.error || data.detail || `检查失败（HTTP ${response.status}）`,
+      checkedAt: Date.now(),
+    }
+  }
+  return {
+    ok: Boolean(data.ok),
+    status: data.status ?? 'error',
+    detail: data.detail || '',
+    currentUrl: data.currentUrl,
+    checkedAt: data.checkedAt ?? Date.now(),
+  }
+}
+
+export async function deleteSiteSessionProfile(
+  baseUrl: string,
+  payload: {
+    browser: BrowserId
+    site: SiteId
+    sessionId: string
+  },
+): Promise<void> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    await fetch(`${root}/api/site-sessions/profile`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000),
+    })
+  } catch {
+    /* best-effort cleanup */
+  }
+}
+
+/* ── 素材工作台（本地 material.db 列表） ────────────────── */
+
+export interface WorkbenchTagItem {
+  id: number
+  name: string
+  color: string
+  description: string
+}
+
+export interface WorkbenchAssetItem {
+  id: number
+  name: string
+  ext: string
+  kind: string
+  link: string
+  cover: string
+  description: string
+  rating: number
+  size: number
+  width: number
+  height: number
+  duration: number
+  createdAt: number
+  tags: WorkbenchTagItem[]
+}
+
+export interface WorkbenchTagEdgeItem {
+  parentId: number
+  childId: number
+}
+
+export interface WorkbenchTagGroupItem {
+  id: string
+  name: string
+  description: string
+  filter: {
+    includeAll: number[]
+    includeAny: number[]
+    exclude: number[]
+  }
+}
+
+export async function fetchMaterialWorkbench(baseUrl: string): Promise<{
+  ok: boolean
+  dbPath: string
+  assets: WorkbenchAssetItem[]
+  tags: WorkbenchTagItem[]
+  tagEdges: WorkbenchTagEdgeItem[]
+  tagGroups: WorkbenchTagGroupItem[]
+  error?: string
+}> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/materials/workbench`, {
+      signal: AbortSignal.timeout(8000),
+    })
+    const data = (await response.json().catch(() => ({}))) as {
+      ok?: boolean
+      dbPath?: string
+      assets?: WorkbenchAssetItem[]
+      tags?: WorkbenchTagItem[]
+      tagEdges?: WorkbenchTagEdgeItem[]
+      tagGroups?: WorkbenchTagGroupItem[]
+      error?: string
+    }
+    return {
+      ok: Boolean(response.ok && data.ok),
+      dbPath: data.dbPath ?? '',
+      assets: Array.isArray(data.assets) ? data.assets : [],
+      tags: Array.isArray(data.tags) ? data.tags : [],
+      tagEdges: Array.isArray(data.tagEdges) ? data.tagEdges : [],
+      tagGroups: Array.isArray(data.tagGroups) ? data.tagGroups : [],
+      error: data.error,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      dbPath: '',
+      assets: [],
+      tags: [],
+      tagEdges: [],
+      tagGroups: [],
+      error: err instanceof Error ? err.message : String(err),
+    }
   }
 }

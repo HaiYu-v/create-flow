@@ -99,18 +99,7 @@ const autoFetch = computed({
   set: (value: boolean) => graph.updateWidget(props.id, 'autoFetch', value),
 })
 
-const textModelGroups = computed(() =>
-  models.providers
-    .map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      models: models
-        .modelsFor('text')
-        .filter((entry) => entry.provider.id === provider.id)
-        .map((entry) => entry.model),
-    }))
-    .filter((group) => group.models.length > 0),
-)
+const textModelGroups = computed(() => models.groupedModelsFor('text'))
 
 const items = computed<NewsItem[]>(() => {
   const raw = props.data.widgets.items

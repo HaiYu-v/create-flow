@@ -13,6 +13,7 @@ export interface ProjectRecord {
   id: string
   name: string
   workflow: SerializedWorkflow
+  locked?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -180,9 +181,9 @@ export const useProjectStore = defineStore('projects', () => {
     return project
   }
 
-  function remove(id: string) {
-    const index = projects.value.findIndex((item) => item.id === id)
-    if (index === -1) return
+  function remove(id: string): boolean {
+    const target = projects.value.find((item) => item.id === id)
+    if (!target || target.locked) return false
 
     const wasActive = activeId.value === id
     const tabs = useTabsStore()
@@ -203,6 +204,26 @@ export const useProjectStore = defineStore('projects', () => {
       tabs.open(next.id, next.name)
     }
 
+    persist()
+    return true
+  }
+
+  function toggleLock(id: string): boolean {
+    const project = projects.value.find((item) => item.id === id)
+    if (!project) return false
+    project.locked = !project.locked
+    project.updatedAt = Date.now()
+    persist()
+    return project.locked
+  }
+
+  function reorder(from: number, to: number) {
+    const list = projects.value
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return
+    const next = [...list]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    projects.value = next
     persist()
   }
 
@@ -238,6 +259,8 @@ export const useProjectStore = defineStore('projects', () => {
     create,
     duplicate,
     remove,
+    toggleLock,
+    reorder,
     deactivate,
     rename,
   }

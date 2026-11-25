@@ -1,0 +1,141 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+let cachedSkillGuide: string | null = null
+
+export function resolveEgoBrowserExe(): string {
+  const localDefault = join(
+    homedir(),
+    '.local',
+    'share',
+    'ego',
+    'active_version_dir',
+    process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser',
+  )
+  if (existsSync(localDefault)) return localDefault
+  return process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser'
+}
+
+export async function getEgoSkillGuide(forceRefresh = false): Promise<string> {
+  if (cachedSkillGuide && !forceRefresh) return cachedSkillGuide
+  const exe = resolveEgoBrowserExe()
+  return new Promise((resolve, reject) => {
+    execFile(
+      exe,
+      ['skill'],
+      {
+        encoding: 'utf-8',
+        timeout: 15_000,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(
+            new Error(
+              `无法读取 ego-browser skill（请确认本机已安装 Ego）：${stderr || err.message}`,
+            ),
+          )
+          return
+        }
+        const text = (stdout || '').trim()
+        if (!text) {
+          reject(new Error('ego-browser skill 返回为空'))
+          return
+        }
+        cachedSkillGuide = text
+        resolve(text)
+      },
+    )
+  })
+}
+
+export interface EgoScriptResult {
+  ok: boolean
+  exitCode: number | null
+  stdout: string
+  stderr: string
+}
+
+const MAX_OUTPUT_CHARS = 24_000
+
+function truncateOutput(raw: string): string {
+  if (raw.length <= MAX_OUTPUT_CHARS) return raw
+  const head = raw.slice(0, 18_000)
+  const tail = raw.slice(-4_000)
+  return `${head}\n\n... [已截断 ${raw.length - 22_000} 字符] ...\n\n${tail}`
+}
+
+/**
+ * Runs an ESM JavaScript snippet via `ego-browser nodejs` using a temporary UTF-8 `.mjs` file
+ * imported via `file:///` URL (the official Windows-safe invocation documented by ego-browser).
+ */
+export async function runEgoNodeScript(
+  code: string,
+  timeoutMs = 60_000,
+): Promise<EgoScriptResult> {
+  const exe = resolveEgoBrowserExe()
+  const dir = join(tmpdir(), 'createflow-ego-scripts')
+  await mkdir(dir, { recursive: true })
+  const filename = `ego-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mjs`
+  const scriptPath = join(dir, filename)
+  const fileUrl = `file:///${scriptPath.replace(/\\/g, '/')}`
+
+  await writeFile(scriptPath, code, 'utf-8')
+
+  try {
+    return await new Promise<EgoScriptResult>((resolve) => {
+      const child = spawn(exe, ['nodejs', '-e', `await import('${fileUrl}')`], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+
+      const finish = (ok: boolean, exitCode: number | null) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve({
+          ok,
+          exitCode,
+          stdout: truncateOutput(stdout.trim()),
+          stderr: truncateOutput(stderr.trim()),
+        })
+      }
+
+      const timer = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {
+          /* ignore */
+        }
+        stderr += `\n[Timeout] 脚本执行超过 ${Math.round(timeoutMs / 1000)} 秒已中止`
+        finish(false, null)
+      }, Math.max(5_000, timeoutMs))
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf-8')
+      })
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf-8')
+      })
+
+      child.on('error', (err) => {
+        stderr += `\n${err.message}`
+        finish(false, null)
+      })
+
+      child.on('close', (codeNum) => {
+        finish(codeNum === 0, codeNum)
+      })
+    })
+  } finally {
+    void unlink(scriptPath).catch(() => {})
+  }
+}

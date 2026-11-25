@@ -1,25 +1,107 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Plus, Terminal, X } from '@lucide/vue'
-import CliConfigFields from './CliConfigFields.vue'
+import { computed, onMounted, ref } from 'vue'
+import { ChevronDown, Plus, RefreshCw, Terminal, Trash2, X } from '@lucide/vue'
 import { newProviderId } from '@/data/modelCatalog'
+import {
+  detectLocalClis,
+  fetchCliModels,
+  fetchCliSessions,
+  type CliModelInfo,
+  type CliSessionInfo,
+  type DetectedCli,
+} from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useModelStore } from '@/stores/useModelStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
-import type { ModelProvider } from '@/types/model'
+import type { CliSessionMode, CliToolId, ModelProvider } from '@/types/model'
 
 const models = useModelStore()
+const settings = useSettingsStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 
-const editingId = ref<string | null>(null)
-const adding = ref(false)
+const TOOL_PRESETS: Array<{ tool: CliToolId; label: string; command: string; displayName: string }> = [
+  { tool: 'agy', label: 'Antigravity (agy)', command: 'agy', displayName: 'Antigravity CLI' },
+  { tool: 'codex', label: 'OpenAI Codex (codex)', command: 'codex', displayName: 'Codex CLI' },
+  { tool: 'dsh', label: 'DSH (dsh)', command: 'dsh', displayName: 'DSH CLI' },
+  { tool: 'custom', label: '自定义 CLI', command: '', displayName: '自定义 CLI' },
+]
+
+const SESSION_MODES: Array<{ id: CliSessionMode; label: string }> = [
+  { id: 'new', label: '新建会话' },
+  { id: 'continue', label: '继续最近会话' },
+  { id: 'specific', label: '指定会话' },
+]
+
+const detected = ref<DetectedCli[]>([])
+const expandedTool = ref<CliToolId | null>(null)
+const addingCli = ref(false)
+
+/** Currently edited or newly added session draft (scoped under a specific CLI tool). */
+const editingSessionId = ref<string | null>(null)
+const addingSessionForTool = ref<CliToolId | null>(null)
 const draft = ref<ModelProvider | null>(null)
 const errors = ref<Record<string, string>>({})
 
-const cliProviders = computed(() =>
-  models.providers.filter((provider) => provider.protocol === 'local-cli'),
+const cliModels = ref<CliModelInfo[]>([])
+const cliSessions = ref<CliSessionInfo[]>([])
+const loadingModels = ref(false)
+const loadingSessions = ref(false)
+
+interface CliToolGroup {
+  tool: CliToolId
+  label: string
+  defaultCommand: string
+  sessions: ModelProvider[]
+}
+
+const cliGroups = computed<CliToolGroup[]>(() => {
+  const byTool = new Map<CliToolId, ModelProvider[]>()
+  for (const p of models.providers) {
+    if (p.protocol !== 'local-cli') continue
+    const tool: CliToolId = p.cli?.tool ?? 'custom'
+    const list = byTool.get(tool) ?? []
+    list.push(p)
+    byTool.set(tool, list)
+  }
+  const order: CliToolId[] = ['agy', 'codex', 'dsh', 'custom']
+  return order
+    .filter((tool) => (byTool.get(tool)?.length ?? 0) > 0)
+    .map((tool) => {
+      const preset = TOOL_PRESETS.find((t) => t.tool === tool)!
+      return {
+        tool,
+        label: preset.displayName,
+        defaultCommand: preset.command,
+        sessions: byTool.get(tool)!,
+      }
+    })
+})
+
+const addedTools = computed(() => new Set(cliGroups.value.map((g) => g.tool)))
+
+const addablePresets = computed(() =>
+  TOOL_PRESETS.filter((p) => p.tool === 'custom' || !addedTools.value.has(p.tool)),
 )
+
+const hasGroupedModels = computed(() => cliModels.value.some((m) => Boolean(m.group)))
+const groupedModels = computed(() => {
+  const map = new Map<string, CliModelInfo[]>()
+  for (const m of cliModels.value) {
+    const key = m.group || '默认'
+    const list = map.get(key) ?? []
+    list.push(m)
+    map.set(key, list)
+  }
+  return Array.from(map.entries()).map(([group, list]) => ({ group, list }))
+})
+
+function isAvailable(tool: CliToolId): boolean | null {
+  if (tool === 'custom') return null
+  const found = detected.value.find((item) => item.tool === tool)
+  return found ? found.available : null
+}
 
 function clone(provider: ModelProvider): ModelProvider {
   return {
@@ -41,26 +123,108 @@ function uniqueId(base: string): string {
   return `${base}-${index}`
 }
 
-function openEdit(provider: ModelProvider) {
-  adding.value = false
-  editingId.value = provider.id
-  draft.value = clone(provider)
+async function loadMetaForTool(tool: CliToolId, needSessions: boolean) {
+  if (tool === 'custom') {
+    cliModels.value = []
+    cliSessions.value = []
+    return
+  }
+  loadingModels.value = true
+  const tasks: Promise<void>[] = [
+    fetchCliModels(settings.normalizedUrl, tool)
+      .then((list) => {
+        cliModels.value = list
+      })
+      .finally(() => {
+        loadingModels.value = false
+      }),
+  ]
+  if (needSessions) {
+    loadingSessions.value = true
+    tasks.push(
+      fetchCliSessions(settings.normalizedUrl, tool)
+        .then((list) => {
+          cliSessions.value = list
+          if (draft.value?.cli?.sessionMode === 'specific' && !draft.value.cli.sessionId && list.length > 0) {
+            draft.value.cli.sessionId = list[0].id
+          }
+        })
+        .finally(() => {
+          loadingSessions.value = false
+        }),
+    )
+  }
+  await Promise.all(tasks)
+}
+
+async function refreshModels() {
+  if (!draft.value?.cli) return
+  loadingModels.value = true
+  try {
+    cliModels.value = await fetchCliModels(settings.normalizedUrl, draft.value.cli.tool)
+  } finally {
+    loadingModels.value = false
+  }
+}
+
+async function refreshSessions() {
+  if (!draft.value?.cli) return
+  loadingSessions.value = true
+  try {
+    cliSessions.value = await fetchCliSessions(settings.normalizedUrl, draft.value.cli.tool)
+    if (draft.value.cli.sessionMode === 'specific' && !draft.value.cli.sessionId && cliSessions.value.length > 0) {
+      draft.value.cli.sessionId = cliSessions.value[0].id
+    }
+  } finally {
+    loadingSessions.value = false
+  }
+}
+
+function closeDraft() {
+  draft.value = null
+  editingSessionId.value = null
+  addingSessionForTool.value = null
+  addingCli.value = false
   errors.value = {}
 }
 
-function openAdd() {
-  editingId.value = null
-  adding.value = true
-  const route = uniqueId(`cli-agy-${newProviderId().slice(-4)}`)
+function toggleGroup(tool: CliToolId) {
+  if (expandedTool.value === tool) {
+    expandedTool.value = null
+    closeDraft()
+  } else {
+    expandedTool.value = tool
+    closeDraft()
+  }
+}
+
+function openAddCli() {
+  closeDraft()
+  addingCli.value = true
+}
+
+function startNewSessionDraft(tool: CliToolId, initialName?: string) {
+  const preset = TOOL_PRESETS.find((t) => t.tool === tool)!
+  const existingGroup = cliGroups.value.find((g) => g.tool === tool)
+  const inheritedCmd = existingGroup?.sessions[0]?.cli?.command || preset.command
+  const seq = (existingGroup?.sessions.length ?? 0) + 1
+  const route = uniqueId(`cli-${tool}-${newProviderId().slice(-4)}`)
+  const name = initialName || (seq === 1 ? preset.displayName : `${preset.displayName} 会话 ${seq}`)
+
+  addingCli.value = false
+  expandedTool.value = tool
+  editingSessionId.value = null
+  addingSessionForTool.value = tool
+  errors.value = {}
   draft.value = {
     id: route,
-    name: 'Antigravity CLI',
+    name,
     protocol: 'local-cli',
     baseURL: '',
     apiKeyEnv: '',
     cli: {
-      tool: 'agy',
-      command: 'agy',
+      tool,
+      command: inheritedCmd,
       model: '',
       sessionMode: 'new',
       sessionId: '',
@@ -70,7 +234,7 @@ function openAdd() {
     models: [
       {
         id: `cli:${route}`,
-        name: 'Antigravity CLI',
+        name,
         contextWindow: '',
         maxTokens: '',
         input: { text: true, image: false },
@@ -79,27 +243,45 @@ function openAdd() {
       },
     ],
   }
-  errors.value = {}
+  void loadMetaForTool(tool, false)
 }
 
-function closeCard() {
-  draft.value = null
-  editingId.value = null
-  adding.value = false
+function openEditSession(provider: ModelProvider) {
+  const tool: CliToolId = provider.cli?.tool ?? 'custom'
+  addingCli.value = false
+  addingSessionForTool.value = null
+  expandedTool.value = tool
+  editingSessionId.value = provider.id
   errors.value = {}
+  const copy = clone(provider)
+  if (!copy.cli) {
+    copy.cli = { tool, command: tool === 'custom' ? '' : tool, model: '', sessionMode: 'new', sessionId: '' }
+  } else if (copy.cli.model === undefined) {
+    copy.cli.model = ''
+  }
+  draft.value = copy
+  void loadMetaForTool(tool, copy.cli.sessionMode === 'specific')
+}
+
+function setSessionMode(mode: CliSessionMode) {
+  if (!draft.value?.cli) return
+  draft.value.cli.sessionMode = mode
+  if (mode === 'specific') {
+    void refreshSessions()
+  }
 }
 
 function validate(): boolean {
   const current = draft.value
   if (!current) return false
   const next: Record<string, string> = {}
-  if (!current.name.trim()) next.name = '显示名称不能为空。'
+  if (!current.name.trim()) next.name = '会话名称不能为空。'
   if (!current.cli?.command?.trim()) next.cliCommand = '请输入 CLI 命令或路径。'
   errors.value = next
   return Object.keys(next).length === 0
 }
 
-function save() {
+function saveDraft() {
   if (!draft.value || !validate()) return
   const current = draft.value
   const label = current.name.trim()
@@ -121,20 +303,39 @@ function save() {
     ]
   }
   models.saveProvider(current)
-  toast.push('success', `已保存 ${label}。`)
-  closeCard()
+  toast.push('success', `已保存会话「${label}」`)
+  const keepTool = current.cli?.tool ?? null
+  closeDraft()
+  expandedTool.value = keepTool
 }
 
-async function removeCli(provider: ModelProvider) {
+async function removeSession(provider: ModelProvider) {
   const ok = await confirm.ask({
-    title: `删除 ${provider.name}？`,
-    message: `删除后将从节点模型列表中移除「${provider.name}」，不会影响本机 CLI 工具本身。`,
-    confirmLabel: `删除 ${provider.name}`,
+    title: `删除会话「${provider.name}」？`,
+    message: '删除后将从节点下拉列表中移除该会话配置，不会删除本机 CLI 聊天记录。',
+    confirmLabel: '删除会话',
   })
   if (!ok) return
   models.removeProvider(provider.id)
-  if (editingId.value === provider.id) closeCard()
-  toast.push('info', `已删除 ${provider.name}`)
+  if (editingSessionId.value === provider.id) closeDraft()
+  toast.push('info', `已删除会话「${provider.name}」`)
+}
+
+async function removeCliGroup(group: CliToolGroup) {
+  const ok = await confirm.ask({
+    title: `移除 ${group.label}？`,
+    message: `将移除 ${group.label} 下的全部 ${group.sessions.length} 个会话配置，不会影响本机 CLI 工具本身。`,
+    confirmLabel: `移除 ${group.label}`,
+  })
+  if (!ok) return
+  for (const s of group.sessions) {
+    models.removeProvider(s.id)
+  }
+  if (expandedTool.value === group.tool) {
+    expandedTool.value = null
+    closeDraft()
+  }
+  toast.push('info', `已移除 ${group.label}`)
 }
 
 function sessionModeLabel(mode?: string): string {
@@ -148,6 +349,19 @@ function shortModelLabel(model?: string): string {
   const idx = model.indexOf('::')
   return idx > 0 ? model.slice(idx + 2) : model
 }
+
+function formatDate(ts: number): string {
+  const d = new Date(ts)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
+}
+
+onMounted(async () => {
+  detected.value = await detectLocalClis(settings.normalizedUrl)
+})
 </script>
 
 <template>
@@ -157,111 +371,596 @@ function shortModelLabel(model?: string): string {
       <span>本地 CLI</span>
     </div>
     <p class="mt-0.5 pb-3 text-[11px] leading-[18px] text-ui-500">
-      配置本机安装的 Antigravity (agy)、Codex、DSH 等 CLI，可指定模型与会话并在节点中选用。
+      每个本地 CLI 只需添加一次，展开后可在其下管理多个独立会话与模型配置。
     </p>
 
     <div class="border-t border-line">
       <div
-        v-if="cliProviders.length === 0 && !adding"
-        class="border-b border-line py-6 text-center text-[11px] text-ui-500"
+        v-if="cliGroups.length === 0 && !addingCli && !draft"
+        class="border-b border-line py-5 text-center text-[11px] text-ui-500"
       >
-        暂未配置本地 CLI，点击下方按钮添加。
+        暂未添加本地 CLI，点击下方按钮添加。
       </div>
 
-      <template v-for="provider in cliProviders" :key="provider.id">
+      <template v-for="group in cliGroups" :key="group.tool">
+        <!-- 一级：CLI 工具行 -->
         <div class="flex h-11 items-center gap-2.5 border-b border-line px-1">
-          <Terminal :size="12.5" class="shrink-0 text-ui-400" />
-          <span class="min-w-0 truncate text-[12.5px] text-ui-100">{{ provider.name }}</span>
-          <span
-            v-if="provider.cli?.tool"
-            class="mono shrink-0 rounded bg-accent/15 px-1.5 py-[1px] text-[9px] text-accent-hi"
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-2 text-left"
+            @click="toggleGroup(group.tool)"
           >
-            {{ provider.cli.tool }}
-          </span>
-          <span
-            v-if="shortModelLabel(provider.cli?.model)"
-            class="mono min-w-0 truncate text-[10px] text-ui-400"
-            :title="provider.cli?.model"
-          >
-            {{ shortModelLabel(provider.cli?.model) }}
-          </span>
-          <span class="shrink-0 text-[10px] text-ui-500">
-            {{ sessionModeLabel(provider.cli?.sessionMode) }}
-          </span>
+            <ChevronDown
+              :size="12"
+              class="shrink-0 text-ui-500 transition-transform"
+              :class="expandedTool === group.tool ? '' : '-rotate-90'"
+            />
+            <Terminal :size="12.5" class="shrink-0 text-ui-400" />
+            <span class="truncate text-[12.5px] font-medium text-ui-100">{{ group.label }}</span>
+            <span class="mono shrink-0 rounded bg-accent/15 px-1.5 py-[1px] text-[9px] text-accent-hi">
+              {{ group.tool }}
+            </span>
+            <span class="shrink-0 text-[10px] text-ui-500">
+              {{ group.sessions.length }} 个会话
+            </span>
+          </button>
 
-          <div class="ml-auto flex shrink-0 items-center gap-2.5">
+          <div class="flex shrink-0 items-center gap-2.5">
+            <button
+              class="text-[11px] text-accent-hi transition hover:underline"
+              @click="startNewSessionDraft(group.tool)"
+            >
+              + 添加会话
+            </button>
             <button
               class="text-[11px] text-ui-400 transition hover:text-ui-100"
-              @click="editingId === provider.id && !adding ? closeCard() : openEdit(provider)"
+              @click="toggleGroup(group.tool)"
             >
-              {{ editingId === provider.id && !adding ? '收起' : '编辑' }}
+              {{ expandedTool === group.tool ? '收起' : '管理' }}
             </button>
             <button
               class="text-[11px] text-ui-500 transition hover:text-danger"
-              @click="removeCli(provider)"
+              @click="removeCliGroup(group)"
             >
               删除
             </button>
           </div>
         </div>
 
+        <!-- 展开区：该 CLI 下的多个会话列表 + 会话编辑表单 -->
         <div
-          v-if="editingId === provider.id && draft && !adding"
-          class="border-b border-line bg-[var(--overlay-faint)] px-1 pb-4 pt-3"
+          v-if="expandedTool === group.tool"
+          class="space-y-2 border-b border-line bg-[var(--overlay-faint)] px-2.5 py-2.5"
         >
-          <div class="flex items-center justify-between pb-2.5">
-            <h3 class="text-[12.5px] font-medium text-ui-100">{{ draft.name }}</h3>
-            <button
-              class="grid size-6 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              aria-label="关闭"
-              @click="closeCard"
-            >
-              <X :size="13" />
-            </button>
+          <!-- 二级：会话行列表 -->
+          <div class="space-y-1">
+            <template v-for="session in group.sessions" :key="session.id">
+              <div
+                class="flex h-9 items-center gap-2 rounded-lg border border-line bg-ui-900/70 px-2.5"
+              >
+                <span class="min-w-0 truncate text-[11.5px] text-ui-100">{{ session.name }}</span>
+                <span
+                  v-if="shortModelLabel(session.cli?.model)"
+                  class="mono min-w-0 truncate rounded bg-[var(--overlay-soft)] px-1.5 py-[1px] text-[9.5px] text-ui-300"
+                  :title="session.cli?.model"
+                >
+                  {{ shortModelLabel(session.cli?.model) }}
+                </span>
+                <span class="shrink-0 text-[9.5px] text-ui-500">
+                  {{ sessionModeLabel(session.cli?.sessionMode) }}
+                </span>
+
+                <div class="ml-auto flex shrink-0 items-center gap-2">
+                  <button
+                    class="text-[10.5px] text-ui-400 transition hover:text-ui-100"
+                    @click="editingSessionId === session.id ? closeDraft() : openEditSession(session)"
+                  >
+                    {{ editingSessionId === session.id ? '收起' : '编辑' }}
+                  </button>
+                  <button
+                    class="grid size-5 place-items-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger"
+                    title="删除会话"
+                    @click="removeSession(session)"
+                  >
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- 行内编辑当前会话 -->
+              <div
+                v-if="editingSessionId === session.id && draft && draft.cli"
+                class="space-y-2.5 rounded-lg border border-line-strong bg-ui-950/60 p-3"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="text-[11.5px] font-medium text-ui-100">编辑会话</span>
+                  <button
+                    class="grid size-5 place-items-center rounded text-ui-500 hover:text-ui-100"
+                    @click="closeDraft"
+                  >
+                    <X :size="12" />
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="block">
+                    <span class="label-cap mb-1 block">会话显示名</span>
+                    <input
+                      v-model="draft.name"
+                      class="field h-7 w-full text-[10.5px]"
+                      placeholder="例如：历史故事"
+                      spellcheck="false"
+                    />
+                    <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
+                  </label>
+                  <label class="block">
+                    <span class="label-cap mb-1 block">执行命令 / 路径</span>
+                    <input
+                      v-model="draft.cli.command"
+                      class="field mono h-7 w-full text-[10.5px]"
+                      spellcheck="false"
+                    />
+                    <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
+                      {{ errors.cliCommand }}
+                    </span>
+                  </label>
+                </div>
+
+                <!-- 模型选择 -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="label-cap">选择模型</span>
+                    <button
+                      v-if="draft.cli.tool !== 'custom'"
+                      type="button"
+                      class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                      @click="refreshModels"
+                    >
+                      <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+                      刷新模型
+                    </button>
+                  </div>
+                  <select
+                    v-if="cliModels.length > 0"
+                    v-model="draft.cli.model"
+                    class="field h-7 w-full text-[10.5px]"
+                  >
+                    <option value="">使用 CLI 默认模型</option>
+                    <template v-if="hasGroupedModels">
+                      <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
+                        <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
+                      </optgroup>
+                    </template>
+                    <template v-else>
+                      <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+                    </template>
+                  </select>
+                  <input
+                    v-model="draft.cli.model"
+                    class="field mono h-7 w-full text-[10px]"
+                    placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
+                    spellcheck="false"
+                  />
+                </div>
+
+                <!-- 会话模式 -->
+                <div>
+                  <span class="label-cap mb-1 block">会话模式</span>
+                  <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-900 p-0.5">
+                    <button
+                      v-for="m in SESSION_MODES"
+                      :key="m.id"
+                      type="button"
+                      class="h-6 rounded-md text-[10.5px] transition"
+                      :class="
+                        draft.cli.sessionMode === m.id
+                          ? 'bg-ui-750 text-ui-100'
+                          : 'text-ui-400 hover:text-ui-200'
+                      "
+                      @click="setSessionMode(m.id)"
+                    >
+                      {{ m.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="label-cap">选择会话</span>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                      @click="refreshSessions"
+                    >
+                      <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+                      刷新会话列表
+                    </button>
+                  </div>
+                  <select
+                    v-if="cliSessions.length > 0"
+                    v-model="draft.cli.sessionId"
+                    class="field h-7 w-full text-[10.5px]"
+                  >
+                    <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+                      [{{ formatDate(s.updatedAt) }}] {{ s.title }}
+                    </option>
+                  </select>
+                  <input
+                    v-model="draft.cli.sessionId"
+                    class="field mono h-7 w-full text-[10px]"
+                    placeholder="或手动输入会话 ID（UUID）"
+                    spellcheck="false"
+                  />
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="block">
+                    <span class="label-cap mb-1 block">附加参数（可选）</span>
+                    <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
+                  </label>
+                  <label class="block">
+                    <span class="label-cap mb-1 block">工作目录（可选）</span>
+                    <input
+                      v-model="draft.cli.cwd"
+                      class="field mono h-7 w-full text-[10px]"
+                      placeholder="留空使用素材目录"
+                      spellcheck="false"
+                    />
+                  </label>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-1">
+                  <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
+                  <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">保存</button>
+                </div>
+              </div>
+            </template>
           </div>
 
-          <CliConfigFields :draft="draft" :errors="errors" />
+          <!-- 新增会话表单（挂在当前 CLI 下） -->
+          <div
+            v-if="addingSessionForTool === group.tool && draft && draft.cli"
+            class="space-y-2.5 rounded-lg border border-accent/40 bg-ui-950/70 p-3"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-[11.5px] font-medium text-ui-100">
+                为 {{ group.label }} 添加会话
+              </span>
+              <button
+                class="grid size-5 place-items-center rounded text-ui-500 hover:text-ui-100"
+                @click="closeDraft"
+              >
+                <X :size="12" />
+              </button>
+            </div>
 
-          <div class="flex justify-end gap-2 pt-3">
-            <button class="text-[11px] text-ui-400 transition hover:text-ui-100" @click="closeCard">
-              取消
-            </button>
-            <button class="btn btn-primary h-7 px-3 text-[11px]" @click="save">
-              保存
-            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="label-cap mb-1 block">会话显示名</span>
+                <input
+                  v-model="draft.name"
+                  class="field h-7 w-full text-[10.5px]"
+                  placeholder="例如：历史故事 / 抖音发布"
+                  spellcheck="false"
+                />
+                <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
+              </label>
+              <label class="block">
+                <span class="label-cap mb-1 block">执行命令 / 路径</span>
+                <input
+                  v-model="draft.cli.command"
+                  class="field mono h-7 w-full text-[10.5px]"
+                  spellcheck="false"
+                />
+                <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
+                  {{ errors.cliCommand }}
+                </span>
+              </label>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="label-cap">选择模型</span>
+                <button
+                  v-if="draft.cli.tool !== 'custom'"
+                  type="button"
+                  class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                  @click="refreshModels"
+                >
+                  <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+                  刷新模型
+                </button>
+              </div>
+              <select
+                v-if="cliModels.length > 0"
+                v-model="draft.cli.model"
+                class="field h-7 w-full text-[10.5px]"
+              >
+                <option value="">使用 CLI 默认模型</option>
+                <template v-if="hasGroupedModels">
+                  <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
+                    <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
+                  </optgroup>
+                </template>
+                <template v-else>
+                  <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+                </template>
+              </select>
+              <input
+                v-model="draft.cli.model"
+                class="field mono h-7 w-full text-[10px]"
+                placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
+                spellcheck="false"
+              />
+            </div>
+
+            <div>
+              <span class="label-cap mb-1 block">会话模式</span>
+              <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-900 p-0.5">
+                <button
+                  v-for="m in SESSION_MODES"
+                  :key="m.id"
+                  type="button"
+                  class="h-6 rounded-md text-[10.5px] transition"
+                  :class="
+                    draft.cli.sessionMode === m.id
+                      ? 'bg-ui-750 text-ui-100'
+                      : 'text-ui-400 hover:text-ui-200'
+                  "
+                  @click="setSessionMode(m.id)"
+                >
+                  {{ m.label }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="label-cap">选择会话</span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                  @click="refreshSessions"
+                >
+                  <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+                  刷新会话列表
+                </button>
+              </div>
+              <select
+                v-if="cliSessions.length > 0"
+                v-model="draft.cli.sessionId"
+                class="field h-7 w-full text-[10.5px]"
+              >
+                <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+                  [{{ formatDate(s.updatedAt) }}] {{ s.title }}
+                </option>
+              </select>
+              <input
+                v-model="draft.cli.sessionId"
+                class="field mono h-7 w-full text-[10px]"
+                placeholder="或手动输入会话 ID（UUID）"
+                spellcheck="false"
+              />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <label class="block">
+                <span class="label-cap mb-1 block">附加参数（可选）</span>
+                <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
+              </label>
+              <label class="block">
+                <span class="label-cap mb-1 block">工作目录（可选）</span>
+                <input
+                  v-model="draft.cli.cwd"
+                  class="field mono h-7 w-full text-[10px]"
+                  placeholder="留空使用素材目录"
+                  spellcheck="false"
+                />
+              </label>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-1">
+              <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
+              <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">添加会话</button>
+            </div>
           </div>
         </div>
       </template>
     </div>
 
-    <div v-if="!adding" class="pt-3">
-      <button class="btn h-7 px-2.5 text-[11px]" @click="openAdd">
+    <!-- 添加新 CLI（已添加的内置 CLI 禁用不可重复添加） -->
+    <div v-if="!addingCli && !(addingSessionForTool && !addedTools.has(addingSessionForTool))" class="pt-3">
+      <button
+        class="btn h-7 px-2.5 text-[11px]"
+        :disabled="addablePresets.length === 0"
+        @click="openAddCli"
+      >
         <Plus :size="11" />
         添加本地 CLI
       </button>
     </div>
 
-    <div v-else-if="draft" class="mt-3 rounded-xl border border-line bg-ui-900/40 px-3 py-3">
-      <div class="flex items-center justify-between pb-2.5">
-        <h3 class="text-[12.5px] font-medium text-ui-100">添加本地 CLI</h3>
+    <div v-else-if="addingCli" class="mt-3 space-y-2.5 rounded-xl border border-line bg-ui-900/40 px-3 py-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-[12.5px] font-medium text-ui-100">选择要添加的本地 CLI</h3>
         <button
           class="grid size-6 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-          aria-label="关闭"
-          @click="closeCard"
+          @click="addingCli = false"
         >
           <X :size="13" />
         </button>
       </div>
 
-      <CliConfigFields :draft="draft" :errors="errors" />
+      <div class="grid grid-cols-2 gap-1.5">
+        <button
+          v-for="preset in TOOL_PRESETS"
+          :key="preset.tool"
+          type="button"
+          class="flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-[11px] transition disabled:cursor-not-allowed disabled:opacity-45"
+          :class="
+            preset.tool !== 'custom' && addedTools.has(preset.tool)
+              ? 'border-line bg-ui-950/40 text-ui-500'
+              : 'border-line bg-ui-950/70 text-ui-200 hover:border-accent/60 hover:text-ui-100'
+          "
+          :disabled="preset.tool !== 'custom' && addedTools.has(preset.tool)"
+          @click="startNewSessionDraft(preset.tool)"
+        >
+          <span class="flex min-w-0 items-center gap-1.5">
+            <Terminal :size="11" class="shrink-0 text-ui-400" />
+            <span class="truncate">{{ preset.label }}</span>
+          </span>
+          <span
+            v-if="preset.tool !== 'custom' && addedTools.has(preset.tool)"
+            class="shrink-0 rounded bg-ui-800 px-1.5 py-[1px] text-[8.5px] text-ui-400"
+          >
+            已添加
+          </span>
+          <span
+            v-else-if="isAvailable(preset.tool) === true"
+            class="shrink-0 rounded bg-success/15 px-1.5 py-[1px] text-[8.5px] text-success"
+          >
+            已安装
+          </span>
+          <span
+            v-else-if="isAvailable(preset.tool) === false"
+            class="shrink-0 rounded bg-ui-800 px-1.5 py-[1px] text-[8.5px] text-ui-500"
+          >
+            未检测到
+          </span>
+        </button>
+      </div>
+    </div>
 
-      <div class="flex justify-end gap-2 pt-3">
-        <button class="text-[11px] text-ui-400 transition hover:text-ui-100" @click="closeCard">
-          取消
+    <!-- 首次为尚未添加的新 CLI 创建首个会话 -->
+    <div
+      v-else-if="addingSessionForTool && !addedTools.has(addingSessionForTool) && draft && draft.cli"
+      class="mt-3 space-y-2.5 rounded-xl border border-accent/40 bg-ui-900/40 px-3 py-3"
+    >
+      <div class="flex items-center justify-between">
+        <h3 class="text-[12.5px] font-medium text-ui-100">
+          添加 {{ TOOL_PRESETS.find((t) => t.tool === addingSessionForTool)?.displayName }} · 首个会话
+        </h3>
+        <button
+          class="grid size-6 place-items-center rounded text-ui-500 hover:text-ui-100"
+          @click="closeDraft"
+        >
+          <X :size="13" />
         </button>
-        <button class="btn btn-primary h-7 px-3 text-[11px]" @click="save">
-          保存
-        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block">
+          <span class="label-cap mb-1 block">会话显示名</span>
+          <input v-model="draft.name" class="field h-7 w-full text-[10.5px]" spellcheck="false" />
+          <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
+        </label>
+        <label class="block">
+          <span class="label-cap mb-1 block">执行命令 / 路径</span>
+          <input v-model="draft.cli.command" class="field mono h-7 w-full text-[10.5px]" spellcheck="false" />
+          <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">{{ errors.cliCommand }}</span>
+        </label>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="label-cap">选择模型</span>
+          <button
+            v-if="draft.cli.tool !== 'custom'"
+            type="button"
+            class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+            @click="refreshModels"
+          >
+            <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+            刷新模型
+          </button>
+        </div>
+        <select
+          v-if="cliModels.length > 0"
+          v-model="draft.cli.model"
+          class="field h-7 w-full text-[10.5px]"
+        >
+          <option value="">使用 CLI 默认模型</option>
+          <template v-if="hasGroupedModels">
+            <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
+              <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </optgroup>
+          </template>
+          <template v-else>
+            <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+          </template>
+        </select>
+        <input
+          v-model="draft.cli.model"
+          class="field mono h-7 w-full text-[10px]"
+          placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
+          spellcheck="false"
+        />
+      </div>
+
+      <div>
+        <span class="label-cap mb-1 block">会话模式</span>
+        <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+          <button
+            v-for="m in SESSION_MODES"
+            :key="m.id"
+            type="button"
+            class="h-6 rounded-md text-[10.5px] transition"
+            :class="draft.cli.sessionMode === m.id ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
+            @click="setSessionMode(m.id)"
+          >
+            {{ m.label }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="label-cap">选择会话</span>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+            @click="refreshSessions"
+          >
+            <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+            刷新会话列表
+          </button>
+        </div>
+        <select
+          v-if="cliSessions.length > 0"
+          v-model="draft.cli.sessionId"
+          class="field h-7 w-full text-[10.5px]"
+        >
+          <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+            [{{ formatDate(s.updatedAt) }}] {{ s.title }}
+          </option>
+        </select>
+        <input
+          v-model="draft.cli.sessionId"
+          class="field mono h-7 w-full text-[10px]"
+          placeholder="或手动输入会话 ID（UUID）"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block">
+          <span class="label-cap mb-1 block">附加参数（可选）</span>
+          <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
+        </label>
+        <label class="block">
+          <span class="label-cap mb-1 block">工作目录（可选）</span>
+          <input
+            v-model="draft.cli.cwd"
+            class="field mono h-7 w-full text-[10px]"
+            placeholder="留空使用素材目录"
+            spellcheck="false"
+          />
+        </label>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-1">
+        <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
+        <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">保存</button>
       </div>
     </div>
   </div>

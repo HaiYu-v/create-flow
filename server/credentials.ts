@@ -71,6 +71,20 @@ export function removeCredential(ref: string): void {
   }
 }
 
+export function renameCredential(oldRef: string, newRef: string): CredentialView {
+  const from = oldRef.trim()
+  const to = newRef.trim()
+  if (!from || !to) throw new Error('凭据名称不能为空')
+  const map = readAll()
+  if (!(from in map)) throw new Error(`未找到凭据「${from}」`)
+  if (from === to) return { ref: to, preview: previewSecret(map[from]) }
+  if (to in map) throw new Error(`凭据「${to}」已存在`)
+  map[to] = map[from]
+  delete map[from]
+  writeAll(map)
+  return { ref: to, preview: previewSecret(map[to]) }
+}
+
 export function resolveCredential(ref?: string): string | undefined {
   const key = ref?.trim()
   if (!key) return undefined

@@ -1,4 +1,4 @@
-export type AssetKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'file'
+export type AssetKind = 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'text' | 'file'
 
 export interface FetchedAsset {
   id: string
@@ -24,6 +24,7 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', '
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v'])
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'])
 const PDF_EXTS = new Set(['pdf'])
+const HTML_EXTS = new Set(['html', 'htm'])
 const TEXT_EXTS = new Set([
   'md',
   'markdown',
@@ -31,8 +32,6 @@ const TEXT_EXTS = new Set([
   'json',
   'csv',
   'tsv',
-  'html',
-  'htm',
   'xml',
   'yaml',
   'yml',
@@ -56,6 +55,7 @@ const ALL_KNOWN_EXTS = new Set([
   ...VIDEO_EXTS,
   ...AUDIO_EXTS,
   ...PDF_EXTS,
+  ...HTML_EXTS,
   ...TEXT_EXTS,
   ...OTHER_FILE_EXTS,
 ])
@@ -73,8 +73,21 @@ function classifyExt(ext: string): AssetKind | null {
   if (VIDEO_EXTS.has(ext)) return 'video'
   if (AUDIO_EXTS.has(ext)) return 'audio'
   if (PDF_EXTS.has(ext)) return 'pdf'
+  if (HTML_EXTS.has(ext)) return 'html'
   if (TEXT_EXTS.has(ext)) return 'text'
   if (OTHER_FILE_EXTS.has(ext)) return 'file'
+  return null
+}
+
+/** Detect if a string is standalone HTML source (or a single ```html fenced code block). */
+export function extractRawHtml(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const fenceMatch = trimmed.match(/^```html?\s*\r?\n([\s\S]*?)\r?\n```$/i)
+  const candidate = (fenceMatch ? fenceMatch[1] : trimmed).trim()
+  if (/^<!doctype\s+html/i.test(candidate) || /^<html[\s>]/i.test(candidate)) {
+    return candidate
+  }
   return null
 }
 

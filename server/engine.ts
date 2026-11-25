@@ -466,7 +466,8 @@ export class WorkflowEngine {
         (candidate) =>
           candidate.step.type === 'preview' &&
           !candidate.step.locked &&
-          candidate.step.inputs.text?.[0] === runtime.step.id,
+          (candidate.step.inputs.in?.[0] === runtime.step.id ||
+            candidate.step.inputs.text?.[0] === runtime.step.id),
       )
 
       const result = await runAutoExecutor(

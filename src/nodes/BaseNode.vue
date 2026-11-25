@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, RefreshCw, Unlock } from '@lucide/vue'
 import { CATEGORY_META, NODE_DEFS, PORT_COLORS } from '@/data/nodeDefs'
@@ -19,6 +19,7 @@ const models = useModelStore()
 const task = useTaskStore()
 const { viewport, updateNodeInternals } = useVueFlow()
 const rootEl = ref<HTMLElement | null>(null)
+const bodyEl = ref<HTMLElement | null>(null)
 const def = computed(() => NODE_DEFS[props.data.kind])
 
 watch(
@@ -37,16 +38,89 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'image-input': { w: 190, h: 150 },
   'text-to-image': { w: 220, h: 156 },
   'prompt-template': { w: 200, h: 132 },
+  'api-request': { w: 280, h: 180 },
+  'api-filter': { w: 300, h: 190 },
+  'ego-agent': { w: 300, h: 200 },
   storyboard: { w: 460, h: 240 },
   'news-fetch': { w: 500, h: 240 },
   preview: { w: 210, h: 140 },
 }
 
 const minBounds = computed(() => MIN_SIZE[props.data.kind] ?? { w: Math.min(def.value.width, 200), h: 96 })
+const contentMinH = ref(0)
+
+let measuring = false
+let measureRaf = 0
+let mutationObserver: MutationObserver | null = null
+let resizeObserver: ResizeObserver | null = null
+
+function measureContentMinHeight(): number {
+  const el = rootEl.value
+  if (!el) return 0
+  measuring = true
+  const prevHeight = el.style.height
+  const borderY = Math.max(0, el.offsetHeight - el.clientHeight)
+  el.style.height = '0px'
+  const needed = Math.ceil(el.scrollHeight + borderY)
+  el.style.height = prevHeight
+  measuring = false
+  return needed
+}
+
+function scheduleMeasure() {
+  if (measuring || !props.data.height) return
+  if (measureRaf) cancelAnimationFrame(measureRaf)
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = 0
+    if (!props.data.height) {
+      contentMinH.value = 0
+      return
+    }
+    const next = measureContentMinHeight()
+    if (next > 0 && Math.abs(next - contentMinH.value) >= 1) {
+      contentMinH.value = next
+    }
+  })
+}
+
+watch(
+  () => props.data.height,
+  (h) => {
+    if (!h) {
+      contentMinH.value = 0
+      return
+    }
+    nextTick(() => scheduleMeasure())
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
+  const target = bodyEl.value
+  if (!target) return
+  mutationObserver = new MutationObserver(() => scheduleMeasure())
+  mutationObserver.observe(target, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style', 'class'],
+  })
+  resizeObserver = new ResizeObserver(() => scheduleMeasure())
+  resizeObserver.observe(target)
+  if (props.data.height) scheduleMeasure()
+})
+
+onBeforeUnmount(() => {
+  if (measureRaf) cancelAnimationFrame(measureRaf)
+  mutationObserver?.disconnect()
+  resizeObserver?.disconnect()
+})
+
+const effectiveMinH = computed(() => Math.max(minBounds.value.h, contentMinH.value))
 
 const nodeStyle = computed(() => ({
   width: `${Math.max(minBounds.value.w, props.data.width ?? def.value.width)}px`,
-  ...(props.data.height ? { height: `${Math.max(minBounds.value.h, props.data.height)}px` } : {}),
+  ...(props.data.height ? { height: `${Math.max(effectiveMinH.value, props.data.height)}px` } : {}),
 }))
 
 function startResize(axis: 'e' | 's' | 'se', event: MouseEvent) {
@@ -59,9 +133,11 @@ function startResize(axis: 'e' | 's' | 'se', event: MouseEvent) {
   const startX = event.clientX
   const startY = event.clientY
   const startW = props.data.width ?? el.offsetWidth
-  const startH = props.data.height ?? el.offsetHeight
+  const startH = Math.max(props.data.height ?? el.offsetHeight, el.offsetHeight)
   const minW = minBounds.value.w
-  const minH = minBounds.value.h
+  const measuredMinH = measureContentMinHeight()
+  contentMinH.value = measuredMinH
+  const minH = Math.max(minBounds.value.h, measuredMinH)
 
   const onMove = (e: MouseEvent) => {
     const zoom = viewport.value.zoom || 1
@@ -155,7 +231,7 @@ const summary = computed(() => {
     ]"
     :style="nodeStyle"
   >
-    <header class="flex items-center gap-2 px-2.5 py-2">
+    <header class="flex shrink-0 items-center gap-2 px-2.5 py-2">
       <span
         class="grid size-[20px] shrink-0 place-items-center rounded-md bg-[var(--overlay-soft)]"
         :style="{ color: accent }"
@@ -210,6 +286,8 @@ const summary = computed(() => {
         <CircleExclamationPoint v-else-if="failed" :size="12" class="text-danger" />
 
         <div class="flex shrink-0 items-center gap-0.5">
+          <slot name="header-actions" />
+
           <button
             class="nodrag nopan grid size-5 place-items-center rounded-md transition"
             :class="
@@ -240,8 +318,8 @@ const summary = computed(() => {
       </div>
     </header>
 
-    <div class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
-      <div class="flex items-start justify-between gap-2">
+    <div ref="bodyEl" class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
+      <div class="flex shrink-0 items-start justify-between gap-2">
         <div class="flex flex-col gap-0.5">
           <div v-for="port in def.inputs" :key="port.id" class="relative flex h-[15px] items-center">
             <Handle

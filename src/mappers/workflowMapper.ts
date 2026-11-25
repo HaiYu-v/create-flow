@@ -1,4 +1,5 @@
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
 import type { ExecutionPlan } from '@/types/plan'
 import type { FlowEdge, FlowNode, PortType, ValidationIssue } from '@/types/graph'
@@ -54,6 +55,9 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
     return 'TEXT'
   }
+  if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
+    return 'ANY'
+  }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'TEXT'
   if (handleId) {
@@ -68,6 +72,9 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
     return handleId!
   }
   if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
+    return handleId
+  }
+  if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
     return handleId
   }
   const def = NODE_DEFS[node.data.kind]
@@ -124,6 +131,21 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     const items = String(node.data.widgets?.items ?? '')
     if (items) out.ITEMS_JSON = items
   }
+  if (node.data.kind === 'material-list') {
+    try {
+      const raw = String(node.data.widgets?.selectedAssets ?? '[]')
+      const parsed = JSON.parse(raw) as Array<{ id?: number; link?: string }>
+      if (Array.isArray(parsed)) {
+        for (const a of parsed) {
+          if (a?.id !== undefined && a.link && !out[`mat-out-${a.id}`]) {
+            out[`mat-out-${a.id}`] = String(a.link).trim()
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   if (node.data.kind === 'news-fetch') {
     const items = String(node.data.widgets?.items ?? '')
     if (items && !out.ITEMS_JSON) out.ITEMS_JSON = items
@@ -138,6 +160,25 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       }
     } catch {
       /* ignore */
+    }
+  }
+  if (node.data.kind === 'text-input' || node.data.kind === 'image-input') {
+    const items = parseMultiInputItems(node.data.widgets?.items)
+    if (items.length >= 2) {
+      const base = node.data.title.trim() || node.id
+      const kvMap: Record<string, string> = {}
+      items.forEach((it, idx) => {
+        const k = it.key.trim() || `${base}_${idx + 1}`
+        kvMap[k] = it.value
+        if (!out[k]) out[k] = it.value
+      })
+      if (node.data.kind === 'text-input' && !out.TEXT) {
+        out.TEXT = JSON.stringify(kvMap, null, 2)
+      } else if (node.data.kind === 'image-input') {
+        const firstImg = items.find((it) => it.value.trim())?.value ?? ''
+        if (!out.IMAGE && firstImg) out.IMAGE = firstImg
+        if (!out.IMAGES_JSON) out.IMAGES_JSON = JSON.stringify(kvMap)
+      }
     }
   }
   return out
@@ -155,6 +196,13 @@ function buildStepForNode(
   for (const widget of def.widgets) {
     const raw = node.data.widgets?.[widget.key]
     params[widget.key] = raw === undefined || raw === null ? widget.default : raw
+  }
+  if (node.data.widgets) {
+    for (const [k, v] of Object.entries(node.data.widgets)) {
+      if (!(k in params) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) {
+        params[k] = v
+      }
+    }
   }
 
   const inputs: Record<string, PlanLink> = {}
@@ -183,6 +231,16 @@ function buildStepForNode(
       const key = source.data.title.trim() || source.id
       if (key !== port.id) {
         inputs[key] = link
+      }
+      if (source.data.kind === 'text-input' || source.data.kind === 'image-input') {
+        const multiItems = parseMultiInputItems(source.data.widgets?.items)
+        if (multiItems.length >= 2) {
+          for (const itemKey of exposedInputKeysOfNode(source)) {
+            if (itemKey && itemKey !== port.id) {
+              inputs[itemKey] = [edge.source, itemKey]
+            }
+          }
+        }
       }
       if (!inputs[port.id]) {
         inputs[port.id] = link
@@ -412,6 +470,93 @@ function extractStoryboardLoops(
   }
 }
 
+interface ApiFilterToolDef {
+  nodeId: string
+  name: string
+  step: PlanStep
+  forwardedInputs: Record<string, PlanLink>
+}
+
+interface ApiFilterToolExtraction {
+  toolEdgeIds: Set<string>
+  toolOwnedNodeIds: Set<string>
+  toolsByFilter: Map<string, ApiFilterToolDef[]>
+}
+
+function extractApiFilterTools(
+  execNodes: FlowNode[],
+  edges: FlowEdge[],
+): ApiFilterToolExtraction {
+  const byId = new Map(execNodes.map((n) => [n.id, n]))
+  const toolEdgeIds = new Set<string>()
+  const toolOwnedNodeIds = new Set<string>()
+  const toolsByFilter = new Map<string, ApiFilterToolDef[]>()
+
+  const apiFilterNodes = execNodes.filter((n) => n.data.kind === 'api-filter')
+  for (const filterNode of apiFilterNodes) {
+    const incomingToolEdges = edges.filter(
+      (e) =>
+        e.target === filterNode.id &&
+        (e.targetHandle === 'apiTool' || e.targetHandle === 'data') &&
+        byId.get(e.source)?.data.kind === 'api-request',
+    )
+    if (incomingToolEdges.length === 0) continue
+
+    const toolList: ApiFilterToolDef[] = []
+    for (const edge of incomingToolEdges) {
+      const apiNode = byId.get(edge.source)
+      if (!apiNode) continue
+      const apiStep = buildStepForNode(apiNode, byId, edges)
+      if (!apiStep) continue
+
+      toolEdgeIds.add(edge.id)
+      // Also mark any companion VISUAL_CONFIG edge from this apiNode to the same filterNode
+      for (const ve of edges) {
+        if (
+          ve.source === apiNode.id &&
+          ve.target === filterNode.id &&
+          ve.targetHandle === 'visualConfig'
+        ) {
+          toolEdgeIds.add(ve.id)
+        }
+      }
+      // If this api-request node only feeds api-filter tool/visualConfig ports, own it so it is invoked on-demand by ReAct
+      const otherOutgoing = edges.some(
+        (e) =>
+          e.source === apiNode.id &&
+          !(
+            byId.get(e.target)?.data.kind === 'api-filter' &&
+            (e.targetHandle === 'apiTool' ||
+              e.targetHandle === 'data' ||
+              e.targetHandle === 'visualConfig')
+          ),
+      )
+      if (!otherOutgoing) {
+        toolOwnedNodeIds.add(apiNode.id)
+      }
+
+      const forwardedInputs: Record<string, PlanLink> = {}
+      for (const [k, link] of Object.entries(apiStep.inputs)) {
+        forwardedInputs[k] = link
+      }
+      apiStep.inputs = {}
+
+      toolList.push({
+        nodeId: apiNode.id,
+        name: apiNode.data.title.trim() || apiNode.id,
+        step: apiStep,
+        forwardedInputs,
+      })
+    }
+
+    if (toolList.length > 0) {
+      toolsByFilter.set(filterNode.id, toolList)
+    }
+  }
+
+  return { toolEdgeIds, toolOwnedNodeIds, toolsByFilter }
+}
+
 export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled'): ExecutionPlan {
   const execNodes = nodes.filter((node) => node.data.kind !== 'group')
   const {
@@ -423,9 +568,16 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     shotAudiosBySb,
   } = extractStoryboardLoops(execNodes, edges)
 
-  const outerNodes = execNodes.filter((n) => !loopOwnedNodeIds.has(n.id))
+  const { toolEdgeIds, toolOwnedNodeIds, toolsByFilter } = extractApiFilterTools(execNodes, edges)
+
+  const ownedIds = new Set<string>([...loopOwnedNodeIds, ...toolOwnedNodeIds])
+  const outerNodes = execNodes.filter((n) => !ownedIds.has(n.id))
   const outerEdges = edges.filter(
-    (e) => !loopEdgeIds.has(e.id) && !loopOwnedNodeIds.has(e.source) && !loopOwnedNodeIds.has(e.target),
+    (e) =>
+      !loopEdgeIds.has(e.id) &&
+      !toolEdgeIds.has(e.id) &&
+      !ownedIds.has(e.source) &&
+      !ownedIds.has(e.target),
   )
   const { order } = topologicalOrder(outerNodes, outerEdges)
   const byId = new Map(outerNodes.map((node) => [node.id, node]))
@@ -446,6 +598,23 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       if (shotLoops) step.params.shotImageLoops = JSON.stringify(shotLoops)
       if (unifiedAudio) step.params.unifiedAudioLoop = JSON.stringify(unifiedAudio)
       if (shotAudioLoops) step.params.shotAudioLoops = JSON.stringify(shotAudioLoops)
+    }
+
+    if (node.data.kind === 'api-filter') {
+      const tools = toolsByFilter.get(node.id)
+      if (tools && tools.length > 0) {
+        step.params.apiToolsJson = JSON.stringify(
+          tools.map((t) => ({ nodeId: t.nodeId, name: t.name, step: t.step })),
+        )
+        // Forward any upstream inputs connected into the owned api-request nodes
+        for (const t of tools) {
+          for (const [k, link] of Object.entries(t.forwardedInputs)) {
+            if (byId.has(link[0])) {
+              step.inputs[`__apiTool__${t.nodeId}__${k}`] = link
+            }
+          }
+        }
+      }
     }
 
     steps.push(step)

@@ -14,11 +14,13 @@ import {
   Paperclip,
   X,
 } from '@lucide/vue'
+import HtmlFrame from '@/components/HtmlFrame.vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { renderMarkdown } from '@/utils/markdown'
 import {
   buildLocalFileTextUrl,
+  extractRawHtml,
   parseFetchResult,
   type FetchedAsset,
 } from '@/utils/resultParser'
@@ -48,6 +50,8 @@ const toast = useToastStore()
 const activeEntryId = ref<string>('')
 const viewMode = ref<'combined' | 'files' | 'raw'>('combined')
 const focusedAsset = ref<FetchedAsset | null>(null)
+const htmlFillMode = ref(true)
+const htmlShowSource = ref(false)
 const textFileLoading = ref(false)
 const textFileError = ref('')
 const textFileContent = ref('')
@@ -74,6 +78,10 @@ const activeParsed = computed(() => {
 
 const renderedMarkdown = computed(() =>
   activeParsed.value ? renderMarkdown(activeParsed.value.markdownWithLocalImages) : '',
+)
+
+const rawHtmlContent = computed(() =>
+  activeEntry.value ? extractRawHtml(activeEntry.value.content) : null,
 )
 
 const focusedAssetIndex = computed(() => {
@@ -113,11 +121,12 @@ watch(
 
 async function selectAsset(asset: FetchedAsset) {
   focusedAsset.value = asset
+  htmlShowSource.value = false
   textFileContent.value = ''
   textFileError.value = ''
   textFileTruncated.value = false
 
-  if (asset.kind === 'text' && asset.isLocal) {
+  if ((asset.kind === 'text' || asset.kind === 'html') && asset.isLocal) {
     textFileLoading.value = true
     try {
       const res = await fetch(buildLocalFileTextUrl(settings.normalizedUrl, asset.source))
@@ -173,6 +182,8 @@ function kindLabel(kind: FetchedAsset['kind']): string {
       return '音频'
     case 'pdf':
       return 'PDF'
+    case 'html':
+      return 'HTML 网页'
     case 'text':
       return '文本文件'
     default:
@@ -338,6 +349,27 @@ function kindLabel(kind: FetchedAsset['kind']): string {
                     <ChevronRight :size="13" />
                   </button>
                 </template>
+                <template v-if="focusedAsset.kind === 'html'">
+                  <button
+                    class="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] transition"
+                    :class="
+                      !htmlShowSource
+                        ? 'bg-accent/20 text-accent-hi'
+                        : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-[var(--overlay-hover)]'
+                    "
+                    @click="htmlShowSource = !htmlShowSource"
+                  >
+                    {{ htmlShowSource ? '查看渲染' : '查看源码' }}
+                  </button>
+                  <button
+                    v-if="!htmlShowSource"
+                    class="inline-flex items-center gap-1 rounded bg-[var(--overlay-soft)] px-2 py-1 text-[10px] text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    title="切换自适应铺满或 1920×1080 画布等比缩放"
+                    @click="htmlFillMode = !htmlFillMode"
+                  >
+                    {{ htmlFillMode ? '自适应' : '画布缩放' }}
+                  </button>
+                </template>
                 <button
                   class="inline-flex items-center gap-1 rounded bg-[var(--overlay-soft)] px-2 py-1 text-[10px] text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                   @click="copyText(focusedAsset.source, '已复制路径/链接')"
@@ -391,9 +423,21 @@ function kindLabel(kind: FetchedAsset['kind']): string {
                 class="size-full rounded-lg border border-line bg-white"
               />
 
-              <!-- 本地文本/代码/Markdown 文件 -->
+              <!-- HTML 网页（渲染预览 / 源码切换） -->
               <div
-                v-else-if="focusedAsset.kind === 'text' && focusedAsset.isLocal"
+                v-else-if="focusedAsset.kind === 'html' && !htmlShowSource"
+                class="size-full overflow-hidden rounded-lg border border-line"
+              >
+                <HtmlFrame
+                  :src="focusedAsset.previewUrl"
+                  :title="focusedAsset.name"
+                  :fill="htmlFillMode"
+                />
+              </div>
+
+              <!-- 本地文本/代码/Markdown/HTML源码 文件 -->
+              <div
+                v-else-if="(focusedAsset.kind === 'text' || focusedAsset.kind === 'html') && focusedAsset.isLocal"
                 class="flex size-full flex-col overflow-hidden rounded-lg border border-line bg-ui-900"
               >
                 <div
@@ -541,7 +585,7 @@ function kindLabel(kind: FetchedAsset['kind']): string {
               </div>
             </section>
 
-            <!-- 分段文本区 -->
+            <!-- 分段文本区 / 直接输出 HTML 源码的渲染预览 -->
             <section v-if="viewMode === 'combined'" class="space-y-2">
               <div
                 v-if="activeParsed && activeParsed.assets.length > 0"
@@ -550,6 +594,13 @@ function kindLabel(kind: FetchedAsset['kind']): string {
                 文本内容
               </div>
               <div
+                v-if="rawHtmlContent"
+                class="h-[520px] overflow-hidden rounded-xl border border-line"
+              >
+                <HtmlFrame :srcdoc="rawHtmlContent" :fill="htmlFillMode" />
+              </div>
+              <div
+                v-else
                 class="md-body select-text rounded-xl border border-line bg-ui-950/60 px-5 py-4 text-[12px] leading-[1.75] text-ui-200"
                 v-html="renderedMarkdown"
               />

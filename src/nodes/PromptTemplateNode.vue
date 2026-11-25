@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import BaseNode from './BaseNode.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = defineProps<{
@@ -28,10 +29,11 @@ const upstreamNames = computed(() => {
     if (edge.target !== props.id) continue
     const source = graph.nodes.find((n) => n.id === edge.source)
     if (!source) continue
-    const title = source.data.title.trim() || source.id
-    if (!seen.has(title)) {
-      seen.add(title)
-      names.push(title)
+    for (const key of exposedInputKeysOfNode(source)) {
+      if (!seen.has(key)) {
+        seen.add(key)
+        names.push(key)
+      }
     }
   }
   return names

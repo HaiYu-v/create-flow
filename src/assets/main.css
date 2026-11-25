@@ -129,11 +129,24 @@
     text-rendering: optimizeLegibility;
   }
 
-  .vue-flow__node textarea,
+  .vue-flow__node textarea:not(.field-compact),
   .vue-flow__node .md-preview,
   .vue-flow__node .news-md,
   .vue-flow__node [data-node-content] {
     font-size: var(--node-content-font-size) !important;
+  }
+
+  /* SortableJS smooth GPU-accelerated drag */
+  .sortable-fallback {
+    transition: none !important;
+    will-change: transform;
+    pointer-events: none !important;
+    opacity: 0.92 !important;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.32);
+    z-index: 9999 !important;
+  }
+  .sortable-ghost {
+    opacity: 0.22 !important;
   }
 
   ::selection {
