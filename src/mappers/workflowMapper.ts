@@ -1,3 +1,4 @@
+import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
@@ -116,7 +117,12 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   const out: Record<string, string> = { ...(node.data.outputs ?? {}) }
   if (node.data.preview && !out.IMAGE) out.IMAGE = node.data.preview
   if (node.data.previewText && !out.TEXT) out.TEXT = node.data.previewText
-  if ((node.data.kind === 'preview' || node.data.kind === 'json-preview') && !out.OUT) {
+  if (
+    (node.data.kind === 'preview' ||
+      node.data.kind === 'json-preview' ||
+      isPreviewWorkNodeKind(node.data.kind)) &&
+    !out.OUT
+  ) {
     const val = out.VIDEO || out.IMAGE || out.AUDIO || out.JSON || out.TEXT
     if (val) out.OUT = val
   }
@@ -251,12 +257,14 @@ function buildStepForNode(
   }
 
   const isLocked = node.data.locked === true
+  const cachedOutputs = isLocked ? collectCachedOutputs(node) : {}
+  const hasCachedOutputs = Object.keys(cachedOutputs).length > 0
   return {
     id: node.id,
     type: node.data.kind,
     title: node.data.title,
     executor: node.data.executor ?? 'auto',
-    ...(isLocked ? { locked: true, cachedOutputs: collectCachedOutputs(node) } : {}),
+    ...(isLocked && hasCachedOutputs ? { locked: true, cachedOutputs } : {}),
     params,
     inputs,
   }
@@ -523,7 +531,12 @@ function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
   const handles = REACT_NODE_TOOL_HANDLES[target.data.kind]
   if (!handles || !edge.targetHandle) return false
   if (handles.has(edge.targetHandle)) return true
-  if (target.data.kind === 'api-filter' && edge.targetHandle === 'visualConfig') return true
+  if (
+    target.data.kind === 'api-filter' &&
+    (edge.targetHandle === 'visualConfig' || edge.targetHandle === 'VISUAL_CONFIG')
+  ) {
+    return true
+  }
   return false
 }
 
@@ -570,7 +583,7 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
           if (
             ve.source === src.id &&
             ve.target === agentNode.id &&
-            ve.targetHandle === 'visualConfig'
+            (ve.targetHandle === 'visualConfig' || ve.targetHandle === 'VISUAL_CONFIG')
           ) {
             agentToolEdgeIds.add(ve.id)
           }
@@ -757,7 +770,13 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
   while (jsonQueue.length > 0) {
     const targetId = jsonQueue.shift()!
     for (const e of outerEdges) {
-      if (e.target !== targetId || e.targetHandle === 'visualConfig') continue
+      if (
+        e.target !== targetId ||
+        e.targetHandle === 'visualConfig' ||
+        e.targetHandle === 'VISUAL_CONFIG'
+      ) {
+        continue
+      }
       if (jsonConsumerIds.has(e.source)) continue
       jsonConsumerIds.add(e.source)
       const srcNode = byId.get(e.source)

@@ -67,24 +67,18 @@ const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEn
         .join(''),
       category: 'output' as NodeCategory,
       icon: PUBLISH_PLATFORM_ICONS[p.kind] ?? Send,
-      description: `通过本地 Computer Use 智能体操作真实浏览器向「${p.platformName}」发布作品（自动串行防抢焦点）。`,
-      width: 316,
+      description: `接收「作品预览」输出的完整作品数据，自动向「${p.platformName}」发布（串行防抢焦点）。`,
+      width: 296,
       inputs: [
-        { id: 'media', label: '视频/图片', type: 'ANY' as PortType, optional: true },
-        { id: 'cover', label: '封面', type: 'IMAGE' as PortType, optional: true },
-        { id: 'content', label: '文案', type: 'TEXT' as PortType, optional: true },
+        { id: 'work', label: '预览数据', type: 'ANY' as PortType },
       ],
       outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
       widgets: [
         { key: 'siteSessionId', label: '账号会话', kind: 'text' as const, default: '' },
         { key: 'agentModel', label: '执行智能体', kind: 'model' as const, modelKind: 'text' as const, default: '' },
-        { key: 'publishMode', label: '发布策略', kind: 'select' as const, default: 'draft', options: ['draft', 'publish', 'schedule'] },
+        { key: 'publishMode', label: '发布规则', kind: 'select' as const, default: 'draft', options: ['publish', 'draft', 'schedule'] },
         { key: 'scheduleAt', label: '定时发布时间', kind: 'text' as const, default: '' },
-        { key: 'title', label: '作品标题', kind: 'text' as const, default: '', placeholder: '留空则从文案自动提取' },
-        { key: 'summary', label: '作品简介', kind: 'text' as const, default: '', placeholder: '留空则使用上游文案' },
-        { key: 'tagGroups', label: '标签组', kind: 'text' as const, default: '' },
-        { key: 'tags', label: '话题标签', kind: 'text' as const, default: '', placeholder: '#话题1 #话题2' },
-        { key: 'extraPrompt', label: '额外发布指令', kind: 'textarea' as const, rows: 2, default: '', placeholder: '如：定时明天18点、勾选原创声明…' },
+        { key: 'extraPrompt', label: '发布提示词', kind: 'textarea' as const, rows: 2, default: '', placeholder: '用于指导发布（如：勾选原创、挂商品、选合集…）' },
         { key: 'timeoutSec', label: '超时(秒)', kind: 'number' as const, default: 600, min: 0, max: 3600, step: 30 },
       ],
     },
@@ -510,8 +504,8 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     outputs: [
       { id: 'JSON', label: '响应 JSON', type: 'TEXT' },
-      { id: 'API_TOOL', label: 'API 工具', type: 'ANY' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+      { id: 'API_TOOL', label: 'API 工具', type: 'ANY', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
     ],
     widgets: [
       { key: 'method', label: '方法', kind: 'select', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
@@ -538,13 +532,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: 'ReAct 智能数据筛选节点：把连入的 API 请求组件作为工具自主调用（支持多页翻页），按外部输入的筛选要求保留符合条件的数据。',
     width: 348,
     inputs: [
-      { id: 'apiTool', label: 'API 工具', type: 'ANY', optional: true, multiple: true },
+      { id: 'apiTool', label: 'API 工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
       { id: 'criteria', label: '筛选要求', type: 'TEXT' },
-      { id: 'visualConfig', label: '表格配置', type: 'SYNC', optional: true },
     ],
     outputs: [
       { id: 'JSON', label: '筛选 JSON', type: 'TEXT' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '判断模型', kind: 'model', modelKind: 'text', default: '' },
@@ -565,7 +558,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 268,
     inputs: [],
     outputs: [
-      { id: 'EGO', label: 'Ego 工具', type: 'ANY' },
+      { id: 'EGO', label: 'Ego 工具', type: 'ANY', placement: 'top' },
     ],
     widgets: [
       { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 60, min: 10, max: 300, step: 10 },
@@ -582,7 +575,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '通用 ReAct 循环节点：连入任意组件（记忆、Python 脚本、API 请求、其他节点等）作为可调用工具，按外部「任务输入」自主推理执行。',
     width: 312,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true },
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
       { id: 'prompt', label: '任务输入', type: 'TEXT' },
     ],
     outputs: [
@@ -604,7 +597,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '基于 ReAct 的多轮对话智能体：内置对话框，每次对话触发 ReAct 工具循环，支持多会话切换、清空与 AI 压缩聊天记录；可连入记忆、Python、API、Ego、JSON 预览等工具。',
     width: 440,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true },
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
     ],
     outputs: [],
     widgets: [
@@ -625,7 +618,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 328,
     inputs: [],
     outputs: [
-      { id: 'MEMORY', label: '记忆工具', type: 'ANY' },
+      { id: 'MEMORY', label: '记忆工具', type: 'ANY', placement: 'top' },
     ],
     widgets: [
       { key: 'writePrompt', label: '写入提示词', kind: 'textarea', rows: 2, default: '', placeholder: '规定智能体写入/更新记忆时应遵循的格式、重点或禁忌…' },
@@ -645,7 +638,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 328,
     inputs: [],
     outputs: [
-      { id: 'SCRIPTS', label: '脚本工具', type: 'ANY' },
+      { id: 'SCRIPTS', label: '脚本工具', type: 'ANY', placement: 'top' },
     ],
     widgets: [
       { key: 'scriptsDir', label: '脚本目录', kind: 'text', default: '', placeholder: '留空使用全局设置目录' },
@@ -665,7 +658,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       { id: 'query', label: '查询文本', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'KB_TOOL', label: '知识库工具', type: 'ANY' },
+      { id: 'KB_TOOL', label: '知识库工具', type: 'ANY', placement: 'top' },
       { id: 'TEXT', label: '检索结果', type: 'TEXT' },
     ],
     widgets: [
@@ -725,12 +718,11 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 380,
     inputs: [
       { id: 'in', label: '输入', type: 'ANY', optional: true },
-      { id: 'visualConfig', label: '表格配置', type: 'SYNC', optional: true },
     ],
     outputs: [
       { id: 'OUT', label: '输出', type: 'ANY' },
-      { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'ANY' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+      { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'ANY', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
     ],
     widgets: [
       { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },

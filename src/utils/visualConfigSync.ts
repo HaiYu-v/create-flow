@@ -3,7 +3,11 @@ import type { useGraphStore } from '@/stores/useGraphStore'
 type GraphStore = ReturnType<typeof useGraphStore>
 
 function isVisualConfigEdge(edge: { sourceHandle?: string | null; targetHandle?: string | null }): boolean {
-  return edge.sourceHandle === 'VISUAL_CONFIG' || edge.targetHandle === 'visualConfig'
+  return (
+    edge.sourceHandle === 'VISUAL_CONFIG' ||
+    edge.targetHandle === 'VISUAL_CONFIG' ||
+    edge.targetHandle === 'visualConfig'
+  )
 }
 
 /**

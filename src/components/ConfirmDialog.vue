@@ -11,7 +11,7 @@ const confirm = useConfirmStore()
     :width="396"
     :closable="false"
     centered
-    :z-index="1500"
+    :z-index="1030"
     :footer="null"
     @cancel="confirm.cancel()"
   >

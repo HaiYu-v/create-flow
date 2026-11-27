@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Globe, LoaderCircle, Monitor, ShieldCheck, Tags } from '@lucide/vue'
+import { CheckCircle2, Globe, Monitor, ShieldCheck } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
-import PublishTagGroupModal from '@/components/PublishTagGroupModal.vue'
-import {
-  PUBLISH_PLATFORM_MAP,
-  type PublishMode,
-  type PublishNodeKind,
-} from '@/data/publishPlatforms'
+import type { PublishMode } from '@/data/publishPlatforms'
 import {
   BROWSER_SPECS,
   siteIdForPublishKind,
@@ -15,17 +10,20 @@ import {
   type SiteSessionConfig,
 } from '@/data/siteSessions'
 import { checkSiteSessionStatus } from '@/services/cloudApi'
-import {
-  parseTagGroups,
-  resolvePublishTags,
-  serializeTagGroups,
-  type PublishTagGroup,
-} from '@/data/publishTags'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
+
+interface UpstreamPreviewSummary {
+  nodeTitle: string
+  title?: string
+  content?: string
+  mediaCount: number
+  tagCount: number
+  hasCover: boolean
+}
 
 const props = defineProps<{
   id: string
@@ -39,9 +37,7 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const checkingSession = ref(false)
-const tagModalOpen = ref(false)
 
-const platform = computed(() => PUBLISH_PLATFORM_MAP[props.data.kind as PublishNodeKind])
 const siteId = computed(() => siteIdForPublishKind(props.data.kind))
 
 const siteSessionId = computed({
@@ -57,6 +53,23 @@ const sessionGroups = computed(() => {
     sessions: matching.filter((s) => s.browser === b.id),
   })).filter((g) => g.sessions.length > 0)
 })
+
+const sessionSelectOptions = computed(() => [
+  {
+    label:
+      sessionGroups.value.length > 0
+        ? '未指定（使用当前已打开浏览器）'
+        : '暂无账号，请先在「设置 → 网站会话」添加',
+    value: '',
+  },
+  ...sessionGroups.value.map((g) => ({
+    label: g.browser.name,
+    options: g.sessions.map((s) => ({
+      label: `${s.name}${s.note ? `（${s.note}）` : ''} · ${statusBadgeLabel(s.loginStatus)}`,
+      value: s.id,
+    })),
+  })),
+])
 
 const selectedSession = computed<SiteSessionConfig | null>(
   () => settings.siteSessions.find((s) => s.id === siteSessionId.value) ?? null,
@@ -133,35 +146,6 @@ const scheduleAt = computed({
   set: (v: string) => graph.updateWidget(props.id, 'scheduleAt', v.slice(0, 16)),
 })
 
-const title = computed({
-  get: () => String(props.data.widgets.title ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'title', v),
-})
-
-const summary = computed({
-  get: () => String(props.data.widgets.summary ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'summary', v),
-})
-
-const tags = computed({
-  get: () => String(props.data.widgets.tags ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'tags', v),
-})
-
-const tagGroups = computed<PublishTagGroup[]>(() => parseTagGroups(props.data.widgets.tagGroups))
-
-function commitTagGroups(next: PublishTagGroup[]) {
-  graph.updateWidget(props.id, 'tagGroups', serializeTagGroups(next))
-}
-
-function toggleTagGroup(id: string) {
-  commitTagGroups(tagGroups.value.map((g) => (g.id === id ? { ...g, enabled: !g.enabled } : g)))
-}
-
-const resolvedTags = computed(() =>
-  resolvePublishTags(props.data.widgets.tagGroups, String(props.data.widgets.tags ?? '')),
-)
-
 const extraPrompt = computed({
   get: () => String(props.data.widgets.extraPrompt ?? ''),
   set: (v: string) => graph.updateWidget(props.id, 'extraPrompt', v),
@@ -179,8 +163,14 @@ const timeoutSec = computed({
   },
 })
 
-/** Prefer online API models (driven by built-in ReAct + ego-browser); local CLIs remain selectable as fallback. */
 const agentGroups = computed(() => models.groupedModelsFor('text'))
+const agentSelectOptions = computed(() => [
+  { label: '等待外部 MCP Agent 认领', value: '' },
+  ...agentGroups.value.map((g) => ({
+    label: g.name,
+    options: g.models.map((m) => ({ label: m.name || m.id, value: m.id })),
+  })),
+])
 
 watch(
   agentGroups,
@@ -194,11 +184,49 @@ watch(
   { immediate: true },
 )
 
-const MODES: Array<{ id: PublishMode; label: string; tip: string }> = [
-  { id: 'draft', label: '存草稿', tip: '自动上传并填好信息后保存为草稿' },
-  { id: 'publish', label: '直接发布', tip: '自动完成上传、填写并点击发布' },
-  { id: 'schedule', label: '定时发布', tip: '自动上传并设置指定日期时间（到分钟）定时发布' },
+const MODE_OPTIONS = [
+  { label: '立刻', value: 'publish' },
+  { label: '保存不发', value: 'draft' },
+  { label: '定时发', value: 'schedule' },
 ]
+
+// Read connected upstream WorkPreview payload summary (live display, zero manual input needed)
+const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
+  const edge = graph.edges.find(
+    (e) => e.target === props.id && (e.targetHandle === 'work' || !e.targetHandle),
+  )
+  if (!edge) return null
+  const src = graph.nodes.find((n) => n.id === edge.source)
+  if (!src) return null
+  const raw = src.data.outputs?.OUT ?? src.data.outputs?.TEXT ?? src.data.previewText ?? ''
+  if (raw.trim().startsWith('{')) {
+    try {
+      const p = JSON.parse(raw) as {
+        title?: string
+        content?: string
+        tags?: string[]
+        cover?: string
+        mediaList?: string[]
+      }
+      return {
+        nodeTitle: src.data.title,
+        title: p.title?.trim(),
+        content: p.content?.trim(),
+        mediaCount: Array.isArray(p.mediaList) ? p.mediaList.length : 0,
+        tagCount: Array.isArray(p.tags) ? p.tags.length : 0,
+        hasCover: Boolean(p.cover?.trim()),
+      }
+    } catch {
+      /* fallback */
+    }
+  }
+  return {
+    nodeTitle: src.data.title,
+    mediaCount: 0,
+    tagCount: 0,
+    hasCover: false,
+  }
+})
 
 const receiptText = computed(() => props.data.outputs?.TEXT || props.data.previewText || '')
 </script>
@@ -206,17 +234,39 @@ const receiptText = computed(() => props.data.outputs?.TEXT || props.data.previe
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <div class="mt-2 space-y-2">
-        <!-- 网站登录会话（仅支持的创作者平台显示） -->
-        <div v-if="siteId">
-          <div class="mb-0.5 flex items-center justify-between gap-1 text-[9px] text-ui-500">
-            <div class="flex items-center gap-1">
-              <Globe :size="9.5" />
-              <span>账号会话（设置 → 网站会话）</span>
+      <div class="nodrag nopan mt-2 space-y-2" @mousedown.stop>
+        <!-- 上游预览数据状态 -->
+        <div
+          class="rounded-lg bg-ui-950/70 px-2.5 py-1.5 text-[10px]"
+          :class="upstreamWork ? 'text-ui-200' : 'text-ui-500'"
+        >
+          <template v-if="upstreamWork">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="inline-flex items-center gap-1 truncate font-medium text-emerald-400">
+                <CheckCircle2 :size="11" class="shrink-0" />
+                <span class="truncate">已连入：{{ upstreamWork.nodeTitle }}</span>
+              </span>
+              <span class="mono shrink-0 text-[9px] text-ui-400">
+                {{ upstreamWork.mediaCount }} 媒体 · {{ upstreamWork.tagCount }} 标签
+              </span>
             </div>
+            <div v-if="upstreamWork.title || upstreamWork.content" class="mt-0.5 truncate text-ui-400">
+              {{ upstreamWork.title || upstreamWork.content }}
+            </div>
+          </template>
+          <span v-else>请连入「作品预览」的预览数据</span>
+        </div>
+
+        <!-- 账号会话 -->
+        <div v-if="siteId">
+          <div class="mb-0.5 flex items-center justify-between gap-1 text-[9.5px] text-ui-500">
+            <span class="inline-flex items-center gap-1">
+              <Globe :size="10" />
+              账号会话
+            </span>
             <span
               v-if="selectedSession"
-              class="inline-flex items-center gap-1 text-[9px]"
+              class="inline-flex items-center gap-1 text-[9.5px]"
               :class="
                 selectedSession.loginStatus === 'logged_in'
                   ? 'text-emerald-400'
@@ -226,224 +276,100 @@ const receiptText = computed(() => props.data.outputs?.TEXT || props.data.previe
                       ? 'text-danger'
                       : 'text-ui-500'
               "
-              :title="selectedSession.loginDetail || '点击右侧按钮检查登录状态'"
             >
-              <span
-                class="inline-block size-1.5 rounded-full"
-                :class="statusDotClass(selectedSession.loginStatus)"
-              />
-              <span>{{ statusBadgeLabel(selectedSession.loginStatus) }}</span>
+              <span class="inline-block size-1.5 rounded-full" :class="statusDotClass(selectedSession.loginStatus)" />
+              {{ statusBadgeLabel(selectedSession.loginStatus) }}
             </span>
           </div>
           <div class="flex items-center gap-1">
-            <select
-              v-model="siteSessionId"
-              class="nodrag nopan field h-[23px] min-w-0 flex-1 px-1.5 text-[10px] text-ui-200"
-              title="选择在「设置 → 网站会话」中扫码登录好的账号"
-              @mousedown.stop
-            >
-              <option value="">
-                {{
-                  sessionGroups.length > 0
-                    ? '未指定（使用当前已打开浏览器）'
-                    : '暂无账号，请先在「设置 → 网站会话」添加'
-                }}
-              </option>
-              <optgroup
-                v-for="g in sessionGroups"
-                :key="g.browser.id"
-                :label="g.browser.name"
+            <a-select
+              v-model:value="siteSessionId"
+              size="small"
+              class="min-w-0 flex-1"
+              :options="sessionSelectOptions"
+            />
+            <a-tooltip v-if="selectedSession" title="检查登录状态">
+              <a-button
+                size="small"
+                class="size-6 shrink-0 p-0"
+                :loading="checkingSession"
+                @click.stop="checkSelectedSession"
               >
-                <option v-for="s in g.sessions" :key="s.id" :value="s.id">
-                  {{ s.name }}{{ s.note ? `（${s.note}）` : '' }} · {{ statusBadgeLabel(s.loginStatus) }}
-                </option>
-              </optgroup>
-            </select>
-            <button
-              v-if="selectedSession"
-              type="button"
-              class="nodrag nopan grid h-[23px] w-[26px] shrink-0 place-items-center rounded-md border border-line bg-ui-900 text-ui-300 transition hover:border-accent/60 hover:text-accent-hi"
-              :disabled="checkingSession"
-              title="检查该账号当前登录状态"
-              @mousedown.stop
-              @click.stop="checkSelectedSession"
-            >
-              <LoaderCircle v-if="checkingSession" :size="10.5" class="animate-spin-slow" />
-              <ShieldCheck v-else :size="10.5" />
-            </button>
+                <ShieldCheck v-if="!checkingSession" :size="11" />
+              </a-button>
+            </a-tooltip>
           </div>
         </div>
 
-        <!-- 执行模型（内置 ReAct + Ego） + 超时 -->
-        <div class="grid grid-cols-[minmax(0,1fr)_58px] gap-1.5">
-          <div>
-            <div class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
-              <Monitor :size="9.5" />
-              <span>执行模型（ReAct + Ego）</span>
+        <!-- 执行模型 + 超时 -->
+        <div class="grid grid-cols-[minmax(0,1fr)_72px] gap-1.5">
+          <div class="min-w-0">
+            <div class="mb-0.5 inline-flex items-center gap-1 text-[9.5px] text-ui-500">
+              <Monitor :size="10" />
+              执行模型
             </div>
-            <select
-              v-model="agentModel"
-              class="nodrag nopan field h-[23px] w-full px-1.5 text-[10px] text-ui-200"
-              title="选择在线模型通过内置 ReAct + ego-browser 自动发布（无需外部 CLI）"
-              @mousedown.stop
-            >
-              <option value="">等待外部 MCP Agent 认领</option>
-              <optgroup v-for="g in agentGroups" :key="g.id" :label="g.name">
-                <option v-for="m in g.models" :key="m.id" :value="m.id">
-                  {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
+            <a-select
+              v-model:value="agentModel"
+              size="small"
+              class="w-full"
+              show-search
+              option-filter-prop="label"
+              :options="agentSelectOptions"
+            />
           </div>
-
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">超时(秒)</div>
-            <input
-              type="number"
-              min="0"
-              max="3600"
-              step="30"
-              :value="timeoutSec"
-              class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[10px] text-ui-200"
-              title="桌面操作超时秒数（默认 600，填 0 不限时）"
-              @mousedown.stop
-              @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"
+          <div class="min-w-0">
+            <div class="mb-0.5 text-[9.5px] text-ui-500">超时(秒)</div>
+            <a-input-number
+              v-model:value="timeoutSec"
+              size="small"
+              class="mono"
+              style="width: 100%"
+              :min="0"
+              :max="3600"
+              :step="30"
             />
           </div>
         </div>
 
-        <!-- 发布策略三段切换 -->
-        <div class="space-y-1">
-          <div class="mb-0.5 text-[9px] text-ui-500">发布策略</div>
-          <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-            <button
-              v-for="m in MODES"
-              :key="m.id"
-              type="button"
-              class="nodrag nopan h-[22px] rounded-md text-[9.5px] transition"
-              :class="
-                publishMode === m.id
-                  ? 'bg-ui-750 font-medium text-ui-100'
-                  : 'text-ui-400 hover:text-ui-200'
-              "
-              :title="m.tip"
-              @mousedown.stop
-              @click.stop="publishMode = m.id"
-            >
-              {{ m.label }}
-            </button>
-          </div>
+        <!-- 发布规则：立刻 / 保存不发 / 定时发 -->
+        <div class="space-y-1.5">
+          <a-segmented
+            v-model:value="publishMode"
+            size="small"
+            block
+            :options="MODE_OPTIONS"
+          />
           <input
             v-if="publishMode === 'schedule'"
             v-model="scheduleAt"
             type="datetime-local"
-            class="nodrag nopan field mono h-[24px] w-full px-2 text-[10.5px] text-ui-200"
+            class="field mono h-[24px] w-full px-2 text-[10.5px] text-ui-200"
             title="选择定时发布日期与时间（精确到分钟）"
-            @mousedown.stop
           />
         </div>
 
-        <!-- 标题、简介、标签组、额外指令 -->
-        <div class="space-y-1.5">
-          <input
-            v-model="title"
-            class="nodrag nopan field h-[24px] w-full px-2 text-[10.5px]"
-            placeholder="作品标题（留空则自动从文案提取）"
+        <!-- 发布提示词 -->
+        <div>
+          <div class="mb-0.5 text-[9.5px] text-ui-500">发布提示词</div>
+          <a-textarea
+            v-model:value="extraPrompt"
+            :rows="2"
+            size="small"
+            placeholder="用于指导发布（如：勾选原创、挂商品、选合集…）"
             spellcheck="false"
-            @mousedown.stop
-          />
-          <!-- 作品简介（三行，已选标签组的 #话题 自动显示在末尾） -->
-          <div
-            class="nodrag nopan rounded-lg border border-line bg-ui-900/90 transition focus-within:border-accent/65 focus-within:bg-ui-875 hover:border-line-strong"
-            @mousedown.stop
-          >
-            <textarea
-              v-model="summary"
-              rows="3"
-              class="field-compact block min-h-[56px] w-full resize-none bg-transparent px-2 py-1 text-[10.5px] leading-[1.45] text-ui-100 placeholder:text-ui-600 focus:outline-none"
-              placeholder="作品简介（留空则使用上游文案）"
-              spellcheck="false"
-            />
-            <div
-              v-if="resolvedTags.length > 0"
-              class="select-text px-2 pb-1.5 pt-0.5 text-[10.5px] leading-[1.45] text-accent-hi break-words"
-              title="已启用标签组自动追加在简介末尾"
-            >
-              {{ resolvedTags.join(' ') }}
-            </div>
-          </div>
-          <!-- 标签组（单行紧凑布局，点击胶囊切换，弹窗管理详情） -->
-          <div class="flex h-[26px] items-center gap-1.5 rounded-lg border border-line bg-ui-950/60 px-2">
-            <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400">
-              <Tags :size="10.5" class="shrink-0 text-ui-500" />
-              <span>标签组</span>
-            </div>
-            <div
-              v-if="tagGroups.length > 0"
-              class="nodrag nopan flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-              style="scrollbar-width: none"
-              @mousedown.stop
-            >
-              <button
-                v-for="g in tagGroups"
-                :key="g.id"
-                type="button"
-                class="shrink-0 rounded border px-1.5 py-[1px] text-[9.5px] leading-tight transition"
-                :class="
-                  g.enabled
-                    ? 'border-accent/40 bg-accent/15 text-accent-hi'
-                    : 'border-line bg-ui-900/60 text-ui-500 line-through opacity-70'
-                "
-                :title="`${g.enabled ? '点击停用' : '点击启用'}：${g.tags || '（空）'}`"
-                @click.stop="toggleTagGroup(g.id)"
-              >
-                {{ g.name }}
-              </button>
-            </div>
-            <span v-else class="min-w-0 flex-1 truncate text-[9.5px] text-ui-600">
-              未配置
-            </span>
-            <span v-if="resolvedTags.length > 0" class="mono shrink-0 text-[9px] text-ui-500">
-              {{ resolvedTags.length }}
-            </span>
-            <button
-              type="button"
-              class="nodrag nopan shrink-0 rounded px-1.5 py-[1px] text-[9.5px] text-accent-hi transition hover:bg-[var(--overlay-hover)]"
-              @mousedown.stop
-              @click.stop="tagModalOpen = true"
-            >
-              管理
-            </button>
-          </div>
-          <textarea
-            v-model="extraPrompt"
-            rows="2"
-            class="nodrag nopan field field-compact !h-auto min-h-[42px] w-full resize-none px-2 py-1 text-[10.5px] leading-[1.45]"
-            placeholder="额外发布指令（如：勾选原创、定时发布、挂商品…）"
-            spellcheck="false"
-            @mousedown.stop
+            @wheel.stop
           />
         </div>
 
         <!-- 发布回执 -->
         <div
           v-if="receiptText"
-          class="nodrag nopan max-h-[84px] select-text overflow-y-auto rounded-lg border border-line bg-ui-950/90 px-2 py-1.5 text-[10px] leading-relaxed text-ui-300"
-          @mousedown.stop
+          class="max-h-[84px] select-text overflow-y-auto rounded-lg bg-ui-950/90 px-2 py-1.5 text-[10px] leading-relaxed text-ui-300"
           @wheel.stop
         >
           {{ receiptText }}
         </div>
       </div>
-
-      <PublishTagGroupModal
-        :open="tagModalOpen"
-        :platform-title="platform?.title || data.title"
-        :groups="tagGroups"
-        :extra-tags="tags"
-        @update:groups="commitTagGroups"
-        @close="tagModalOpen = false"
-      />
     </template>
   </BaseNode>
 </template>

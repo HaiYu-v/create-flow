@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Empty } from 'ant-design-vue'
+import type { TableColumnsType } from 'ant-design-vue'
 import Sortable from 'sortablejs'
-import { useVueFlow } from '@vue-flow/core'
 import {
   AlignCenter,
   AlignLeft,
@@ -58,7 +59,6 @@ const emit = defineEmits<{
   (e: 'preview-image', url: string): void
 }>()
 
-const { viewport } = useVueFlow()
 
 const FIELD_MODE_CYCLE: FieldRenderKind[] = [
   'auto',
@@ -280,8 +280,6 @@ function modeBadgeClass(mode: FieldRenderKind): string {
 // Column width & alignment
 const alignX = computed<AlignX>(() => config.value.alignX ?? 'left')
 const alignY = computed<AlignY>(() => config.value.alignY ?? 'top')
-const resizingField = ref<string | null>(null)
-
 function setAlignX(v: AlignX) {
   saveConfig({ alignX: v })
 }
@@ -289,22 +287,6 @@ function setAlignX(v: AlignX) {
 function setAlignY(v: AlignY) {
   saveConfig({ alignY: v })
 }
-
-const cellAlignClass = computed(() => {
-  const x =
-    alignX.value === 'center'
-      ? 'text-center'
-      : alignX.value === 'right'
-        ? 'text-right'
-        : 'text-left'
-  const y =
-    alignY.value === 'middle'
-      ? 'align-middle'
-      : alignY.value === 'bottom'
-        ? 'align-bottom'
-        : 'align-top'
-  return `${x} ${y}`
-})
 
 const flexJustifyClass = computed(() =>
   alignX.value === 'center'
@@ -331,41 +313,6 @@ function colWidthOf(field: string): number {
     return saved
   }
   return defaultColWidth(field)
-}
-
-function resetColWidth(field: string) {
-  const widths = { ...(config.value.colWidths ?? {}) }
-  delete widths[field]
-  saveConfig({ colWidths: widths })
-}
-
-function startColResize(field: string, ev: MouseEvent) {
-  ev.stopPropagation()
-  ev.preventDefault()
-  const thEl = (ev.currentTarget as HTMLElement | null)?.parentElement
-  const startX = ev.clientX
-  const startW = thEl ? Math.round(thEl.getBoundingClientRect().width / (viewport.value.zoom || 1)) : colWidthOf(field)
-  resizingField.value = field
-
-  const onMove = (e: MouseEvent) => {
-    const zoom = viewport.value.zoom || 1
-    const dx = (e.clientX - startX) / zoom
-    const nextW = Math.max(48, Math.min(640, Math.round(startW + dx)))
-    config.value = {
-      ...config.value,
-      colWidths: { ...(config.value.colWidths ?? {}), [field]: nextW },
-    }
-  }
-
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-    resizingField.value = null
-    emit('update:configJson', JSON.stringify(config.value))
-  }
-
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
 }
 
 // SortableJS smooth horizontal column reordering
@@ -558,6 +505,183 @@ const sortedItems = computed<Record<string, unknown>[]>(() => {
     return 0
   })
 })
+
+/* ── Ant Table + Virtual Scroll ────────────────────────── */
+interface TableRowRecord {
+  __key: string | number
+  __spacer?: 'top' | 'bottom'
+  __height?: number
+  __rowIdx: number
+  __raw: Record<string, unknown>
+}
+
+const VIRTUAL_THRESHOLD = 40
+const VIRTUAL_OVERSCAN = 8
+const tableWrapRef = ref<HTMLElement | null>(null)
+const tableWrapHeight = ref(280)
+const vScrollTop = ref(0)
+let wrapResizeObserver: ResizeObserver | null = null
+let boundBodyEl: HTMLElement | null = null
+let scrollRaf = 0
+
+function onAntBodyScroll() {
+  hideHoverPreview()
+  if (scrollRaf) return
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0
+    if (boundBodyEl) {
+      vScrollTop.value = boundBodyEl.scrollTop
+    }
+  })
+}
+
+function bindAntTableBody() {
+  const nextBody = tableWrapRef.value?.querySelector<HTMLElement>('.ant-table-body') ?? null
+  if (nextBody === boundBodyEl) return
+  if (boundBodyEl) {
+    boundBodyEl.removeEventListener('scroll', onAntBodyScroll)
+  }
+  boundBodyEl = nextBody
+  if (boundBodyEl) {
+    boundBodyEl.addEventListener('scroll', onAntBodyScroll, { passive: true })
+    vScrollTop.value = boundBodyEl.scrollTop
+  }
+}
+
+onMounted(() => {
+  const el = tableWrapRef.value
+  if (el) {
+    const updateH = () => {
+      tableWrapHeight.value = el.clientHeight || 280
+      bindAntTableBody()
+    }
+    updateH()
+    wrapResizeObserver = new ResizeObserver(updateH)
+    wrapResizeObserver.observe(el)
+  }
+  nextTick(bindAntTableBody)
+})
+
+onBeforeUnmount(() => {
+  wrapResizeObserver?.disconnect()
+  if (boundBodyEl) {
+    boundBodyEl.removeEventListener('scroll', onAntBodyScroll)
+    boundBodyEl = null
+  }
+  if (scrollRaf) cancelAnimationFrame(scrollRaf)
+})
+
+watch(
+  () => [selectedFields.value.length, sortedItems.value.length],
+  () => {
+    nextTick(bindAntTableBody)
+  },
+)
+
+const tableScrollY = computed(() => Math.max(120, tableWrapHeight.value - 38))
+
+const hasMediaColumn = computed(() => {
+  const sample = sortedItems.value[0]
+  if (!sample) return false
+  return selectedFields.value.some((f) => {
+    const k = resolveKind(f, getByPath(sample, f))
+    return k === 'image' || k === 'video'
+  })
+})
+
+const estimatedRowHeight = computed(() => (hasMediaColumn.value ? 104 : 38))
+
+const virtualDataSource = computed<TableRowRecord[]>(() => {
+  const list = sortedItems.value
+  const total = list.length
+  if (total === 0) return []
+  if (total <= VIRTUAL_THRESHOLD) {
+    return list.map((item, idx) => ({
+      __key: idx,
+      __rowIdx: idx,
+      __raw: item,
+    }))
+  }
+
+  const rowH = estimatedRowHeight.value
+  const viewH = tableScrollY.value
+  const start = Math.max(0, Math.floor(vScrollTop.value / rowH) - VIRTUAL_OVERSCAN)
+  const visibleCount = Math.ceil(viewH / rowH) + VIRTUAL_OVERSCAN * 2
+  const end = Math.min(total, start + visibleCount)
+
+  const rows: TableRowRecord[] = []
+  const topPad = start * rowH
+  if (topPad > 0) {
+    rows.push({
+      __key: '__spacer_top__',
+      __spacer: 'top',
+      __height: topPad,
+      __rowIdx: -1,
+      __raw: {},
+    })
+  }
+  for (let i = start; i < end; i += 1) {
+    rows.push({
+      __key: i,
+      __rowIdx: i,
+      __raw: list[i],
+    })
+  }
+  const bottomPad = Math.max(0, (total - end) * rowH)
+  if (bottomPad > 0) {
+    rows.push({
+      __key: '__spacer_bottom__',
+      __spacer: 'bottom',
+      __height: bottomPad,
+      __rowIdx: -2,
+      __raw: {},
+    })
+  }
+  return rows
+})
+
+const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
+  const totalCols = selectedFields.value.length + 1
+  const vAlign =
+    alignY.value === 'middle' ? 'middle' : alignY.value === 'bottom' ? 'bottom' : 'top'
+
+  const indexCol = {
+    title: '#',
+    key: '__index',
+    width: 38,
+    align: 'center' as const,
+    customCell: (record: TableRowRecord) =>
+      record.__spacer
+        ? { colSpan: totalCols, class: 'cf-vspacer-cell' }
+        : { style: { verticalAlign: vAlign } },
+  }
+
+  const fieldCols = selectedFields.value.map((field) => ({
+    title: displayColumnTitle(field),
+    key: field,
+    dataIndex: field,
+    width: colWidthOf(field),
+    minWidth: 56,
+    maxWidth: 640,
+    resizable: true,
+    align: alignX.value,
+    customCell: (record: TableRowRecord) =>
+      record.__spacer
+        ? { colSpan: 0 }
+        : { style: { verticalAlign: vAlign } },
+  }))
+
+  return [indexCol, ...fieldCols]
+})
+
+function handleAntResizeColumn(w: number, col: { key?: string | number }) {
+  const field = String(col.key ?? '')
+  if (!field || field === '__index') return
+  const clamped = Math.max(56, Math.min(640, Math.round(w)))
+  saveConfig({
+    colWidths: { ...(config.value.colWidths ?? {}), [field]: clamped },
+  })
+}
 </script>
 
 <template>
@@ -746,267 +870,223 @@ const sortedItems = computed<Record<string, unknown>[]>(() => {
       </div>
     </div>
 
-    <!-- Table list view -->
-    <div class="min-h-0 flex-1 overflow-auto" @scroll="hideHoverPreview">
+    <!-- Ant Table + 虚拟滚动视图 -->
+    <div ref="tableWrapRef" class="cf-ant-table min-h-0 flex-1 overflow-hidden">
       <div
         v-if="!activeSource || activeSource.items.length === 0"
-        class="py-6 text-center text-[10px] text-ui-500"
+        class="flex h-full items-center justify-center py-4"
       >
-        当前 JSON 暂无可可视化的列表或字段
+        <a-empty :image="Empty.PRESENTED_IMAGE_SIMPLE" description="当前 JSON 暂无可可视化的列表或字段" />
       </div>
 
-      <table
+      <a-table
         v-else
-        class="w-max min-w-full table-fixed border-collapse text-[10px]"
+        size="small"
+        :bordered="false"
+        :pagination="false"
+        :columns="antColumns"
+        :data-source="virtualDataSource"
+        :scroll="{ x: 'max-content', y: tableScrollY }"
+        row-key="__key"
+        @resize-column="handleAntResizeColumn"
       >
-        <colgroup>
-          <col style="width: 30px" />
-          <col
-            v-for="field in selectedFields"
-            :key="field"
-            :style="{ width: `${colWidthOf(field)}px` }"
-          />
-        </colgroup>
-
-        <thead class="sticky top-0 z-10 bg-ui-900/95 backdrop-blur-sm">
-          <tr ref="headerRowRef" class="border-b border-line text-[9.5px] text-ui-400">
-            <th class="mono whitespace-nowrap border-r border-line/60 px-1.5 py-1.5 text-center font-medium text-ui-500">
-              #
-            </th>
-            <th
-              v-for="field in selectedFields"
-              :key="field"
-              :data-col-field="field"
-              class="nodrag nopan group/col relative cursor-grab select-none border-r border-line/60 bg-ui-900/95 px-1.5 py-1 font-medium transition-colors active:cursor-grabbing last:border-r-0"
-              :title="`${displayColumnTitle(field)} (${field}) · 拖动排序列 · 双击重命名`"
-            >
-              <div class="flex items-center justify-between gap-1 pr-1">
-                <input
-                  v-if="editingColField === field"
-                  ref="colInputRef"
-                  v-model="editingColDraft"
-                  class="nodrag nopan h-[18px] min-w-0 flex-1 rounded border border-accent/70 bg-ui-950 px-1 text-[9.5px] font-medium text-ui-100 focus:outline-none"
-                  spellcheck="false"
-                  @mousedown.stop
-                  @keydown.enter.prevent="commitEditCol(field)"
-                  @keydown.escape.prevent.stop="cancelEditCol"
-                  @blur="commitEditCol(field)"
-                />
-                <span
-                  v-else
-                  class="min-w-0 flex-1 cursor-text truncate"
-                  :class="
-                    alignX === 'center'
-                      ? 'text-center'
-                      : alignX === 'right'
-                        ? 'text-right'
-                        : 'text-left'
-                  "
-                  @dblclick.stop="startEditCol(field)"
-                >
-                  {{ displayColumnTitle(field) }}
-                </span>
-
-                <!-- Up / Down multi-column sort buttons -->
-                <div class="nodrag nopan flex shrink-0 items-center gap-0.5">
-                  <div class="flex flex-col leading-none">
-                    <button
-                      type="button"
-                      class="grid h-[8px] w-[11px] place-items-center rounded-xs transition"
-                      :class="
-                        sortInfoOf(field)?.dir === 'asc'
-                          ? 'text-accent-hi'
-                          : 'text-ui-600 hover:text-ui-200'
-                      "
-                      title="升序排列（支持多列同时排序）"
-                      @mousedown.stop
-                      @click.stop="toggleSort(field, 'asc')"
-                    >
-                      <ChevronUp :size="9" :stroke-width="2.4" />
-                    </button>
-                    <button
-                      type="button"
-                      class="grid h-[8px] w-[11px] place-items-center rounded-xs transition"
-                      :class="
-                        sortInfoOf(field)?.dir === 'desc'
-                          ? 'text-accent-hi'
-                          : 'text-ui-600 hover:text-ui-200'
-                      "
-                      title="降序排列（支持多列同时排序）"
-                      @mousedown.stop
-                      @click.stop="toggleSort(field, 'desc')"
-                    >
-                      <ChevronDown :size="9" :stroke-width="2.4" />
-                    </button>
-                  </div>
-                  <span
-                    v-if="activeSorts.length > 1 && sortInfoOf(field)"
-                    class="mono grid size-[11px] place-items-center rounded-full bg-accent/20 text-[7.5px] font-semibold text-accent-hi"
-                    :title="`第 ${sortInfoOf(field)?.order} 排序优先级`"
-                  >
-                    {{ sortInfoOf(field)?.order }}
-                  </span>
-                </div>
-              </div>
-
-              <span
-                data-col-resize
-                class="nodrag nopan absolute inset-y-0 right-0 w-[6px] cursor-col-resize transition-colors"
-                :class="
-                  resizingField === field
-                    ? 'bg-accent/70'
-                    : 'hover:bg-accent/45'
-                "
-                title="拖动调整列宽（双击重置）"
-                @mousedown.stop.prevent="startColResize(field, $event)"
-                @dblclick.stop="resetColWidth(field)"
-              />
-            </th>
-          </tr>
-        </thead>
-
-        <tbody class="divide-y divide-line/70">
-          <tr
-            v-for="(item, idx) in sortedItems"
-            :key="idx"
-            class="transition-colors hover:bg-[var(--overlay-faint)]"
+        <template #headerCell="{ column }">
+          <span v-if="column.key === '__index'" class="mono text-[9.5px] text-ui-500">#</span>
+          <div
+            v-else
+            class="flex items-center justify-between gap-1"
+            :title="`${displayColumnTitle(String(column.key))} (${String(column.key)}) · 双击重命名`"
           >
-            <td
-              class="mono border-r border-line/50 px-1.5 py-1.5 text-center text-[9px] text-ui-500"
-              :class="
-                alignY === 'middle'
-                  ? 'align-middle'
-                  : alignY === 'bottom'
-                    ? 'align-bottom'
-                    : 'align-top'
+            <input
+              v-if="editingColField === String(column.key)"
+              ref="colInputRef"
+              v-model="editingColDraft"
+              class="nodrag nopan h-[18px] min-w-0 flex-1 rounded border border-accent/70 bg-ui-950 px-1 text-[9.5px] font-medium text-ui-100 focus:outline-none"
+              spellcheck="false"
+              @mousedown.stop
+              @keydown.enter.prevent="commitEditCol(String(column.key))"
+              @keydown.escape.prevent.stop="cancelEditCol"
+              @blur="commitEditCol(String(column.key))"
+            />
+            <span
+              v-else
+              class="min-w-0 flex-1 cursor-text truncate text-[10px]"
+              @dblclick.stop="startEditCol(String(column.key))"
+            >
+              {{ displayColumnTitle(String(column.key)) }}
+            </span>
+
+            <!-- Up / Down multi-column sort buttons -->
+            <div class="nodrag nopan flex shrink-0 items-center gap-0.5">
+              <div class="flex flex-col leading-none">
+                <button
+                  type="button"
+                  class="grid h-[8px] w-[11px] place-items-center rounded-xs transition"
+                  :class="
+                    sortInfoOf(String(column.key))?.dir === 'asc'
+                      ? 'text-accent-hi'
+                      : 'text-ui-600 hover:text-ui-200'
+                  "
+                  title="升序排列（支持多列同时排序）"
+                  @mousedown.stop
+                  @click.stop="toggleSort(String(column.key), 'asc')"
+                >
+                  <ChevronUp :size="9" :stroke-width="2.4" />
+                </button>
+                <button
+                  type="button"
+                  class="grid h-[8px] w-[11px] place-items-center rounded-xs transition"
+                  :class="
+                    sortInfoOf(String(column.key))?.dir === 'desc'
+                      ? 'text-accent-hi'
+                      : 'text-ui-600 hover:text-ui-200'
+                  "
+                  title="降序排列（支持多列同时排序）"
+                  @mousedown.stop
+                  @click.stop="toggleSort(String(column.key), 'desc')"
+                >
+                  <ChevronDown :size="9" :stroke-width="2.4" />
+                </button>
+              </div>
+              <span
+                v-if="activeSorts.length > 1 && sortInfoOf(String(column.key))"
+                class="mono grid size-[11px] place-items-center rounded-full bg-accent/20 text-[7.5px] font-semibold text-accent-hi"
+                :title="`第 ${sortInfoOf(String(column.key))?.order} 排序优先级`"
+              >
+                {{ sortInfoOf(String(column.key))?.order }}
+              </span>
+            </div>
+          </div>
+        </template>
+
+        <template #bodyCell="{ column, record }">
+          <template v-if="record.__spacer">
+            <div v-if="column.key === '__index'" :style="{ height: `${record.__height}px` }" />
+          </template>
+
+          <span v-else-if="column.key === '__index'" class="mono text-[9.5px] text-ui-500">
+            {{ record.__rowIdx + 1 }}
+          </span>
+
+          <template v-else>
+            <template
+              v-if="
+                getByPath(record.__raw, String(column.key)) === undefined ||
+                getByPath(record.__raw, String(column.key)) === null ||
+                getByPath(record.__raw, String(column.key)) === ''
               "
             >
-              {{ idx + 1 }}
-            </td>
+              <span class="text-[9.5px] text-ui-600">—</span>
+            </template>
 
-            <td
-              v-for="field in selectedFields"
-              :key="field"
-              class="overflow-hidden border-r border-line/50 px-2 py-1.5 last:border-r-0"
-              :class="cellAlignClass"
+            <!-- Image / image array -->
+            <template
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'image'"
             >
-              <template
-                v-if="
-                  getByPath(item, field) === undefined ||
-                  getByPath(item, field) === null ||
-                  getByPath(item, field) === ''
-                "
+              <div
+                v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                class="flex w-full flex-col gap-1.5"
               >
-                <span class="text-[9.5px] text-ui-600">—</span>
-              </template>
-
-              <!-- Image / image array -->
-              <template v-else-if="resolveKind(field, getByPath(item, field)) === 'image'">
-                <div
-                  v-if="extractImageUrls(getByPath(item, field), field).length > 0"
-                  class="flex w-full flex-col gap-1.5"
+                <template
+                  v-for="(imgUrl, iIdx) in extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  :key="iIdx"
                 >
-                  <template
-                    v-for="(imgUrl, iIdx) in extractImageUrls(getByPath(item, field), field).slice(0, 3)"
-                    :key="iIdx"
+                  <img
+                    v-if="!brokenImages[imgUrl]"
+                    :src="imgUrl"
+                    referrerpolicy="no-referrer"
+                    alt="图片预览"
+                    class="block h-auto w-full cursor-zoom-in rounded border border-line bg-ui-950 transition hover:border-accent/70"
+                    @mouseenter="showHoverPreview(imgUrl, $event)"
+                    @mouseleave="hideHoverPreview"
+                    @click.stop="hideHoverPreview(); emit('preview-image', imgUrl)"
+                    @error="brokenImages[imgUrl] = true"
+                  />
+                  <a
+                    v-else
+                    :href="imgUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
                   >
-                    <img
-                      v-if="!brokenImages[imgUrl]"
-                      :src="imgUrl"
-                      referrerpolicy="no-referrer"
-                      alt="图片预览"
-                      class="block h-auto w-full cursor-zoom-in rounded border border-line bg-ui-950 transition hover:border-accent/70"
-                      @mouseenter="showHoverPreview(imgUrl, $event)"
-                      @mouseleave="hideHoverPreview"
-                      @click.stop="hideHoverPreview(); emit('preview-image', imgUrl)"
-                      @error="brokenImages[imgUrl] = true"
-                    />
-                    <a
-                      v-else
-                      :href="imgUrl"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
-                    >
-                      失效图片
-                    </a>
-                  </template>
-                  <span
-                    v-if="extractImageUrls(getByPath(item, field), field).length > 3"
-                    class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
-                  >
-                    +{{ extractImageUrls(getByPath(item, field), field).length - 3 }} 张
-                  </span>
-                </div>
-                <div v-else class="break-all text-ui-300">
-                  {{ formatPlainValue(getByPath(item, field)) }}
-                </div>
-              </template>
-
-              <!-- Video -->
-              <video
-                v-else-if="resolveKind(field, getByPath(item, field)) === 'video'"
-                :src="String(getByPath(item, field)).trim()"
-                controls
-                class="inline-block max-h-[96px] w-full rounded border border-line bg-black object-contain"
-                @mousedown.stop
-              />
-
-              <!-- Audio -->
-              <audio
-                v-else-if="resolveKind(field, getByPath(item, field)) === 'audio'"
-                :src="String(getByPath(item, field)).trim()"
-                controls
-                class="inline-block h-7 w-full"
-                @mousedown.stop
-              />
-
-              <!-- Markdown -->
-              <div
-                v-else-if="resolveKind(field, getByPath(item, field)) === 'markdown'"
-                class="json-md max-h-[120px] select-text overflow-y-auto text-[10px] leading-relaxed text-ui-200"
-                v-html="renderMarkdown(formatPlainValue(getByPath(item, field)))"
-              />
-
-              <!-- Link -->
-              <a
-                v-else-if="resolveKind(field, getByPath(item, field)) === 'link'"
-                :href="String(getByPath(item, field)).trim()"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="mono inline-flex max-w-full items-center gap-1 rounded bg-ui-900/80 px-1.5 py-0.5 text-[9.5px] text-accent-hi hover:underline"
-                @click.stop
-              >
-                <ExternalLink :size="9" class="shrink-0" />
-                <span class="truncate">{{ String(getByPath(item, field)).trim() }}</span>
-              </a>
-
-              <!-- Tags -->
-              <div
-                v-else-if="resolveKind(field, getByPath(item, field)) === 'tags'"
-                class="flex flex-wrap gap-1"
-                :class="flexJustifyClass"
-              >
+                    失效图片
+                  </a>
+                </template>
                 <span
-                  v-for="(tag, tIdx) in toTagList(getByPath(item, field))"
-                  :key="tIdx"
-                  class="rounded-full border border-line bg-ui-850 px-1.5 py-[1px] text-[8.5px] text-ui-200"
+                  v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
                 >
-                  {{ tag }}
+                  +{{ extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 张
                 </span>
               </div>
-
-              <!-- Plain text -->
-              <div
-                v-else
-                class="max-h-[96px] select-text overflow-y-auto whitespace-pre-wrap break-all leading-snug text-ui-200"
-              >
-                {{ formatPlainValue(getByPath(item, field)) }}
+              <div v-else class="break-all text-[10px] text-ui-300">
+                {{ formatPlainValue(getByPath(record.__raw, String(column.key))) }}
               </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            </template>
+
+            <!-- Video -->
+            <video
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'video'"
+              :src="String(getByPath(record.__raw, String(column.key))).trim()"
+              controls
+              class="inline-block max-h-[96px] w-full rounded border border-line bg-black object-contain"
+              @mousedown.stop
+            />
+
+            <!-- Audio -->
+            <audio
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'audio'"
+              :src="String(getByPath(record.__raw, String(column.key))).trim()"
+              controls
+              class="inline-block h-7 w-full"
+              @mousedown.stop
+            />
+
+            <!-- Markdown -->
+            <div
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'markdown'"
+              class="json-md max-h-[120px] select-text overflow-y-auto text-[10px] leading-relaxed text-ui-200"
+              v-html="renderMarkdown(formatPlainValue(getByPath(record.__raw, String(column.key))))"
+            />
+
+            <!-- Link -->
+            <a
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'link'"
+              :href="String(getByPath(record.__raw, String(column.key))).trim()"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="mono inline-flex max-w-full items-center gap-1 rounded bg-ui-900/80 px-1.5 py-0.5 text-[9.5px] text-accent-hi hover:underline"
+              @click.stop
+            >
+              <ExternalLink :size="9" class="shrink-0" />
+              <span class="truncate">{{ String(getByPath(record.__raw, String(column.key))).trim() }}</span>
+            </a>
+
+            <!-- Tags -->
+            <div
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'tags'"
+              class="flex flex-wrap gap-1"
+              :class="flexJustifyClass"
+            >
+              <a-tag
+                v-for="(tag, tIdx) in toTagList(getByPath(record.__raw, String(column.key)))"
+                :key="tIdx"
+                class="text-[9px]"
+              >
+                {{ tag }}
+              </a-tag>
+            </div>
+
+            <!-- Plain text -->
+            <div
+              v-else
+              class="max-h-[96px] select-text overflow-y-auto whitespace-pre-wrap break-all text-[10px] leading-snug text-ui-200"
+            >
+              {{ formatPlainValue(getByPath(record.__raw, String(column.key))) }}
+            </div>
+          </template>
+        </template>
+      </a-table>
     </div>
 
     <!-- 悬浮原图预览浮窗（宽度 400px） -->
@@ -1028,6 +1108,30 @@ const sortedItems = computed<Record<string, unknown>[]>(() => {
 </template>
 
 <style scoped>
+.cf-ant-table :deep(.ant-table-wrapper),
+.cf-ant-table :deep(.ant-spin-nested-loading),
+.cf-ant-table :deep(.ant-spin-container),
+.cf-ant-table :deep(.ant-table) {
+  height: 100%;
+  background: transparent;
+}
+.cf-ant-table :deep(.ant-table-thead > tr > th) {
+  padding: 5px 8px;
+  font-size: 10px;
+}
+.cf-ant-table :deep(.ant-table-tbody > tr > td) {
+  padding: 5px 8px;
+  font-size: 10px;
+}
+.cf-ant-table :deep(.ant-table-tbody > tr > td.cf-vspacer-cell) {
+  padding: 0;
+  border: none;
+  background: transparent;
+  pointer-events: none;
+}
+.cf-ant-table :deep(.ant-table-tbody > tr:has(> td.cf-vspacer-cell):hover > td) {
+  background: transparent;
+}
 .json-md :deep(h1),
 .json-md :deep(h2),
 .json-md :deep(h3),

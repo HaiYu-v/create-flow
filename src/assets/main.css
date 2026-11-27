@@ -364,6 +364,10 @@
   box-shadow: var(--shadow-float);
 }
 
+.ant-input-number {
+  min-width: 0;
+}
+
 @layer components {
 
   .kbd {

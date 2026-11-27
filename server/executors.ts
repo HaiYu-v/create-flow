@@ -2786,6 +2786,7 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
           apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
           apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
           ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+              ...(paramStr(step, 'agentAcpConfig') ? { acpConfig: paramStr(step, 'agentAcpConfig') } : {}),
         },
       }
 
@@ -2849,6 +2850,7 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
           apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
           apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
           ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+              ...(paramStr(step, 'agentAcpConfig') ? { acpConfig: paramStr(step, 'agentAcpConfig') } : {}),
         },
       }
 
@@ -2911,12 +2913,51 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
   if (isPublishNodeKind(step.type)) {
         const platform = PUBLISH_PLATFORM_MAP[step.type]
         const agentModelId = paramStr(step, 'agentModel')
-        const mediaPath = await resolveUploadFilePath(resolvedInputs.media)
-        const coverPath = await resolveUploadFilePath(resolvedInputs.cover)
-        const contentText = (resolvedInputs.content ?? '').trim()
-        const title = paramStr(step, 'title')
+        // Primary input: structured JSON payload from `作品预览` (`work` port)
+        let previewPayload: {
+          title?: string
+          content?: string
+          tags?: string[]
+          cover?: string
+          mediaList?: string[]
+        } | null = null
+        const rawWork = (resolvedInputs.work ?? '').trim()
+        if (rawWork.startsWith('{')) {
+          try {
+            previewPayload = JSON.parse(rawWork) as typeof previewPayload
+          } catch {
+            /* fallback to plain text / legacy ports */
+          }
+        }
+        const rawMediaList = Array.isArray(previewPayload?.mediaList)
+          ? previewPayload.mediaList.filter((m): m is string => typeof m === 'string' && Boolean(m.trim()))
+          : []
+        const resolvedMediaPaths: string[] = []
+        for (const m of rawMediaList) {
+          const p = await resolveUploadFilePath(m)
+          if (p) resolvedMediaPaths.push(p)
+        }
+        if (resolvedMediaPaths.length === 0 && resolvedInputs.media) {
+          const p = await resolveUploadFilePath(resolvedInputs.media)
+          if (p) resolvedMediaPaths.push(p)
+        }
+        const mediaPath = resolvedMediaPaths.join('\n  ')
+        const coverPath =
+          (await resolveUploadFilePath(previewPayload?.cover)) ||
+          (await resolveUploadFilePath(resolvedInputs.cover))
+        const contentText = (previewPayload?.content ?? resolvedInputs.content ?? (!previewPayload ? rawWork : '')).trim()
+        const title = (previewPayload?.title ?? paramStr(step, 'title')).trim()
         const summary = paramStr(step, 'summary')
-        const tags = resolvePublishTags(step.params?.tagGroups, paramStr(step, 'tags')).join(' ')
+        const payloadTags = Array.isArray(previewPayload?.tags)
+          ? previewPayload.tags
+              .map((t) => String(t ?? '').trim().replace(/^#+/, ''))
+              .filter(Boolean)
+              .map((t) => `#${t}`)
+          : []
+        const tags =
+          payloadTags.length > 0
+            ? payloadTags.join(' ')
+            : resolvePublishTags(step.params?.tagGroups, paramStr(step, 'tags')).join(' ')
         const summaryWithTags = summary && tags ? `${summary}\n${tags}` : summary || ''
         const extraPrompt = paramStr(step, 'extraPrompt')
         const publishMode = paramStr(step, 'publishMode', 'draft')
@@ -2993,11 +3034,12 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
               apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
               apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
               ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+              ...(paramStr(step, 'agentAcpConfig') ? { acpConfig: paramStr(step, 'agentAcpConfig') } : {}),
             },
           }
 
           // Legacy fallback only when user explicitly selected a local CLI
-          if (agentProtocol === 'local-cli') {
+          if (agentProtocol === 'local-cli' || agentProtocol === 'acp') {
             return callAiText(publishPrompt, undefined, agentStep, runId, onStreamText)
           }
 
@@ -3195,6 +3237,7 @@ ${extraPrompt ? `\n【额外筛选与提取要求】\n${extraPrompt}\n` : ''}
               apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
               apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
               ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
+              ...(paramStr(step, 'agentAcpConfig') ? { acpConfig: paramStr(step, 'agentAcpConfig') } : {}),
             },
           }
 

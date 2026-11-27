@@ -21,6 +21,11 @@ const { viewport, updateNodeInternals } = useVueFlow()
 const rootEl = ref<HTMLElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
 const def = computed(() => NODE_DEFS[props.data.kind])
+const topInputs = computed(() => def.value.inputs.filter((p) => p.placement === 'top'))
+const sideInputs = computed(() => def.value.inputs.filter((p) => p.placement !== 'top'))
+const topOutputs = computed(() => def.value.outputs.filter((p) => p.placement === 'top'))
+const sideOutputs = computed(() => def.value.outputs.filter((p) => p.placement !== 'top'))
+const hasTopPorts = computed(() => topInputs.value.length > 0 || topOutputs.value.length > 0)
 
 watch(
   () => [
@@ -237,7 +242,73 @@ const summary = computed(() => {
     ]"
     :style="nodeStyle"
   >
-    <header class="flex shrink-0 items-center gap-2 px-2.5 py-2">
+    <!-- 顶部工具与配置同步连接点（统一挂载在组件头部上边缘） -->
+    <div
+      v-if="hasTopPorts"
+      class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-center gap-2.5"
+    >
+      <div
+        v-for="port in topInputs"
+        :key="`top-in-${port.id}`"
+        class="pointer-events-auto relative flex flex-col items-center"
+        :title="port.type === 'SYNC' ? `${port.label}（同步输入）` : `${port.label}（工具接入）`"
+      >
+        <Handle
+          type="target"
+          :position="Position.Top"
+          :id="port.id"
+          :style="{
+            '--handle-color': port.type === 'SYNC' ? PORT_COLORS.SYNC : '#a78bfa',
+            top: '-4px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+          }"
+        />
+        <span
+          class="mt-1 rounded-b-md px-1.5 py-[1px] text-[8.5px] leading-tight"
+          :class="
+            port.type === 'SYNC'
+              ? 'bg-cyan-400/15 text-cyan-300'
+              : 'bg-violet/15 text-violet'
+          "
+        >
+          {{ port.label }}
+        </span>
+      </div>
+      <div
+        v-for="port in topOutputs"
+        :key="`top-out-${port.id}`"
+        class="pointer-events-auto relative flex flex-col items-center"
+        :title="port.type === 'SYNC' ? `${port.label}（双向同步）` : `${port.label}（作为工具连入 ReAct / 智能体）`"
+      >
+        <Handle
+          type="source"
+          :position="Position.Top"
+          :id="port.id"
+          :style="{
+            '--handle-color': port.type === 'SYNC' ? PORT_COLORS.SYNC : '#a78bfa',
+            top: '-4px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+          }"
+        />
+        <span
+          class="mt-1 rounded-b-md px-1.5 py-[1px] text-[8.5px] leading-tight"
+          :class="
+            port.type === 'SYNC'
+              ? 'bg-cyan-400/15 text-cyan-300'
+              : 'bg-violet/15 text-violet'
+          "
+        >
+          {{ port.label }}
+        </span>
+      </div>
+    </div>
+
+    <header
+      class="flex shrink-0 items-center gap-2 px-2.5"
+      :class="hasTopPorts ? 'pb-2 pt-4' : 'py-2'"
+    >
       <span
         class="grid size-[20px] shrink-0 place-items-center rounded-md bg-[var(--overlay-soft)]"
         :style="{ color: accent }"
@@ -325,9 +396,12 @@ const summary = computed(() => {
     </header>
 
     <div ref="bodyEl" class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
-      <div class="flex shrink-0 items-start justify-between gap-2">
+      <div
+        v-if="sideInputs.length > 0 || sideOutputs.length > 0 || $slots['ports-left'] || $slots['ports-right']"
+        class="flex shrink-0 items-start justify-between gap-2"
+      >
         <div class="flex flex-col gap-0.5">
-          <div v-for="port in def.inputs" :key="port.id" class="relative flex h-[15px] items-center">
+          <div v-for="port in sideInputs" :key="port.id" class="relative flex h-[15px] items-center">
             <Handle
               type="target"
               :position="Position.Left"
@@ -341,7 +415,7 @@ const summary = computed(() => {
 
         <div class="flex flex-col items-end gap-0.5">
           <div
-            v-for="port in def.outputs"
+            v-for="port in sideOutputs"
             :key="port.id"
             class="relative flex h-[15px] items-center"
           >

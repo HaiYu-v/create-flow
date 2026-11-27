@@ -78,6 +78,22 @@ const detecting = ref(false)
 const testingId = ref<string | null>(null)
 const acpModels = ref<AcpModelInfo[]>([])
 const loadingModels = ref(false)
+const modelDropdownOpen = ref(false)
+
+function filterModelOption(input: string, option?: { value?: string; label?: string }) {
+  const q = input.trim().toLowerCase()
+  if (!q) return true
+  return (
+    String(option?.value ?? '').toLowerCase().includes(q) ||
+    String(option?.label ?? '').toLowerCase().includes(q)
+  )
+}
+
+function onModelFocus() {
+  if (acpModels.value.length > 0) {
+    modelDropdownOpen.value = true
+  }
+}
 
 const editingId = ref<string | null>(null)
 const adding = ref(false)
@@ -201,6 +217,7 @@ async function refreshAcpModels(showToast = true) {
     acpModels.value = res.models
     if (showToast) {
       if (res.models.length > 0) {
+        modelDropdownOpen.value = true
         toast.push('success', `已获取 ${res.models.length} 个可用模型`)
       } else {
         toast.push('info', '未获取到可用模型列表', res.note || '可手动输入模型 ID 或留空使用默认模型')
@@ -472,12 +489,15 @@ onMounted(() => {
               </div>
               <a-auto-complete
                 v-model:value="draft.acp!.model"
+                v-model:open="modelDropdownOpen"
                 size="small"
                 class="mono w-full"
                 :options="modelAutoCompleteOptions"
-                :filter-option="true"
+                :filter-option="filterModelOption"
                 placeholder="留空使用默认，可下拉选择或直接输入模型 ID"
                 allow-clear
+                @focus="onModelFocus"
+                @select="modelDropdownOpen = false"
               />
             </div>
 
@@ -589,12 +609,15 @@ onMounted(() => {
             </div>
             <a-auto-complete
               v-model:value="draft.acp!.model"
+              v-model:open="modelDropdownOpen"
               size="small"
               class="mono w-full"
               :options="modelAutoCompleteOptions"
-              :filter-option="true"
+              :filter-option="filterModelOption"
               placeholder="留空使用默认，可下拉选择或直接输入模型 ID"
               allow-clear
+              @focus="onModelFocus"
+              @select="modelDropdownOpen = false"
             />
           </div>
 

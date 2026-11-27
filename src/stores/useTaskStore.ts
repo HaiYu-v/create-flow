@@ -1,8 +1,10 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
+import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { collectCachedOutputs } from '@/mappers/workflowMapper'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
@@ -165,6 +167,14 @@ export const useTaskStore = defineStore('task', () => {
         }
         if (event.state === 'error' && event.message) node.data.error = event.message
         if (event.state === 'running') activeNodeId.value = event.nodeId
+        if (
+          event.state === 'done' ||
+          event.outputs !== undefined ||
+          event.previewUrl !== undefined ||
+          event.previewText !== undefined
+        ) {
+          useProjectStore().syncActive(graph.toJSON())
+        }
       }
     }
 
@@ -174,6 +184,7 @@ export const useTaskStore = defineStore('task', () => {
       progress.value = 100
       status.value = 'success'
       finishedAt.value = Date.now()
+      useProjectStore().flush()
       toast.push(
         'success',
         currentRunLabel ? `「${currentRunLabel}」重新生成完成` : '工作流执行完成',
@@ -186,6 +197,7 @@ export const useTaskStore = defineStore('task', () => {
       status.value = 'error'
       errorMessage.value = event.message ?? '执行失败'
       finishedAt.value = Date.now()
+      useProjectStore().flush()
       toast.push(
         'error',
         currentRunLabel ? `「${currentRunLabel}」重新生成失败` : '工作流执行失败',
@@ -197,6 +209,7 @@ export const useTaskStore = defineStore('task', () => {
       activeNodeId.value = null
       status.value = 'idle'
       finishedAt.value = Date.now()
+      useProjectStore().flush()
       currentRunLabel = null
     }
   }
@@ -289,6 +302,8 @@ export const useTaskStore = defineStore('task', () => {
     if (!targetStep) return
 
     const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'prompt-template'])
+    const isPureAggregator = (type: PlanStep['type']) =>
+      PURE_TYPES.has(type) || isPreviewWorkNodeKind(type)
     const OUTPUT_TYPES = new Set<PlanStep['type']>(['preview', 'save-file'])
 
     // Determine which nodes MUST re-run fresh (never served from cache):
@@ -361,11 +376,12 @@ export const useTaskStore = defineStore('task', () => {
         const srcNode = nodeMap.get(srcId)
         const srcStep = stepMap.get(srcId)
         if (!srcStep) continue
-        // Reuse upstream cache only if explicitly locked, OR if it's a non-pure generator that already has outputs.
+        // Reuse upstream cache only if it actually has cached outputs (never short-circuit an empty locked node to {}).
+        // Preview-work nodes are pure zero-cost aggregators: always re-aggregate fresh upstream media/text unless explicitly locked WITH non-empty cache.
         if (srcNode) {
           const cached = collectCachedOutputs(srcNode)
           const hasCache = Object.keys(cached).length > 0
-          if (srcNode.data.locked === true || (!PURE_TYPES.has(srcStep.type) && hasCache)) {
+          if (hasCache && (srcNode.data.locked === true || !isPureAggregator(srcStep.type))) {
             needed.add(srcId)
             cachedSteps.set(srcId, {
               ...srcStep,

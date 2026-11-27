@@ -226,7 +226,6 @@ function close() {
     :width="690"
     centered
     :footer="null"
-    :z-index="2000"
     @cancel="close"
   >
     <template #title>

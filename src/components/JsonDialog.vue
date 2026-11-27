@@ -59,7 +59,6 @@ function download() {
     :width="820"
     centered
     :footer="null"
-    :z-index="1200"
     @cancel="emit('close')"
   >
     <template #title>

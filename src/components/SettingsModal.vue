@@ -77,7 +77,6 @@ watch(open, (isOpen) => {
     title="设置"
     centered
     :footer="null"
-    :z-index="1400"
   >
     <div
       class="grid grid-cols-[168px_minmax(0,1fr)] gap-4 pt-1"

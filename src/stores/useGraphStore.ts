@@ -164,11 +164,17 @@ export const useGraphStore = defineStore('graph', () => {
         data: {
           ...node.data,
           widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
-          state: node.data.locked && !isGroup && (node.data.outputs || node.data.preview || node.data.previewText) ? 'done' : 'idle',
-          progress: node.data.locked && !isGroup && (node.data.outputs || node.data.preview || node.data.previewText) ? 100 : 0,
-          ...(node.data.locked && !isGroup
-            ? {}
-            : { preview: undefined, previewText: undefined, outputs: undefined }),
+          state:
+            !isGroup && (node.data.outputs || node.data.preview || node.data.previewText)
+              ? 'done'
+              : 'idle',
+          progress:
+            !isGroup && (node.data.outputs || node.data.preview || node.data.previewText)
+              ? 100
+              : 0,
+          ...(isGroup
+            ? { preview: undefined, previewText: undefined, outputs: undefined }
+            : {}),
         },
       }
     })
@@ -184,11 +190,13 @@ export const useGraphStore = defineStore('graph', () => {
               ? 'OUT'
               : edge.sourceHandle
         const targetHandle =
-          targetNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.targetHandle)
-            ? `${storyboardLoopBase(edge.targetHandle)}-in`
-            : targetNode?.type === 'preview'
-              ? 'in'
-              : edge.targetHandle
+          edge.targetHandle === 'visualConfig'
+            ? 'VISUAL_CONFIG'
+            : targetNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.targetHandle)
+              ? `${storyboardLoopBase(edge.targetHandle)}-in`
+              : targetNode?.type === 'preview'
+                ? 'in'
+                : edge.targetHandle
         const portType = sourceNode
           ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
             ? 'TEXT'
@@ -1348,6 +1356,38 @@ export const useGraphStore = defineStore('graph', () => {
     const aIsLoop = nodeA.data.kind === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
     const bIsLoop = nodeB.data.kind === 'storyboard' && isStoryboardLoopHandle(targetHandle)
 
+    // Case 1.5: Bidirectional SYNC port (`VISUAL_CONFIG` ↔ `VISUAL_CONFIG`)
+    if (sourceHandle === 'VISUAL_CONFIG' && targetHandle === 'VISUAL_CONFIG') {
+      const aOut = findOutputPort(nodeA, sourceHandle)
+      const bOut = findOutputPort(nodeB, targetHandle)
+      if (aOut?.type === 'SYNC' && bOut?.type === 'SYNC') {
+        const exists = edges.value.some(
+          (e) =>
+            (e.sourceHandle === 'VISUAL_CONFIG' || e.targetHandle === 'VISUAL_CONFIG') &&
+            ((e.source === nodeA.id && e.target === nodeB.id) ||
+              (e.source === nodeB.id && e.target === nodeA.id)),
+        )
+        if (exists) return { ok: true }
+        captureHistorySnapshot()
+        const id = `e-${nodeA.id}-VISUAL_CONFIG-${nodeB.id}-VISUAL_CONFIG`
+        edges.value = [
+          ...edges.value,
+          makeEdge(
+            id,
+            {
+              source: nodeA.id,
+              target: nodeB.id,
+              sourceHandle: 'VISUAL_CONFIG',
+              targetHandle: 'VISUAL_CONFIG',
+            },
+            'SYNC',
+          ),
+        ]
+        touch()
+        return { ok: true }
+      }
+    }
+
     // Case 1: One endpoint is a Storyboard in-loop port (accepts outgoing TEXT → input and incoming IMAGE/AUDIO ← output).
     if (aIsLoop || bIsLoop) {
       if (aIsLoop && bIsLoop) return { ok: false, reason: '两个内循环端口不能直接互连' }
@@ -1559,7 +1599,7 @@ export const useGraphStore = defineStore('graph', () => {
           ...(node.data.width !== undefined ? { width: node.data.width } : {}),
           ...(node.data.height !== undefined ? { height: node.data.height } : {}),
           ...(node.data.locked === true ? { locked: true } : {}),
-          ...(node.data.kind !== 'group' && node.data.locked === true
+          ...(node.data.kind !== 'group'
             ? {
                 ...(node.data.preview !== undefined ? { preview: node.data.preview } : {}),
                 ...(node.data.previewText !== undefined ? { previewText: node.data.previewText } : {}),

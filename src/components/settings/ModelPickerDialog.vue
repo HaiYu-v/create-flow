@@ -74,7 +74,7 @@ function apply() {
     title="选择模型"
     centered
     :footer="null"
-    :z-index="1550"
+    :z-index="1025"
     @cancel="emit('close')"
   >
     <p class="mb-2 text-[11px] leading-relaxed text-ui-500">

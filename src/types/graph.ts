@@ -94,6 +94,8 @@ export interface PortDef {
   optional?: boolean
   /** When true, multiple incoming edges can connect to this input port. */
   multiple?: boolean
+  /** Optional handle placement; `'top'` renders tool ports on the node header top edge. */
+  placement?: 'top'
 }
 
 export interface NodeDefinition {
