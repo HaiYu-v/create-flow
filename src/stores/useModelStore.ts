@@ -10,6 +10,37 @@ import { kindOf } from '@/types/model'
 import type { ModelEntry, ModelKind, ModelProvider } from '@/types/model'
 
 const KEY = 'createflow.models.v4'
+const ACP_AGY_SEEDED_KEY = 'createflow.acp.agy.seeded.v1'
+
+export function createDefaultAgyAcpProvider(): ModelProvider {
+  return {
+    id: 'acp-agy',
+    name: 'Antigravity ACP',
+    protocol: 'acp',
+    baseURL: '',
+    apiKeyEnv: '',
+    acp: {
+      agent: 'agy',
+      command: 'agy',
+      args: 'acp',
+      model: '',
+      cwd: '',
+      env: '',
+      autoApprove: true,
+    },
+    models: [
+      {
+        id: 'acp:agy',
+        name: 'Antigravity ACP',
+        contextWindow: '',
+        maxTokens: '',
+        input: { text: true, image: false },
+        outImage: false,
+        reasoningEfforts: null,
+      },
+    ],
+  }
+}
 
 function normalizeEntry(raw: Partial<ModelEntry> & { id: string }): ModelEntry {
   return {
@@ -53,26 +84,84 @@ function normalizeProvider(raw: Partial<ModelProvider>): ModelProvider {
       cwd: '',
     }
   }
+  let acp = raw.acp ? { ...raw.acp } : undefined
+  if (protocol === 'acp' && !acp) {
+    const hint = (models[0]?.id || id).toLowerCase()
+    const agent = hint.includes('agy')
+      ? 'agy'
+      : hint.includes('claude')
+        ? 'claude'
+        : hint.includes('codex')
+          ? 'codex'
+          : hint.includes('opencode')
+            ? 'opencode'
+            : 'custom'
+    acp = {
+      agent,
+      command: agent === 'agy' ? 'agy' : agent === 'custom' ? '' : agent,
+      args: agent === 'agy' ? 'acp' : '',
+      model: '',
+      cwd: '',
+      env: '',
+      autoApprove: true,
+    }
+  }
   return {
     id,
     name: raw.name || '未命名提供商',
     protocol,
     baseURL: raw.baseURL ?? '',
-    apiKeyEnv: protocol === 'local-cli' ? '' : raw.apiKeyEnv || deriveKeyEnv(id),
+    apiKeyEnv: protocol === 'local-cli' || protocol === 'acp' ? '' : raw.apiKeyEnv || deriveKeyEnv(id),
     models,
     retryPolicy: raw.retryPolicy ? { ...raw.retryPolicy } : undefined,
     cli,
+    acp,
   }
 }
 
+function ensureAgyAcpMigrated(list: ModelProvider[]): ModelProvider[] {
+  // Remove deprecated auto-seeded Gemini CLI ACP if present
+  const cleaned = list.filter(
+    (p) =>
+      !(
+        p.protocol === 'acp' &&
+        (p.id === 'acp-gemini' || (p.acp?.command || '').trim().toLowerCase() === 'gemini')
+      ),
+  )
+  const hasAgyAcp = cleaned.some(
+    (p) => p.protocol === 'acp' && (p.acp?.agent === 'agy' || p.id === 'acp-agy'),
+  )
+  if (hasAgyAcp) {
+    try {
+      localStorage.setItem(ACP_AGY_SEEDED_KEY, '1')
+    } catch {
+      /* ignore */
+    }
+    return cleaned
+  }
+  let alreadySeeded = false
+  try {
+    alreadySeeded = localStorage.getItem(ACP_AGY_SEEDED_KEY) === '1'
+  } catch {
+    /* ignore */
+  }
+  if (alreadySeeded) return cleaned
+  try {
+    localStorage.setItem(ACP_AGY_SEEDED_KEY, '1')
+  } catch {
+    /* ignore */
+  }
+  return [...cleaned, normalizeProvider(createDefaultAgyAcpProvider())]
+}
+
 function load(): ModelProvider[] {
-  const defaults = () => createDefaultProviders().map(normalizeProvider)
+  const defaults = () => ensureAgyAcpMigrated(createDefaultProviders().map(normalizeProvider))
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return defaults()
     const saved = JSON.parse(raw) as { providers?: Partial<ModelProvider>[] }
     const providers = (saved.providers ?? []).map(normalizeProvider)
-    return providers.length > 0 ? providers : defaults()
+    return providers.length > 0 ? ensureAgyAcpMigrated(providers) : defaults()
   } catch {
     return defaults()
   }
@@ -119,6 +208,7 @@ export const useModelStore = defineStore('models', () => {
     const matched = modelsFor(kind)
     const apiGroups: Array<{ id: string; name: string; models: ModelEntry[] }> = []
     const cliGroupMap = new Map<string, { id: string; name: string; models: ModelEntry[] }>()
+    const acpModels: ModelEntry[] = []
 
     for (const provider of providers.value) {
       const list = matched
@@ -141,6 +231,13 @@ export const useModelStore = defineStore('models', () => {
             name: provider.name || m.name || m.id,
           })
         }
+      } else if (provider.protocol === 'acp') {
+        for (const m of list) {
+          acpModels.push({
+            ...m,
+            name: provider.name || m.name || m.id,
+          })
+        }
       } else {
         apiGroups.push({
           id: provider.id,
@@ -151,7 +248,11 @@ export const useModelStore = defineStore('models', () => {
     }
 
     const cliGroups = Array.from(cliGroupMap.values())
-    return opts?.cliFirst ? [...cliGroups, ...apiGroups] : [...apiGroups, ...cliGroups]
+    const acpGroups =
+      acpModels.length > 0 ? [{ id: 'acp-group', name: 'ACP Agent', models: acpModels }] : []
+    return opts?.cliFirst
+      ? [...cliGroups, ...acpGroups, ...apiGroups]
+      : [...apiGroups, ...acpGroups, ...cliGroups]
   }
 
   function find(id: string) {
@@ -176,7 +277,9 @@ export const useModelStore = defineStore('models', () => {
   /** Create or replace a whole provider (the card saves as one unit). */
   function saveProvider(provider: ModelProvider) {
     const copy = normalizeProvider(provider)
-    if (copy.protocol !== 'local-cli' && !copy.apiKeyEnv) copy.apiKeyEnv = deriveKeyEnv(copy.id)
+    if (copy.protocol !== 'local-cli' && copy.protocol !== 'acp' && !copy.apiKeyEnv) {
+      copy.apiKeyEnv = deriveKeyEnv(copy.id)
+    }
     const index = providers.value.findIndex((item) => item.id === copy.id)
     if (index === -1) providers.value = [...providers.value, copy]
     else providers.value = providers.value.map((item) => (item.id === copy.id ? copy : item))

@@ -128,6 +128,40 @@ export const useTaskStore = defineStore('task', () => {
             node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
             graph.dirty = true
           }
+          if (event.outputs?.__SYNC_WIDGETS__) {
+            try {
+              const patches = JSON.parse(event.outputs.__SYNC_WIDGETS__) as Array<{
+                nodeId?: string
+                key?: string
+                value?: string | number | boolean
+              }>
+              if (Array.isArray(patches)) {
+                for (const p of patches) {
+                  if (!p?.nodeId || !p.key || p.value === undefined) continue
+                  const target = graph.nodes.find((item) => item.id === p.nodeId)
+                  if (!target) continue
+                  if (p.key === '__PREVIEW_TEXT__') {
+                    const txt = String(p.value)
+                    target.data.previewText = txt
+                    target.data.outputs = {
+                      ...(target.data.outputs ?? {}),
+                      JSON: txt,
+                      OUT: txt,
+                      TEXT: txt,
+                    }
+                    target.data.state = 'done'
+                    graph.dirty = true
+                    continue
+                  }
+                  if (target.data.locked === true) continue
+                  target.data.widgets = { ...target.data.widgets, [p.key]: p.value }
+                  graph.dirty = true
+                }
+              }
+            } catch {
+              /* ignore malformed sync payload */
+            }
+          }
         }
         if (event.state === 'error' && event.message) node.data.error = event.message
         if (event.state === 'running') activeNodeId.value = event.nodeId

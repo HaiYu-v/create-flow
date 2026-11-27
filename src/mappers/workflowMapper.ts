@@ -2,7 +2,7 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
 import type { ExecutionPlan } from '@/types/plan'
-import type { FlowEdge, FlowNode, PortType, ValidationIssue } from '@/types/graph'
+import type { FlowEdge, FlowNode, NodeKind, PortType, ValidationIssue } from '@/types/graph'
 
 /**
  * The mapper turns the visual graph into the execution plan the backend runs.
@@ -116,8 +116,8 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   const out: Record<string, string> = { ...(node.data.outputs ?? {}) }
   if (node.data.preview && !out.IMAGE) out.IMAGE = node.data.preview
   if (node.data.previewText && !out.TEXT) out.TEXT = node.data.previewText
-  if (node.data.kind === 'preview' && !out.OUT) {
-    const val = out.VIDEO || out.IMAGE || out.AUDIO || out.TEXT
+  if ((node.data.kind === 'preview' || node.data.kind === 'json-preview') && !out.OUT) {
+    const val = out.VIDEO || out.IMAGE || out.AUDIO || out.JSON || out.TEXT
     if (val) out.OUT = val
   }
   if (node.data.kind === 'text-input' && !out.TEXT) {
@@ -470,91 +470,255 @@ function extractStoryboardLoops(
   }
 }
 
-interface ApiFilterToolDef {
+interface AgentToolEntry {
+  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'api-request' | 'node'
   nodeId: string
   name: string
-  step: PlanStep
+  nodeKind: NodeKind
+  description?: string
+  usageNote?: string
+  inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
+  locked?: boolean
+  writePrompt?: string
+  items?: string
+  content?: string
+  maxItems?: number
+  maxChars?: number
+  scriptsDir?: string
+  scripts?: string
+  timeoutSec?: number
+  note?: string
+  visualConfig?: string
+  kbId?: string
+  topK?: number
+  chunkSize?: number
+  chunkOverlap?: number
+  embedConfig?: { mode?: 'local' | 'api'; baseUrl?: string; apiKeyEnv?: string; model?: string }
+  step?: PlanStep
   forwardedInputs: Record<string, PlanLink>
 }
 
-interface ApiFilterToolExtraction {
-  toolEdgeIds: Set<string>
-  toolOwnedNodeIds: Set<string>
-  toolsByFilter: Map<string, ApiFilterToolDef[]>
+interface AgentToolExtraction {
+  agentToolEdgeIds: Set<string>
+  agentToolOwnedNodeIds: Set<string>
+  toolsByAgent: Map<string, AgentToolEntry[]>
 }
 
-function extractApiFilterTools(
-  execNodes: FlowNode[],
-  edges: FlowEdge[],
-): ApiFilterToolExtraction {
+const PURE_DATA_KINDS = new Set<NodeKind>([
+  'text-input',
+  'image-input',
+  'material-list',
+  'prompt-template',
+])
+
+const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
+  agent: new Set(['tools']),
+  'chat-agent': new Set(['tools']),
+  'api-filter': new Set(['apiTool', 'tools', 'data']),
+}
+
+function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
+  const target = byId.get(edge.target)
+  if (!target) return false
+  const handles = REACT_NODE_TOOL_HANDLES[target.data.kind]
+  if (!handles || !edge.targetHandle) return false
+  if (handles.has(edge.targetHandle)) return true
+  if (target.data.kind === 'api-filter' && edge.targetHandle === 'visualConfig') return true
+  return false
+}
+
+/**
+ * Shared ReAct tool extractor for `ReAct` (`agent`) and derived ReAct nodes (`api-filter`).
+ */
+function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolExtraction {
   const byId = new Map(execNodes.map((n) => [n.id, n]))
-  const toolEdgeIds = new Set<string>()
-  const toolOwnedNodeIds = new Set<string>()
-  const toolsByFilter = new Map<string, ApiFilterToolDef[]>()
+  const agentToolEdgeIds = new Set<string>()
+  const agentToolOwnedNodeIds = new Set<string>()
+  const toolsByAgent = new Map<string, AgentToolEntry[]>()
 
-  const apiFilterNodes = execNodes.filter((n) => n.data.kind === 'api-filter')
-  for (const filterNode of apiFilterNodes) {
-    const incomingToolEdges = edges.filter(
-      (e) =>
-        e.target === filterNode.id &&
-        (e.targetHandle === 'apiTool' || e.targetHandle === 'data') &&
-        byId.get(e.source)?.data.kind === 'api-request',
+  const reactNodes = execNodes.filter((n) => Boolean(REACT_NODE_TOOL_HANDLES[n.data.kind]))
+  for (const agentNode of reactNodes) {
+    const allowedHandles = REACT_NODE_TOOL_HANDLES[agentNode.data.kind]!
+    const incoming = edges.filter(
+      (e) => e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle)),
     )
-    if (incomingToolEdges.length === 0) continue
+    if (incoming.length === 0) continue
 
-    const toolList: ApiFilterToolDef[] = []
-    for (const edge of incomingToolEdges) {
-      const apiNode = byId.get(edge.source)
-      if (!apiNode) continue
-      const apiStep = buildStepForNode(apiNode, byId, edges)
-      if (!apiStep) continue
+    let toolNotesMap: Record<string, string> = {}
+    const rawToolNotes = agentNode.data.widgets?.toolNotes
+    if (typeof rawToolNotes === 'string' && rawToolNotes.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolNotes) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          toolNotesMap = parsed as Record<string, string>
+        }
+      } catch {
+        toolNotesMap = {}
+      }
+    }
 
-      toolEdgeIds.add(edge.id)
-      // Also mark any companion VISUAL_CONFIG edge from this apiNode to the same filterNode
-      for (const ve of edges) {
-        if (
-          ve.source === apiNode.id &&
-          ve.target === filterNode.id &&
-          ve.targetHandle === 'visualConfig'
-        ) {
-          toolEdgeIds.add(ve.id)
+    const entries: AgentToolEntry[] = []
+    for (const edge of incoming) {
+      const src = byId.get(edge.source)
+      if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
+      const usageNote = typeof toolNotesMap[src.id] === 'string' ? toolNotesMap[src.id].trim() || undefined : undefined
+
+      agentToolEdgeIds.add(edge.id)
+      // Also mark any companion VISUAL_CONFIG edge from this source node to an api-filter node
+      if (agentNode.data.kind === 'api-filter') {
+        for (const ve of edges) {
+          if (
+            ve.source === src.id &&
+            ve.target === agentNode.id &&
+            ve.targetHandle === 'visualConfig'
+          ) {
+            agentToolEdgeIds.add(ve.id)
+          }
         }
       }
-      // If this api-request node only feeds api-filter tool/visualConfig ports, own it so it is invoked on-demand by ReAct
       const otherOutgoing = edges.some(
-        (e) =>
-          e.source === apiNode.id &&
-          !(
-            byId.get(e.target)?.data.kind === 'api-filter' &&
-            (e.targetHandle === 'apiTool' ||
-              e.targetHandle === 'data' ||
-              e.targetHandle === 'visualConfig')
-          ),
+        (e) => e.source === src.id && !isReactToolEdge(byId, e),
       )
       if (!otherOutgoing) {
-        toolOwnedNodeIds.add(apiNode.id)
+        agentToolOwnedNodeIds.add(src.id)
       }
 
+      const name = src.data.title.trim() || src.id
+      if (src.data.kind === 'agent-memory') {
+        const rawMaxItems = Number(src.data.widgets?.maxItems)
+        const rawMaxChars = Number(src.data.widgets?.maxChars)
+        entries.push({
+          toolKind: 'memory',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          writePrompt: String(src.data.widgets?.writePrompt ?? ''),
+          items: String(src.data.widgets?.items ?? ''),
+          content: String(src.data.widgets?.content ?? ''),
+          maxItems: Number.isFinite(rawMaxItems) && rawMaxItems >= 0 ? Math.round(rawMaxItems) : 20,
+          maxChars: Number.isFinite(rawMaxChars) && rawMaxChars >= 0 ? Math.round(rawMaxChars) : 500,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'python-scripts') {
+        entries.push({
+          toolKind: 'python-scripts',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          scriptsDir: String(src.data.widgets?.scriptsDir ?? ''),
+          scripts: String(src.data.widgets?.scripts ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'ego-skill') {
+        const rawTimeout = Number(src.data.widgets?.timeoutSec)
+        entries.push({
+          toolKind: 'ego-skill',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 10 ? Math.round(rawTimeout) : 60,
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'json-preview') {
+        entries.push({
+          toolKind: 'json-preview',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          visualConfig: String(src.data.widgets?.visualConfig ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'vector-kb') {
+        const rawTopK = Number(src.data.widgets?.topK)
+        const rawChunkSize = Number(src.data.widgets?.chunkSize)
+        const chunkSizeVal = Number.isFinite(rawChunkSize) && rawChunkSize >= 100 ? Math.round(rawChunkSize) : 500
+        const mode = String(src.data.widgets?.embedMode ?? 'local') === 'api' ? 'api' : 'local'
+        entries.push({
+          toolKind: 'vector-kb',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          kbId: String(src.data.widgets?.kbId ?? '').trim() || src.id,
+          topK: Number.isFinite(rawTopK) && rawTopK >= 1 ? Math.min(20, Math.round(rawTopK)) : 5,
+          chunkSize: chunkSizeVal,
+          chunkOverlap: Math.min(120, Math.round(chunkSizeVal * 0.16)),
+          embedConfig: {
+            mode,
+            baseUrl: String(src.data.widgets?.embedBaseUrl ?? '').trim() || undefined,
+            apiKeyEnv: String(src.data.widgets?.embedApiKeyEnv ?? '').trim() || undefined,
+            model: String(src.data.widgets?.embedModel ?? '').trim() || undefined,
+          },
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      const toolStep = buildStepForNode(src, byId, edges)
+      if (!toolStep) continue
       const forwardedInputs: Record<string, PlanLink> = {}
-      for (const [k, link] of Object.entries(apiStep.inputs)) {
+      for (const [k, link] of Object.entries(toolStep.inputs)) {
         forwardedInputs[k] = link
       }
-      apiStep.inputs = {}
+      toolStep.inputs = {}
 
-      toolList.push({
-        nodeId: apiNode.id,
-        name: apiNode.data.title.trim() || apiNode.id,
-        step: apiStep,
+      const srcDef = NODE_DEFS[src.data.kind]
+      entries.push({
+        toolKind: src.data.kind === 'api-request' ? 'api-request' : 'node',
+        nodeId: src.id,
+        name,
+        nodeKind: src.data.kind,
+        ...(usageNote ? { usageNote } : {}),
+        description: srcDef?.description,
+        inputPorts: srcDef?.inputs.map((p) => ({
+          id: p.id,
+          label: p.label,
+          type: p.type,
+          ...(p.optional ? { optional: true } : {}),
+        })),
+        locked: src.data.locked === true,
+        step: toolStep,
         forwardedInputs,
       })
     }
 
-    if (toolList.length > 0) {
-      toolsByFilter.set(filterNode.id, toolList)
+    if (entries.length > 0) {
+      toolsByAgent.set(agentNode.id, entries)
     }
   }
 
-  return { toolEdgeIds, toolOwnedNodeIds, toolsByFilter }
+  return { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent }
+}
+
+export function extractBoundToolsForNode(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  nodeId: string,
+): Array<Omit<AgentToolEntry, 'forwardedInputs'>> {
+  const execNodes = nodes.filter((n) => n.data.kind !== 'group')
+  const { toolsByAgent } = extractAgentTools(execNodes, edges)
+  const list = toolsByAgent.get(nodeId) ?? []
+  return list.map(({ forwardedInputs: _f, ...rest }) => rest)
 }
 
 export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled'): ExecutionPlan {
@@ -568,19 +732,41 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     shotAudiosBySb,
   } = extractStoryboardLoops(execNodes, edges)
 
-  const { toolEdgeIds, toolOwnedNodeIds, toolsByFilter } = extractApiFilterTools(execNodes, edges)
+  const { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent } = extractAgentTools(execNodes, edges)
 
-  const ownedIds = new Set<string>([...loopOwnedNodeIds, ...toolOwnedNodeIds])
+  const ownedIds = new Set<string>([
+    ...loopOwnedNodeIds,
+    ...agentToolOwnedNodeIds,
+  ])
   const outerNodes = execNodes.filter((n) => !ownedIds.has(n.id))
   const outerEdges = edges.filter(
     (e) =>
       !loopEdgeIds.has(e.id) &&
-      !toolEdgeIds.has(e.id) &&
+      !agentToolEdgeIds.has(e.id) &&
       !ownedIds.has(e.source) &&
       !ownedIds.has(e.target),
   )
   const { order } = topologicalOrder(outerNodes, outerEdges)
   const byId = new Map(outerNodes.map((node) => [node.id, node]))
+
+  // Detect any upstream node whose output flows into a `json-preview` node (directly or via preview passthrough)
+  const jsonConsumerIds = new Set<string>()
+  const jsonQueue: string[] = outerNodes
+    .filter((n) => n.data.kind === 'json-preview')
+    .map((n) => n.id)
+  while (jsonQueue.length > 0) {
+    const targetId = jsonQueue.shift()!
+    for (const e of outerEdges) {
+      if (e.target !== targetId || e.targetHandle === 'visualConfig') continue
+      if (jsonConsumerIds.has(e.source)) continue
+      jsonConsumerIds.add(e.source)
+      const srcNode = byId.get(e.source)
+      if (srcNode && (srcNode.data.kind === 'preview' || srcNode.data.kind === 'json-preview')) {
+        jsonQueue.push(srcNode.id)
+      }
+    }
+  }
+
   const steps: PlanStep[] = []
 
   for (const id of order) {
@@ -588,6 +774,10 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     if (!node) continue
     const step = buildStepForNode(node, byId, outerEdges)
     if (!step) continue
+
+    if (jsonConsumerIds.has(node.id)) {
+      step.params.__requireJsonOutput = true
+    }
 
     if (node.data.kind === 'storyboard') {
       const unified = unifiedBySb.get(node.id)
@@ -600,17 +790,20 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       if (shotAudioLoops) step.params.shotAudioLoops = JSON.stringify(shotAudioLoops)
     }
 
-    if (node.data.kind === 'api-filter') {
-      const tools = toolsByFilter.get(node.id)
+    if (
+      node.data.kind === 'agent' ||
+      node.data.kind === 'chat-agent' ||
+      node.data.kind === 'api-filter'
+    ) {
+      const tools = toolsByAgent.get(node.id)
       if (tools && tools.length > 0) {
-        step.params.apiToolsJson = JSON.stringify(
-          tools.map((t) => ({ nodeId: t.nodeId, name: t.name, step: t.step })),
+        step.params.agentToolsJson = JSON.stringify(
+          tools.map(({ forwardedInputs: _f, ...rest }) => rest),
         )
-        // Forward any upstream inputs connected into the owned api-request nodes
         for (const t of tools) {
           for (const [k, link] of Object.entries(t.forwardedInputs)) {
             if (byId.has(link[0])) {
-              step.inputs[`__apiTool__${t.nodeId}__${k}`] = link
+              step.inputs[`__agentTool__${t.nodeId}__${k}`] = link
             }
           }
         }

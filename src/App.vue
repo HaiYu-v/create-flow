@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { theme as antdThemeApi } from 'ant-design-vue'
+import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { ConnectionMode, VueFlow } from '@vue-flow/core'
 import type { Connection, EdgeMouseEvent, NodeMouseEvent, NodeTypesObject, VueFlowStore } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import {
+  Bot,
   ClipboardPaste,
   Copy,
   Crosshair,
   Eraser,
+  Eye,
   FolderKanban,
   Group,
   LayoutGrid,
@@ -22,10 +26,13 @@ import {
   Send,
   Sparkles,
   Trash,
+  Type,
   Undo2,
   Ungroup,
   Unlock,
   Unplug,
+  Wand2,
+  Webhook,
   Workflow,
   X,
 } from '@lucide/vue'
@@ -41,25 +48,33 @@ import TabStrip from '@/components/TabStrip.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import WelcomeDialog from '@/components/WelcomeDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import AgentNode from '@/nodes/AgentNode.vue'
 import ApiFilterNode from '@/nodes/ApiFilterNode.vue'
 import ApiRequestNode from '@/nodes/ApiRequestNode.vue'
 import BaseNode from '@/nodes/BaseNode.vue'
-import EgoAgentNode from '@/nodes/EgoAgentNode.vue'
+import EgoSkillNode from '@/nodes/EgoSkillNode.vue'
 import GroupNode from '@/nodes/GroupNode.vue'
 import ImageInputNode from '@/nodes/ImageInputNode.vue'
+import JsonPreviewNode from '@/nodes/JsonPreviewNode.vue'
 import MaterialAiNode from '@/nodes/MaterialAiNode.vue'
 import MaterialListNode from '@/nodes/MaterialListNode.vue'
+import MemoryNode from '@/nodes/MemoryNode.vue'
 import NewsFetchNode from '@/nodes/NewsFetchNode.vue'
 import PreviewNode from '@/nodes/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
 import PublishNode from '@/nodes/PublishNode.vue'
+import PythonScriptsNode from '@/nodes/PythonScriptsNode.vue'
 import SearchWorkNode from '@/nodes/SearchWorkNode.vue'
+import SmartAgentNode from '@/nodes/SmartAgentNode.vue'
 import StoryboardNode from '@/nodes/StoryboardNode.vue'
 import TextInputNode from '@/nodes/TextInputNode.vue'
 import TextToAudioNode from '@/nodes/TextToAudioNode.vue'
 import TextToImageNode from '@/nodes/TextToImageNode.vue'
+import VectorKbNode from '@/nodes/VectorKbNode.vue'
 import VideoEditorNode from '@/nodes/VideoEditorNode.vue'
+import WorkPreviewNode from '@/nodes/WorkPreviewNode.vue'
 import { CATEGORY_META, NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
+import { PREVIEW_WORK_PLATFORMS } from '@/data/previewWorkPlatforms'
 import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
 import { SEARCH_PLATFORMS } from '@/data/searchPlatforms'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -114,12 +129,19 @@ const nodeTypes = {
   'material-save': markRaw(MaterialAiNode),
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, markRaw(PublishNode)])),
   ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, markRaw(SearchWorkNode)])),
+  ...Object.fromEntries(PREVIEW_WORK_PLATFORMS.map((p) => [p.kind, markRaw(WorkPreviewNode)])),
   'prompt-template': markRaw(PromptTemplateNode),
   preview: markRaw(PreviewNode),
+  'json-preview': markRaw(JsonPreviewNode),
   'save-file': markRaw(BaseNode),
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
-  'ego-agent': markRaw(EgoAgentNode),
+  'ego-skill': markRaw(EgoSkillNode),
+  agent: markRaw(AgentNode),
+  'chat-agent': markRaw(SmartAgentNode),
+  'agent-memory': markRaw(MemoryNode),
+  'python-scripts': markRaw(PythonScriptsNode),
+  'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject
 
@@ -223,23 +245,42 @@ const menuItems = computed<MenuItem[]>(() => {
   }
 
   if (state.kind === 'pane') {
+    const inputKinds: NodeKind[] = ['text-input', 'image-input']
+    const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
+    const agentKinds: NodeKind[] = ['chat-agent', 'agent', 'agent-memory', 'vector-kb', 'python-scripts', 'ego-skill']
+    const apiKinds: NodeKind[] = ['api-request', 'api-filter']
+    const previewKinds: NodeKind[] = ['preview', 'json-preview']
+    const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
+    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor'])
     const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
     const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
-    const materialKinds = new Set<NodeKind>(['material-list', 'material-extract', 'material-save'])
-    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor', 'api-filter', 'ego-agent'])
-    const normalDefs = NODE_LIST.filter(
-      (def) =>
-        !specialKinds.has(def.kind) &&
-        !publishKinds.has(def.kind) &&
-        !searchKinds.has(def.kind) &&
-        !materialKinds.has(def.kind),
-    )
-    const materialDefs = (['material-list', 'material-extract', 'material-save'] as NodeKind[]).map(
-      (k) => NODE_DEFS[k],
-    )
+    const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))
+
+    const groupedKinds = new Set<NodeKind>([
+      ...inputKinds,
+      ...aiGenKinds,
+      ...agentKinds,
+      ...apiKinds,
+      ...previewKinds,
+      ...materialKinds,
+      ...specialKinds,
+      ...publishKinds,
+      ...searchKinds,
+      ...previewWorkKinds,
+    ])
+
+    const remainingDefs = NODE_LIST.filter((def) => !groupedKinds.has(def.kind))
+    const toMenuDefs = (kinds: NodeKind[]) =>
+      kinds.map((k) => NODE_DEFS[k]).map((def) => ({
+        id: `add:${def.kind}`,
+        label: def.title,
+        icon: def.icon,
+      }))
     const specialDefs = NODE_LIST.filter((def) => specialKinds.has(def.kind))
     const publishDefs = PUBLISH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
     const searchDefs = SEARCH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
+    const previewWorkDefs = PREVIEW_WORK_PLATFORMS.map((p) => NODE_DEFS[p.kind])
+
     return [
       ...(graph.hasClipboard
         ? [
@@ -253,7 +294,37 @@ const menuItems = computed<MenuItem[]>(() => {
           ]
         : []),
       { id: 'add-header', header: '添加节点' },
-      ...normalDefs.map((def) => ({
+      {
+        id: 'group-inputs',
+        label: '输入组件',
+        icon: Type,
+        children: toMenuDefs(inputKinds),
+      },
+      {
+        id: 'group-ai-gen',
+        label: 'AI 生成',
+        icon: Wand2,
+        children: toMenuDefs(aiGenKinds),
+      },
+      {
+        id: 'group-agent',
+        label: '智能体',
+        icon: Bot,
+        children: toMenuDefs(agentKinds),
+      },
+      {
+        id: 'group-api',
+        label: 'API',
+        icon: Webhook,
+        children: toMenuDefs(apiKinds),
+      },
+      {
+        id: 'group-preview',
+        label: '预览',
+        icon: Eye,
+        children: toMenuDefs(previewKinds),
+      },
+      ...remainingDefs.map((def) => ({
         id: `add:${def.kind}`,
         label: def.title,
         icon: def.icon,
@@ -262,11 +333,7 @@ const menuItems = computed<MenuItem[]>(() => {
         id: 'material-management',
         label: '素材管理',
         icon: FolderKanban,
-        children: materialDefs.map((def) => ({
-          id: `add:${def.kind}`,
-          label: def.title,
-          icon: def.icon,
-        })),
+        children: toMenuDefs(materialKinds),
       },
       {
         id: 'special-components',
@@ -294,6 +361,16 @@ const menuItems = computed<MenuItem[]>(() => {
             label: '发布作品',
             icon: Send,
             children: publishDefs.map((def) => ({
+              id: `add:${def.kind}`,
+              label: def.title,
+              icon: def.icon,
+            })),
+          },
+          {
+            id: 'special-preview-work',
+            label: '作品预览',
+            icon: Eye,
+            children: previewWorkDefs.map((def) => ({
               id: `add:${def.kind}`,
               label: def.title,
               icon: def.icon,
@@ -1093,10 +1170,42 @@ onBeforeUnmount(() => {
   stopPanLoop()
   stopWorkspaceEvents?.()
 })
+
+const antdTheme = computed(() => {
+  const isDark = settings.uiTheme === 'dark'
+  return {
+    algorithm: isDark
+      ? [antdThemeApi.darkAlgorithm, antdThemeApi.compactAlgorithm]
+      : [antdThemeApi.compactAlgorithm],
+    token: {
+      colorPrimary: isDark ? '#5686fe' : '#3b6fe0',
+      colorSuccess: isDark ? '#4ed17e' : '#15803d',
+      colorWarning: isDark ? '#f5a623' : '#b45309',
+      colorError: isDark ? '#f25a5a' : '#dc2626',
+      borderRadius: 8,
+      fontSize: 12,
+      ...(isDark
+        ? {
+            colorBgBase: '#1b1b1c',
+            colorBgContainer: '#1f1f21',
+            colorBgElevated: '#232324',
+            colorBorder: 'rgba(255, 255, 255, 0.1)',
+            colorBorderSecondary: 'rgba(255, 255, 255, 0.07)',
+          }
+        : {
+            colorBgBase: '#f4f4f5',
+            colorBgContainer: '#ffffff',
+            colorBgElevated: '#ffffff',
+          }),
+    },
+  }
+})
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-ui-950 text-ui-100">
+  <a-config-provider :locale="zhCN" :theme="antdTheme">
+    <a-app class="h-screen">
+      <div class="flex h-screen overflow-hidden bg-ui-950 text-ui-100">
     <SideNav
       :collapsed="settings.panelCollapsed"
       @toggle="settings.toggleCollapsed()"
@@ -1324,5 +1433,7 @@ onBeforeUnmount(() => {
       @close="menu = null"
     />
     <ToastHost />
-  </div>
+      </div>
+    </a-app>
+  </a-config-provider>
 </template>

@@ -12,9 +12,28 @@ export type ModelProtocol =
   | 'anthropic-messages'
   | 'gemini'
   | 'local-cli'
+  | 'acp'
 
 export type CliToolId = 'agy' | 'codex' | 'dsh' | 'custom'
 export type CliSessionMode = 'new' | 'continue' | 'specific'
+
+export type AcpAgentId = 'agy' | 'claude' | 'codex' | 'opencode' | 'custom'
+
+export interface AcpConfig {
+  agent: AcpAgentId
+  /** Executable command or absolute path (`gemini`, `claude-code-acp`, `npx`, …). */
+  command: string
+  /** Command-line arguments to start ACP stdio mode (e.g. `--acp` or `--experimental-acp`). */
+  args: string
+  /** Optional model override. Empty = ACP agent default. */
+  model?: string
+  /** Optional working directory passed to `session/new`. Empty = server cwd. */
+  cwd?: string
+  /** Optional extra environment variables (one `KEY=VALUE` per line). */
+  env?: string
+  /** Auto-approve tool permission requests (`session/request_permission`), default true. */
+  autoApprove?: boolean
+}
 
 export interface CliConfig {
   tool: CliToolId
@@ -103,6 +122,8 @@ export interface ModelProvider {
   retryPolicy?: RetryPolicy
   /** Only used when protocol === 'local-cli'. */
   cli?: CliConfig
+  /** Only used when protocol === 'acp'. */
+  acp?: AcpConfig
 }
 
 export const PROTOCOLS: Array<{ id: ModelProtocol; label: string }> = [
@@ -111,6 +132,7 @@ export const PROTOCOLS: Array<{ id: ModelProtocol; label: string }> = [
   { id: 'anthropic-messages', label: 'Anthropic Messages' },
   { id: 'gemini', label: 'Gemini API' },
   { id: 'local-cli', label: '本地 CLI（agy / codex / dsh）' },
+  { id: 'acp', label: 'ACP（Agent Client Protocol）' },
 ]
 
 /** Tiers the llm-pi-ai schema accepts as `reasoningEfforts` keys. */

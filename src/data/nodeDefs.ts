@@ -1,5 +1,8 @@
 import {
+  BookOpen,
+  Bot,
   Braces,
+  Database,
   Eye,
   FileSearch,
   Film,
@@ -10,18 +13,25 @@ import {
   Group,
   Image as ImageIcon,
   ImagePlus,
+  MessageSquare,
   Newspaper,
   Save,
   ScanEye,
   Scissors,
   Send,
   Sparkles,
+  Terminal,
   Type,
   Volume2,
   Webhook,
 } from '@lucide/vue'
 import type { NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
-import { PUBLISH_PLATFORM_ICONS, SEARCH_PLATFORM_ICONS } from '@/components/icons/PlatformIcons'
+import {
+  PREVIEW_WORK_PLATFORM_ICONS,
+  PUBLISH_PLATFORM_ICONS,
+  SEARCH_PLATFORM_ICONS,
+} from '@/components/icons/PlatformIcons'
+import { PREVIEW_WORK_PLATFORMS, type PreviewWorkNodeKind } from './previewWorkPlatforms'
 import { PUBLISH_PLATFORMS, type PublishNodeKind } from './publishPlatforms'
 import { SEARCH_PLATFORMS, type SearchNodeKind } from './searchPlatforms'
 
@@ -117,6 +127,35 @@ const SEARCH_NODE_DEFS: Record<SearchNodeKind, NodeDefinition> = Object.fromEntr
     },
   ]),
 ) as Record<SearchNodeKind, NodeDefinition>
+
+const PREVIEW_WORK_NODE_DEFS = Object.fromEntries(
+  PREVIEW_WORK_PLATFORMS.map((spec) => [
+    spec.kind,
+    {
+      kind: spec.kind,
+      title: spec.title,
+      typeName: `Preview${spec.shortLabel}`,
+      category: 'output' as NodeCategory,
+      icon: PREVIEW_WORK_PLATFORM_ICONS[spec.kind] ?? Eye,
+      description: `模拟${spec.platformName}真实客户端界面预览待发布作品效果（支持视频/多图封面、标题、正文、话题与作者展示），并透传数据供下游发布节点使用。`,
+      width: spec.layout === 'bilibili-video' || spec.layout === 'wechat-article' ? 356 : 316,
+      inputs: [
+        { id: 'media', label: '媒体/图文', type: 'ANY' as PortType, optional: true, multiple: true },
+        { id: 'cover', label: '封面', type: 'IMAGE' as PortType, optional: true },
+        { id: 'title', label: '标题', type: 'TEXT' as PortType, optional: true },
+        { id: 'content', label: '正文/文案', type: 'TEXT' as PortType, optional: true },
+        { id: 'tags', label: '话题/标签', type: 'TEXT' as PortType, optional: true },
+      ],
+      outputs: [{ id: 'OUT', label: '预览数据', type: 'ANY' as PortType }],
+      widgets: [
+        { key: 'author', label: '作者昵称', kind: 'text' as const, default: spec.defaultAuthor },
+        { key: 'title', label: '标题', kind: 'text' as const, default: '', placeholder: '可由上游连入或手动填写' },
+        { key: 'content', label: '正文/文案', kind: 'textarea' as const, rows: 2, default: '', placeholder: '可由上游连入或手动填写' },
+        { key: 'tags', label: '话题/标签', kind: 'text' as const, default: '', placeholder: '例如：#AI创作 #干货' },
+      ],
+    },
+  ]),
+) as Record<PreviewWorkNodeKind, NodeDefinition>
 
 export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
   'text-input': {
@@ -398,6 +437,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
 
   ...PUBLISH_NODE_DEFS,
   ...SEARCH_NODE_DEFS,
+  ...PREVIEW_WORK_NODE_DEFS,
 
   'material-list': {
     kind: 'material-list',
@@ -470,6 +510,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     outputs: [
       { id: 'JSON', label: '响应 JSON', type: 'TEXT' },
+      { id: 'API_TOOL', label: 'API 工具', type: 'ANY' },
       { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
     ],
     widgets: [
@@ -514,27 +555,128 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
-  'ego-agent': {
-    kind: 'ego-agent',
-    title: 'Ego 浏览器 Agent',
-    typeName: 'EgoAgent',
-    category: 'generate',
+  'ego-skill': {
+    kind: 'ego-skill',
+    title: 'Ego 技能',
+    typeName: 'EgoSkill',
+    category: 'input',
     icon: Globe,
-    description: '内置 ego-browser 技能包的 ReAct 浏览器 Agent：直接用在线模型自主操控本机已登录的 Ego 浏览器完成网页抓取、填表、发布等任务，无需外部 CLI。',
-    width: 336,
+    description: 'Ego 浏览器技能包：连入 ReAct 节点的「工具」端口后，自动注入本机 ego-browser 指南并赋予 ReAct 操控已登录 Ego 浏览器的能力。',
+    width: 268,
+    inputs: [],
+    outputs: [
+      { id: 'EGO', label: 'Ego 工具', type: 'ANY' },
+    ],
+    widgets: [
+      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 60, min: 10, max: 300, step: 10 },
+      { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：补充常用网址、账号偏好或操作约束…' },
+    ],
+  },
+
+  agent: {
+    kind: 'agent',
+    title: 'ReAct',
+    typeName: 'Agent',
+    category: 'generate',
+    icon: Bot,
+    description: '通用 ReAct 循环节点：连入任意组件（记忆、Python 脚本、API 请求、其他节点等）作为可调用工具，按外部「任务输入」自主推理执行。',
+    width: 312,
     inputs: [
-      { id: 'data', label: '输入数据', type: 'ANY', optional: true, multiple: true },
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true },
+      { id: 'prompt', label: '任务输入', type: 'TEXT' },
     ],
     outputs: [
-      { id: 'TEXT', label: '执行结果', type: 'TEXT' },
-      { id: 'OUT', label: '输出', type: 'ANY' },
+      { id: 'TEXT', label: '输出', type: 'TEXT' },
+      { id: 'OUT', label: '结果', type: 'ANY' },
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'startUrl', label: '起始网址', kind: 'text', default: '', placeholder: '可选，如 https://www.xiaohongshu.com' },
-      { key: 'prompt', label: '任务指令', kind: 'textarea', rows: 4, default: '', placeholder: '描述要让 Ego 浏览器完成的任务，可用 {{节点名}} 引用上游数据…' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 15, min: 2, max: 50, step: 1 },
-      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 60, min: 10, max: 300, step: 10 },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 20, min: 2, max: 50, step: 1 },
+    ],
+  },
+
+  'chat-agent': {
+    kind: 'chat-agent',
+    title: '智能体',
+    typeName: 'SmartAgent',
+    category: 'generate',
+    icon: MessageSquare,
+    description: '基于 ReAct 的多轮对话智能体：内置对话框，每次对话触发 ReAct 工具循环，支持多会话切换、清空与 AI 压缩聊天记录；可连入记忆、Python、API、Ego、JSON 预览等工具。',
+    width: 440,
+    inputs: [
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true },
+    ],
+    outputs: [],
+    widgets: [
+      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 20, min: 2, max: 50, step: 1 },
+      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+    ],
+  },
+
+  'agent-memory': {
+    kind: 'agent-memory',
+    title: '记忆',
+    typeName: 'AgentMemory',
+    category: 'input',
+    icon: BookOpen,
+    description: '可连入 ReAct 的多条 Markdown 记忆列表：支持设置记忆条数与每条字数上限，ReAct 可新建/编辑/删除，用户可单独锁定某条记忆防止被修改。',
+    width: 328,
+    inputs: [],
+    outputs: [
+      { id: 'MEMORY', label: '记忆工具', type: 'ANY' },
+    ],
+    widgets: [
+      { key: 'writePrompt', label: '写入提示词', kind: 'textarea', rows: 2, default: '', placeholder: '规定智能体写入/更新记忆时应遵循的格式、重点或禁忌…' },
+      { key: 'items', label: '记忆列表', kind: 'textarea', rows: 4, default: '[]' },
+      { key: 'maxItems', label: '条数上限', kind: 'number', default: 20, min: 0, max: 500, step: 5 },
+      { key: 'maxChars', label: '每条字数上限', kind: 'number', default: 500, min: 0, max: 50000, step: 100 },
+    ],
+  },
+
+  'python-scripts': {
+    kind: 'python-scripts',
+    title: 'Python 脚本',
+    typeName: 'PythonScripts',
+    category: 'transform',
+    icon: Terminal,
+    description: '可连入智能体的 Python 脚本工具箱：展示可用脚本列表，智能体可自主创建、维护并执行脚本；锁定后仅可执行不可修改。',
+    width: 328,
+    inputs: [],
+    outputs: [
+      { id: 'SCRIPTS', label: '脚本工具', type: 'ANY' },
+    ],
+    widgets: [
+      { key: 'scriptsDir', label: '脚本目录', kind: 'text', default: '', placeholder: '留空使用全局设置目录' },
+      { key: 'scripts', label: '脚本列表', kind: 'textarea', rows: 4, default: '[]' },
+    ],
+  },
+
+  'vector-kb': {
+    kind: 'vector-kb',
+    title: '向量知识库',
+    typeName: 'VectorKB',
+    category: 'input',
+    icon: Database,
+    description: '基于本地 SQLite 的轻量向量知识库：支持文档导入、自动分块、本地免配置向量或在线 Embedding 语义检索，连入 ReAct / 智能体即可作为知识库工具使用。',
+    width: 340,
+    inputs: [
+      { id: 'query', label: '查询文本', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'KB_TOOL', label: '知识库工具', type: 'ANY' },
+      { id: 'TEXT', label: '检索结果', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'kbId', label: '库 ID', kind: 'text', default: '' },
+      { key: 'embedMode', label: '向量模式', kind: 'select', default: 'local', options: ['local', 'api'] },
+      { key: 'embedProviderId', label: '向量服务商', kind: 'text', default: '' },
+      { key: 'embedBaseUrl', label: 'API 地址', kind: 'text', default: '' },
+      { key: 'embedApiKeyEnv', label: '密钥名', kind: 'text', default: '' },
+      { key: 'embedModel', label: 'Embedding 模型', kind: 'text', default: 'text-embedding-3-small' },
+      { key: 'topK', label: 'Top-K', kind: 'number', default: 5, min: 1, max: 20, step: 1 },
+      { key: 'chunkSize', label: '分块字数', kind: 'number', default: 500, min: 100, max: 4000, step: 100 },
     ],
   },
 
@@ -571,6 +713,28 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     inputs: [{ id: 'in', label: '输入', type: 'ANY', optional: true }],
     outputs: [{ id: 'OUT', label: '输出', type: 'ANY' }],
     widgets: [],
+  },
+
+  'json-preview': {
+    kind: 'json-preview',
+    title: 'JSON 预览',
+    typeName: 'JsonPreview',
+    category: 'output',
+    icon: Braces,
+    description: '通用 JSON 可视化预览节点：支持表格视图（图片/Markdown/排序/列宽/AI 配置）、树形折叠与源码视图，支持表格配置双向同步与数据透传。',
+    width: 380,
+    inputs: [
+      { id: 'in', label: '输入', type: 'ANY', optional: true },
+      { id: 'visualConfig', label: '表格配置', type: 'SYNC', optional: true },
+    ],
+    outputs: [
+      { id: 'OUT', label: '输出', type: 'ANY' },
+      { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'ANY' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC' },
+    ],
+    widgets: [
+      { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
+    ],
   },
 
   'save-file': {

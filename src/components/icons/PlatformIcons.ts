@@ -1,4 +1,5 @@
 import { defineComponent, h, type Component } from 'vue'
+import type { PreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import type { PublishNodeKind } from '@/data/publishPlatforms'
 import type { SearchNodeKind } from '@/data/searchPlatforms'
 import bilibiliLogo from '@/assets/platforms/bilibili.png'
@@ -70,4 +71,14 @@ export const SEARCH_PLATFORM_ICONS: Record<SearchNodeKind, Component> = {
   'search-wechat-mp': WechatMpIcon,
   'search-wechat-channels': WechatChannelsIcon,
   'search-pdd': PddVideoIcon,
+}
+
+export const PREVIEW_WORK_PLATFORM_ICONS: Record<PreviewWorkNodeKind, Component> = {
+  'preview-work-kuaishou': KuaishouIcon,
+  'preview-work-xiaohongshu': XiaohongshuIcon,
+  'preview-work-douyin': DouyinIcon,
+  'preview-work-bilibili': BilibiliIcon,
+  'preview-work-wechat-mp': WechatMpIcon,
+  'preview-work-wechat-channels': WechatChannelsIcon,
+  'preview-work-pdd': PddVideoIcon,
 }

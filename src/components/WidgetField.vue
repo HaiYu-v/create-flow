@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Dices, ImagePlus, X } from '@lucide/vue'
 import SettingSwitch from './SettingSwitch.vue'
+import DirectoryInput from './DirectoryInput.vue'
 import { useModelStore } from '@/stores/useModelStore'
 import { randomSeed } from '@/utils/format'
 import type { WidgetDef, WidgetValue } from '@/types/graph'
@@ -16,22 +17,30 @@ const emit = defineEmits<{ (event: 'update', value: WidgetValue): void }>()
 const models = useModelStore()
 
 const numeric = computed(() => Number(props.value) || 0)
-const fill = computed(() => {
-  const { min = 0, max = 1 } = props.widget
-  return `${((numeric.value - min) / Math.max(max - min, 0.0001)) * 100}%`
-})
 
 /** Grouped options for a model picker: CLI sessions grouped by CLI tool, API models grouped by provider. */
 const modelGroups = computed(() => models.groupedModelsFor(props.widget.modelKind ?? 'text'))
 
+const selectModelOptions = computed(() =>
+  modelGroups.value.map((group) => ({
+    label: group.name,
+    options: group.models.map((m) => ({
+      label: m.name || m.id,
+      value: m.id,
+    })),
+  })),
+)
+
+const simpleSelectOptions = computed(() =>
+  (props.widget.options ?? []).map((opt) => ({ label: opt, value: opt })),
+)
 
 function update(value: WidgetValue) {
   emit('update', value)
 }
 
-function onNumber(event: Event) {
-  const raw = (event.target as HTMLInputElement).value
-  const parsed = props.widget.kind === 'seed' ? Number.parseInt(raw, 10) : Number(raw)
+function onNumberVal(val: number | string | null) {
+  const parsed = props.widget.kind === 'seed' ? Number.parseInt(String(val ?? ''), 10) : Number(val)
   update(Number.isFinite(parsed) ? parsed : numeric.value)
 }
 
@@ -57,7 +66,7 @@ function onFile(event: Event) {
     />
   </div>
 
-  <div v-else class="space-y-1.5">
+  <div v-else class="space-y-1.5" @mousedown.stop>
     <div class="flex items-center justify-between gap-2">
       <label class="text-[10.5px] text-ui-300">{{ widget.label }}</label>
       <span v-if="widget.kind === 'slider'" class="mono text-[10px] text-ui-100">
@@ -67,107 +76,82 @@ function onFile(event: Event) {
 
     <!-- slider + precise input -->
     <div v-if="widget.kind === 'slider'" class="flex items-center gap-2">
-      <input
-        type="range"
-        class="range flex-1"
+      <a-slider
+        class="nodrag nopan flex-1"
         :min="widget.min ?? 0"
         :max="widget.max ?? 100"
         :step="widget.step ?? 1"
-        :style="{ '--fill': fill }"
         :value="numeric"
-        @input="update(Number(($event.target as HTMLInputElement).value))"
+        @update:value="(v: number | [number, number]) => update(Array.isArray(v) ? v[0] : v)"
       />
-      <input
-        type="number"
-        class="field mono h-[24px] w-[58px] shrink-0 px-1.5 text-right text-[10.5px]"
+      <a-input-number
+        size="small"
+        class="nodrag nopan mono w-[66px] shrink-0"
         :min="widget.min"
         :max="widget.max"
         :step="widget.step"
         :value="numeric"
-        @change="onNumber"
+        @update:value="onNumberVal"
       />
     </div>
 
     <!-- seed -->
     <div v-else-if="widget.kind === 'seed'" class="flex items-center gap-1.5">
-      <input
-        type="number"
-        class="field mono flex-1 text-[10.5px]"
+      <a-input-number
+        size="small"
+        class="nodrag nopan mono flex-1"
         :value="numeric"
-        @change="onNumber"
+        @update:value="onNumberVal"
       />
-      <button
-        class="btn h-[28px] px-2"
-        title="随机种子"
-        @click="update(randomSeed())"
-      >
-        <Dices :size="12" />
-      </button>
+      <a-tooltip title="随机种子">
+        <a-button size="small" class="nodrag nopan size-6 p-0" @click="update(randomSeed())">
+          <Dices :size="12" />
+        </a-button>
+      </a-tooltip>
     </div>
 
     <!-- model picker -->
-    <div v-else-if="widget.kind === 'model'" class="relative">
-      <select
-        class="field appearance-none pr-6 text-[11px]"
-        :value="String(value ?? '')"
-        @change="update(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-if="modelGroups.length === 0" value="">未配置模型</option>
-        <optgroup
-          v-for="group in modelGroups"
-          :key="group.id"
-          :label="group.name"
-        >
-          <option v-for="model in group.models" :key="model.id" :value="model.id">
-            {{ model.name || model.id }}
-          </option>
-        </optgroup>
-      </select>
-      <svg
-        viewBox="0 0 12 12"
-        class="pointer-events-none absolute right-2 top-1/2 size-2.5 -translate-y-1/2 text-ui-400"
-      >
-        <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.3" />
-      </svg>
-    </div>
+    <a-select
+      v-else-if="widget.kind === 'model'"
+      size="small"
+      class="nodrag nopan w-full"
+      show-search
+      option-filter-prop="label"
+      placeholder="未配置模型"
+      :value="String(value ?? '') || undefined"
+      :options="selectModelOptions"
+      @update:value="(v: unknown) => update(String(v ?? ''))"
+    />
 
     <!-- select -->
-    <div v-else-if="widget.kind === 'select'" class="relative">
-      <select
-        class="field appearance-none pr-6 text-[11px]"
-        :value="value"
-        @change="update(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-for="option in widget.options" :key="option" :value="option">
-          {{ option }}
-        </option>
-      </select>
-      <svg
-        viewBox="0 0 12 12"
-        class="pointer-events-none absolute right-2 top-1/2 size-2.5 -translate-y-1/2 text-ui-400"
-      >
-        <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.3" />
-      </svg>
-    </div>
+    <a-select
+      v-else-if="widget.kind === 'select'"
+      size="small"
+      class="nodrag nopan w-full"
+      :value="String(value ?? '')"
+      :options="simpleSelectOptions"
+      @update:value="(v: unknown) => update(String(v ?? ''))"
+    />
 
     <!-- file picker -->
     <div v-else-if="widget.kind === 'file'" class="space-y-1.5">
       <div class="flex items-center gap-1.5">
         <label
-          class="btn h-[30px] flex-1 cursor-pointer justify-start overflow-hidden text-[11px]"
+          class="btn h-[28px] flex-1 cursor-pointer justify-start overflow-hidden text-[11px]"
         >
           <ImagePlus :size="12" class="shrink-0" />
           <span class="truncate">{{ value ? '更换图片' : '选择图片' }}</span>
           <input type="file" accept="image/*" class="hidden" @change="onFile" />
         </label>
-        <button
+        <a-button
           v-if="value"
-          class="btn h-[30px] px-2"
+          size="small"
+          class="size-7 p-0"
           title="移除图片"
           @click="update('')"
         >
           <X :size="12" />
-        </button>
+        </a-button>
       </div>
       <div v-if="value" class="overflow-hidden rounded-lg border border-line">
         <img :src="String(value)" alt="已选图片" class="h-[76px] w-full object-cover" />
@@ -175,25 +159,44 @@ function onFile(event: Event) {
     </div>
 
     <!-- textarea -->
-    <textarea
+    <a-textarea
       v-else-if="widget.kind === 'textarea'"
-      class="w-full resize-y rounded-lg border border-line bg-ui-850 px-2 py-1.5 text-[11px] leading-relaxed text-ui-100 transition placeholder:text-ui-600 hover:border-line-strong focus:border-accent/60 focus:outline-none"
+      class="nodrag nopan w-full text-[11px]"
       :rows="widget.rows ?? 4"
       :placeholder="widget.placeholder"
       :value="String(value ?? '')"
       spellcheck="false"
-      @input="update(($event.target as HTMLTextAreaElement).value)"
+      @update:value="(v: string) => update(v)"
     />
 
-    <!-- text / number -->
-    <input
+    <!-- directory picker for directory / scriptsDir text widgets -->
+    <DirectoryInput
+      v-else-if="widget.kind === 'text' && (widget.key === 'directory' || widget.key === 'scriptsDir')"
+      :model-value="String(value ?? '')"
+      :placeholder="widget.placeholder"
+      :dialog-title="`选择${widget.label}`"
+      @update:model-value="update($event)"
+    />
+
+    <!-- number -->
+    <a-input-number
+      v-else-if="widget.kind === 'number'"
+      size="small"
+      class="nodrag nopan mono w-full"
+      :placeholder="widget.placeholder"
+      :value="numeric"
+      @update:value="onNumberVal"
+    />
+
+    <!-- text -->
+    <a-input
       v-else
-      :type="widget.kind === 'number' ? 'number' : 'text'"
-      class="field text-[11px]"
+      size="small"
+      class="nodrag nopan w-full text-[11px]"
       :placeholder="widget.placeholder"
       :value="String(value ?? '')"
       spellcheck="false"
-      @input="update(($event.target as HTMLInputElement).value)"
+      @update:value="(v: string) => update(v)"
     />
 
     <p v-if="widget.hint" class="text-[9px] leading-relaxed text-ui-500">{{ widget.hint }}</p>

@@ -11,12 +11,17 @@ import {
   Plus,
   Repeat,
   Sparkles,
+  Subtitles,
   Trash2,
   Unlock,
   Volume2,
   X,
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import StoryboardSubtitleModal, {
+  DEFAULT_SUBTITLE_STYLE,
+  type StoryboardSubtitleStyle,
+} from '@/components/StoryboardSubtitleModal.vue'
 import { PORT_COLORS } from '@/data/nodeDefs'
 import { storyboardLoopBase, type ImageLoopConfig } from '@/mappers/workflowMapper'
 import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
@@ -91,6 +96,34 @@ const { updateNodeInternals } = useVueFlow()
 const loadingKey = ref<string | null>(null) // `${rowId}:text` | `${rowId}:image`
 const lightboxUrl = ref<string | null>(null)
 const lightboxTitle = ref('')
+const subtitleModalOpen = ref(false)
+
+const subtitleStyle = computed<StoryboardSubtitleStyle>({
+  get: () => {
+    const raw = props.data.widgets.subtitleStyle
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        return { ...DEFAULT_SUBTITLE_STYLE, ...(JSON.parse(raw) as Partial<StoryboardSubtitleStyle>) }
+      } catch {
+        /* fallback */
+      }
+    }
+    return { ...DEFAULT_SUBTITLE_STYLE }
+  },
+  set: (value: StoryboardSubtitleStyle) => {
+    graph.updateWidget(props.id, 'subtitleStyle', JSON.stringify(value))
+  },
+})
+
+const firstPreviewImage = computed(() => items.value.find((r) => Boolean(r.image?.trim()))?.image ?? '')
+const firstSampleSubtitle = computed(() => {
+  for (const r of items.value) {
+    const key = findSubtitleKey(r.attrs)
+    const val = key ? (r.attrs?.[key] ?? '').trim() : ''
+    if (val) return val
+  }
+  return ''
+})
 
 // 虚拟滚动状态（支持按图片比例动态行高）
 const ROW_GAP = 6 // space-y-1.5
@@ -1068,6 +1101,24 @@ async function generateShotAudio(index: number) {
 
             <div class="flex items-center gap-1">
               <button
+                type="button"
+                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                title="设置视频字幕位置、大小与颜色（支持拖动预览）"
+                @mousedown.stop
+                @click.stop="subtitleModalOpen = true"
+              >
+                <Subtitles :size="9.5" />
+                <span
+                  class="inline-block size-2 rounded-full border"
+                  :style="{
+                    background: subtitleStyle.color,
+                    borderColor: subtitleStyle.outlineColor,
+                  }"
+                />
+                <span>字幕样式</span>
+              </button>
+
+              <button
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded px-1.5 text-[9.5px] transition disabled:opacity-35"
                 :class="
                   allTextLocked
@@ -1489,6 +1540,12 @@ async function generateShotAudio(index: number) {
           </div>
         </div>
       </Teleport>
+      <StoryboardSubtitleModal
+        v-model:open="subtitleModalOpen"
+        v-model="subtitleStyle"
+        :preview-image="firstPreviewImage"
+        :sample-text="firstSampleSubtitle"
+      />
     </template>
   </BaseNode>
 </template>

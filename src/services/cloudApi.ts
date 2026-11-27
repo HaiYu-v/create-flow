@@ -24,6 +24,8 @@ export async function pingServer(baseUrl: string): Promise<PingResult> {
       dbPath: data.dbPath,
       resourcesDir: data.resourcesDir,
       defaultResourcesDir: data.defaultResourcesDir,
+      pythonScriptsDir: data.pythonScriptsDir,
+      defaultPythonScriptsDir: data.defaultPythonScriptsDir,
     }
   } catch (error) {
     return {
@@ -344,6 +346,113 @@ export async function fetchCliModels(
   if (!response.ok) return []
   const data = (await response.json()) as { models?: CliModelInfo[] }
   return data.models ?? []
+}
+
+/* ── ACP (Agent Client Protocol) 检测与测试 ────────────── */
+
+export interface DetectedAcpAgent {
+  agent: 'agy' | 'claude' | 'codex' | 'opencode' | 'custom'
+  label: string
+  command: string
+  defaultArgs: string
+  path: string
+  available: boolean
+  version?: string
+}
+
+export interface AcpTestResult {
+  ok: boolean
+  agentName?: string
+  agentVersion?: string
+  protocolVersion?: number | string
+  detail: string
+}
+
+export interface AcpModelInfo {
+  id: string
+  name: string
+  description?: string
+  isCurrent?: boolean
+}
+
+export async function fetchAcpModels(
+  baseUrl: string,
+  acp: {
+    agent: string
+    command: string
+    args: string
+    model?: string
+    cwd?: string
+    env?: string
+    autoApprove?: boolean
+  },
+): Promise<{ models: AcpModelInfo[]; source?: string; note?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/acp/models`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acp }),
+    signal: AbortSignal.timeout(30000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    models?: AcpModelInfo[]
+    source?: string
+    note?: string
+  }
+  return {
+    models: data.models ?? [],
+    source: data.source,
+    note: data.note,
+  }
+}
+
+export async function detectAcpAgents(baseUrl: string): Promise<DetectedAcpAgent[]> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/acp/detect`, { signal: AbortSignal.timeout(8000) })
+    if (!response.ok) return []
+    const data = (await response.json()) as { agents?: DetectedAcpAgent[] }
+    return data.agents ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function testAcpAgent(
+  baseUrl: string,
+  acp: {
+    agent: string
+    command: string
+    args: string
+    model?: string
+    cwd?: string
+    env?: string
+    autoApprove?: boolean
+  },
+): Promise<AcpTestResult> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/acp/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acp }),
+    signal: AbortSignal.timeout(30000),
+  })
+  const data = (await response.json().catch(() => ({}))) as Partial<AcpTestResult> & {
+    error?: string
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      detail: data.detail || data.error || `测试失败（HTTP ${response.status}）`,
+    }
+  }
+  return {
+    ok: Boolean(data.ok),
+    agentName: data.agentName,
+    agentVersion: data.agentVersion,
+    protocolVersion: data.protocolVersion,
+    detail: data.detail || (data.ok ? 'ACP 握手成功' : 'ACP 握手失败'),
+  }
 }
 
 /* ── Edge TTS 音色与试听 ───────────────────────────────── */

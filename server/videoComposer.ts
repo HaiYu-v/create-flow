@@ -6,6 +6,64 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cacheMediaBuffer } from './mediaCache'
 
+export interface StoryboardSubtitleStyle {
+  /** Horizontal center position as percentage of video width (0-100, default 50) */
+  posX: number
+  /** Vertical center position as percentage of video height (0-100, default 66 = 垂直居中偏下) */
+  posY: number
+  /** Font size as percentage of min(width, height) (2.5-12, default 5.6) */
+  fontSizePct: number
+  /** Primary text color (#RRGGBB, default '#FFD83D' 黄字) */
+  color: string
+  /** Outline color (#RRGGBB, default '#000000' 黑边) */
+  outlineColor: string
+  /** Outline thickness (0-8, default 3.2) */
+  outlineWidth: number
+  /** Bold text (default true) */
+  bold: boolean
+}
+
+export const DEFAULT_STORYBOARD_SUBTITLE_STYLE: StoryboardSubtitleStyle = {
+  posX: 50,
+  posY: 66,
+  fontSizePct: 5.6,
+  color: '#FFD83D',
+  outlineColor: '#000000',
+  outlineWidth: 3.2,
+  bold: true,
+}
+
+export function normalizeSubtitleStyle(raw?: Partial<StoryboardSubtitleStyle> | null): StoryboardSubtitleStyle {
+  const clamp = (n: unknown, min: number, max: number, fallback: number) => {
+    const v = Number(n)
+    return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback
+  }
+  const hex = (v: unknown, fallback: string) =>
+    typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toUpperCase() : fallback
+  return {
+    posX: clamp(raw?.posX, 5, 95, DEFAULT_STORYBOARD_SUBTITLE_STYLE.posX),
+    posY: clamp(raw?.posY, 8, 94, DEFAULT_STORYBOARD_SUBTITLE_STYLE.posY),
+    fontSizePct: clamp(raw?.fontSizePct, 2.5, 12, DEFAULT_STORYBOARD_SUBTITLE_STYLE.fontSizePct),
+    color: hex(raw?.color, DEFAULT_STORYBOARD_SUBTITLE_STYLE.color),
+    outlineColor: hex(raw?.outlineColor, DEFAULT_STORYBOARD_SUBTITLE_STYLE.outlineColor),
+    outlineWidth: clamp(raw?.outlineWidth, 0, 8, DEFAULT_STORYBOARD_SUBTITLE_STYLE.outlineWidth),
+    bold: raw?.bold !== false,
+  }
+}
+
+function hexToAssColor(hex: string, alpha = 0): string {
+  const clean = hex.replace(/^#/, '')
+  if (clean.length !== 6) return '&H003DD8FF'
+  const r = clean.slice(0, 2).toUpperCase()
+  const g = clean.slice(2, 4).toUpperCase()
+  const b = clean.slice(4, 6).toUpperCase()
+  const a = Math.max(0, Math.min(255, Math.round(alpha)))
+    .toString(16)
+    .padStart(2, '0')
+    .toUpperCase()
+  return `&H${a}${b}${g}${r}`
+}
+
 export interface StoryboardVideoShot {
   id: string
   name: string
@@ -269,10 +327,18 @@ function buildAssContent(
   width: number,
   height: number,
   cues: Array<{ start: number; end: number; text: string }>,
+  rawStyle?: Partial<StoryboardSubtitleStyle> | null,
 ): string {
-  const fontSize = Math.max(22, Math.round(Math.min(width, height) * 0.052))
-  const marginV = Math.max(28, Math.round(height * 0.06))
-  const marginLR = Math.max(36, Math.round(width * 0.06))
+  const style = normalizeSubtitleStyle(rawStyle)
+  const fontSize = Math.max(18, Math.round(Math.min(width, height) * (style.fontSizePct / 100)))
+  const marginLR = Math.max(24, Math.round(width * 0.05))
+  const posX = Math.round((style.posX / 100) * width)
+  const posY = Math.round((style.posY / 100) * height)
+  const primaryAss = hexToAssColor(style.color, 0)
+  const outlineAss = hexToAssColor(style.outlineColor, 0)
+  const scaledOutline = Number(Math.max(0, style.outlineWidth * (fontSize / 48)).toFixed(1))
+  const shadow = scaledOutline > 0 ? Number(Math.max(0.8, scaledOutline * 0.35).toFixed(1)) : 0
+  const boldFlag = style.bold ? -1 : 0
 
   const header = `[Script Info]
 ScriptType: v4.00+
@@ -283,7 +349,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Microsoft YaHei,${fontSize},&H00FFFFFF,&H000000FF,&H00121212,&H64000000,0,0,0,0,100,100,0,0,1,2.5,1,2,${marginLR},${marginLR},${marginV},1
+Style: Default,Microsoft YaHei,${fontSize},${primaryAss},&H000000FF,${outlineAss},&H64000000,${boldFlag},0,0,0,100,100,0,0,1,${scaledOutline},${shadow},5,${marginLR},${marginLR},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -292,7 +358,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     .filter((c) => c.text.trim().length > 0 && c.end > c.start)
     .map(
       (c) =>
-        `Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Default,,0,0,0,,${escapeAssText(c.text)}`,
+        `Dialogue: 0,${formatAssTime(c.start)},${formatAssTime(c.end)},Default,,0,0,0,,{\\an5\\pos(${posX},${posY})}${escapeAssText(c.text)}`,
     )
   return header + lines.join('\n') + '\n'
 }
@@ -300,6 +366,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 export async function composeStoryboardVideo(options: {
   shots: StoryboardVideoShot[]
   nodeTitle?: string
+  subtitleStyle?: Partial<StoryboardSubtitleStyle> | null
 }): Promise<{ url: string; durationSec: number; shotCount: number }> {
   const validShots = options.shots.filter((s) => Boolean(s.image?.trim()))
   if (validShots.length === 0) {
@@ -419,7 +486,11 @@ export async function composeStoryboardVideo(options: {
 
     const outputPath = join(workDir, 'output.mp4')
     if (cues.length > 0) {
-      await writeFile(join(workDir, 'subs.ass'), buildAssContent(width, height, cues), 'utf-8')
+      await writeFile(
+        join(workDir, 'subs.ass'),
+        buildAssContent(width, height, cues, options.subtitleStyle),
+        'utf-8',
+      )
       await runBin(
         'ffmpeg',
         [

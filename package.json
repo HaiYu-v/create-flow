@@ -29,6 +29,7 @@
     "@webav/av-canvas": "^1.2.8",
     "@webav/av-cliper": "^1.2.8",
     "ai": "^7.0.177",
+    "ant-design-vue": "^4.2.6",
     "msedge-tts": "^2.1.1",
     "pinia": "4.1.0",
     "sortablejs": "^1.15.7",

@@ -11,6 +11,7 @@ import {
   Plus,
   X,
 } from '@lucide/vue'
+import AcpSettings from './AcpSettings.vue'
 import CliSettings from './CliSettings.vue'
 import ModelPickerDialog from './ModelPickerDialog.vue'
 import TtsSettings from './TtsSettings.vue'
@@ -52,9 +53,9 @@ const toast = useToastStore()
 type AddMode = 'catalog' | 'custom'
 
 const apiProviders = computed(() =>
-  models.providers.filter((provider) => provider.protocol !== 'local-cli'),
+  models.providers.filter((provider) => provider.protocol !== 'local-cli' && provider.protocol !== 'acp'),
 )
-const apiProtocols = PROTOCOLS.filter((protocol) => protocol.id !== 'local-cli')
+const apiProtocols = PROTOCOLS.filter((protocol) => protocol.id !== 'local-cli' && protocol.id !== 'acp')
 
 const editingId = ref<string | null>(null)
 const adding = ref(false)
@@ -1400,6 +1401,11 @@ function setProtocol(value: string) {
     <!-- 本地 CLI -->
     <div class="mt-6">
       <CliSettings />
+    </div>
+
+    <!-- ACP (Agent Client Protocol) -->
+    <div class="mt-6">
+      <AcpSettings />
     </div>
 
     <!-- TTS 语音合成 -->

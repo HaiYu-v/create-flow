@@ -1,0 +1,152 @@
+import { computed, watch } from 'vue'
+import { useGraphStore } from '@/stores/useGraphStore'
+import { useModelStore } from '@/stores/useModelStore'
+import type { GraphNodeData, NodeKind } from '@/types/graph'
+
+const PURE_DATA_KINDS = new Set<NodeKind>([
+  'text-input',
+  'image-input',
+  'material-list',
+  'prompt-template',
+])
+
+export interface ConnectedReactTool {
+  id: string
+  name: string
+  kind: NodeKind
+  locked: boolean
+}
+
+export interface UseReactNodeOptions {
+  toolHandles?: string[]
+  defaultMaxSteps?: number
+  preferOnlineModel?: boolean
+}
+
+/**
+ * Shared ReAct node composable (model selection, maxSteps, connected tools, status label).
+ * Used as the frontend base by `AgentNode` (`ReAct`) and derived ReAct nodes like `ApiFilterNode`.
+ */
+export function useReactNode(
+  getId: () => string,
+  getData: () => GraphNodeData,
+  options: UseReactNodeOptions = {},
+) {
+  const graph = useGraphStore()
+  const models = useModelStore()
+  const toolHandles = new Set(options.toolHandles ?? ['tools'])
+  const defaultMaxSteps = options.defaultMaxSteps ?? 20
+  const preferOnlineModel = options.preferOnlineModel ?? true
+
+  const textModelGroups = computed(() => models.groupedModelsFor('text'))
+
+  const model = computed({
+    get: () => String(getData().widgets.model ?? ''),
+    set: (v: string) => graph.updateWidget(getId(), 'model', v),
+  })
+
+  watch(
+    textModelGroups,
+    (groups) => {
+      if (!model.value) {
+        const apiGroup = preferOnlineModel
+          ? groups.find((g) => g.id !== 'local-cli' && g.models.length > 0)
+          : undefined
+        const first = apiGroup?.models[0]?.id ?? groups[0]?.models[0]?.id
+        if (first) model.value = first
+      }
+    },
+    { immediate: true },
+  )
+
+  const maxSteps = computed({
+    get: () => {
+      const n = Number(getData().widgets.maxSteps)
+      return Number.isFinite(n) && n >= 2 ? Math.min(50, Math.round(n)) : defaultMaxSteps
+    },
+    set: (v: number) => {
+      const n = Number(v)
+      const clamped = Number.isFinite(n) ? Math.max(2, Math.min(50, Math.round(n))) : defaultMaxSteps
+      graph.updateWidget(getId(), 'maxSteps', clamped)
+    },
+  })
+
+  const connectedTools = computed<ConnectedReactTool[]>(() => {
+    const id = getId()
+    const list: ConnectedReactTool[] = []
+    for (const edge of graph.edges) {
+      if (edge.target !== id || !edge.targetHandle || !toolHandles.has(edge.targetHandle)) continue
+      const src = graph.nodes.find((n) => n.id === edge.source)
+      if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
+      list.push({
+        id: src.id,
+        name: src.data.title.trim() || src.id,
+        kind: src.data.kind,
+        locked: src.data.locked === true,
+      })
+    }
+    return list
+  })
+
+  const statusLabel = computed(() => {
+    const st = getData().state
+    if (st === 'running') return '执行中…'
+    if (st === 'done') return '已完成'
+    if (st === 'error') return '执行失败'
+    return '待执行'
+  })
+
+  function toolBadgeClass(kind: NodeKind): string {
+    if (kind === 'agent-memory') return 'bg-violet-500/15 text-violet-300'
+    if (kind === 'python-scripts') return 'bg-amber-500/15 text-amber-300'
+    if (kind === 'ego-skill') return 'bg-cyan-500/15 text-cyan-300'
+    if (kind === 'json-preview') return 'bg-teal-500/15 text-teal-300'
+    if (kind === 'vector-kb') return 'bg-indigo-500/15 text-indigo-300'
+    if (kind === 'api-request') return 'bg-emerald-500/15 text-emerald-300'
+    return 'bg-sky-500/15 text-sky-300'
+  }
+
+  const toolNotes = computed<Record<string, string>>(() => {
+    const raw = getData().widgets.toolNotes
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string') out[k] = v
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function getToolNote(toolNodeId: string): string {
+    return toolNotes.value[toolNodeId] ?? ''
+  }
+
+  function setToolNote(toolNodeId: string, note: string) {
+    const next = { ...toolNotes.value }
+    if (note) {
+      next[toolNodeId] = note
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolNotes', JSON.stringify(next))
+  }
+
+  return {
+    textModelGroups,
+    model,
+    maxSteps,
+    connectedTools,
+    statusLabel,
+    toolBadgeClass,
+    toolNotes,
+    getToolNote,
+    setToolNote,
+  }
+}

@@ -14,12 +14,12 @@ const LEVEL_LABEL: Record<string, string> = {
   run: 'RUN',
 }
 
-const LEVEL_CLASS: Record<string, string> = {
-  info: 'text-ui-500',
-  ok: 'text-success',
-  warn: 'text-warn',
-  error: 'text-danger',
-  run: 'text-accent-hi',
+const LEVEL_COLOR: Record<string, string> = {
+  info: 'default',
+  ok: 'success',
+  warn: 'warning',
+  error: 'error',
+  run: 'processing',
 }
 
 watch(
@@ -41,31 +41,25 @@ watch(
 </script>
 
 <template>
-  <section class="flex h-[172px] shrink-0 flex-col bg-ui-900">
-    <header class="flex h-8 shrink-0 items-center gap-2 px-3">
+  <section class="flex h-[172px] shrink-0 flex-col border-t border-line bg-ui-900">
+    <header class="flex h-8 shrink-0 items-center gap-2 border-b border-line/60 px-3">
       <Terminal :size="11" class="text-ui-400" />
       <span class="label-cap">执行日志</span>
-      <span class="mono rounded bg-ui-800 px-1.5 py-[1px] text-[9px] text-ui-400">
-        {{ task.logs.length }}
-      </span>
-      <span v-if="task.taskId" class="mono truncate text-[9px] text-ui-500">
+      <a-tag class="mono text-[9.5px]">{{ task.logs.length }}</a-tag>
+      <span v-if="task.taskId" class="mono truncate text-[9.5px] text-ui-500">
         任务 {{ task.taskId.slice(0, 8) }}
       </span>
-      <div class="ml-auto flex items-center gap-1">
-        <button
-          class="grid size-5 place-items-center rounded text-ui-400 transition hover:bg-[var(--overlay-soft)] hover:text-ui-100"
-          title="清空日志"
-          @click="task.logs = []"
-        >
-          <Trash :size="10" />
-        </button>
-        <button
-          class="grid size-5 place-items-center rounded text-ui-400 transition hover:bg-[var(--overlay-soft)] hover:text-ui-100"
-          title="收起"
-          @click="task.logOpen = false"
-        >
-          <X :size="11" />
-        </button>
+      <div class="ml-auto flex items-center gap-0.5">
+        <a-tooltip title="清空日志">
+          <a-button type="text" size="small" class="size-6 p-0" @click="task.logs = []">
+            <Trash :size="11" />
+          </a-button>
+        </a-tooltip>
+        <a-tooltip title="收起">
+          <a-button type="text" size="small" class="size-6 p-0" @click="task.logOpen = false">
+            <X :size="12" />
+          </a-button>
+        </a-tooltip>
       </div>
     </header>
 
@@ -76,12 +70,15 @@ watch(
       <div
         v-for="entry in task.logs"
         :key="entry.id"
-        class="flex items-baseline gap-2 px-3 py-[1.5px] transition hover:bg-[var(--overlay-faint)]"
+        class="flex items-baseline gap-2 px-3 py-[2px] transition hover:bg-[var(--overlay-faint)]"
       >
         <span class="shrink-0 text-ui-600">{{ entry.at }}</span>
-        <span class="w-7 shrink-0 text-[9px] font-semibold" :class="LEVEL_CLASS[entry.level]">
-          {{ LEVEL_LABEL[entry.level] }}
-        </span>
+        <a-tag
+          :color="LEVEL_COLOR[entry.level] ?? 'default'"
+          class="px-1 text-[9px] leading-[14px]"
+        >
+          {{ LEVEL_LABEL[entry.level] ?? entry.level }}
+        </a-tag>
         <span class="min-w-0 break-all text-ui-200">{{ entry.text }}</span>
       </div>
     </div>

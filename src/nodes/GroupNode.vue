@@ -93,7 +93,7 @@ async function requestUngroup() {
 <template>
   <div
     ref="rootEl"
-    class="group relative flex h-full w-full flex-col rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150"
+    class="group pointer-events-none relative flex h-full w-full flex-col rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150"
     :class="[
       locked
         ? 'border-warn/45 bg-warn/[0.035]'
@@ -103,7 +103,7 @@ async function requestUngroup() {
     ]"
   >
     <header
-      class="flex h-9 shrink-0 cursor-grab items-center gap-2 px-3 active:cursor-grabbing"
+      class="group-drag-handle pointer-events-auto flex h-9 shrink-0 cursor-grab items-center gap-2 px-3 active:cursor-grabbing"
     >
       <span
         class="grid size-5 shrink-0 place-items-center rounded-md bg-[var(--overlay-soft)]"
@@ -164,17 +164,17 @@ async function requestUngroup() {
 
     <!-- resize handles -->
     <div
-      class="nodrag nopan absolute bottom-3 right-0 top-9 w-[6px] cursor-ew-resize"
+      class="nodrag nopan pointer-events-auto absolute bottom-3 right-0 top-9 w-[6px] cursor-ew-resize"
       title="拖动调整分组宽度"
       @mousedown="startResize('e', $event)"
     />
     <div
-      class="nodrag nopan absolute bottom-0 left-3 right-3 h-[6px] cursor-ns-resize"
+      class="nodrag nopan pointer-events-auto absolute bottom-0 left-3 right-3 h-[6px] cursor-ns-resize"
       title="拖动调整分组高度"
       @mousedown="startResize('s', $event)"
     />
     <div
-      class="nodrag nopan absolute bottom-0 right-0 grid size-4 cursor-nwse-resize place-items-end p-[4px] opacity-0 transition-opacity group-hover:opacity-100"
+      class="nodrag nopan pointer-events-auto absolute bottom-0 right-0 grid size-4 cursor-nwse-resize place-items-end p-[4px] opacity-0 transition-opacity group-hover:opacity-100"
       title="拖动调整分组大小"
       @mousedown="startResize('se', $event)"
     >

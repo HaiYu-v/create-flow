@@ -7,8 +7,9 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { z } from 'zod'
-import type { CliConfig } from '../src/types/model'
+import type { AcpConfig, CliConfig } from '../src/types/model'
 import type { PlanStep } from '../src/types/plan'
+import { runAcpPrompt } from './acpRunner'
 import { runCliPrompt } from './cliRunner'
 import { resolveCredential } from './credentials'
 import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from './mediaCache'
@@ -23,6 +24,21 @@ import { resolvePublishTags } from '../src/data/publishTags'
 import { launchSiteSession } from './siteSessionRunner'
 import { withMaterialMcpTools } from './materialMcpClient'
 import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
+import { isPreviewWorkNodeKind, PREVIEW_WORK_PLATFORM_MAP } from '../src/data/previewWorkPlatforms'
+import { searchKb, type EmbedConfig } from './vectorStore'
+import {
+  ApiFilterReactAgent,
+  ChatAgentRunner,
+  compactChatHistory,
+  compactForPrompt,
+  extractStrictJson,
+  locatePrimaryArray,
+  parseBoundAgentTools,
+  ReactAgentRunner,
+  REQUIRE_JSON_SYSTEM_RULE,
+  type AgentToolRecord,
+  type ChatTurnMessage,
+} from './reactAgent'
 
 export interface AutoExecuteResult {
   handled: boolean
@@ -171,6 +187,17 @@ function parseCliConfig(raw: string): CliConfig | null {
   return null
 }
 
+function parseAcpConfig(raw: string): AcpConfig | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as AcpConfig
+    if (parsed && typeof parsed.command === 'string') return parsed
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
 async function callAiText(
   prompt: string,
   imageUrl: string | undefined,
@@ -179,23 +206,73 @@ async function callAiText(
   onStreamText?: (fullText: string) => void,
   tools?: Record<string, Tool>,
 ): Promise<AutoExecuteResult> {
+  const requireJson = step.params?.__requireJsonOutput === true
+
   if (paramStr(step, 'modelProtocol') === 'local-cli') {
     const cli = parseCliConfig(paramStr(step, 'cliConfig'))
     if (!cli) {
       throw new Error(`节点「${step.title}」缺少本地 CLI 配置`)
     }
-    const finalPrompt = imageUrl ? `${prompt}\n\n[参考图片]: ${imageUrl}` : prompt
+    const basePrompt = imageUrl ? `${prompt}\n\n[参考图片]: ${imageUrl}` : prompt
+    const finalPrompt = requireJson ? `${basePrompt}\n\n${REQUIRE_JSON_SYSTEM_RULE}` : basePrompt
     const rawTimeout = step.params?.timeoutMs
     const timeoutMs =
       rawTimeout !== undefined && Number.isFinite(Number(rawTimeout))
         ? Math.max(0, Number(rawTimeout))
         : undefined
     const res = await runCliPrompt({ cli, prompt: finalPrompt, onStreamText, timeoutMs })
+    if (requireJson) {
+      const parsed = extractStrictJson(res.text)
+      if (!parsed.ok) {
+        throw new Error(`节点「${step.title}」下游已接入「JSON 预览」，但模型输出不是合法的 JSON 数据`)
+      }
+      onStreamText?.(parsed.formatted)
+      return {
+        handled: true,
+        outputs: { TEXT: parsed.formatted, JSON: parsed.formatted },
+        previewText: parsed.formatted,
+        logMessage: `本地 CLI (${res.commandLabel}) 生成了 JSON（${parsed.formatted.length} 字）`,
+      }
+    }
     return {
       handled: true,
       outputs: { TEXT: res.text },
       previewText: res.text,
       logMessage: `本地 CLI (${res.commandLabel}) 生成了 ${res.text.length} 字`,
+    }
+  }
+
+  if (paramStr(step, 'modelProtocol') === 'acp') {
+    const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
+    if (!acp) {
+      throw new Error(`节点「${step.title}」缺少 ACP 配置`)
+    }
+    const basePrompt = imageUrl ? `${prompt}\n\n[参考图片]: ${imageUrl}` : prompt
+    const finalPrompt = requireJson ? `${basePrompt}\n\n${REQUIRE_JSON_SYSTEM_RULE}` : basePrompt
+    const rawTimeout = step.params?.timeoutMs
+    const timeoutMs =
+      rawTimeout !== undefined && Number.isFinite(Number(rawTimeout))
+        ? Math.max(0, Number(rawTimeout))
+        : undefined
+    const res = await runAcpPrompt({ acp, prompt: finalPrompt, onStreamText, timeoutMs })
+    if (requireJson) {
+      const parsed = extractStrictJson(res.text)
+      if (!parsed.ok) {
+        throw new Error(`节点「${step.title}」下游已接入「JSON 预览」，但 ACP 输出不是合法的 JSON 数据`)
+      }
+      onStreamText?.(parsed.formatted)
+      return {
+        handled: true,
+        outputs: { TEXT: parsed.formatted, JSON: parsed.formatted },
+        previewText: parsed.formatted,
+        logMessage: `ACP (${res.commandLabel}) 生成了 JSON（${parsed.formatted.length} 字）`,
+      }
+    }
+    return {
+      handled: true,
+      outputs: { TEXT: res.text },
+      previewText: res.text,
+      logMessage: `ACP (${res.commandLabel}) 生成了 ${res.text.length} 字`,
     }
   }
 
@@ -208,8 +285,9 @@ async function callAiText(
   }
 
   const modelId = paramStr(step, 'model', process.env.CREATEFLOW_TEXT_MODEL || 'gpt-4o-mini')
-  const maxOutputTokens = Number(step.params?.length) || 512
-  const temperature = Number(step.params?.temperature ?? 0.7)
+  const rawLen = Number(step.params?.length) || 512
+  const maxOutputTokens = requireJson ? Math.max(rawLen, 2048) : rawLen
+  const temperature = requireJson ? Math.min(Number(step.params?.temperature ?? 0.3), 0.3) : Number(step.params?.temperature ?? 0.7)
   const model = buildLanguageModel(
     cfg,
     modelId,
@@ -221,6 +299,7 @@ async function callAiText(
   const result = imageUrl
     ? streamText({
         model,
+        ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
         maxOutputTokens,
         temperature,
         ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
@@ -236,6 +315,7 @@ async function callAiText(
       })
     : streamText({
         model,
+        ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
         maxOutputTokens,
         temperature,
         ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
@@ -292,6 +372,32 @@ async function callAiText(
       }
     }
     throw new Error(`模型返回空内容 (model=${modelId}, finishReason=${finishReason})`)
+  }
+
+  if (requireJson) {
+    let parsed = extractStrictJson(text)
+    if (!parsed.ok) {
+      onStreamText?.('下游已接入 JSON 预览，正在自动修正为合法 JSON…')
+      const repair = await generateText({
+        model,
+        system: REQUIRE_JSON_SYSTEM_RULE,
+        prompt: `请将以下内容整理并转换为严格合法的纯 JSON（推荐对象数组 [...] 或对象 {...}），不要包含任何 Markdown 代码块或解释文字：\n\n${text}`,
+        temperature: 0.1,
+        maxOutputTokens: Math.max(maxOutputTokens, 2048),
+      })
+      parsed = extractStrictJson(repair.text)
+    }
+    if (!parsed.ok) {
+      throw new Error(`节点「${step.title}」下游已接入「JSON 预览」，但模型未能生成合法的 JSON 数据`)
+    }
+    text = parsed.formatted
+    emitPreview(true)
+    return {
+      handled: true,
+      outputs: { TEXT: text, JSON: text },
+      previewText: text,
+      logMessage: `Vercel AI SDK (${modelId}) 生成了 JSON（${text.length} 字）`,
+    }
   }
 
   emitPreview(true)
@@ -587,11 +693,16 @@ async function runStoryboardReactAgent(
   runId: string,
   onStepOutputs?: (outputs: Record<string, string>) => void,
 ): Promise<{ rows: ShotRow[]; note: string }> {
-  // Local CLI mode for storyboard text generation
-  if (paramStr(textStep, 'modelProtocol') === 'local-cli') {
-    const cli = parseCliConfig(paramStr(textStep, 'cliConfig'))
-    if (!cli) {
+  // Local CLI / ACP mode for storyboard text generation
+  if (paramStr(textStep, 'modelProtocol') === 'local-cli' || paramStr(textStep, 'modelProtocol') === 'acp') {
+    const isAcp = paramStr(textStep, 'modelProtocol') === 'acp'
+    const cli = isAcp ? null : parseCliConfig(paramStr(textStep, 'cliConfig'))
+    const acp = isAcp ? parseAcpConfig(paramStr(textStep, 'acpConfig')) : null
+    if (!isAcp && !cli) {
       throw new Error('分镜文本模型缺少本地 CLI 配置')
+    }
+    if (isAcp && !acp) {
+      throw new Error('分镜文本模型缺少 ACP 配置')
     }
     const cliPrompt = `你是一名专业的影视分镜师。请严格按照以下文案的完整结构与叙事节奏逐一拆解分镜：
 1. 完整覆盖文案中的所有章节、段落、情节或要点，严禁删减或压缩数量，顺序与文案完全一致。
@@ -605,10 +716,12 @@ ${sys ? `4. 统一提示词与属性要求：${sys}\n` : ''}
 
 文案内容：
 ${script}`
-    const res = await runCliPrompt({ cli, prompt: cliPrompt })
+    const res = isAcp
+      ? await runAcpPrompt({ acp: acp!, prompt: cliPrompt })
+      : await runCliPrompt({ cli: cli!, prompt: cliPrompt })
     const generated = parseStoryboardJsonArray(res.text)
     if (generated.length === 0) {
-      throw new Error(`本地 CLI（${res.commandLabel}）未返回有效的分镜 JSON 数组`)
+      throw new Error(`${isAcp ? 'ACP' : '本地 CLI'}（${res.commandLabel}）未返回有效的分镜 JSON 数组`)
     }
     const count = Math.max(rows.length, generated.length)
     const merged: ShotRow[] = []
@@ -1101,6 +1214,23 @@ export async function runAutoExecutor(
       }
     }
 
+    case 'json-preview': {
+      const raw = (resolvedInputs.in ?? resolvedInputs.text ?? '').trim()
+      const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
+      const extracted = extractStrictJson(raw)
+      const formatted = extracted.ok ? extracted.formatted : raw
+      const isJson = extracted.ok
+      return {
+        handled: true,
+        outputs: {
+          ...(formatted ? { OUT: formatted, JSON: formatted, TEXT: formatted } : {}),
+          ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
+        },
+        previewText: formatted || undefined,
+        logMessage: isJson ? '已更新 JSON 预览' : '已更新文本预览',
+      }
+    }
+
     case 'api-request': {
       const method = paramStr(step, 'method', 'GET').toUpperCase()
       const urlTemplate = paramStr(step, 'url') || (resolvedInputs.url ?? '').trim()
@@ -1411,94 +1541,12 @@ export async function runAutoExecutor(
       const rawMaxSteps = Number(step.params?.maxSteps)
       const maxSteps = Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 15
 
-      const locatePrimaryArray = (
-        root: unknown,
-      ): { path: string[]; items: unknown[]; meta: Record<string, unknown> } | null => {
-        const extractScalarMeta = (obj: unknown, prefix = '', depth = 0): Record<string, unknown> => {
-          const out: Record<string, unknown> = {}
-          if (!obj || typeof obj !== 'object' || Array.isArray(obj) || depth > 2) return out
-          for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-            const p = prefix ? `${prefix}.${k}` : k
-            if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-              out[p] = typeof v === 'string' && v.length > 160 ? `${v.slice(0, 160)}…` : v
-            } else if (typeof v === 'object' && !Array.isArray(v) && depth < 2) {
-              Object.assign(out, extractScalarMeta(v, p, depth + 1))
-            }
-          }
-          return out
-        }
+      // Parse bound ReAct tools (api-request, plus any inherited ReAct tools like memory / python-scripts / ego-skill)
+      const boundTools = parseBoundAgentTools(step)
+      const hasApiTool = boundTools.some((t) => t.toolKind === 'api-request' && t.step)
 
-        if (Array.isArray(root)) {
-          return { path: [], items: root, meta: {} }
-        }
-        if (root && typeof root === 'object') {
-          const queue: Array<{ path: string[]; val: unknown; depth: number }> = [
-            { path: [], val: root, depth: 0 },
-          ]
-          while (queue.length > 0) {
-            const cur = queue.shift()!
-            if (Array.isArray(cur.val)) {
-              return { path: cur.path, items: cur.val, meta: extractScalarMeta(root) }
-            }
-            if (cur.val && typeof cur.val === 'object' && cur.depth < 4) {
-              for (const [k, v] of Object.entries(cur.val as Record<string, unknown>)) {
-                if (v && typeof v === 'object') {
-                  queue.push({ path: [...cur.path, k], val: v, depth: cur.depth + 1 })
-                }
-              }
-            }
-          }
-        }
-        return null
-      }
-
-      const compactForPrompt = (val: unknown, depth = 0): unknown => {
-        if (val === null || val === undefined) return val
-        if (typeof val === 'string') {
-          if (val.startsWith('data:image/')) return '[base64_image]'
-          return val.length > 240 ? `${val.slice(0, 240)}…` : val
-        }
-        if (typeof val === 'number' || typeof val === 'boolean') return val
-        if (Array.isArray(val)) {
-          if (depth >= 2) return `[Array(${val.length})]`
-          return val.slice(0, 5).map((x) => compactForPrompt(x, depth + 1))
-        }
-        if (typeof val === 'object') {
-          if (depth >= 3) return '[Object]'
-          const out: Record<string, unknown> = {}
-          const entries = Object.entries(val as Record<string, unknown>).slice(0, 18)
-          for (const [k, v] of entries) {
-            out[k] = compactForPrompt(v, depth + 1)
-          }
-          return out
-        }
-        return String(val)
-      }
-
-      // Check if one or more `api-request` nodes are bound as ReAct tools
-      interface BoundApiTool {
-        nodeId: string
-        name: string
-        step: PlanStep
-      }
-      let boundApiTools: BoundApiTool[] = []
-      const rawToolsJson = paramStr(step, 'apiToolsJson')
-      if (rawToolsJson) {
-        try {
-          const parsed = JSON.parse(rawToolsJson) as unknown
-          if (Array.isArray(parsed)) {
-            boundApiTools = parsed.filter(
-              (t): t is BoundApiTool =>
-                Boolean(t && typeof t === 'object' && typeof (t as BoundApiTool).nodeId === 'string' && (t as BoundApiTool).step),
-            )
-          }
-        } catch {
-          boundApiTools = []
-        }
-      }
-
-      // === Mode A: ReAct Agent Loop with connected `api-request` nodes as callable tools ===
-      if (boundApiTools.length > 0) {
+      // === Mode A: ReAct Agent Loop (inherits directly from ReactAgentRunner) ===
+      if (hasApiTool) {
         const cfg = getApiConfig(step)
         if (!cfg) {
           return {
@@ -1515,295 +1563,27 @@ export async function runAutoExecutor(
           `${step.id}-react`,
         )
 
-        interface CallBatch {
-          callId: number
-          toolName: string
-          rawRoot: unknown
-          arrayPath: string[]
-          items: unknown[]
-        }
-
-        const batches: CallBatch[] = []
-        const keptItems: unknown[] = []
-        const keptFingerprints = new Set<string>()
-        let finishSummary = ''
-
-        const getForwardedInputsForTool = (nodeId: string): Record<string, string> => {
-          const prefix = `__apiTool__${nodeId}__`
-          const out: Record<string, string> = {}
-          for (const [k, v] of Object.entries(resolvedInputs)) {
-            if (k.startsWith(prefix)) {
-              out[k.slice(prefix.length)] = v
-            }
-          }
-          return out
-        }
-
-        const tools = {
-          call_api: tool({
-            description:
-              '调用已连入的 API 请求组件获取一页数据。可通过 vars 注入/覆盖 {{变量名}}，通过 queryOverrides 设置/覆盖 URL Query 参数（如分页 page、cursor），通过 bodyPatch 合并修改 JSON 请求体字段。返回 callId、分页元信息 paginationMeta 以及带 _idx 编号的本页数据摘要。',
-            inputSchema: z.object({
-              toolName: z
-                .string()
-                .optional()
-                .describe('要调用的 API 组件名称；仅接入 1 个 API 组件时可省略'),
-              vars: z
-                .record(z.string(), z.string())
-                .optional()
-                .describe('注入或覆盖 {{变量名}} 的键值对，如 { "page": "2", "cursor": "xxx" }'),
-              queryOverrides: z
-                .record(z.string(), z.string())
-                .optional()
-                .describe('直接新增或覆盖 URL Query 参数，如 { "page": "2", "page_size": "20" }'),
-              bodyPatch: z
-                .record(z.string(), z.unknown())
-                .optional()
-                .describe('浅合并到 JSON 请求体中的字段，如 { "page": 2, "cursor": "xxx" }'),
-            }),
-            execute: async ({ toolName, vars, queryOverrides, bodyPatch }) => {
-              const target =
-                (toolName ? boundApiTools.find((t) => t.name === toolName) : undefined) ??
-                boundApiTools[0]
-              if (!target) {
-                return { ok: false, error: '未找到可调用的 API 组件' }
-              }
-
-              const clonedParams: Record<string, string | number | boolean> = { ...target.step.params }
-              clonedParams.concurrency = 1
-              clonedParams.batchMode = 'single'
-
-              // Apply queryOverrides to queryParams
-              if (queryOverrides && Object.keys(queryOverrides).length > 0) {
-                let qRows: Array<{ key: string; value: string; enabled: boolean }> = []
-                try {
-                  const p = JSON.parse(String(clonedParams.queryParams ?? '[]')) as unknown
-                  if (Array.isArray(p)) qRows = p as Array<{ key: string; value: string; enabled: boolean }>
-                } catch {
-                  qRows = []
-                }
-                for (const [k, v] of Object.entries(queryOverrides)) {
-                  const existing = qRows.find((r) => r.key === k)
-                  if (existing) {
-                    existing.value = String(v)
-                    existing.enabled = true
-                  } else {
-                    qRows.push({ key: k, value: String(v), enabled: true })
-                  }
-                }
-                clonedParams.queryParams = JSON.stringify(qRows)
-              }
-
-              // Apply bodyPatch to JSON body
-              if (bodyPatch && Object.keys(bodyPatch).length > 0) {
-                let baseObj: Record<string, unknown> = {}
-                const rawBody = String(clonedParams.body ?? '').trim()
-                if (rawBody) {
-                  try {
-                    const parsedBody = JSON.parse(rawBody) as unknown
-                    if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
-                      baseObj = parsedBody as Record<string, unknown>
-                    }
-                  } catch {
-                    /* ignore non-JSON body */
-                  }
-                }
-                clonedParams.body = JSON.stringify({ ...baseObj, ...bodyPatch }, null, 2)
-                if (!clonedParams.bodyType || clonedParams.bodyType === 'none') {
-                  clonedParams.bodyType = 'json'
-                }
-              }
-
-              const callStep: PlanStep = {
-                ...target.step,
-                params: clonedParams,
-              }
-              const callInputs: Record<string, string> = {
-                ...getForwardedInputsForTool(target.nodeId),
-                ...(vars ?? {}),
-              }
-
-              const callId = batches.length + 1
-              onStreamText?.(
-                `第 ${callId} 次调用「${target.name}」获取数据中…（当前已保留 ${keptItems.length} 条）`,
-              )
-
-              try {
-                const execRes = await runAutoExecutor(callStep, callInputs, `${runId}-c${callId}`)
-                const txt = (execRes.previewText ?? execRes.outputs?.JSON ?? execRes.outputs?.TEXT ?? '').trim()
-                if (!txt) {
-                  return { ok: true, callId, toolName: target.name, itemCount: 0, items: [], rawSnippet: '' }
-                }
-                let parsed: unknown
-                try {
-                  parsed = JSON.parse(txt) as unknown
-                } catch {
-                  return {
-                    ok: true,
-                    callId,
-                    toolName: target.name,
-                    isJson: false,
-                    rawSnippet: txt.slice(0, 1200),
-                  }
-                }
-
-                const located = locatePrimaryArray(parsed)
-                const items = located?.items ?? []
-                const arrayPath = located?.path ?? []
-                batches.push({
-                  callId,
-                  toolName: target.name,
-                  rawRoot: parsed,
-                  arrayPath,
-                  items,
-                })
-
-                onStreamText?.(
-                  `第 ${callId} 次调用「${target.name}」返回 ${items.length} 条，正在评估筛选…（已保留 ${keptItems.length} 条）`,
-                )
-
-                return {
-                  ok: true,
-                  callId,
-                  toolName: target.name,
-                  paginationMeta: located?.meta ?? {},
-                  itemCount: items.length,
-                  items: items.slice(0, 50).map((it, idx) => ({
-                    _idx: idx,
-                    data: compactForPrompt(it),
-                  })),
-                }
-              } catch (err) {
-                return {
-                  ok: false,
-                  callId,
-                  toolName: target.name,
-                  error: err instanceof Error ? err.message : String(err),
-                }
-              }
-            },
-          }),
-
-          keep_items: tool({
-            description:
-              '从某次 call_api 返回的批次中，按 _idx 编号保留符合用户筛选要求的原始数据条目（自动去重）。',
-            inputSchema: z.object({
-              callId: z.number().int().min(1).describe('call_api 返回的 callId'),
-              indices: z.array(z.number().int().min(0)).describe('符合筛选要求的数据 _idx 编号列表'),
-            }),
-            execute: async ({ callId, indices }) => {
-              const batch = batches.find((b) => b.callId === callId)
-              if (!batch) {
-                return { ok: false, error: `未找到 callId=${callId} 对应的数据批次` }
-              }
-              let newlyAdded = 0
-              for (const idx of indices) {
-                if (maxKeep > 0 && keptItems.length >= maxKeep) break
-                if (idx < 0 || idx >= batch.items.length) continue
-                const item = batch.items[idx]
-                const fp = JSON.stringify(item)
-                if (keptFingerprints.has(fp)) continue
-                keptFingerprints.add(fp)
-                keptItems.push(item)
-                newlyAdded++
-              }
-              onStreamText?.(
-                `已调用 API ${batches.length} 次，累计保留 ${keptItems.length}${maxKeep > 0 ? `/${maxKeep}` : ''} 条符合条件的数据…`,
-              )
-              return {
-                ok: true,
-                newlyAdded,
-                keptTotal: keptItems.length,
-                reachedMaxKeep: maxKeep > 0 && keptItems.length >= maxKeep,
-              }
-            },
-          }),
-
-          get_progress: tool({
-            description: '查看当前已调用 API 次数、已保留数据条数及上限。',
-            inputSchema: z.object({}),
-            execute: async () => ({
-              totalCalls: batches.length,
-              keptTotal: keptItems.length,
-              maxKeep,
-              availableTools: boundApiTools.map((t) => ({
-                name: t.name,
-                method: t.step.params.method,
-                url: t.step.params.url,
-              })),
-            }),
-          }),
-
-          finish_filter: tool({
-            description: '当已收集够满足要求的数据、或分页已到达末尾没有更多数据时调用此工具结束筛选。',
-            inputSchema: z.object({
-              summary: z.string().describe('简短中文总结（说明共调用了几页/几次、保留了多少条）'),
-            }),
-            execute: async ({ summary }) => {
-              finishSummary = summary
-              return { done: true, keptTotal: keptItems.length, summary }
-            },
-          }),
-        }
-
-        const toolsDesc = boundApiTools
-          .map(
-            (t) =>
-              `- 「${t.name}」: ${String(t.step.params.method ?? 'GET')} ${String(t.step.params.url ?? '')}`,
-          )
-          .join('\n')
-
-        const systemPrompt = [
-          '你是一个具备 ReAct 工具循环能力的 API 数据采集与筛选 Agent。你可以自主多次调用已连入的 API 请求组件（如翻页/游标分页），逐批审查返回的数据，只保留符合用户筛选条件的条目。',
-          '',
-          '已接入的可调用 API 工具：',
-          toolsDesc,
-          '',
-          apiDoc ? `【用户提供的 API 调用与分页说明】\n${apiDoc}\n` : '',
-          `【数据筛选要求】\n${userCriteria}`,
-          maxKeep > 0 ? `\n【数量上限】最多保留 ${maxKeep} 条；一旦 keptTotal 达到 ${maxKeep} 条请立即调用 finish_filter 结束。` : '',
-          '',
-          '工作流程（ReAct）：',
-          '1. 调用 call_api 获取第 1 页（或按 API 调用说明传入初始参数）。',
-          '2. 仔细审查本页返回的 items，将所有符合筛选要求的 _idx 通过 keep_items 保留。',
-          '3. 根据 paginationMeta（如 has_more、cursor、next_cursor、total、page）以及用户的 API 调用说明与数量要求，决定是否继续调用 call_api 拉取下一页；若没有更多数据、本页返回 0 条、或已达保留数量上限，则立即调用 finish_filter 结束。',
-          '4. 严禁编造数据；所有保留的数据均由 keep_items 直接取自原始 API 响应。',
-        ]
-          .filter(Boolean)
-          .join('\n')
-
-        const result = await generateText({
-          model,
-          system: systemPrompt,
-          prompt: '请开始按要求调用 API 获取数据并筛选保留符合条件的条目。',
-          tools,
-          temperature: 0.1,
-          maxOutputTokens: 4096,
-          stopWhen: [stepCountIs(maxSteps), hasToolCall('finish_filter')],
-        })
-
-        // Rebuild output preserving the wrapper structure of the first successful API batch
-        let resultRoot: unknown = keptItems
-        const firstBatch = batches[0]
-        if (firstBatch && firstBatch.arrayPath.length > 0 && firstBatch.rawRoot && typeof firstBatch.rawRoot === 'object') {
-          const cloned = JSON.parse(JSON.stringify(firstBatch.rawRoot)) as Record<string, unknown>
-          let cursor: Record<string, unknown> = cloned
-          for (let i = 0; i < firstBatch.arrayPath.length - 1; i++) {
-            cursor = cursor[firstBatch.arrayPath[i]] as Record<string, unknown>
-          }
-          cursor[firstBatch.arrayPath[firstBatch.arrayPath.length - 1]] = keptItems
-          resultRoot = cloned
-        }
-
-        const finalOut = JSON.stringify(resultRoot, null, 2)
-        return {
-          handled: true,
-          outputs: { JSON: finalOut, TEXT: finalOut, OUT: finalOut, VISUAL_CONFIG: visualCfgOut },
-          previewText: finalOut,
-          logMessage:
-            finishSummary ||
-            `ReAct 筛选完成：调用 API ${batches.length} 次，共保留 ${keptItems.length} 条（${result.steps.length} 步）`,
-        }
+        const filterAgent = new ApiFilterReactAgent(
+          {
+            step,
+            resolvedInputs,
+            runId,
+            model,
+            maxSteps,
+            userPrompt: userCriteria,
+            boundTools,
+            runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+            onStreamText,
+            onStepOutputs,
+          },
+          {
+            apiDoc,
+            criteria: userCriteria,
+            maxKeep,
+            visualConfigOut: visualCfgOut,
+          },
+        )
+        return await filterAgent.execute()
       }
 
       // === Mode B: Fallback when static JSON is wired directly without an `api-request` tool ===
@@ -1945,18 +1725,107 @@ export async function runAutoExecutor(
       }
     }
 
-    case 'ego-agent': {
+    case 'ego-skill': {
+      return {
+        handled: true,
+        outputs: { EGO: 'ego-browser', TEXT: 'Ego 技能包已就绪（请连入 ReAct 节点的「工具」端口）' },
+        previewText: 'Ego 技能包已就绪',
+      }
+    }
+
+    case 'agent-memory': {
+      let items: Array<{ title?: string; content?: string; locked?: boolean }> = []
+      const rawItems = String(step.params?.items ?? '').trim()
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed)) {
+            items = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          }
+        } catch {
+          items = []
+        }
+      }
+      const fallback = String(step.params?.content ?? '').trim()
+      const md =
+        items.length > 0
+          ? items
+              .map((m) => String(m.content ?? m.title ?? '').trim())
+              .filter(Boolean)
+              .join('\n\n---\n\n')
+          : fallback
+      return {
+        handled: true,
+        outputs: { MEMORY: md, TEXT: md },
+        previewText: md,
+        logMessage: `记忆节点：共 ${items.length || (fallback ? 1 : 0)} 条`,
+      }
+    }
+
+    case 'python-scripts': {
+      const rawScripts = paramStr(step, 'scripts', '[]')
+      let count = 0
+      try {
+        const parsed = JSON.parse(rawScripts) as unknown
+        if (Array.isArray(parsed)) count = parsed.length
+      } catch {
+        count = 0
+      }
+      return {
+        handled: true,
+        outputs: { SCRIPTS: rawScripts, TEXT: `Python 脚本库（${count} 个脚本）` },
+        previewText: `Python 脚本库（${count} 个脚本）`,
+      }
+    }
+
+    case 'vector-kb': {
+      const kbId = paramStr(step, 'kbId') || step.id
+      const query = (resolvedInputs.query ?? '').trim()
+      const rawTopK = Number(step.params?.topK)
+      const topK = Number.isFinite(rawTopK) && rawTopK >= 1 ? Math.min(20, Math.round(rawTopK)) : 5
+      const embedMode = paramStr(step, 'embedMode', 'local') === 'api' ? 'api' : 'local'
+      const embedConfig: EmbedConfig = {
+        mode: embedMode,
+        baseUrl: paramStr(step, 'embedBaseUrl') || undefined,
+        apiKeyEnv: paramStr(step, 'embedApiKeyEnv') || undefined,
+        model: paramStr(step, 'embedModel') || undefined,
+      }
+      if (!query) {
+        return {
+          handled: true,
+          outputs: { KB_TOOL: kbId, TEXT: '' },
+          previewText: '向量知识库就绪（可连入 ReAct / 智能体工具端口，或接入查询文本进行检索）',
+        }
+      }
+      const res = await searchKb({ kbId, query, topK, embedConfig })
+      const formatted = res.hits
+        .map((h, i) => `[${i + 1}] (${h.source} · 相关度 ${(h.score * 100).toFixed(1)}%)\n${h.text}`)
+        .join('\n\n---\n\n')
+      return {
+        handled: true,
+        outputs: { KB_TOOL: kbId, TEXT: formatted, OUT: formatted },
+        previewText: formatted || '未检索到相关文档片段',
+        logMessage: `向量检索命中 ${res.hits.length} 条（扫描 ${res.totalScanned} 个分块）`,
+      }
+    }
+
+    case 'agent': {
       const modelId = paramStr(step, 'model')
       if (!modelId) {
         throw new Error(`节点「${step.title}」未选择执行模型`)
       }
+      const rawSys = paramStr(step, 'systemPrompt')
       const rawPrompt = paramStr(step, 'prompt')
-      const rawStartUrl = paramStr(step, 'startUrl')
-      const upstreamData = (resolvedInputs.data ?? '').trim()
+      const upstreamPrompt = (resolvedInputs.prompt ?? '').trim()
+      const rawMaxSteps = Number(step.params?.maxSteps)
+      const maxSteps =
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 20
 
       const namedInputs: Record<string, string> = {}
       for (const [k, v] of Object.entries(resolvedInputs)) {
-        if (!k.includes('#')) namedInputs[k] = v
+        if (!k.includes('#') && !k.startsWith('__agentTool__')) {
+          namedInputs[k] = v
+        }
       }
 
       const renderVars = (tpl: string): string =>
@@ -1968,42 +1837,9 @@ export async function runAutoExecutor(
           return cred ?? full
         })
 
-      const finalStartUrl = renderVars(rawStartUrl).trim()
-      const finalPrompt = renderVars(rawPrompt).trim() || upstreamData
+      const finalPrompt = [upstreamPrompt, renderVars(rawPrompt).trim()].filter(Boolean).join('\n\n')
       if (!finalPrompt) {
-        throw new Error(`节点「${step.title}」缺少浏览器任务指令`)
-      }
-
-      const rawMaxSteps = Number(step.params?.maxSteps)
-      const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 15
-      const rawTimeoutSec = Number(step.params?.timeoutSec)
-      const scriptTimeoutMs =
-        Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 10
-          ? Math.min(300, Math.round(rawTimeoutSec)) * 1000
-          : 60_000
-
-      // Read live ego-browser skill guide matching the installed Ego version
-      const skillGuide = await getEgoSkillGuide()
-
-      // If user explicitly picked a local CLI model, delegate directly with skill context
-      if (paramStr(step, 'modelProtocol') === 'local-cli') {
-        const cliTask = [
-          '请使用本机已安装的 ego-browser 完成以下浏览器任务，并直接输出结果：',
-          finalStartUrl ? `起始网址：${finalStartUrl}` : '',
-          `任务指令：\n${finalPrompt}`,
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-        const res = await callAiText(cliTask, undefined, { ...step, type: 'text-to-text' }, runId, onStreamText)
-        if (!res.handled) return res
-        const text = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
-        return {
-          handled: true,
-          outputs: { TEXT: text, OUT: text },
-          previewText: text,
-          logMessage: `Ego Agent (CLI) 完成：返回 ${text.length} 字`,
-        }
+        throw new Error(`节点「${step.title}」缺少任务输入，请连接上游文本到「任务输入」端口`)
       }
 
       const cfg = getApiConfig(step)
@@ -2019,94 +1855,108 @@ export async function runAutoExecutor(
         modelId,
         paramStr(step, 'modelProvider', 'custom'),
         runId,
-        `${step.id}-ego-react`,
+        `${step.id}-agent`,
       )
 
-      let scriptCount = 0
-      let finishedResult = ''
-      const stepLog: string[] = []
-
-      const tools = {
-        run_ego_script: tool({
-          description:
-            '在 `ego-browser nodejs` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接复用本机已登录的 Ego 浏览器）。每次调用会返回 stdout / stderr。',
-          inputSchema: z.object({
-            summary: z
-              .string()
-              .optional()
-              .describe('本步操作的简短中文说明（如「打开搜索页并提取列表」）'),
-            code: z
-              .string()
-              .describe(
-                '要执行的 ESM JavaScript 脚本（严格遵循 ego-browser 技能包 API，如 taskSpace / page.goto / page.snapshot / page.click / page.evaluate 等，并用 console.log 输出需要查看的信息）',
-              ),
-          }),
-          execute: async ({ code, summary }) => {
-            scriptCount++
-            const label = summary?.trim() || `执行浏览器脚本 #${scriptCount}`
-            stepLog.push(`[${scriptCount}] ${label}`)
-            onStreamText?.(`${stepLog.join('\n')}\n\n正在执行…`)
-
-            const res = await runEgoNodeScript(code, scriptTimeoutMs)
-            stepLog[stepLog.length - 1] = `[${scriptCount}] ${label} (${res.ok ? '成功' : '失败'})`
-            onStreamText?.(stepLog.join('\n'))
-            return res
-          },
-        }),
-
-        finish: tool({
-          description: '完成所有浏览器操作后调用此工具结束，并输出最终结果给下游节点。',
-          inputSchema: z.object({
-            result: z.string().describe('最终要输出给用户和下游节点的完整结果（Markdown、JSON 或纯文本）'),
-          }),
-          execute: async ({ result }) => {
-            finishedResult = result
-            return { done: true }
-          },
-        }),
-      }
-
-      const systemPrompt = [
-        '你是 CreateFlow 内置的「Ego 浏览器 Agent」，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器完成任务。',
-        '',
-        '核心规则：',
-        '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本；不需要自己拼 shell 命令或处理 PowerShell 转义，直接写纯 JS 代码（支持 top-level await 和中文）即可。',
-        '2. 整个任务尽量复用同一个 TaskSpace（记录第一次返回的 spaceId，后续轮次用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`），避免重复开大量窗口或标签页。',
-        '3. 尽量用 `page.evaluate(...)` 一次性提取列表/结构化数据，减少无效轮次；所有需要查看的返回值请用 `console.log(...)` 打印。',
-        '4. 若遇到需要人工登录、短信验证或滑块/人机验证，请立即停止尝试并调用 `finish` 说明卡在哪一步。',
-        '5. 完成后务必调用 `finish({ result })` 输出干净、可直接供下游使用的最终结果。',
-        '',
-        '=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
-        skillGuide,
-      ].join('\n')
-
-      const userTaskPrompt = [
-        finalStartUrl ? `【起始网址】\n${finalStartUrl}` : '',
-        `【任务指令】\n${finalPrompt}`,
-        upstreamData && !rawPrompt.includes('{{') ? `【上游输入参考数据】\n${upstreamData.slice(0, 6000)}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-
-      onStreamText?.('正在启动 Ego 浏览器 Agent…')
-
-      const result = await generateText({
+      const runner = new ReactAgentRunner({
+        step,
+        resolvedInputs,
+        runId,
         model,
-        system: systemPrompt,
-        prompt: userTaskPrompt,
-        tools,
-        temperature: 0.2,
-        maxOutputTokens: 4096,
-        stopWhen: [stepCountIs(maxSteps), hasToolCall('finish')],
+        maxSteps,
+        userPrompt: finalPrompt,
+        systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
+        boundTools: parseBoundAgentTools(step),
+        runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+        onStreamText,
+        onStepOutputs,
       })
 
-      const finalOut = (finishedResult || result.text || '').trim() || '已完成 Ego 浏览器任务'
-      return {
-        handled: true,
-        outputs: { TEXT: finalOut, OUT: finalOut },
-        previewText: finalOut,
-        logMessage: `Ego 浏览器 Agent 完成：执行 ${scriptCount} 次脚本（${result.steps.length} 步）`,
+      return await runner.execute()
+    }
+
+    case 'chat-agent': {
+      // Pipeline run mode: if upstream prompt is wired, run one ReAct turn in the active session;
+      // otherwise pass through the active session's latest assistant reply to downstream nodes.
+      const modelId = paramStr(step, 'model')
+      const upstreamPrompt = (resolvedInputs.prompt ?? '').trim()
+      const rawMaxSteps = Number(step.params?.maxSteps)
+      const maxSteps =
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 20
+
+      interface StoredSession {
+        id: string
+        title: string
+        summary?: string
+        messages: Array<{ id?: string; role: 'user' | 'assistant'; content: string; steps?: string[] }>
       }
+      let sessions: StoredSession[] = []
+      try {
+        const parsed = JSON.parse(String(step.params?.sessionsJson ?? '[]')) as unknown
+        if (Array.isArray(parsed)) sessions = parsed as StoredSession[]
+      } catch {
+        sessions = []
+      }
+      const activeId = paramStr(step, 'activeSessionId')
+      const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
+
+      if (!upstreamPrompt) {
+        const lastAssistant = [...(activeSession?.messages ?? [])]
+          .reverse()
+          .find((m) => m.role === 'assistant' && m.content.trim())
+        const out = lastAssistant?.content.trim() ?? ''
+        return {
+          handled: true,
+          outputs: { TEXT: out, OUT: out },
+          previewText: out ? `[智能体] 已透传当前会话最新回复（${out.length} 字）` : '暂无对话记录',
+          logMessage: out ? `智能体透传最新回复（${out.length} 字）` : '智能体当前会话无回复',
+        }
+      }
+
+      if (!modelId) {
+        throw new Error(`节点「${step.title}」未选择执行模型`)
+      }
+      const cfg = getApiConfig(step)
+      if (!cfg) {
+        return {
+          handled: false,
+          reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
+        }
+      }
+
+      const model = buildLanguageModel(
+        cfg,
+        modelId,
+        paramStr(step, 'modelProvider', 'custom'),
+        runId,
+        `${step.id}-chat-agent`,
+      )
+
+      const history: ChatTurnMessage[] = (activeSession?.messages ?? []).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }))
+
+      const runner = new ChatAgentRunner(
+        {
+          step,
+          resolvedInputs,
+          runId,
+          model,
+          maxSteps,
+          userPrompt: upstreamPrompt,
+          boundTools: parseBoundAgentTools(step),
+          runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+          onStreamText,
+          onStepOutputs,
+        },
+        {
+          history,
+          summary: activeSession?.summary,
+        },
+      )
+
+      return await runner.execute()
     }
 
     case 'save-file': {
@@ -2412,6 +2262,15 @@ export async function runAutoExecutor(
       let videoNote = ''
       const shotsWithImages = rows.filter((r) => Boolean(r.image?.trim()))
       if (shotsWithImages.length > 0) {
+        let subtitleStyle: Record<string, unknown> | null = null
+        const rawSubStyle = paramStr(step, 'subtitleStyle')
+        if (rawSubStyle) {
+          try {
+            subtitleStyle = JSON.parse(rawSubStyle) as Record<string, unknown>
+          } catch {
+            /* use default yellow+black centered-below style */
+          }
+        }
         const composed = await composeStoryboardVideo({
           shots: shotsWithImages.map((r) => ({
             id: r.id,
@@ -2422,6 +2281,7 @@ export async function runAutoExecutor(
             durationSec: parseShotDurationSec(r.attrs),
           })),
           nodeTitle: step.title,
+          subtitleStyle,
         })
         videoUrl = composed.url
         videoNote = `已合成 ${composed.shotCount} 镜视频（${composed.durationSec.toFixed(1)}s）`
@@ -3009,7 +2869,46 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
     }
 
     default: {
-      if (isPublishNodeKind(step.type)) {
+      if (isPreviewWorkNodeKind(step.type)) {
+    const spec = PREVIEW_WORK_PLATFORM_MAP[step.type]
+    const mediaList: string[] = []
+    for (const [k, v] of Object.entries(resolvedInputs)) {
+      if ((k === 'media' || k.startsWith('media#')) && v.trim()) {
+        mediaList.push(v.trim())
+      }
+    }
+    const cover = (resolvedInputs.cover ?? '').trim()
+    const title = (resolvedInputs.title ?? '').trim() || paramStr(step, 'title')
+    const content = (resolvedInputs.content ?? '').trim() || paramStr(step, 'content')
+    const rawTags = (resolvedInputs.tags ?? '').trim() || paramStr(step, 'tags')
+    const tags = rawTags
+      .split(/[\s,，、;；]+/)
+      .map((t) => t.trim().replace(/^#+/, ''))
+      .filter(Boolean)
+    const author = paramStr(step, 'author', spec.defaultAuthor)
+
+    const payload = JSON.stringify(
+      {
+        platform: spec.platformName,
+        author,
+        title,
+        content,
+        tags,
+        cover,
+        mediaList: mediaList.length > 0 ? mediaList : cover ? [cover] : [],
+      },
+      null,
+      2,
+    )
+    return {
+      handled: true,
+      outputs: { OUT: payload, TEXT: payload },
+      previewText: payload,
+      logMessage: `已更新「${spec.title}」`,
+    }
+  }
+
+  if (isPublishNodeKind(step.type)) {
         const platform = PUBLISH_PLATFORM_MAP[step.type]
         const agentModelId = paramStr(step, 'agentModel')
         const mediaPath = await resolveUploadFilePath(resolvedInputs.media)
@@ -4057,4 +3956,192 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
     summary: finishSummary || result.text.trim().slice(0, 120) || 'AI 已完成配置',
     steps: result.steps.length,
   }
+}
+
+export interface ChatAgentTurnRequest {
+  nodeId: string
+  nodeTitle?: string
+  message: string
+  history?: ChatTurnMessage[]
+  summary?: string
+  maxSteps?: number
+  requireJsonOutput?: boolean
+  boundTools?: AgentToolRecord[]
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+    acpConfig?: string
+  }
+}
+
+export interface ChatAgentTurnResult {
+  reply: string
+  stepsLog: string[]
+  widgetPatches: Array<{ nodeId: string; key: string; value: string }>
+}
+
+export async function runChatAgentTurn(
+  req: ChatAgentTurnRequest,
+  callbacks: {
+    onProgress?: (logText: string) => void
+    onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
+  } = {},
+): Promise<ChatAgentTurnResult> {
+  const userMessage = (req.message ?? '').trim()
+  if (!userMessage) throw new Error('请输入对话内容')
+  const mc = req.modelConfig
+  if (!mc?.model) throw new Error('请先选择执行模型')
+  if (mc.modelProtocol === 'local-cli') {
+    throw new Error('智能体 ReAct 对话需要支持工具调用的在线 API 模型或 ACP Agent，请在模型下拉框中选择')
+  }
+  if (mc.modelProtocol === 'acp') {
+    const acp = parseAcpConfig(mc.acpConfig ?? '')
+    if (!acp) throw new Error('所选 ACP Agent 缺少配置')
+    const historyLines = (req.history ?? [])
+      .slice(-12)
+      .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content}`)
+      .join('\n')
+    const fullPrompt = [
+      req.summary ? `[对话摘要]\n${req.summary}` : '',
+      historyLines ? `[历史对话]\n${historyLines}` : '',
+      `用户：${userMessage}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    callbacks.onProgress?.(`正在通过 ACP (${acp.command}) 执行…`)
+    const res = await runAcpPrompt({
+      acp,
+      prompt: fullPrompt,
+      onStreamText: (txt) => callbacks.onProgress?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+    })
+    return {
+      reply: res.text,
+      stepsLog: [`ACP (${res.commandLabel}) 完成响应（${res.text.length} 字）`],
+      widgetPatches: [],
+    }
+  }
+
+  const maxSteps =
+    typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
+      ? Math.min(50, Math.round(req.maxSteps))
+      : 20
+
+  const syntheticStep: PlanStep = {
+    id: req.nodeId || 'chat-agent',
+    type: 'chat-agent',
+    title: req.nodeTitle || '智能体',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      maxSteps,
+      ...(req.requireJsonOutput ? { __requireJsonOutput: true } : {}),
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+    },
+  }
+
+  const cfg = getApiConfig(syntheticStep)
+  if (!cfg) {
+    throw new Error('所选模型未配置 API Key，请先在「设置 → 密钥」中配置')
+  }
+
+  const runId = `chat-${Date.now().toString(36)}`
+  const model = buildLanguageModel(
+    cfg,
+    mc.model,
+    mc.modelProvider || 'custom',
+    runId,
+    syntheticStep.id,
+  )
+
+  const runner = new ChatAgentRunner(
+    {
+      step: syntheticStep,
+      resolvedInputs: {},
+      runId,
+      model,
+      maxSteps,
+      userPrompt: userMessage,
+      boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
+      runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+      onStreamText: callbacks.onProgress,
+      onStepOutputs: (outputs) => {
+        if (outputs.__SYNC_WIDGETS__ && callbacks.onWidgetSync) {
+          try {
+            const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
+              nodeId: string
+              key: string
+              value: string
+            }>
+            if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
+          } catch {
+            /* ignore */
+          }
+        }
+      },
+    },
+    {
+      history: Array.isArray(req.history) ? req.history : [],
+      summary: req.summary,
+    },
+  )
+
+  const res = await runner.execute()
+  return {
+    reply: res.outputs?.TEXT ?? res.outputs?.OUT ?? '',
+    stepsLog: runner.getStepLog(),
+    widgetPatches: runner.getWidgetPatches(),
+  }
+}
+
+export interface CompactChatRequest {
+  previousSummary?: string
+  messages: ChatTurnMessage[]
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+  }
+}
+
+export async function runCompactChatHistory(req: CompactChatRequest) {
+  const mc = req.modelConfig
+  if (!mc?.model) throw new Error('请先选择执行模型')
+  const syntheticStep: PlanStep = {
+    id: 'chat-compact',
+    type: 'text-to-text',
+    title: '压缩对话记录',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+    },
+  }
+  const cfg = getApiConfig(syntheticStep)
+  if (!cfg) throw new Error('所选模型未配置 API Key，请先在「设置 → 密钥」中配置')
+  const model = buildLanguageModel(
+    cfg,
+    mc.model,
+    mc.modelProvider || 'custom',
+    `compact-${Date.now().toString(36)}`,
+    'chat-compact',
+  )
+  return await compactChatHistory({
+    model,
+    previousSummary: req.previousSummary,
+    messages: Array.isArray(req.messages) ? req.messages : [],
+  })
 }

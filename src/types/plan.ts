@@ -55,6 +55,8 @@ export interface PingResult {
   dbPath?: string
   resourcesDir?: string
   defaultResourcesDir?: string
+  pythonScriptsDir?: string
+  defaultPythonScriptsDir?: string
 }
 
 export type { NodeRuntimeState, PortType, StepExecutor }

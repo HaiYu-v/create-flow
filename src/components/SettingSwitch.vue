@@ -4,18 +4,10 @@ const emit = defineEmits<{ (event: 'update:modelValue', value: boolean): void }>
 </script>
 
 <template>
-  <button
-    type="button"
-    role="switch"
-    :aria-checked="modelValue"
+  <a-switch
+    size="small"
+    :checked="modelValue"
     :aria-label="label"
-    class="relative h-[20px] w-[36px] shrink-0 rounded-full transition-colors"
-    :class="modelValue ? 'bg-accent' : 'bg-ui-700'"
-    @click="emit('update:modelValue', !modelValue)"
-  >
-    <span
-      class="absolute top-[2px] size-4 rounded-full bg-white shadow-sm transition-[left]"
-      :class="modelValue ? 'left-[18px]' : 'left-[2px]'"
-    />
-  </button>
+    @update:checked="(val: boolean | string | number) => emit('update:modelValue', Boolean(val))"
+  />
 </template>

@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
 import { detectInstalledClis, listCliModels, listCliSessions } from './cliRunner'
+import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from './acpRunner'
+import type { AcpConfig } from '../src/types/model'
 import {
   listCredentials,
   removeCredential,
@@ -20,6 +22,8 @@ import {
   generateApiRequestConfig,
   generateJsonVisualConfig,
   runApiNodeReactAgent,
+  runChatAgentTurn,
+  runCompactChatHistory,
   type ApiNodeAgentRequest,
   type ApiRequestConfigAiRequest,
   type JsonVisualConfigRequest,
@@ -37,6 +41,15 @@ import {
 } from './mediaCache'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from './ttsRunner'
 import {
+  defaultPythonScriptsDir,
+  deletePythonScriptInDir,
+  listPythonScriptsInDir,
+  resolvePythonScriptsDir,
+  runPythonScript,
+  savePythonScriptInDir,
+  setCustomPythonScriptsDir,
+} from './pythonScriptRunner'
+import {
   checkSiteSessionLogin,
   detectInstalledBrowsers,
   launchSiteSession,
@@ -45,6 +58,15 @@ import {
 import { isBrowserId, isSiteId } from '../src/data/siteSessions'
 import { renderVideoEditorProject } from './videoEditorRenderer'
 import { loadMaterialWorkbenchSnapshot } from './materialWorkbench'
+import { pickSystemDirectory } from './directoryPicker'
+import {
+  addKbDocument,
+  clearKbDocuments,
+  deleteKbDocument,
+  listKbDocuments,
+  searchKb,
+  type EmbedConfig,
+} from './vectorStore'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)
@@ -63,9 +85,15 @@ function emitWorkspace(ev: WorkspaceEvent) {
   }
 }
 
-const initialSettings = db.loadSettings() as { resourcesDir?: string } | null
+const initialSettings = db.loadSettings() as {
+  resourcesDir?: string
+  pythonScriptsDir?: string
+} | null
 if (initialSettings?.resourcesDir) {
   setCustomResourcesDir(initialSettings.resourcesDir)
+}
+if (initialSettings?.pythonScriptsDir) {
+  setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
 }
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
@@ -191,6 +219,8 @@ const server = createServer(async (req, res) => {
         dbPath: db.path,
         resourcesDir: resolveMediaDir(),
         defaultResourcesDir: defaultResourcesDir(),
+        pythonScriptsDir: resolvePythonScriptsDir(),
+        defaultPythonScriptsDir: defaultPythonScriptsDir(),
       })
       return
     }
@@ -215,10 +245,17 @@ const server = createServer(async (req, res) => {
         return
       }
       if (req.method === 'PUT') {
-        const body = (await readJsonBody(req)) as { resourcesDir?: string } | undefined
+        const body = (await readJsonBody(req)) as
+          | { resourcesDir?: string; pythonScriptsDir?: string }
+          | undefined
         db.saveSettings(body)
         setCustomResourcesDir(body?.resourcesDir)
-        sendJson(res, 200, { ok: true, resourcesDir: resolveMediaDir() })
+        setCustomPythonScriptsDir(body?.pythonScriptsDir)
+        sendJson(res, 200, {
+          ok: true,
+          resourcesDir: resolveMediaDir(),
+          pythonScriptsDir: resolvePythonScriptsDir(),
+        })
         return
       }
     }
@@ -557,6 +594,35 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    // --- ACP (Agent Client Protocol) Detection & Test ---
+    if (req.method === 'GET' && pathname === '/api/acp/detect') {
+      const agents = await detectInstalledAcpAgents()
+      sendJson(res, 200, { agents })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/acp/test') {
+      const body = (await readJsonBody(req)) as { acp?: AcpConfig } | null
+      if (!body?.acp?.command?.trim()) {
+        sendJson(res, 400, { ok: false, detail: '缺少 ACP 启动命令' })
+        return
+      }
+      const result = await testAcpConnection(body.acp)
+      sendJson(res, result.ok ? 200 : 400, result)
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/acp/models') {
+      const body = (await readJsonBody(req)) as { acp?: AcpConfig } | null
+      if (!body?.acp?.command?.trim()) {
+        sendJson(res, 400, { models: [], error: '缺少 ACP 启动命令' })
+        return
+      }
+      const result = await listAcpModels(body.acp)
+      sendJson(res, 200, result)
+      return
+    }
+
     // --- TTS (Edge Neural Voices & Preview) ---
     if (req.method === 'GET' && pathname === '/api/tts/voices') {
       const refresh = url.searchParams.get('refresh') === '1'
@@ -677,6 +743,253 @@ const server = createServer(async (req, res) => {
       const input = (await readJsonBody(req)) as ApiNodeAgentRequest
       try {
         const result = await runApiNodeReactAgent(input)
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Smart Agent Multi-Turn ReAct Chat (SSE) & History Compaction ---
+    if (req.method === 'POST' && pathname === '/api/agent/chat') {
+      const body = (await readJsonBody(req)) as Parameters<typeof runChatAgentTurn>[0]
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+      })
+      const sendEvent = (payload: Record<string, unknown>) => {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`)
+        }
+      }
+      try {
+        const result = await runChatAgentTurn(body, {
+          onProgress: (logText) => sendEvent({ type: 'progress', logText }),
+          onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
+        })
+        sendEvent({ type: 'done', ...result })
+      } catch (err) {
+        sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
+      } finally {
+        if (!res.writableEnded) res.end()
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/agent/compact') {
+      const body = (await readJsonBody(req)) as Parameters<typeof runCompactChatHistory>[0]
+      try {
+        const result = await runCompactChatHistory(body)
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- SQLite Vector Knowledge Base CRUD & Search ---
+    if (pathname === '/api/kb/docs') {
+      if (req.method === 'GET') {
+        const kbId = (url.searchParams.get('kbId') ?? '').trim()
+        if (!kbId) {
+          sendJson(res, 400, { error: '缺少 kbId 参数' })
+          return
+        }
+        try {
+          sendJson(res, 200, listKbDocuments(kbId))
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (req.method === 'POST') {
+        const body = (await readJsonBody(req)) as {
+          kbId?: string
+          source?: string
+          content?: string
+          chunkSize?: number
+          chunkOverlap?: number
+          embedConfig?: EmbedConfig
+        }
+        try {
+          const added = await addKbDocument({
+            kbId: String(body?.kbId ?? ''),
+            source: String(body?.source ?? '未命名文档'),
+            content: String(body?.content ?? ''),
+            chunkSize: typeof body?.chunkSize === 'number' ? body.chunkSize : 500,
+            chunkOverlap: typeof body?.chunkOverlap === 'number' ? body.chunkOverlap : 80,
+            embedConfig: body?.embedConfig,
+          })
+          const listed = listKbDocuments(String(body?.kbId ?? ''))
+          sendJson(res, 200, { ok: true, doc: added.doc, ...listed })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (req.method === 'DELETE') {
+        const body = (await readJsonBody(req)) as { kbId?: string; docId?: string }
+        const kbId = String(body?.kbId ?? '').trim()
+        const docId = String(body?.docId ?? '').trim()
+        if (!kbId || !docId) {
+          sendJson(res, 400, { error: '缺少 kbId 或 docId' })
+          return
+        }
+        try {
+          const del = deleteKbDocument(kbId, docId)
+          const listed = listKbDocuments(kbId)
+          sendJson(res, 200, { ok: true, ...del, ...listed })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/kb/search') {
+      const body = (await readJsonBody(req)) as {
+        kbId?: string
+        query?: string
+        topK?: number
+        embedConfig?: EmbedConfig
+      }
+      try {
+        const result = await searchKb({
+          kbId: String(body?.kbId ?? ''),
+          query: String(body?.query ?? ''),
+          topK: typeof body?.topK === 'number' ? body.topK : 5,
+          embedConfig: body?.embedConfig,
+        })
+        sendJson(res, 200, { ok: true, ...result })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/kb/clear') {
+      const body = (await readJsonBody(req)) as { kbId?: string }
+      const kbId = String(body?.kbId ?? '').trim()
+      if (!kbId) {
+        sendJson(res, 400, { error: '缺少 kbId' })
+        return
+      }
+      try {
+        const result = clearKbDocuments(kbId)
+        sendJson(res, 200, { ok: true, ...result, docs: [], totalChunks: 0 })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- System Native Directory Picker ---
+    if (req.method === 'POST' && pathname === '/api/system/pick-directory') {
+      const body = (await readJsonBody(req)) as { initialDir?: string; title?: string } | undefined
+      try {
+        const result = await pickSystemDirectory({
+          initialDir: typeof body?.initialDir === 'string' ? body.initialDir : undefined,
+          title: typeof body?.title === 'string' ? body.title : undefined,
+        })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, {
+          ok: false,
+          cancelled: false,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+      return
+    }
+
+    // --- Python Scripts Directory CRUD & Manual Test Run ---
+    if (pathname === '/api/python/scripts') {
+      if (req.method === 'GET') {
+        const dirParam = url.searchParams.get('dir') ?? ''
+        try {
+          const result = await listPythonScriptsInDir(dirParam)
+          sendJson(res, 200, result)
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (req.method === 'POST') {
+        const body = (await readJsonBody(req)) as {
+          dir?: string
+          name?: string
+          code?: string
+          description?: string
+          previousName?: string
+        }
+        const name = typeof body?.name === 'string' ? body.name.trim() : ''
+        const code = typeof body?.code === 'string' ? body.code : ''
+        if (!name) {
+          sendJson(res, 400, { error: '脚本名称不能为空' })
+          return
+        }
+        try {
+          const saved = await savePythonScriptInDir({
+            nodeDir: typeof body?.dir === 'string' ? body.dir : undefined,
+            name,
+            code,
+            description: typeof body?.description === 'string' ? body.description : undefined,
+            previousName: typeof body?.previousName === 'string' ? body.previousName : undefined,
+          })
+          const listed = await listPythonScriptsInDir(typeof body?.dir === 'string' ? body.dir : undefined)
+          sendJson(res, 200, { ok: true, ...saved, scripts: listed.scripts })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+
+      if (req.method === 'DELETE') {
+        const body = (await readJsonBody(req)) as { dir?: string; name?: string }
+        const name = typeof body?.name === 'string' ? body.name.trim() : ''
+        if (!name) {
+          sendJson(res, 400, { error: '脚本名称不能为空' })
+          return
+        }
+        try {
+          const del = await deletePythonScriptInDir(
+            typeof body?.dir === 'string' ? body.dir : undefined,
+            name,
+          )
+          const listed = await listPythonScriptsInDir(typeof body?.dir === 'string' ? body.dir : undefined)
+          sendJson(res, 200, { ok: true, ...del, scripts: listed.scripts })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/python/run') {
+      const body = (await readJsonBody(req)) as {
+        code?: string
+        dir?: string
+        stdin?: string
+        args?: string[]
+        timeoutMs?: number
+      }
+      const code = typeof body?.code === 'string' ? body.code : ''
+      if (!code.trim()) {
+        sendJson(res, 400, { error: '脚本内容不能为空' })
+        return
+      }
+      try {
+        const result = await runPythonScript(code, {
+          dir: typeof body?.dir === 'string' ? body.dir : undefined,
+          stdin: typeof body?.stdin === 'string' ? body.stdin : undefined,
+          args: Array.isArray(body?.args) ? body.args.map(String) : undefined,
+          timeoutMs: typeof body?.timeoutMs === 'number' ? body.timeoutMs : 30_000,
+        })
         sendJson(res, 200, result)
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })

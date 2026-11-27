@@ -1,14 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  Braces,
   Check,
   ChevronDown,
-  Code2,
-  Copy,
-  ExternalLink,
   KeyRound,
-  LayoutList,
   LoaderCircle,
   Plus,
   Sparkles,
@@ -16,15 +11,14 @@ import {
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import ComboInput, { type ComboOption } from '@/components/ComboInput.vue'
-import JsonTreeNode from '@/components/JsonTreeNode.vue'
-import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
+import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
+import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
-import { syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 import type { GraphNodeData } from '@/types/graph'
 
 interface KvRow {
@@ -361,55 +355,11 @@ async function copyVarToken(name: string) {
   }
 }
 
-const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
-  const raw = previewText.value.trim()
-  if (!raw || (raw[0] !== '{' && raw[0] !== '[')) return { ok: false }
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown }
-  } catch {
-    return { ok: false }
-  }
-})
-
-const responseViewMode = ref<'visual' | 'tree' | 'raw'>('visual')
-const expandSignal = ref<{ mode: 'expand' | 'collapse'; seq: number }>({
-  mode: 'expand',
-  seq: 0,
-})
-const copied = ref(false)
-const lightboxUrl = ref<string | null>(null)
-let copyTimer: ReturnType<typeof setTimeout> | null = null
-
-const visualConfig = computed({
-  get: () => String(props.data.widgets.visualConfig ?? ''),
-  set: (v: string) => syncConnectedVisualConfig(graph, props.id, v),
-})
-
-function openLightbox(url: string) {
-  lightboxUrl.value = url
-}
-
-function closeLightbox() {
-  lightboxUrl.value = null
-}
-
-function triggerExpandAll(mode: 'expand' | 'collapse') {
-  expandSignal.value = { mode, seq: expandSignal.value.seq + 1 }
-}
-
-async function copyResponse() {
-  if (!previewText.value) return
-  try {
-    await navigator.clipboard.writeText(previewText.value)
-    copied.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copied.value = false
-    }, 1400)
-  } catch {
-    /* ignore */
-  }
-}
+const { visualConfig } = useVisualConfigSync(
+  () => props.id,
+  () => props.data,
+)
+const previewPanelRef = ref<InstanceType<typeof JsonPreviewPanel> | null>(null)
 
 // Unified ReAct AI assistant (top-right header button)
 const aiModalOpen = ref(false)
@@ -576,7 +526,7 @@ async function submitAiAssist() {
         ...currentVisualParsed,
         ...data.visualConfig,
       })
-      if (data.switchToVisual) responseViewMode.value = 'visual'
+      if (data.switchToVisual) previewPanelRef.value?.setViewMode('visual')
     }
 
     toast.push('success', data.summary || 'AI 已完成配置')
@@ -953,131 +903,16 @@ async function submitAiAssist() {
           />
         </div>
 
-        <!-- 响应预览（占满节点剩余高度，支持 JSON 折叠/展开 & 可视化列表） -->
-        <div
+        <!-- 复用拆出的通用 JSON 预览组件 -->
+        <JsonPreviewPanel
           v-if="previewText"
-          class="nodrag nopan flex flex-col overflow-hidden rounded-lg border border-line bg-ui-950/95"
-          :class="data.height ? 'min-h-[120px] flex-1' : 'h-[260px]'"
-          @mousedown.stop
-          @wheel.stop
-        >
-          <div class="flex shrink-0 items-center justify-between gap-1 border-b border-line bg-ui-900/70 px-2 py-1">
-            <div class="flex items-center gap-1">
-              <span
-                class="mono rounded px-1 py-[1px] text-[8.5px] font-medium"
-                :class="
-                  parsedJson.ok
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-[var(--overlay-soft)] text-ui-400'
-                "
-              >
-                {{ parsedJson.ok ? 'JSON' : 'TEXT' }}
-              </span>
-
-              <div
-                v-if="parsedJson.ok"
-                class="flex items-center rounded bg-ui-950/90 p-[1.5px] text-[8.5px]"
-              >
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-0.5 rounded px-1.5 py-[1px] transition"
-                  :class="
-                    responseViewMode === 'visual'
-                      ? 'bg-ui-750 font-medium text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  title="可视化字段列表（支持图片、Markdown、视频、链接等预览）"
-                  @click.stop="responseViewMode = 'visual'"
-                >
-                  <LayoutList :size="8.5" />
-                  <span>视图</span>
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-0.5 rounded px-1.5 py-[1px] transition"
-                  :class="
-                    responseViewMode === 'tree'
-                      ? 'bg-ui-750 font-medium text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  title="JSON 树形折叠视图"
-                  @click.stop="responseViewMode = 'tree'"
-                >
-                  <Braces :size="8.5" />
-                  <span>树形</span>
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-0.5 rounded px-1.5 py-[1px] transition"
-                  :class="
-                    responseViewMode === 'raw'
-                      ? 'bg-ui-750 font-medium text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  title="原始文本"
-                  @click.stop="responseViewMode = 'raw'"
-                >
-                  <Code2 :size="8.5" />
-                  <span>源码</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-0.5 text-[9px] text-ui-400">
-              <template v-if="parsedJson.ok && responseViewMode === 'tree'">
-                <button
-                  type="button"
-                  class="rounded px-1 py-0.5 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  title="全部展开"
-                  @click.stop="triggerExpandAll('expand')"
-                >
-                  展开
-                </button>
-                <button
-                  type="button"
-                  class="rounded px-1 py-0.5 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  title="全部折叠"
-                  @click.stop="triggerExpandAll('collapse')"
-                >
-                  折叠
-                </button>
-              </template>
-              <button
-                type="button"
-                class="grid size-4 place-items-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                :title="copied ? '已复制' : '复制响应'"
-                @click.stop="copyResponse"
-              >
-                <Check v-if="copied" :size="9.5" class="text-emerald-400" />
-                <Copy v-else :size="9.5" />
-              </button>
-            </div>
-          </div>
-
-          <!-- 可视化列表视图 -->
-          <JsonVisualPreview
-            v-if="parsedJson.ok && responseViewMode === 'visual'"
-            :data="parsedJson.value"
-            :config-json="visualConfig"
-            class="min-h-0 flex-1"
-            @update:config-json="visualConfig = $event"
-            @preview-image="openLightbox"
-          />
-
-          <!-- JSON 树形 / 源码视图 -->
-          <div v-else class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
-            <JsonTreeNode
-              v-if="parsedJson.ok && responseViewMode === 'tree'"
-              :value="parsedJson.value"
-              :expand-signal="expandSignal"
-              @preview-image="openLightbox"
-            />
-            <pre
-              v-else
-              class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-300"
-            >{{ previewText }}</pre>
-          </div>
-        </div>
+          ref="previewPanelRef"
+          :text="previewText"
+          :visual-config="visualConfig"
+          :fill-height="Boolean(data.height)"
+          default-height-class="h-[260px]"
+          @update:visual-config="visualConfig = $event"
+        />
       </div>
 
       <!-- 自定义悬浮下拉菜单（Method / 密钥绑定 / 批量模式） -->
@@ -1172,43 +1007,6 @@ async function submitAiAssist() {
               <div class="mt-0.5 text-[9.5px] text-ui-500/80">请前往「设置 → 密钥」添加</div>
             </div>
           </div>
-        </div>
-      </Teleport>
-
-      <!-- 图片大图灯箱预览 -->
-      <Teleport to="body">
-        <div
-          v-if="lightboxUrl"
-          class="fixed inset-0 z-[10000] flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-sm"
-          @mousedown.stop
-          @click.self="closeLightbox"
-        >
-          <div class="mb-3 flex items-center gap-2">
-            <a
-              :href="lightboxUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn h-7 px-2.5 text-[11px]"
-              @click.stop
-            >
-              <ExternalLink :size="12" />
-              原图链接
-            </a>
-            <button
-              type="button"
-              class="btn h-7 px-2.5 text-[11px]"
-              @click.stop="closeLightbox"
-            >
-              <X :size="12" />
-              关闭
-            </button>
-          </div>
-          <img
-            :src="lightboxUrl"
-            referrerpolicy="no-referrer"
-            alt="大图预览"
-            class="max-h-[82vh] max-w-[88vw] rounded-xl border border-line-strong bg-ui-950 object-contain shadow-float"
-          />
         </div>
       </Teleport>
 

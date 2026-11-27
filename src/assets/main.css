@@ -154,10 +154,10 @@
     color: #fff;
   }
 
-  input,
-  textarea,
-  select,
-  button {
+  input:not([class*='ant-']),
+  textarea:not([class*='ant-']),
+  select:not([class*='ant-']),
+  button:not([class*='ant-']) {
     font: inherit;
     color: inherit;
   }
@@ -316,6 +316,55 @@
     font-weight: 450;
     color: var(--color-ui-300);
   }
+}
+
+/* ── Ant Design Vue 全局对齐与主题适配 ──────────────────── */
+.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1;
+}
+
+.ant-btn > svg,
+.ant-btn .anticon,
+.ant-btn .ant-btn-loading-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ant-btn-icon-only {
+  padding-inline: 0;
+}
+
+.ant-btn-link {
+  gap: 4px;
+}
+
+.ant-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-inline-end: 0;
+}
+
+.ant-modal .ant-modal-content {
+  border-radius: 14px;
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-float);
+}
+
+.ant-popover .ant-popover-inner {
+  border-radius: 12px;
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-float);
+}
+
+@layer components {
 
   .kbd {
     display: inline-flex;
@@ -352,8 +401,13 @@
   border: 0;
   background: transparent;
   padding: 0;
-  width: auto;
+  width: fit-content;
+  height: fit-content;
   text-align: left;
+}
+
+.vue-flow__node-group {
+  pointer-events: none !important;
 }
 
 .vue-flow__node.selected {

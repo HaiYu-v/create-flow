@@ -27,6 +27,7 @@ const INPUT_DEPENDENT_TYPES = new Set<PlanStep['type']>([
   'text-to-audio',
   'image-to-text',
   'preview',
+  'json-preview',
   'save-file',
 ])
 
@@ -464,7 +465,7 @@ export class WorkflowEngine {
     try {
       const downstreamPreviews = Array.from(run.steps.values()).filter(
         (candidate) =>
-          candidate.step.type === 'preview' &&
+          (candidate.step.type === 'preview' || candidate.step.type === 'json-preview') &&
           !candidate.step.locked &&
           (candidate.step.inputs.in?.[0] === runtime.step.id ||
             candidate.step.inputs.text?.[0] === runtime.step.id),

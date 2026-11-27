@@ -153,7 +153,13 @@ export const useGraphStore = defineStore('graph', () => {
         type: node.type,
         position: { ...node.position },
         ...(parentId ? { parentNode: parentId } : {}),
-        ...(isGroup ? { zIndex: -1, style: node.style ?? { width: '360px', height: '240px' } } : {}),
+        ...(isGroup
+          ? {
+              zIndex: -1,
+              dragHandle: '.group-drag-handle',
+              style: node.style ?? { width: '360px', height: '240px' },
+            }
+          : {}),
         draggable: isGroup ? true : !(parentId && lockedGroups.has(parentId)),
         data: {
           ...node.data,
@@ -263,6 +269,8 @@ export const useGraphStore = defineStore('graph', () => {
         extra.apiKeyEnv = owner.apiKeyEnv
         if (owner.protocol === 'local-cli' && owner.cli) {
           extra.cliConfig = JSON.stringify(owner.cli)
+        } else if (owner.protocol === 'acp' && owner.acp) {
+          extra.acpConfig = JSON.stringify(owner.acp)
         }
       }
 
@@ -275,6 +283,8 @@ export const useGraphStore = defineStore('graph', () => {
         extra.textApiKeyEnv = textOwner.apiKeyEnv
         if (textOwner.protocol === 'local-cli' && textOwner.cli) {
           extra.textCliConfig = JSON.stringify(textOwner.cli)
+        } else if (textOwner.protocol === 'acp' && textOwner.acp) {
+          extra.textAcpConfig = JSON.stringify(textOwner.acp)
         }
       }
 
@@ -287,6 +297,8 @@ export const useGraphStore = defineStore('graph', () => {
         extra.planApiKeyEnv = planOwner.apiKeyEnv
         if (planOwner.protocol === 'local-cli' && planOwner.cli) {
           extra.planCliConfig = JSON.stringify(planOwner.cli)
+        } else if (planOwner.protocol === 'acp' && planOwner.acp) {
+          extra.planAcpConfig = JSON.stringify(planOwner.acp)
         }
       }
 
@@ -299,6 +311,8 @@ export const useGraphStore = defineStore('graph', () => {
         extra.fetchApiKeyEnv = fetchOwner.apiKeyEnv
         if (fetchOwner.protocol === 'local-cli' && fetchOwner.cli) {
           extra.fetchCliConfig = JSON.stringify(fetchOwner.cli)
+        } else if (fetchOwner.protocol === 'acp' && fetchOwner.acp) {
+          extra.fetchAcpConfig = JSON.stringify(fetchOwner.acp)
         }
       }
 
@@ -311,6 +325,8 @@ export const useGraphStore = defineStore('graph', () => {
         extra.agentApiKeyEnv = agentOwner.apiKeyEnv
         if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
           extra.agentCliConfig = JSON.stringify(agentOwner.cli)
+        } else if (agentOwner.protocol === 'acp' && agentOwner.acp) {
+          extra.agentAcpConfig = JSON.stringify(agentOwner.acp)
         }
       }
 
@@ -347,6 +363,27 @@ export const useGraphStore = defineStore('graph', () => {
 
     const steps = raw.steps.map((rawStep) => {
       const step = enrichStepModel(rawStep)
+
+      if (step.type === 'agent' && typeof step.params.agentToolsJson === 'string') {
+        try {
+          const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
+            step?: { type?: string; params: Record<string, string | number | boolean> }
+            [k: string]: unknown
+          }>
+          if (Array.isArray(parsed)) {
+            const enriched = parsed.map((entry) =>
+              entry?.step ? { ...entry, step: enrichStepModel(entry.step) } : entry,
+            )
+            return {
+              ...step,
+              params: { ...step.params, agentToolsJson: JSON.stringify(enriched) },
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        return step
+      }
 
       if (step.type === 'news-fetch' && typeof step.params.items === 'string') {
         try {
@@ -697,6 +734,7 @@ export const useGraphStore = defineStore('graph', () => {
       position: { x: groupX, y: groupY },
       zIndex: -1,
       draggable: true,
+      dragHandle: '.group-drag-handle',
       style: { width: `${groupW}px`, height: `${groupH}px` },
       data: {
         kind: 'group',
@@ -795,6 +833,7 @@ export const useGraphStore = defineStore('graph', () => {
         id: newGroupId,
         type: source.type,
         position: { x: source.position.x + 56, y: source.position.y + 56 },
+        dragHandle: '.group-drag-handle',
         ...(source.style ? { style: typeof source.style === 'object' ? { ...source.style } : source.style } : {}),
         ...(source.zIndex !== undefined ? { zIndex: source.zIndex } : {}),
         data: {
@@ -956,9 +995,12 @@ export const useGraphStore = defineStore('graph', () => {
         id: newId,
         type: src.type,
         position: pos,
+        ...(src.data.kind === 'group' ? { dragHandle: '.group-drag-handle' } : {}),
         ...(mappedParent ? { parentNode: mappedParent } : {}),
         ...(mappedParent && src.extent ? { extent: src.extent } : {}),
-        ...(src.style ? { style: typeof src.style === 'object' ? { ...src.style } : src.style } : {}),
+        ...(src.data.kind === 'group' && src.style
+          ? { style: typeof src.style === 'object' ? { ...src.style } : src.style }
+          : {}),
         ...(src.zIndex !== undefined ? { zIndex: src.zIndex } : {}),
         data: {
           ...src.data,
@@ -1161,7 +1203,10 @@ export const useGraphStore = defineStore('graph', () => {
           : { x: anchorX + item.relX, y: anchorY + item.relY },
         ...(mappedParent ? { parentNode: mappedParent } : {}),
         ...(mappedParent && item.extent ? { extent: item.extent } : {}),
-        ...(item.style ? { style: typeof item.style === 'object' ? { ...item.style } : item.style } : {}),
+        ...(item.data.kind === 'group' ? { dragHandle: '.group-drag-handle' } : {}),
+        ...(item.data.kind === 'group' && item.style
+          ? { style: typeof item.style === 'object' ? { ...item.style } : item.style }
+          : {}),
         ...(item.zIndex !== undefined ? { zIndex: item.zIndex } : {}),
         data: {
           ...item.data,
@@ -1211,6 +1256,7 @@ export const useGraphStore = defineStore('graph', () => {
 
     const createdIds = [...groupCopies, ...otherCopies].map((n) => n.id)
     selectedNodeId.value = createdIds[0] ?? null
+    clipboard.value = null
     touch()
     return createdIds
   }
