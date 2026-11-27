@@ -15,7 +15,6 @@ export type NodeKind =
   | 'text-to-audio'
   | 'image-to-text'
   | 'storyboard'
-  | 'news-fetch'
   | 'video-editor'
   | 'publish-kuaishou'
   | 'publish-xiaohongshu'

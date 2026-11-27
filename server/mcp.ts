@@ -91,21 +91,6 @@ const NODE_SPECS = [
     },
   },
   {
-    type: 'news-fetch',
-    title: '资讯抓取',
-    category: 'generate',
-    inputs: [{ id: 'prompt', type: 'TEXT', label: '提示词', optional: true }],
-    outputs: [{ id: 'TEXT', type: 'TEXT', label: '全部资讯' }],
-    defaultWidgets: {
-      planModel: '',
-      fetchModel: '',
-      fetchConcurrency: 5,
-      timeoutSec: 300,
-      autoFetch: true,
-      items: '[]',
-    },
-  },
-  {
     type: 'video-editor',
     title: '视频剪辑',
     category: 'transform',

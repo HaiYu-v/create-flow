@@ -123,10 +123,7 @@ export const useTaskStore = defineStore('task', () => {
           if (event.outputs) node.data.outputs = { ...event.outputs }
           if (event.previewUrl !== undefined) node.data.preview = event.previewUrl
           if (event.previewText !== undefined) node.data.previewText = event.previewText
-          if (
-            (node.data.kind === 'storyboard' || node.data.kind === 'news-fetch') &&
-            event.outputs?.ITEMS_JSON
-          ) {
+          if (node.data.kind === 'storyboard' && event.outputs?.ITEMS_JSON) {
             node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
             graph.dirty = true
           }

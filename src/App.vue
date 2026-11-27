@@ -59,7 +59,6 @@ import JsonPreviewNode from '@/nodes/JsonPreviewNode.vue'
 import MaterialAiNode from '@/nodes/MaterialAiNode.vue'
 import MaterialListNode from '@/nodes/MaterialListNode.vue'
 import MemoryNode from '@/nodes/MemoryNode.vue'
-import NewsFetchNode from '@/nodes/NewsFetchNode.vue'
 import PreviewNode from '@/nodes/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
 import PublishNode from '@/nodes/PublishNode.vue'
@@ -122,7 +121,6 @@ const nodeTypes = {
   'text-to-audio': markRaw(TextToAudioNode),
   'image-to-text': markRaw(BaseNode),
   storyboard: markRaw(StoryboardNode),
-  'news-fetch': markRaw(NewsFetchNode),
   'video-editor': markRaw(VideoEditorNode),
   'material-list': markRaw(MaterialListNode),
   'material-extract': markRaw(MaterialAiNode),
@@ -251,7 +249,7 @@ const menuItems = computed<MenuItem[]>(() => {
     const apiKinds: NodeKind[] = ['api-request', 'api-filter']
     const previewKinds: NodeKind[] = ['preview', 'json-preview']
     const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
-    const specialKinds = new Set<NodeKind>(['storyboard', 'news-fetch', 'video-editor'])
+    const specialKinds = new Set<NodeKind>(['storyboard', 'video-editor'])
     const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
     const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
     const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))

@@ -393,43 +393,6 @@ export const useGraphStore = defineStore('graph', () => {
         return step
       }
 
-      if (step.type === 'news-fetch' && typeof step.params.items === 'string') {
-        try {
-          const rows = JSON.parse(step.params.items) as Array<{ model?: string }>
-          if (Array.isArray(rows)) {
-            const rowOwners: Record<
-              string,
-              { provider: string; protocol: string; baseURL: string; apiKeyEnv: string; cliConfig?: string }
-            > = {}
-            for (const row of rows) {
-              const mid = typeof row.model === 'string' ? row.model.trim() : ''
-              if (!mid || rowOwners[mid]) continue
-              const rowOwner = findOwner(mid)
-              if (rowOwner) {
-                rowOwners[mid] = {
-                  provider: rowOwner.id,
-                  protocol: rowOwner.protocol,
-                  baseURL: rowOwner.baseURL,
-                  apiKeyEnv: rowOwner.apiKeyEnv,
-                  ...(rowOwner.protocol === 'local-cli' && rowOwner.cli
-                    ? { cliConfig: JSON.stringify(rowOwner.cli) }
-                    : {}),
-                }
-              }
-            }
-            if (Object.keys(rowOwners).length > 0) {
-              return {
-                ...step,
-                params: { ...step.params, rowModelConfigs: JSON.stringify(rowOwners) },
-              }
-            }
-          }
-        } catch {
-          /* ignore */
-        }
-        return step
-      }
-
       if (step.type !== 'storyboard') return step
 
       const extra: Record<string, string> = {}
@@ -1338,15 +1301,9 @@ export const useGraphStore = defineStore('graph', () => {
       if (node.data.kind === 'storyboard' && typeof handle === 'string' && handle.startsWith('shot-')) {
         return { id: handle, label: '分镜提示词', type: 'TEXT' as PortType, optional: true, multiple: false }
       }
-      if (node.data.kind === 'news-fetch' && typeof handle === 'string' && handle.startsWith('news-prompt-')) {
-        return { id: handle, label: '资讯提示词', type: 'TEXT' as PortType, optional: true, multiple: false }
-      }
       return NODE_DEFS[node.data.kind]?.inputs.find((port) => port.id === handle) ?? null
     }
     const findOutputPort = (node: FlowNode, handle: string | null | undefined) => {
-      if (node.data.kind === 'news-fetch' && typeof handle === 'string' && handle.startsWith('news-out-')) {
-        return { id: handle, label: '资讯结果', type: 'TEXT' as PortType }
-      }
       if (node.data.kind === 'material-list' && typeof handle === 'string' && handle.startsWith('mat-out-')) {
         return { id: handle, label: '素材', type: 'ANY' as PortType }
       }

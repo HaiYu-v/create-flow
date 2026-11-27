@@ -341,7 +341,7 @@ watch(
       fallbackOnBody: true,
       fallbackTolerance: 4,
       draggable: 'th[data-col-field]',
-      filter: 'input, button, [data-col-resize]',
+      filter: 'input, button, [data-col-resize], .ant-table-resize-handle',
       preventOnFilter: false,
       ghostClass: 'sortable-ghost',
       fallbackClass: 'sortable-fallback',
@@ -536,6 +536,10 @@ function onAntBodyScroll() {
 }
 
 function bindAntTableBody() {
+  const nextHeaderRow = tableWrapRef.value?.querySelector<HTMLElement>('.ant-table-thead > tr') ?? null
+  if (nextHeaderRow !== headerRowRef.value) {
+    headerRowRef.value = nextHeaderRow
+  }
   const nextBody = tableWrapRef.value?.querySelector<HTMLElement>('.ant-table-body') ?? null
   if (nextBody === boundBodyEl) return
   if (boundBodyEl) {
@@ -665,6 +669,10 @@ const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
     maxWidth: 640,
     resizable: true,
     align: alignX.value,
+    customHeaderCell: () => ({
+      'data-col-field': field,
+      class: 'nodrag nopan cursor-grab select-none active:cursor-grabbing',
+    }),
     customCell: (record: TableRowRecord) =>
       record.__spacer
         ? { colSpan: 0 }

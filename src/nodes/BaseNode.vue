@@ -52,7 +52,6 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'python-scripts': { w: 280, h: 190 },
   'vector-kb': { w: 300, h: 220 },
   storyboard: { w: 460, h: 240 },
-  'news-fetch': { w: 500, h: 240 },
   preview: { w: 210, h: 140 },
   'json-preview': { w: 300, h: 200 },
 }

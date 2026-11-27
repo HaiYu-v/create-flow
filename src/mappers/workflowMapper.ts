@@ -53,9 +53,6 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return 'TEXT'
   }
-  if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
-    return 'TEXT'
-  }
   if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
     return 'ANY'
   }
@@ -71,9 +68,6 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
 export function outputPortId(node: FlowNode, handleId: string | null | undefined): string {
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return handleId!
-  }
-  if (node.data.kind === 'news-fetch' && handleId?.startsWith('news-out-')) {
-    return handleId
   }
   if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
     return handleId
@@ -152,22 +146,6 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       /* ignore */
     }
   }
-  if (node.data.kind === 'news-fetch') {
-    const items = String(node.data.widgets?.items ?? '')
-    if (items && !out.ITEMS_JSON) out.ITEMS_JSON = items
-    try {
-      const parsed = JSON.parse(items || '[]') as Array<{ id?: string; name?: string; result?: string }>
-      if (Array.isArray(parsed)) {
-        for (const r of parsed) {
-          if (r?.id && r.result && !out[`news-out-${r.id}`]) {
-            out[`news-out-${r.id}`] = String(r.result)
-          }
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
   if (node.data.kind === 'text-input' || node.data.kind === 'image-input') {
     const items = parseMultiInputItems(node.data.widgets?.items)
     if (items.length >= 2) {
@@ -220,12 +198,6 @@ function buildStepForNode(
 
     // Dynamic per-shot prompt handles on storyboard nodes (`shot-<rowId>`).
     if (node.data.kind === 'storyboard' && edge.targetHandle?.startsWith('shot-')) {
-      inputs[edge.targetHandle] = link
-      continue
-    }
-
-    // Dynamic per-item prompt handles on news-fetch nodes (`news-prompt-<rowId>`).
-    if (node.data.kind === 'news-fetch' && edge.targetHandle?.startsWith('news-prompt-')) {
       inputs[edge.targetHandle] = link
       continue
     }
