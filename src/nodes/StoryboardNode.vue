@@ -9,7 +9,6 @@ import {
   Lock,
   Mic,
   Plus,
-  Repeat,
   Sparkles,
   Subtitles,
   Trash2,
@@ -18,12 +17,15 @@ import {
   X,
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
+import ReactToolList from '@/components/ReactToolList.vue'
 import StoryboardSubtitleModal, {
   DEFAULT_SUBTITLE_STYLE,
   type StoryboardSubtitleStyle,
 } from '@/components/StoryboardSubtitleModal.vue'
+import { useReactNode } from '@/composables/useReactNode'
 import { PORT_COLORS } from '@/data/nodeDefs'
-import { storyboardLoopBase, type ImageLoopConfig } from '@/mappers/workflowMapper'
+import type { ImageLoopConfig } from '@/mappers/workflowMapper'
 import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -92,6 +94,21 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 const { updateNodeInternals } = useVueFlow()
+const { maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
+  () => props.id,
+  () => props.data,
+  { toolHandles: ['tools'], defaultMaxSteps: 24 },
+)
+
+function buildStoryboardChatExtra() {
+  return {
+    storyboard: {
+      items: items.value,
+      script: resolveHandleText('script'),
+      prompt: resolveHandleText('prompt'),
+    },
+  }
+}
 
 const loadingKey = ref<string | null>(null) // `${rowId}:text` | `${rowId}:image`
 const lightboxUrl = ref<string | null>(null)
@@ -176,32 +193,6 @@ const autoGenerateAudio = computed({
 })
 
 const textModelGroups = computed(() => models.groupedModelsFor('text'))
-
-function loopInfo(baseHandle: string) {
-  const outEdge = graph.edges.find(
-    (e) =>
-      e.source === props.id &&
-      typeof e.sourceHandle === 'string' &&
-      storyboardLoopBase(e.sourceHandle) === baseHandle,
-  )
-  const inEdge = graph.edges.find(
-    (e) =>
-      e.target === props.id &&
-      typeof e.targetHandle === 'string' &&
-      storyboardLoopBase(e.targetHandle) === baseHandle,
-  )
-  if (outEdge && inEdge) {
-    const targetNode = graph.nodes.find((n) => n.id === inEdge.source)
-    return { complete: true, partial: false, label: targetNode?.data.title ?? '生图组件' }
-  }
-  if (outEdge || inEdge) {
-    return { complete: false, partial: true, label: '待闭环' }
-  }
-  return { complete: false, partial: false, label: '' }
-}
-
-const unifiedLoopInfo = computed(() => loopInfo('imageLoop'))
-const unifiedAudioLoopInfo = computed(() => loopInfo('audioLoop'))
 
 const shotPromptMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {}
@@ -692,11 +683,25 @@ async function generateShotImage(index: number) {
     return
   }
 
-  // 从当前执行计划中取出本行或统一的内循环生图组件配置
+  // 优先从顶部「工具」口绑定的生图工具取步骤（兼容旧内循环生图）
   const sbStep = graph.plan.steps.find((s) => s.id === props.id)
   let loop: ImageLoopConfig | null = null
+  let boundToolStep: ImageLoopConfig['steps'][number] | null = null
   if (sbStep) {
-    if (typeof sbStep.params.shotImageLoops === 'string') {
+    if (typeof sbStep.params.agentToolsJson === 'string') {
+      try {
+        const list = JSON.parse(sbStep.params.agentToolsJson) as Array<{
+          toolKind?: string
+          nodeKind?: string
+          step?: ImageLoopConfig['steps'][number]
+        }>
+        const found = list.find((t) => (t.toolKind === 'image-gen' || t.nodeKind === 'text-to-image') && t.step)
+        if (found?.step) boundToolStep = found.step
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!boundToolStep && typeof sbStep.params.shotImageLoops === 'string') {
       try {
         const map = JSON.parse(sbStep.params.shotImageLoops) as Record<string, ImageLoopConfig>
         if (map[row.id]) loop = map[row.id]
@@ -704,7 +709,7 @@ async function generateShotImage(index: number) {
         /* ignore */
       }
     }
-    if (!loop && typeof sbStep.params.unifiedImageLoop === 'string') {
+    if (!boundToolStep && !loop && typeof sbStep.params.unifiedImageLoop === 'string') {
       try {
         loop = JSON.parse(sbStep.params.unifiedImageLoop) as ImageLoopConfig
       } catch {
@@ -713,11 +718,11 @@ async function generateShotImage(index: number) {
     }
   }
 
-  if (!loop || loop.steps.length === 0) {
+  if (!boundToolStep && (!loop || loop.steps.length === 0)) {
     toast.push(
       'warning',
-      '请先连线内循环生图组件',
-      '将生图组件的输入和输出都连到分镜的「生图循环」端口后再生成图片',
+      '请先注入生图工具',
+      '将「生图」节点顶部的「生图工具」连入分镜顶部的「工具」口后再生成图片',
     )
     return
   }
@@ -726,27 +731,46 @@ async function generateShotImage(index: number) {
   loadingKey.value = key
 
   const promptInputId = '__sb_prompt__'
-  const planSteps = [
-    {
-      id: promptInputId,
-      type: 'text-input' as const,
-      title: '分镜描述',
-      executor: 'auto' as const,
-      params: { text: fullPrompt },
-      inputs: {},
-    },
-    ...loop.steps.map((s) =>
-      s.id === loop!.entryNodeId
-        ? {
-            ...s,
-            inputs: {
-              ...s.inputs,
-              [loop!.entryPort]: [promptInputId, 'TEXT'] as [string, string],
-            },
-          }
-        : s,
-    ),
-  ]
+  const exitId = boundToolStep ? boundToolStep.id : loop!.exitNodeId
+  const planSteps = boundToolStep
+    ? [
+        {
+          id: promptInputId,
+          type: 'text-input' as const,
+          title: '分镜描述',
+          executor: 'auto' as const,
+          params: { text: fullPrompt },
+          inputs: {},
+        },
+        {
+          ...boundToolStep,
+          inputs: {
+            ...boundToolStep.inputs,
+            prompt: [promptInputId, 'TEXT'] as [string, string],
+          },
+        },
+      ]
+    : [
+        {
+          id: promptInputId,
+          type: 'text-input' as const,
+          title: '分镜描述',
+          executor: 'auto' as const,
+          params: { text: fullPrompt },
+          inputs: {},
+        },
+        ...loop!.steps.map((s) =>
+          s.id === loop!.entryNodeId
+            ? {
+                ...s,
+                inputs: {
+                  ...s.inputs,
+                  [loop!.entryPort]: [promptInputId, 'TEXT'] as [string, string],
+                },
+              }
+            : s,
+        ),
+      ]
 
   try {
     const res = await submitPlan(settings.normalizedUrl, {
@@ -755,7 +779,6 @@ async function generateShotImage(index: number) {
       steps: planSteps,
     })
 
-    const exitId = loop.exitNodeId
     const stop = subscribeRunEvents(
       settings.normalizedUrl,
       res.taskId,
@@ -811,8 +834,22 @@ async function generateShotAudio(index: number) {
 
   const sbStep = graph.plan.steps.find((s) => s.id === props.id)
   let loop: ImageLoopConfig | null = null
+  let boundToolStep: ImageLoopConfig['steps'][number] | null = null
   if (sbStep) {
-    if (typeof sbStep.params.shotAudioLoops === 'string') {
+    if (typeof sbStep.params.agentToolsJson === 'string') {
+      try {
+        const list = JSON.parse(sbStep.params.agentToolsJson) as Array<{
+          toolKind?: string
+          nodeKind?: string
+          step?: ImageLoopConfig['steps'][number]
+        }>
+        const found = list.find((t) => (t.toolKind === 'audio-tts' || t.nodeKind === 'text-to-audio') && t.step)
+        if (found?.step) boundToolStep = found.step
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!boundToolStep && typeof sbStep.params.shotAudioLoops === 'string') {
       try {
         const map = JSON.parse(sbStep.params.shotAudioLoops) as Record<string, ImageLoopConfig>
         if (map[row.id]) loop = map[row.id]
@@ -820,7 +857,7 @@ async function generateShotAudio(index: number) {
         /* ignore */
       }
     }
-    if (!loop && typeof sbStep.params.unifiedAudioLoop === 'string') {
+    if (!boundToolStep && !loop && typeof sbStep.params.unifiedAudioLoop === 'string') {
       try {
         loop = JSON.parse(sbStep.params.unifiedAudioLoop) as ImageLoopConfig
       } catch {
@@ -829,11 +866,11 @@ async function generateShotAudio(index: number) {
     }
   }
 
-  if (!loop || loop.steps.length === 0) {
+  if (!boundToolStep && (!loop || loop.steps.length === 0)) {
     toast.push(
       'warning',
-      '请先连线内循环语音组件',
-      '将「生成语音」组件的输入和输出都连到分镜的「语音循环」端口后再生成语音',
+      '请先注入语音工具',
+      '将「生成语音」节点顶部的「语音工具」连入分镜顶部的「工具」口后再生成语音',
     )
     return
   }
@@ -842,27 +879,47 @@ async function generateShotAudio(index: number) {
   loadingKey.value = key
 
   const textInputId = '__sb_subtitle__'
-  const planSteps = [
-    {
-      id: textInputId,
-      type: 'text-input' as const,
-      title: '分镜字幕',
-      executor: 'auto' as const,
-      params: { text: subtitle },
-      inputs: {},
-    },
-    ...loop.steps.map((s) =>
-      s.id === loop!.entryNodeId
-        ? {
-            ...s,
-            inputs: {
-              ...s.inputs,
-              [loop!.entryPort]: [textInputId, 'TEXT'] as [string, string],
-            },
-          }
-        : s,
-    ),
-  ]
+  const exitId = boundToolStep ? boundToolStep.id : loop!.exitNodeId
+  const exitPort = boundToolStep ? 'AUDIO' : loop!.exitPort
+  const planSteps = boundToolStep
+    ? [
+        {
+          id: textInputId,
+          type: 'text-input' as const,
+          title: '分镜字幕',
+          executor: 'auto' as const,
+          params: { text: subtitle },
+          inputs: {},
+        },
+        {
+          ...boundToolStep,
+          inputs: {
+            ...boundToolStep.inputs,
+            text: [textInputId, 'TEXT'] as [string, string],
+          },
+        },
+      ]
+    : [
+        {
+          id: textInputId,
+          type: 'text-input' as const,
+          title: '分镜字幕',
+          executor: 'auto' as const,
+          params: { text: subtitle },
+          inputs: {},
+        },
+        ...loop!.steps.map((s) =>
+          s.id === loop!.entryNodeId
+            ? {
+                ...s,
+                inputs: {
+                  ...s.inputs,
+                  [loop!.entryPort]: [textInputId, 'TEXT'] as [string, string],
+                },
+              }
+            : s,
+        ),
+      ]
 
   try {
     const res = await submitPlan(settings.normalizedUrl, {
@@ -872,8 +929,6 @@ async function generateShotAudio(index: number) {
     })
 
     let latestAudio = ''
-    const exitId = loop.exitNodeId
-    const exitPort = loop.exitPort
     const stop = subscribeRunEvents(
       settings.normalizedUrl,
       res.taskId,
@@ -914,183 +969,146 @@ async function generateShotAudio(index: number) {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <template #ports-left>
-      <div
-        class="relative flex h-[15px] items-center gap-1"
-        title="统一内循环生图端口：把生图组件的输入（从此点连出）和输出（连回此点）都连在这个点上"
-      >
-        <Handle
-          type="target"
-          :position="Position.Left"
-          id="imageLoop-in"
-          class="pointer-events-none opacity-0"
-          :style="{ '--handle-color': PORT_COLORS.IMAGE, left: '-11px' }"
-        />
-        <Handle
-          type="source"
-          :position="Position.Left"
-          id="imageLoop-out"
-          :style="{
-            '--handle-color': PORT_COLORS.IMAGE,
-            left: '-11px',
-            boxShadow: '0 0 0 2px rgba(77, 147, 248, 0.55)',
-          }"
-        />
-        <Repeat :size="9.5" :class="unifiedLoopInfo.complete ? 'text-accent-hi' : 'text-ui-500'" />
-        <span
-          class="text-[10px] leading-none"
-          :class="
-            unifiedLoopInfo.complete
-              ? 'text-accent-hi'
-              : unifiedLoopInfo.partial
-                ? 'text-warn'
-                : 'text-ui-300'
-          "
-        >
-          {{
-            unifiedLoopInfo.complete
-              ? `生图循环 · ${unifiedLoopInfo.label}`
-              : unifiedLoopInfo.partial
-                ? '生图循环（待闭环）'
-                : '生图循环'
-          }}
-        </span>
-      </div>
-
-      <div
-        class="relative flex h-[15px] items-center gap-1"
-        title="统一内循环语音端口：把生成语音组件的文本输入（从此点连出）和语音输出（连回此点）都连在这个点上，自动匹配字幕属性"
-      >
-        <Handle
-          type="target"
-          :position="Position.Left"
-          id="audioLoop-in"
-          class="pointer-events-none opacity-0"
-          :style="{ '--handle-color': PORT_COLORS.AUDIO, left: '-11px' }"
-        />
-        <Handle
-          type="source"
-          :position="Position.Left"
-          id="audioLoop-out"
-          :style="{
-            '--handle-color': PORT_COLORS.AUDIO,
-            left: '-11px',
-            boxShadow: '0 0 0 2px rgba(247, 173, 49, 0.45)',
-          }"
-        />
-        <Volume2 :size="9.5" :class="unifiedAudioLoopInfo.complete ? 'text-warn' : 'text-ui-500'" />
-        <span
-          class="text-[10px] leading-none"
-          :class="
-            unifiedAudioLoopInfo.complete
-              ? 'text-warn'
-              : unifiedAudioLoopInfo.partial
-                ? 'text-warn/80'
-                : 'text-ui-300'
-          "
-        >
-          {{
-            unifiedAudioLoopInfo.complete
-              ? `语音循环 · ${unifiedAudioLoopInfo.label}`
-              : unifiedAudioLoopInfo.partial
-                ? '语音循环（待闭环）'
-                : '语音循环'
-          }}
-        </span>
-      </div>
+    <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+        empty-text="暂未连入工具（将「生图」「生成语音」「记忆」等顶部工具口连入本节点顶部「工具」）"
+      />
     </template>
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 模型配置：分镜文本模型 + 生图并发 + 自动生图 + 语音并发 + 自动语音 -->
-        <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_56px_54px_56px_54px] gap-1.5">
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">分镜文本模型</div>
-            <select
-              v-model="textModel"
-              class="nodrag nopan field h-[22px] w-full px-1.5 text-[10px] text-ui-300"
-              title="用于根据文案自动生成分镜的文本模型"
-              @mousedown.stop
-            >
-              <option value="">不自动生成（手动编辑）</option>
-              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                <option v-for="item in group.models" :key="item.id" :value="item.id">
-                  {{ item.name || item.id }}
-                </option>
-              </optgroup>
-            </select>
+        <!-- 顶部区域：左侧为分镜设置项，右侧为智能体对话框 -->
+        <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
+          <!-- 左侧：分镜设置项 -->
+          <div class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2">
+            <!-- 模型与最大步数 -->
+            <div>
+              <div class="mb-0.5 text-[9px] text-ui-500">分镜模型</div>
+              <select
+                v-model="textModel"
+                class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-300"
+                title="用于对话拆解与自动生成分镜的模型"
+                @mousedown.stop
+              >
+                <option value="">不自动生成（手动编辑）</option>
+                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+                  <option v-for="item in group.models" :key="item.id" :value="item.id">
+                    {{ item.name || item.id }}
+                  </option>
+                </optgroup>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5">
+              <div>
+                <div class="mb-0.5 text-[9px] text-ui-500">最大步数</div>
+                <input
+                  type="number"
+                  min="2"
+                  max="50"
+                  step="1"
+                  :value="maxSteps"
+                  class="nodrag nopan field mono h-[24px] w-full px-1.5 text-center text-[10px] text-ui-200"
+                  title="智能体最大工具调用步数"
+                  @mousedown.stop
+                  @change="maxSteps = Number(($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <div>
+                <div class="mb-0.5 text-[9px] text-ui-500">字幕样式</div>
+                <button
+                  type="button"
+                  class="nodrag nopan flex h-[24px] w-full items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  title="设置视频字幕位置、大小与颜色（支持拖动预览）"
+                  @mousedown.stop
+                  @click.stop="subtitleModalOpen = true"
+                >
+                  <Subtitles :size="10" />
+                  <span
+                    class="inline-block size-2 rounded-full border"
+                    :style="{
+                      background: subtitleStyle.color,
+                      borderColor: subtitleStyle.outlineColor,
+                    }"
+                  />
+                  <span>配置</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 生图并发 + 自动生图 -->
+            <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1.5">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9.5px] text-ui-400">生图并发</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  step="1"
+                  :value="imageConcurrency"
+                  class="nodrag nopan field mono h-[20px] w-10 px-1 text-center text-[10px] text-ui-200"
+                  title="分镜批量生图时同时发起的最大并发数（默认 5）"
+                  @mousedown.stop
+                  @change="imageConcurrency = Number(($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9.5px] text-ui-400">自动</span>
+                <a-switch
+                  v-model:checked="autoGenerateImage"
+                  size="small"
+                  class="nodrag nopan"
+                  @mousedown.stop
+                />
+              </div>
+            </div>
+
+            <!-- 语音并发 + 自动语音 -->
+            <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1.5">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9.5px] text-ui-400">语音并发</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  step="1"
+                  :value="audioConcurrency"
+                  class="nodrag nopan field mono h-[20px] w-10 px-1 text-center text-[10px] text-ui-200"
+                  title="分镜批量生成语音时同时发起的最大并发数（默认 5）"
+                  @mousedown.stop
+                  @change="audioConcurrency = Number(($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[9.5px] text-ui-400">自动</span>
+                <a-switch
+                  v-model:checked="autoGenerateAudio"
+                  size="small"
+                  class="nodrag nopan"
+                  @mousedown.stop
+                />
+              </div>
+            </div>
           </div>
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">生图并发</div>
-            <input
-              type="number"
-              min="1"
-              max="20"
-              step="1"
-              :value="imageConcurrency"
-              class="nodrag nopan field mono h-[22px] w-full px-1.5 text-center text-[10px] text-ui-200"
-              title="分镜批量生图时同时发起的最大并发数（默认 5）"
-              @mousedown.stop
-              @change="imageConcurrency = Number(($event.target as HTMLInputElement).value)"
+
+          <!-- 右侧：智能体对话框 -->
+          <div class="flex min-w-0 flex-col rounded-lg bg-[var(--overlay-faint)] p-2">
+            <AgentChatPanel
+              :node-id="id"
+              :node-title="data.title"
+              :data="data"
+              :model="textModel"
+              :max-steps="maxSteps"
+              compact
+              placeholder="对分镜智能体发指令（如：拆解分镜、修改第2镜、给第1镜生图）…"
+              empty-title="分镜智能体已就绪"
+              empty-sub="可直接对话拆解、改写分镜，或调用已注入的生图/语音工具"
+              :extra-payload="buildStoryboardChatExtra"
             />
-          </div>
-          <div class="flex flex-col items-center">
-            <div class="mb-0.5 text-[9px] text-ui-500">自动生图</div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="autoGenerateImage"
-              class="nodrag nopan relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full border transition"
-              :class="
-                autoGenerateImage
-                  ? 'border-accent/60 bg-accent/80'
-                  : 'border-line bg-ui-900'
-              "
-              :title="autoGenerateImage ? '已开启：生成文案后自动批量生图' : '已关闭：仅生成分镜文案，不自动生图'"
-              @mousedown.stop
-              @click.stop="autoGenerateImage = !autoGenerateImage"
-            >
-              <span
-                class="inline-block size-3.5 rounded-full bg-white shadow transition-transform"
-                :class="autoGenerateImage ? 'translate-x-[21px]' : 'translate-x-[3px]'"
-              />
-            </button>
-          </div>
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">语音并发</div>
-            <input
-              type="number"
-              min="1"
-              max="20"
-              step="1"
-              :value="audioConcurrency"
-              class="nodrag nopan field mono h-[22px] w-full px-1.5 text-center text-[10px] text-ui-200"
-              title="分镜批量生成语音时同时发起的最大并发数（默认 5）"
-              @mousedown.stop
-              @change="audioConcurrency = Number(($event.target as HTMLInputElement).value)"
-            />
-          </div>
-          <div class="flex flex-col items-center">
-            <div class="mb-0.5 text-[9px] text-ui-500">自动语音</div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="autoGenerateAudio"
-              class="nodrag nopan relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full border transition"
-              :class="
-                autoGenerateAudio
-                  ? 'border-warn/60 bg-warn/80'
-                  : 'border-line bg-ui-900'
-              "
-              :title="autoGenerateAudio ? '已开启：自动匹配字幕属性批量生成语音' : '已关闭：不自动生成语音'"
-              @mousedown.stop
-              @click.stop="autoGenerateAudio = !autoGenerateAudio"
-            >
-              <span
-                class="inline-block size-3.5 rounded-full bg-white shadow transition-transform"
-                :class="autoGenerateAudio ? 'translate-x-[21px]' : 'translate-x-[3px]'"
-              />
-            </button>
           </div>
         </div>
 
@@ -1100,24 +1118,6 @@ async function generateShotAudio(index: number) {
             <span class="text-[9.5px] text-ui-400">分镜列表（{{ items.length }}）</span>
 
             <div class="flex items-center gap-1">
-              <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                title="设置视频字幕位置、大小与颜色（支持拖动预览）"
-                @mousedown.stop
-                @click.stop="subtitleModalOpen = true"
-              >
-                <Subtitles :size="9.5" />
-                <span
-                  class="inline-block size-2 rounded-full border"
-                  :style="{
-                    background: subtitleStyle.color,
-                    borderColor: subtitleStyle.outlineColor,
-                  }"
-                />
-                <span>字幕样式</span>
-              </button>
-
               <button
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded px-1.5 text-[9.5px] transition disabled:opacity-35"
                 :class="

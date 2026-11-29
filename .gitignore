@@ -3,5 +3,4 @@ src-tauri/target
 docs/**
 dist/**
 resources/
-
-
+python-scripts/**

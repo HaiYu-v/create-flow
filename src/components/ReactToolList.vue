@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen,
   Braces,
-  ChevronDown,
-  ChevronRight,
   Database,
   Globe,
+  ImagePlus,
   Lock,
   Terminal,
+  Volume2,
   Webhook,
   Wrench,
 } from '@lucide/vue'
@@ -24,13 +24,50 @@ const props = withDefaults(
     emptyText?: string
   }>(),
   {
-    emptyText: '未连入工具（可连入记忆 / Python / Ego / API / JSON 预览等）',
+    emptyText: '暂未连入工具（从其他节点顶部工具口连入本节点顶部「工具」）',
   },
 )
 
-const expanded = ref(true)
+const open = ref(false)
+const triggerRef = ref<HTMLElement | null>(null)
+const contentRef = ref<HTMLElement | null>(null)
+
+function onOutsidePointerDown(ev: PointerEvent) {
+  if (!open.value) return
+  const target = ev.target as HTMLElement | null
+  if (!target) return
+  if (triggerRef.value?.contains(target)) return
+  if (contentRef.value?.contains(target)) return
+  // 兼容弹窗标题区（在 .ant-popover 内但不在 #content 内）
+  const popoverEl = contentRef.value?.closest('.ant-popover')
+  if (popoverEl?.contains(target)) return
+  open.value = false
+}
+
+function onEscapeKey(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && open.value) {
+    open.value = false
+  }
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    window.addEventListener('pointerdown', onOutsidePointerDown, true)
+    window.addEventListener('keydown', onEscapeKey, true)
+  } else {
+    window.removeEventListener('pointerdown', onOutsidePointerDown, true)
+    window.removeEventListener('keydown', onEscapeKey, true)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onOutsidePointerDown, true)
+  window.removeEventListener('keydown', onEscapeKey, true)
+})
 
 function kindLabel(kind: NodeKind): string {
+  if (kind === 'text-to-image') return '生图'
+  if (kind === 'text-to-audio') return '语音'
   if (kind === 'agent-memory') return '记忆'
   if (kind === 'python-scripts') return 'Python'
   if (kind === 'ego-skill') return 'Ego'
@@ -40,84 +77,102 @@ function kindLabel(kind: NodeKind): string {
   return '节点'
 }
 
-function onNoteInput(toolId: string, event: Event) {
-  props.setToolNote(toolId, (event.target as HTMLInputElement).value)
+function onNoteUpdate(toolId: string, value: string) {
+  props.setToolNote(toolId, value)
 }
 </script>
 
 <template>
-  <div class="shrink-0 rounded-lg border border-line/80 bg-ui-950/65 px-2 py-1.5">
-    <div class="flex items-center justify-between gap-1 text-[9px]">
-      <button
-        type="button"
-        class="nodrag nopan flex items-center gap-1 text-ui-400 transition hover:text-ui-200"
-        @mousedown.stop
-        @click.stop="expanded = !expanded"
-      >
-        <ChevronDown v-if="expanded" :size="10" />
-        <ChevronRight v-else :size="10" />
-        <span>已连接工具</span>
-        <span class="mono rounded bg-[var(--overlay-soft)] px-1 text-[8.5px] text-ui-300">
-          {{ tools.length }}
-        </span>
-      </button>
-      <slot name="header-extra" />
-    </div>
-
-    <div v-if="expanded" class="mt-1.5">
-      <div
-        v-if="tools.length === 0"
-        class="py-1 text-[9px] text-ui-500/85"
-      >
-        {{ emptyText }}
+  <a-popover
+    v-model:open="open"
+    trigger="click"
+    placement="bottomRight"
+  >
+    <template #title>
+      <div class="flex items-center justify-between gap-2 text-[11.5px]">
+        <div class="flex items-center gap-1.5">
+          <Wrench :size="12" class="text-violet" />
+          <span>已连接工具</span>
+          <a-tag color="purple" class="mono text-[9.5px]">{{ tools.length }}</a-tag>
+        </div>
+        <slot name="header-extra" />
       </div>
+    </template>
 
-      <div
-        v-else
-        class="nodrag nopan flex max-h-[136px] flex-col gap-1 overflow-y-auto"
-        @mousedown.stop
-        @wheel.stop
-      >
-        <div
-          v-for="t in tools"
-          :key="t.id"
-          class="flex flex-col gap-1 rounded-md border border-line/70 bg-ui-900/75 px-1.5 py-1"
-        >
-          <div class="flex items-center justify-between gap-1 text-[9.5px]">
-            <div class="flex min-w-0 items-center gap-1">
+    <template #content>
+      <div ref="contentRef" class="nodrag nopan w-[290px]" @mousedown.stop @wheel.stop>
+        <div v-if="tools.length === 0" class="py-3 text-center text-[10.5px] text-ui-500">
+          {{ emptyText }}
+        </div>
+
+        <div v-else class="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+          <div
+            v-for="t in tools"
+            :key="t.id"
+            class="flex flex-col gap-1.5 rounded-lg bg-ui-900/80 p-2"
+          >
+            <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
+              <div class="flex min-w-0 items-center gap-1.5">
+                <span
+                  class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-[1px] text-[9px]"
+                  :class="toolBadgeClass(t.kind)"
+                >
+                  <ImagePlus v-if="t.kind === 'text-to-image'" :size="9" />
+                  <Volume2 v-else-if="t.kind === 'text-to-audio'" :size="9" />
+                  <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
+                  <Terminal v-else-if="t.kind === 'python-scripts'" :size="9" />
+                  <Globe v-else-if="t.kind === 'ego-skill'" :size="9" />
+                  <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
+                  <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
+                  <Webhook v-else-if="t.kind === 'api-request'" :size="9" />
+                  <Wrench v-else :size="9" />
+                  <span>{{ kindLabel(t.kind) }}</span>
+                </span>
+                <span class="truncate font-medium text-ui-100" :title="t.name">{{ t.name }}</span>
+              </div>
               <span
-                class="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-[1px] text-[8.5px]"
-                :class="toolBadgeClass(t.kind)"
+                v-if="t.locked"
+                class="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-warn"
+                title="已锁定（只读）"
               >
-                <BookOpen v-if="t.kind === 'agent-memory'" :size="8.5" />
-                <Terminal v-else-if="t.kind === 'python-scripts'" :size="8.5" />
-                <Globe v-else-if="t.kind === 'ego-skill'" :size="8.5" />
-                <Braces v-else-if="t.kind === 'json-preview'" :size="8.5" />
-                <Database v-else-if="t.kind === 'vector-kb'" :size="8.5" />
-                <Webhook v-else-if="t.kind === 'api-request'" :size="8.5" />
-                <Wrench v-else :size="8.5" />
-                <span>{{ kindLabel(t.kind) }}</span>
+                <Lock :size="9" />
+                只读
               </span>
-              <span class="truncate font-medium text-ui-100" :title="t.name">{{ t.name }}</span>
             </div>
-            <Lock
-              v-if="t.locked"
-              :size="9"
-              class="shrink-0 text-warn"
-              title="该工具节点已锁定（只读/仅可执行）"
+
+            <a-input
+              size="small"
+              :value="getToolNote(t.id)"
+              placeholder="添加使用备注（自动注入提示词，指导调用时机或参数…）"
+              spellcheck="false"
+              @update:value="(v: string) => onNoteUpdate(t.id, v)"
             />
           </div>
-
-          <input
-            type="text"
-            :value="getToolNote(t.id)"
-            placeholder="添加使用备注（指导 AI 何时及如何调用此工具）…"
-            class="nodrag nopan field h-[20px] w-full px-1.5 text-[9px] text-ui-200 placeholder:text-ui-600"
-            @mousedown.stop
-            @input="onNoteInput(t.id, $event)"
-          />
         </div>
       </div>
-    </div>
-  </div>
+    </template>
+
+    <!-- 节点右上角工具图标按钮 -->
+    <button
+      ref="triggerRef"
+      type="button"
+      class="nodrag nopan relative flex size-5 items-center justify-center rounded-md transition"
+      :class="
+        open || tools.length > 0
+          ? 'bg-violet/15 text-violet hover:bg-violet/25'
+          : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+      "
+      :title="`已连接工具（${tools.length}），点击管理与添加备注`"
+      aria-label="已连接工具"
+      @mousedown.stop
+    >
+      <Wrench :size="11" />
+      <span
+        v-if="tools.length > 0"
+        class="mono pointer-events-none absolute -right-1 -top-1 flex h-[12px] min-w-[12px] items-center justify-center rounded-full bg-violet px-0.5 text-[7.5px] font-semibold leading-none text-white"
+      >
+        {{ tools.length }}
+      </span>
+    </button>
+  </a-popover>
 </template>

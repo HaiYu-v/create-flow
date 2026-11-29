@@ -6,7 +6,6 @@ import type { GraphNodeData, NodeKind } from '@/types/graph'
 const PURE_DATA_KINDS = new Set<NodeKind>([
   'text-input',
   'image-input',
-  'material-list',
   'prompt-template',
 ])
 
@@ -97,6 +96,14 @@ export function useReactNode(
   })
 
   function toolBadgeClass(kind: NodeKind): string {
+    if (kind === 'text-to-image') return 'bg-fuchsia-500/15 text-fuchsia-300'
+    if (kind === 'text-to-audio') return 'bg-amber-500/15 text-amber-300'
+    if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {
+      return 'bg-orange-500/15 text-orange-300'
+    }
+    if (kind === 'task-list') return 'bg-sky-500/15 text-sky-300'
+    if (kind === 'text-tree') return 'bg-teal-500/15 text-teal-300'
+    if (kind === 'skill-ref') return 'bg-violet-500/15 text-violet-300'
     if (kind === 'agent-memory') return 'bg-violet-500/15 text-violet-300'
     if (kind === 'python-scripts') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'ego-skill') return 'bg-cyan-500/15 text-cyan-300'

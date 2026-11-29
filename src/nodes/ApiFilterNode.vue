@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  BookOpen,
-  Globe,
   LoaderCircle,
   Sparkles,
-  Terminal,
-  Webhook,
-  Wrench,
   X,
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
+import ReactToolList from '@/components/ReactToolList.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -36,8 +32,8 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-// Inherit shared ReAct node behavior (model, maxSteps, connectedTools, toolBadgeClass)
-const { textModelGroups, model, maxSteps, connectedTools, toolBadgeClass } = useReactNode(
+// Inherit shared ReAct node behavior (model, maxSteps, connectedTools, toolBadgeClass, toolNotes)
+const { textModelGroups, model, maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
   () => props.id,
   () => props.data,
   { toolHandles: ['apiTool', 'tools', 'data'], defaultMaxSteps: 15, preferOnlineModel: true },
@@ -190,6 +186,13 @@ async function submitAiPreviewConfig() {
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+        empty-text="暂未连入工具（将「API 请求」「记忆」「Python」等顶部工具口连入本节点顶部）"
+      />
       <button
         type="button"
         class="nodrag nopan grid size-5 place-items-center rounded-md transition disabled:cursor-wait"
@@ -211,28 +214,6 @@ async function submitAiPreviewConfig() {
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 已连入的 ReAct 工具（继承自 ReAct，支持 API 请求、记忆、Python 脚本、Ego 技能等） -->
-        <div class="flex shrink-0 flex-wrap items-center gap-1 text-[9px]">
-          <span class="text-ui-500">ReAct 工具:</span>
-          <template v-if="connectedTools.length > 0">
-            <span
-              v-for="t in connectedTools"
-              :key="t.id"
-              class="inline-flex items-center gap-1 rounded px-1.5 py-[1px]"
-              :class="toolBadgeClass(t.kind)"
-              :title="t.locked ? `${t.name}（已锁定·只读）` : t.name"
-            >
-              <BookOpen v-if="t.kind === 'agent-memory'" :size="8.5" />
-              <Terminal v-else-if="t.kind === 'python-scripts'" :size="8.5" />
-              <Globe v-else-if="t.kind === 'ego-skill'" :size="8.5" />
-              <Webhook v-else-if="t.kind === 'api-request'" :size="8.5" />
-              <Wrench v-else :size="8.5" />
-              <span>{{ t.name }}</span>
-            </span>
-          </template>
-          <span v-else class="text-ui-500/80">连入「API 请求」等工具即可自动翻页筛选</span>
-        </div>
-
         <!-- 模型 + 最多保留 + 最大轮次 -->
         <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_56px_52px] gap-1">
           <div>

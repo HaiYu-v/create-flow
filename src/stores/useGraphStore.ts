@@ -370,9 +370,9 @@ export const useGraphStore = defineStore('graph', () => {
     })
 
     const steps = raw.steps.map((rawStep) => {
-      const step = enrichStepModel(rawStep)
+      let step = enrichStepModel(rawStep)
 
-      if (step.type === 'agent' && typeof step.params.agentToolsJson === 'string') {
+      if (typeof step.params.agentToolsJson === 'string') {
         try {
           const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
             step?: { type?: string; params: Record<string, string | number | boolean> }
@@ -382,7 +382,7 @@ export const useGraphStore = defineStore('graph', () => {
             const enriched = parsed.map((entry) =>
               entry?.step ? { ...entry, step: enrichStepModel(entry.step) } : entry,
             )
-            return {
+            step = {
               ...step,
               params: { ...step.params, agentToolsJson: JSON.stringify(enriched) },
             }
@@ -390,7 +390,7 @@ export const useGraphStore = defineStore('graph', () => {
         } catch {
           /* ignore */
         }
-        return step
+        if (step.type !== 'storyboard') return step
       }
 
       if (step.type !== 'storyboard') return step

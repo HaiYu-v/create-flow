@@ -26,6 +26,8 @@ import { withMaterialMcpTools } from './materialMcpClient'
 import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
 import { isPreviewWorkNodeKind, PREVIEW_WORK_PLATFORM_MAP } from '../src/data/previewWorkPlatforms'
 import { searchKb, type EmbedConfig } from './vectorStore'
+import { listTasks } from './taskStore'
+import { getSkillDetail, mergeSkillStructured, type SkillTranslation } from './skillStore'
 import {
   ApiFilterReactAgent,
   ChatAgentRunner,
@@ -36,8 +38,12 @@ import {
   parseBoundAgentTools,
   ReactAgentRunner,
   REQUIRE_JSON_SYSTEM_RULE,
+  StoryboardReactAgent,
+  type AgentQuestionCard,
   type AgentToolRecord,
+  type ChatAttachmentInput,
   type ChatTurnMessage,
+  type StoryboardShotRecord,
 } from './reactAgent'
 
 export interface AutoExecuteResult {
@@ -1140,6 +1146,7 @@ export async function runAutoExecutor(
       const rendered = template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, rawKey: string) => {
         const key = rawKey.trim()
         if (key === '输入') {
+          if (Object.keys(resolvedInputs).length === 0) return match
           hasPlaceholder = true
           return defaultInput
         }
@@ -2073,7 +2080,12 @@ export async function runAutoExecutor(
         rows = []
       }
 
-      // Phase 1: ReAct 循环生成并完善分镜文案（尊重每行各自的 lockText）
+      const boundTools = parseBoundAgentTools(step)
+      const boundImageTool = boundTools.find((t) => (t.toolKind === 'image-gen' || t.nodeKind === 'text-to-image') && t.step)
+      const boundAudioTool = boundTools.find((t) => (t.toolKind === 'audio-tts' || t.nodeKind === 'text-to-audio') && t.step)
+      let reactSyncOutputs: Record<string, string> = {}
+
+      // Phase 1: 基于 ReactAgentRunner（StoryboardReactAgent）生成并完善分镜文案（尊重每行各自的 lockText）
       const allTextLocked = rows.length > 0 && rows.every((r) => r.lockText === true)
       const script = resolvedInputs.script?.trim()
       const textModelId = paramStr(step, 'textModel')
@@ -2085,32 +2097,77 @@ export async function runAutoExecutor(
       } else if (!textModelId) {
         textPhaseNote = '未选择分镜文本模型，保留当前分镜文案'
       } else {
+        const textProtocol = paramStr(step, 'textModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions'))
         const textStep: PlanStep = {
           ...step,
           params: {
             ...step.params,
             model: textModelId,
             modelProvider: paramStr(step, 'textModelProvider', paramStr(step, 'modelProvider')),
-            modelProtocol: paramStr(step, 'textModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions')),
+            modelProtocol: textProtocol,
             apiBaseUrl: paramStr(step, 'textApiBaseUrl', paramStr(step, 'apiBaseUrl')),
             apiKeyEnv: paramStr(step, 'textApiKeyEnv', paramStr(step, 'apiKeyEnv')),
             ...(paramStr(step, 'textCliConfig') ? { cliConfig: paramStr(step, 'textCliConfig') } : {}),
+            ...(paramStr(step, 'textAcpConfig') ? { acpConfig: paramStr(step, 'textAcpConfig') } : {}),
           },
         }
-        const reactRes = await runStoryboardReactAgent(
-          rows,
-          script,
-          sys,
-          textStep,
-          textModelId,
-          runId,
-          onStepOutputs,
-        )
-        rows = reactRes.rows
-        textPhaseNote = reactRes.note
+        if (textProtocol === 'local-cli' || textProtocol === 'acp') {
+          const reactRes = await runStoryboardReactAgent(
+            rows,
+            script,
+            sys,
+            textStep,
+            textModelId,
+            runId,
+            onStepOutputs,
+          )
+          rows = reactRes.rows
+          textPhaseNote = reactRes.note
+        } else {
+          const cfg = getApiConfig(textStep)
+          if (!cfg) {
+            throw new Error('分镜文本模型未配置 API Key，请检查「设置 → 模型」')
+          }
+          const model = buildLanguageModel(
+            cfg,
+            textModelId,
+            paramStr(textStep, 'modelProvider', 'custom'),
+            runId,
+            `${step.id}-sb-react`,
+          )
+          const rawMaxSteps = Number(step.params?.maxSteps)
+          const maxSteps =
+            Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 24
+          const sbAgent = new StoryboardReactAgent(
+            {
+              step,
+              resolvedInputs,
+              runId,
+              model,
+              maxSteps,
+              userPrompt: '请开始按文案与要求拆解并完善所有分镜，完成后调用 finish。',
+              boundTools,
+              runSubStep: (subStep, subInputs, subRunId) =>
+                runAutoExecutor(subStep, subInputs, subRunId),
+              onStreamText,
+              onStepOutputs,
+            },
+            {
+              rows,
+              script,
+              sys,
+            },
+          )
+          const sbRes = await sbAgent.execute()
+          rows = sbAgent.getRows()
+          textPhaseNote = sbAgent.getFinishSummary() || sbRes.logMessage || `ReAct 拆解了 ${rows.length} 个分镜`
+          if (sbRes.outputs?.__SYNC_WIDGETS__) {
+            reactSyncOutputs = { __SYNC_WIDGETS__: sbRes.outputs.__SYNC_WIDGETS__ }
+          }
+        }
       }
 
-      // Phase 2: 仅当开启「自动生图」开关时，才在分镜就绪后通过内循环生图组件并发出图（跳过每行 lockImage === true 的行）
+      // Phase 2: 开启「自动生图」时，优先使用顶部「工具」口注入的生图工具（兼容旧内循环生图）并发出图
       const autoGenerateImage = step.params?.autoGenerateImage === true
       let generatedCount = 0
       const imageErrors: string[] = []
@@ -2144,12 +2201,13 @@ export async function runAutoExecutor(
             const fullShotPrompt = shotExternal || row.desc.trim()
             if (!fullShotPrompt) return null
             const loop = shotLoops[row.id] ?? unifiedLoop
-            if (!loop) return null
-            return { row, fullShotPrompt, loop }
+            const toolStep = boundImageTool?.step ?? null
+            if (!toolStep && !loop) return null
+            return { row, fullShotPrompt, loop, toolStep }
           })
           .filter((task): task is NonNullable<typeof task> => task !== null)
 
-        if (imageTasks.length === 0 && !unifiedLoop && Object.keys(shotLoops).length === 0) {
+        if (imageTasks.length === 0 && !boundImageTool?.step && !unifiedLoop && Object.keys(shotLoops).length === 0) {
           noLoopWired = true
         }
 
@@ -2160,9 +2218,18 @@ export async function runAutoExecutor(
             while (cursor < imageTasks.length) {
               const current = imageTasks[cursor++]
               if (!current) break
-              const { row, fullShotPrompt, loop } = current
+              const { row, fullShotPrompt, loop, toolStep } = current
               try {
-                const imgRes = await executeImageLoop(loop, fullShotPrompt, runId)
+                const forwardedPrompt = boundImageTool
+                  ? (resolvedInputs[`__agentTool__${boundImageTool.nodeId}__prompt`]?.trim() ?? '')
+                  : ''
+                const effectiveToolStep =
+                  toolStep && forwardedPrompt
+                    ? { ...toolStep, params: { ...toolStep.params, basePrompt: forwardedPrompt } }
+                    : toolStep
+                const imgRes = effectiveToolStep
+                  ? await runAutoExecutor(effectiveToolStep, { prompt: fullShotPrompt }, `${runId}-img-${row.id}`)
+                  : await executeImageLoop(loop!, fullShotPrompt, runId)
                 if (imgRes.handled && imgRes.outputs?.IMAGE) {
                   row.image = imgRes.outputs.IMAGE
                   generatedCount += 1
@@ -2184,7 +2251,7 @@ export async function runAutoExecutor(
         }
       }
 
-      // Phase 3: 仅当开启「自动语音」开关时，通过内循环语音组件并发合成每条分镜的字幕语音
+      // Phase 3: 开启「自动语音」时，优先使用顶部「工具」口注入的语音工具（兼容旧内循环语音）并发合成语音
       const autoGenerateAudio = step.params?.autoGenerateAudio === true
       let generatedAudioCount = 0
       const audioErrors: string[] = []
@@ -2217,12 +2284,13 @@ export async function runAutoExecutor(
             const subtitle = findSubtitleText(row.attrs)
             if (!subtitle) return null
             const loop = shotAudioLoops[row.id] ?? unifiedAudioLoop
-            if (!loop) return null
-            return { row, subtitle, loop }
+            const toolStep = boundAudioTool?.step ?? null
+            if (!toolStep && !loop) return null
+            return { row, subtitle, loop, toolStep }
           })
           .filter((task): task is NonNullable<typeof task> => task !== null)
 
-        if (audioTasks.length === 0 && !unifiedAudioLoop && Object.keys(shotAudioLoops).length === 0) {
+        if (audioTasks.length === 0 && !boundAudioTool?.step && !unifiedAudioLoop && Object.keys(shotAudioLoops).length === 0) {
           noAudioLoopWired = true
         }
 
@@ -2233,9 +2301,11 @@ export async function runAutoExecutor(
             while (cursor < audioTasks.length) {
               const current = audioTasks[cursor++]
               if (!current) break
-              const { row, subtitle, loop } = current
+              const { row, subtitle, loop, toolStep } = current
               try {
-                const audioRes = await executeAudioLoop(loop, subtitle, runId)
+                const audioRes = toolStep
+                  ? await runAutoExecutor(toolStep, { text: subtitle }, `${runId}-aud-${row.id}`)
+                  : await executeAudioLoop(loop!, subtitle, runId)
                 if (audioRes.handled && audioRes.outputs?.AUDIO) {
                   row.audio = audioRes.outputs.AUDIO
                   generatedAudioCount += 1
@@ -2304,10 +2374,10 @@ export async function runAutoExecutor(
       const notes = [
         textPhaseNote,
         !autoGenerateImage ? '未开启自动生图' : '',
-        noLoopWired ? '未连线内循环生图组件，跳过生图' : '',
+        noLoopWired ? '未在顶部工具口接入生图工具，跳过生图' : '',
         generatedCount > 0 ? `已输出 ${generatedCount} 张图片` : '',
         imageErrors.length > 0 ? `${imageErrors.length} 张生图失败` : '',
-        noAudioLoopWired ? '未连线内循环语音组件，跳过语音' : '',
+        noAudioLoopWired ? '未在顶部工具口接入语音工具，跳过语音' : '',
         generatedAudioCount > 0 ? `已合成 ${generatedAudioCount} 条语音` : '',
         audioErrors.length > 0 ? `${audioErrors.length} 条语音失败` : '',
         videoNote,
@@ -2320,6 +2390,7 @@ export async function runAutoExecutor(
           ITEMS_JSON: JSON.stringify(rows),
           ...(firstImage ? { IMAGE: firstImage } : {}),
           ...(videoUrl ? { VIDEO: videoUrl } : {}),
+          ...reactSyncOutputs,
         },
         previewUrl: firstImage,
         previewText: textOut,
@@ -2465,7 +2536,102 @@ export async function runAutoExecutor(
           /* ignore */
         }
       }
-      return callAiImage(resolvedInputs.prompt ?? '', step, runId, refImages)
+      const basePrompt = paramStr(step, 'basePrompt').trim()
+      const dynPrompt = (resolvedInputs.prompt ?? '').trim()
+      let finalPrompt = dynPrompt
+      if (basePrompt) {
+        if (!dynPrompt) {
+          finalPrompt = basePrompt
+        } else if (/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/i.test(basePrompt)) {
+          finalPrompt = basePrompt.replace(/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/gi, dynPrompt)
+        } else if (dynPrompt.includes(basePrompt)) {
+          finalPrompt = dynPrompt
+        } else {
+          finalPrompt = `${basePrompt}\n${dynPrompt}`
+        }
+      }
+      return callAiImage(finalPrompt, step, runId, refImages)
+    }
+
+    case 'skill-ref': {
+      const dir = paramStr(step, 'skillsDir') || undefined
+      let ids: string[] = []
+      try {
+        const parsed = JSON.parse(paramStr(step, 'selectedSkillIds', '[]')) as unknown
+        if (Array.isArray(parsed)) ids = parsed.map(String).filter(Boolean)
+      } catch {
+        ids = []
+      }
+      const blocks: string[] = []
+      for (const sid of ids) {
+        try {
+          const d = getSkillDetail(sid, dir)
+          blocks.push(`# Skill: ${d.meta.name}\n\n${d.skillMd}`)
+        } catch {
+          /* skip missing */
+        }
+      }
+      const text = blocks.join('\n\n---\n\n')
+      return {
+        handled: true,
+        outputs: { TEXT: text, OUT: text },
+        previewText: text,
+        logMessage: `已加载 ${blocks.length} 个 Skill 技能`,
+      }
+    }
+
+    case 'text-tree': {
+      interface TreeNode {
+        id: string
+        title: string
+        content: string
+        locked?: boolean
+        children?: TreeNode[]
+      }
+      const rawJson = paramStr(step, 'treeJson', '[]')
+      let nodes: TreeNode[] = []
+      try {
+        const parsed = JSON.parse(rawJson) as unknown
+        if (Array.isArray(parsed)) nodes = parsed as TreeNode[]
+      } catch {
+        nodes = []
+      }
+      const renderMd = (list: TreeNode[], depth = 1): string[] => {
+        const out: string[] = []
+        for (const item of list) {
+          const hashes = '#'.repeat(Math.min(6, depth))
+          if (item.title?.trim()) out.push(`${hashes} ${item.title.trim()}`)
+          if (item.content?.trim()) out.push(item.content.trim())
+          if (Array.isArray(item.children) && item.children.length > 0) {
+            out.push(...renderMd(item.children, depth + 1))
+          }
+        }
+        return out
+      }
+      const markdown = renderMd(nodes).join('\n\n')
+      const jsonOut = JSON.stringify(nodes, null, 2)
+      return {
+        handled: true,
+        outputs: { TEXT: markdown, JSON: jsonOut, OUT: markdown },
+        previewText: markdown || jsonOut,
+        logMessage: `文本树已输出（${markdown.length} 字）`,
+      }
+    }
+
+    case 'task-list': {
+      const tableName = paramStr(step, 'tableName') || step.title || '任务列表'
+      const stateFilter = paramStr(step, 'stateFilter')
+      const items = listTasks({
+        tableName,
+        state: stateFilter && stateFilter !== 'all' ? stateFilter : undefined,
+      })
+      const jsonStr = JSON.stringify(items, null, 2)
+      return {
+        handled: true,
+        outputs: { JSON: jsonStr, TEXT: jsonStr, OUT: jsonStr },
+        previewText: jsonStr,
+        logMessage: `任务列表「${tableName}」共 ${items.length} 条任务`,
+      }
     }
 
     case 'material-list': {
@@ -3777,6 +3943,12 @@ export interface ChatAgentTurnRequest {
   maxSteps?: number
   requireJsonOutput?: boolean
   boundTools?: AgentToolRecord[]
+  attachments?: ChatAttachmentInput[]
+  storyboard?: {
+    items: StoryboardShotRecord[]
+    script?: string
+    prompt?: string
+  }
   modelConfig: {
     model: string
     modelProvider?: string
@@ -3792,6 +3964,267 @@ export interface ChatAgentTurnResult {
   reply: string
   stepsLog: string[]
   widgetPatches: Array<{ nodeId: string; key: string; value: string }>
+  questionCard?: AgentQuestionCard
+  compactedState?: {
+    summary: string
+    keptCount: number
+  }
+}
+
+function isContextOverflowError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return /context[_ ]?length|maximum context|too many tokens|token limit|prompt is too long|max_tokens/i.test(
+    msg,
+  )
+}
+
+function buildAcpContextBlock(req: ChatAgentTurnRequest): string {
+  const sections: string[] = []
+  const tools = Array.isArray(req.boundTools) ? req.boundTools : []
+
+  // 1. 注入已连入的「记忆」节点内容
+  const memoryBlocks: string[] = []
+  for (const t of tools) {
+    if (t.toolKind !== 'memory') continue
+    let items: Array<{ content?: string; title?: string; locked?: boolean }> = []
+    if (typeof t.items === 'string' && t.items.trim()) {
+      try {
+        const parsed = JSON.parse(t.items) as unknown
+        if (Array.isArray(parsed)) items = parsed as typeof items
+      } catch {
+        /* ignore */
+      }
+    }
+    if (items.length === 0) continue
+    const lines = items
+      .map((item, i) => {
+        const text = String(item.content ?? item.title ?? '').trim()
+        if (!text) return ''
+        return `  #${i + 1}${item.locked ? ' [已锁定]' : ''}：${text}`
+      })
+      .filter(Boolean)
+    if (lines.length > 0) {
+      memoryBlocks.push(`【记忆 · ${t.name || '记忆'}】\n${lines.join('\n')}`)
+    }
+  }
+  if (memoryBlocks.length > 0) {
+    sections.push(
+      '以下为用户在工作流中连入的持久化「记忆」，你在回复与决策时必须严格遵守其中的约束与偏好，不要重复向用户询问记忆中已经明确的信息：\n' +
+        memoryBlocks.join('\n\n'),
+    )
+  }
+
+  // 2. 注入已连入的「SKILL 引用」指南
+  for (const t of tools) {
+    if (t.toolKind !== 'skill-ref' || !Array.isArray(t.skillIds) || t.skillIds.length === 0) continue
+    for (const sid of t.skillIds) {
+      try {
+        const detail = getSkillDetail(String(sid), t.skillsDir?.trim() || undefined)
+        if (detail.skillMd.trim()) {
+          sections.push(`【SKILL 规范 · ${detail.meta.name}】\n${detail.skillMd.trim().slice(0, 8000)}`)
+        }
+      } catch {
+        /* ignore missing skill */
+      }
+    }
+  }
+
+  // 3. 注入已连入的「文本树」内容
+  for (const t of tools) {
+    if (t.toolKind !== 'text-tree' || typeof t.treeJson !== 'string' || !t.treeJson.trim()) continue
+    try {
+      const parsed = JSON.parse(t.treeJson) as Array<{
+        title?: string
+        content?: string
+        locked?: boolean
+        children?: unknown[]
+      }>
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const lines: string[] = []
+        const walk = (arr: typeof parsed, depth: number) => {
+          for (const node of arr) {
+            const pad = '  '.repeat(depth)
+            const lock = node.locked ? ' [已锁定]' : ''
+            const body = String(node.content ?? '').trim()
+            lines.push(`${pad}- ${node.title || '未命名'}${lock}${body ? `：${body.slice(0, 200)}` : ''}`)
+            if (Array.isArray(node.children) && node.children.length > 0) {
+              walk(node.children as typeof parsed, depth + 1)
+            }
+          }
+        }
+        walk(parsed, 0)
+        sections.push(`【文本树 · ${t.name || '文本树'}】\n${lines.join('\n')}`)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 4. 注入分镜上下文
+  if (req.storyboard) {
+    const sbParts: string[] = []
+    if (req.storyboard.prompt?.trim()) sbParts.push(`分镜提示词：${req.storyboard.prompt.trim()}`)
+    if (req.storyboard.script?.trim()) sbParts.push(`原始文案：${req.storyboard.script.trim()}`)
+    if (Array.isArray(req.storyboard.items) && req.storyboard.items.length > 0) {
+      const shotSummary = req.storyboard.items
+        .map((s, i) => `  ${i + 1}. ${s.name || '未命名'}：${(s.desc || '').slice(0, 120)}`)
+        .join('\n')
+      sbParts.push(`当前分镜列表（共 ${req.storyboard.items.length} 条）：\n${shotSummary}`)
+    }
+    if (sbParts.length > 0) sections.push(`【分镜上下文】\n${sbParts.join('\n')}`)
+  }
+
+  // 5. 注入文本附件
+  const textAtts = (req.attachments ?? []).filter((a) => a.kind !== 'image' && a.textContent)
+  for (const att of textAtts) {
+    sections.push(`【附件 · ${att.name}】\n${String(att.textContent).slice(0, 12_000)}`)
+  }
+
+  return sections.join('\n\n')
+}
+
+/** 从回复文本中自动提取交互式选项提问卡片（支持 ```agent-options JSON 块或标准 Markdown 选项列表） */
+export function extractQuestionCardFromReply(reply: string): {
+  cleanReply: string
+  questionCard?: AgentQuestionCard
+} {
+  const raw = (reply ?? '').trim()
+  if (!raw) return { cleanReply: raw }
+
+  // 1. 优先识别显式 ```agent-options JSON 代码块
+  const fenceMatch = /```agent-options\s*\r?\n([\s\S]*?)\r?\n```/i.exec(raw)
+  if (fenceMatch) {
+    try {
+      const parsed = JSON.parse(fenceMatch[1]) as Partial<AgentQuestionCard>
+      if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        const cleanReply = raw.replace(fenceMatch[0], '').trim() || '请选择你的偏好：'
+        return {
+          cleanReply,
+          questionCard: {
+            ...(parsed.title ? { title: String(parsed.title) } : {}),
+            questions: parsed.questions.map((q, qi) => ({
+              id: q.id || `q-${qi + 1}`,
+              question: String(q.question || '').trim(),
+              multiSelect: q.multiSelect === true,
+              allowCustom: q.allowCustom !== false,
+              options: Array.isArray(q.options)
+                ? q.options.map((o) => ({
+                    label: String(o.label || '').trim(),
+                    ...(o.description ? { description: String(o.description).trim() } : {}),
+                    ...(o.recommended ? { recommended: true } : {}),
+                  }))
+                : [],
+            })),
+          },
+        }
+      }
+    } catch {
+      /* fall through to markdown parser */
+    }
+  }
+
+  // 2. 自动识别 Markdown 提问 + 选项列表（如 Antigravity ACP 输出的 "- [1] (Recommended) ..."）
+  const lines = raw.split(/\r?\n/)
+  const optionLineRe =
+    /^\s*(?:[-*+]\s+)?(?:\[\d+\]|\d+[.)、]|[A-Da-d][.)、])\s+(.+)$/
+
+  const questions: AgentQuestionCard['questions'] = []
+  const consumedIndices = new Set<number>()
+
+  let i = 0
+  while (i < lines.length) {
+    const trimmed = lines[i].trim()
+    const cleanQ = trimmed
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^\d+[.)、]\s+/, '')
+      .replace(/^\*\*(.+)\*\*$/, '$1')
+      .trim()
+
+    // 匹配问题行：以 ? / ？ 结尾，或包含「请选择」「你希望」且紧跟选项行
+    const looksLikeQuestion =
+      cleanQ.length >= 3 &&
+      cleanQ.length <= 160 &&
+      !optionLineRe.test(lines[i]) &&
+      (/[?？]$/.test(cleanQ) || /(请选择|你希望|想选哪|倾向哪|目标受众|产出哪些)/.test(cleanQ))
+
+    if (looksLikeQuestion) {
+      let j = i + 1
+      while (j < lines.length && lines[j].trim() === '') j++
+      const opts: Array<{ label: string; description?: string; recommended?: boolean }> = []
+      const optIndices: number[] = []
+      while (j < lines.length) {
+        const line = lines[j]
+        if (line.trim() === '') {
+          // 允许选项间有一个空行，如果下一行仍是选项则继续
+          if (j + 1 < lines.length && optionLineRe.test(lines[j + 1])) {
+            j++
+            continue
+          }
+          break
+        }
+        const m = optionLineRe.exec(line)
+        if (!m) break
+        let body = m[1].trim()
+        let recommended = false
+        if (/^(?:\(Recommended\)|（推荐）|【推荐】|\[推荐\])\s*/i.test(body)) {
+          recommended = true
+          body = body.replace(/^(?:\(Recommended\)|（推荐）|【推荐】|\[推荐\])\s*/i, '').trim()
+        } else if (/\s*(?:\(Recommended\)|（推荐）|【推荐】|\[推荐\])$/i.test(body)) {
+          recommended = true
+          body = body.replace(/\s*(?:\(Recommended\)|（推荐）|【推荐】|\[推荐\])$/i, '').trim()
+        }
+        body = body.replace(/^\*\*(.+?)\*\*(.*)$/, '$1$2').trim()
+
+        let label = body
+        let description: string | undefined
+        const parenMatch = /^(.+?)[（(]([^）)]{4,})[）)]$/.exec(body)
+        const colonMatch = /^([^：:]{2,32})[：:]\s*(.{4,})$/.exec(body)
+        if (parenMatch) {
+          label = parenMatch[1].trim()
+          description = parenMatch[2].trim()
+        } else if (colonMatch) {
+          label = colonMatch[1].trim()
+          description = colonMatch[2].trim()
+        }
+        if (label) {
+          opts.push({
+            label,
+            ...(description ? { description } : {}),
+            ...(recommended ? { recommended: true } : {}),
+          })
+          optIndices.push(j)
+        }
+        j++
+      }
+
+      if (opts.length >= 2) {
+        const multiSelect = /(哪些|多选|可多选|select all|multiple)/i.test(cleanQ)
+        questions.push({
+          id: `q-${questions.length + 1}`,
+          question: cleanQ,
+          multiSelect,
+          allowCustom: true,
+          options: opts,
+        })
+        consumedIndices.add(i)
+        for (const idx of optIndices) consumedIndices.add(idx)
+        i = j
+        continue
+      }
+    }
+    i++
+  }
+
+  if (questions.length === 0) {
+    return { cleanReply: raw }
+  }
+
+  const remainingLines = lines.filter((_, idx) => !consumedIndices.has(idx))
+  const cleanReply = remainingLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return {
+    cleanReply: cleanReply || '请从下方选项中选择你的偏好：',
+    questionCard: { questions },
+  }
 }
 
 export async function runChatAgentTurn(
@@ -3799,6 +4232,7 @@ export async function runChatAgentTurn(
   callbacks: {
     onProgress?: (logText: string) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
+    abortSignal?: AbortSignal
   } = {},
 ): Promise<ChatAgentTurnResult> {
   const userMessage = (req.message ?? '').trim()
@@ -3811,27 +4245,91 @@ export async function runChatAgentTurn(
   if (mc.modelProtocol === 'acp') {
     const acp = parseAcpConfig(mc.acpConfig ?? '')
     if (!acp) throw new Error('所选 ACP Agent 缺少配置')
-    const historyLines = (req.history ?? [])
-      .slice(-12)
-      .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content}`)
-      .join('\n')
-    const fullPrompt = [
-      req.summary ? `[对话摘要]\n${req.summary}` : '',
-      historyLines ? `[历史对话]\n${historyLines}` : '',
-      `用户：${userMessage}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-    callbacks.onProgress?.(`正在通过 ACP (${acp.command}) 执行…`)
-    const res = await runAcpPrompt({
-      acp,
-      prompt: fullPrompt,
-      onStreamText: (txt) => callbacks.onProgress?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
-    })
+    const maxStepsAcp =
+      typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
+        ? Math.min(20, Math.round(req.maxSteps))
+        : 8
+    const acpStep: PlanStep = {
+      id: req.nodeId || 'chat-agent',
+      type: 'chat-agent',
+      title: req.nodeTitle || '智能体',
+      executor: 'auto',
+      inputs: {},
+      params: {
+        model: mc.model,
+        modelProvider: mc.modelProvider || 'acp',
+        modelProtocol: 'acp',
+      },
+    }
+    const runner = new ChatAgentRunner(
+      {
+        taskId: `acp-chat-${Date.now().toString(36)}`,
+        step: acpStep,
+        model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+        userPrompt: userMessage,
+        boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
+        maxSteps: maxStepsAcp,
+        requireJsonOutput: false,
+        abortSignal: callbacks.abortSignal,
+        executeChildStep: async (childStep, childInputs) =>
+          executeAutoStep(
+            `acp-chat-${Date.now().toString(36)}`,
+            childStep,
+            childInputs,
+            {},
+            () => {},
+          ),
+        onProgress: (ev) => {
+          if (ev.logText) callbacks.onProgress?.(ev.logText)
+        },
+        onStepOutputs: (outputs) => {
+          const raw = outputs.__SYNC_WIDGETS__
+          if (raw && callbacks.onWidgetSync) {
+            try {
+              const patches = JSON.parse(raw) as Array<{
+                nodeId: string
+                key: string
+                value: string
+              }>
+              if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+      },
+      {
+        history: Array.isArray(req.history) ? req.history : [],
+        summary: req.summary,
+        attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
+        storyboard: req.storyboard,
+      },
+    )
+
+    const { reply: rawReply } = await runner.executeWithAcp(
+      (prompt) =>
+        runAcpPrompt({
+          acp,
+          prompt,
+          onStreamText: (txt) => callbacks.onProgress?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+        }),
+      callbacks.abortSignal,
+    )
+    const toolQuestionCard = runner.getQuestionCard()
+    if (toolQuestionCard) {
+      return {
+        reply: rawReply,
+        stepsLog: runner.getStepLog(),
+        widgetPatches: runner.getWidgetPatches(),
+        questionCard: toolQuestionCard,
+      }
+    }
+    const { cleanReply, questionCard } = extractQuestionCardFromReply(rawReply)
     return {
-      reply: res.text,
-      stepsLog: [`ACP (${res.commandLabel}) 完成响应（${res.text.length} 字）`],
-      widgetPatches: [],
+      reply: cleanReply,
+      stepsLog: runner.getStepLog(),
+      widgetPatches: runner.getWidgetPatches(),
+      ...(questionCard ? { questionCard } : {}),
     }
   }
 
@@ -3871,43 +4369,110 @@ export async function runChatAgentTurn(
     syntheticStep.id,
   )
 
-  const runner = new ChatAgentRunner(
-    {
-      step: syntheticStep,
-      resolvedInputs: {},
-      runId,
-      model,
-      maxSteps,
-      userPrompt: userMessage,
-      boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
-      runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
-      onStreamText: callbacks.onProgress,
-      onStepOutputs: (outputs) => {
-        if (outputs.__SYNC_WIDGETS__ && callbacks.onWidgetSync) {
-          try {
-            const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
-              nodeId: string
-              key: string
-              value: string
-            }>
-            if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
-          } catch {
-            /* ignore */
-          }
-        }
-      },
-    },
-    {
-      history: Array.isArray(req.history) ? req.history : [],
-      summary: req.summary,
-    },
-  )
+  let effectiveHistory: ChatTurnMessage[] = Array.isArray(req.history) ? req.history : []
+  let effectiveSummary: string | undefined = req.summary
+  let compactedState: { summary: string; keptCount: number } | undefined
 
-  const res = await runner.execute()
-  return {
-    reply: res.outputs?.TEXT ?? res.outputs?.OUT ?? '',
-    stepsLog: runner.getStepLog(),
-    widgetPatches: runner.getWidgetPatches(),
+  // 第一层防线：发送前估算上下文体量，超过阈值自动压缩较早历史
+  const totalChars =
+    (effectiveSummary?.length ?? 0) +
+    effectiveHistory.reduce((acc, m) => acc + (m.content?.length ?? 0), 0) +
+    userMessage.length
+  if (effectiveHistory.length >= 6 && totalChars > 24_000) {
+    callbacks.onProgress?.('[上下文] 历史对话较长，正在自动压缩较早记录…')
+    try {
+      const comp = await compactChatHistory({
+        model,
+        previousSummary: effectiveSummary,
+        messages: effectiveHistory,
+      })
+      effectiveSummary = comp.summary
+      effectiveHistory = comp.keptMessages
+      compactedState = { summary: comp.summary, keptCount: comp.keptMessages.length }
+    } catch {
+      // 压缩失败时保留最近 6 条继续执行
+      effectiveHistory = effectiveHistory.slice(-6)
+    }
+  }
+
+  const runOnce = async (hist: ChatTurnMessage[], sum?: string) => {
+    const runner = new ChatAgentRunner(
+      {
+        step: syntheticStep,
+        resolvedInputs: {},
+        runId,
+        model,
+        maxSteps,
+        userPrompt: userMessage,
+        boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
+        runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+        onStreamText: callbacks.onProgress,
+        abortSignal: callbacks.abortSignal,
+        onStepOutputs: (outputs) => {
+          if (outputs.__SYNC_WIDGETS__ && callbacks.onWidgetSync) {
+            try {
+              const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
+                nodeId: string
+                key: string
+                value: string
+              }>
+              if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+      },
+      {
+        history: hist,
+        summary: sum,
+        attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
+        storyboard: req.storyboard,
+      },
+    )
+    const res = await runner.execute()
+    const rawReply = res.outputs?.TEXT ?? res.outputs?.OUT ?? ''
+    const toolQuestionCard = runner.getQuestionCard()
+    if (toolQuestionCard) {
+      return {
+        reply: rawReply,
+        stepsLog: runner.getStepLog(),
+        widgetPatches: runner.getWidgetPatches(),
+        questionCard: toolQuestionCard,
+        ...(compactedState ? { compactedState } : {}),
+      }
+    }
+    const { cleanReply, questionCard } = extractQuestionCardFromReply(rawReply)
+    return {
+      reply: cleanReply,
+      stepsLog: runner.getStepLog(),
+      widgetPatches: runner.getWidgetPatches(),
+      ...(questionCard ? { questionCard } : {}),
+      ...(compactedState ? { compactedState } : {}),
+    }
+  }
+
+  try {
+    return await runOnce(effectiveHistory, effectiveSummary)
+  } catch (err) {
+    // 第三层兜底：若仍触发上下文超限错误，自动强制压缩历史后重试一次
+    if (!callbacks.abortSignal?.aborted && isContextOverflowError(err) && effectiveHistory.length > 0) {
+      callbacks.onProgress?.('[上下文] 检测到上下文超限，正在自动压缩历史并重试…')
+      try {
+        const comp = await compactChatHistory({
+          model,
+          previousSummary: effectiveSummary,
+          messages: effectiveHistory,
+        })
+        effectiveSummary = comp.summary
+        effectiveHistory = comp.keptMessages.slice(-2)
+        compactedState = { summary: comp.summary, keptCount: effectiveHistory.length }
+      } catch {
+        effectiveHistory = effectiveHistory.slice(-2)
+      }
+      return await runOnce(effectiveHistory, effectiveSummary)
+    }
+    throw err
   }
 }
 
@@ -3954,4 +4519,149 @@ export async function runCompactChatHistory(req: CompactChatRequest) {
     previousSummary: req.previousSummary,
     messages: Array.isArray(req.messages) ? req.messages : [],
   })
+}
+
+export interface TranslateSkillRequest {
+  skillId: string
+  dir?: string
+  modelConfig?: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+    acpConfig?: string
+  }
+}
+
+const SKILL_TRANSLATE_SYSTEM_PROMPT = `你是专业的技术文档翻译，精通英文到简体中文的翻译。
+你的任务是把一个 skill（AI 技能）的元信息和正文翻译成简体中文。
+
+规则：
+- name_cn：翻译为简洁、准确的中文短语，保留原语义
+- description_cn：翻译为通顺的中文描述
+- content_cn：整篇正文（不含顶部的 --- frontmatter --- 块）翻译为中文，保留所有 Markdown 结构、标题层级、代码块、列表、表格、链接等；代码块内的代码保持原样，仅可翻译注释
+- 如果内容本身已经是简体中文，将 already_chinese 设为 true，其余标签留空
+
+请严格按以下 XML 标签格式输出，不要添加任何多余解释：
+<already_chinese>false</already_chinese>
+<name_cn>中文名称</name_cn>
+<description_cn>中文简介</description_cn>
+<content_cn>
+翻译后的完整 Markdown 正文
+</content_cn>`
+
+function extractXmlTag(text: string, tag: string): string | null {
+  const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i')
+  const m = text.match(re)
+  if (!m) return null
+  const val = m[1].trim()
+  return val ? val : null
+}
+
+export async function runTranslateSkill(req: TranslateSkillRequest): Promise<{
+  translation: SkillTranslation | null
+  alreadyChinese: boolean
+}> {
+  const skillId = (req.skillId ?? '').trim()
+  if (!skillId) throw new Error('缺少 Skill ID')
+
+  const mc = req.modelConfig
+  if (!mc?.model) throw new Error('请先选择翻译使用的文本模型')
+
+  const detail = getSkillDetail(skillId, req.dir)
+  const rawMd = detail.skillMd.trim()
+  if (!rawMd) throw new Error('SKILL.md 内容为空，无法翻译')
+
+  const syntheticStep: PlanStep = {
+    id: 'skill-translate',
+    type: 'text-to-text',
+    title: `翻译 Skill: ${detail.meta.name}`,
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+    },
+  }
+
+  let rawOutput = ''
+  if (mc.modelProtocol === 'local-cli' && mc.cliConfig) {
+    const cliCfg = JSON.parse(mc.cliConfig) as CliConfig
+    const out = await runCliPrompt({
+      cli: cliCfg,
+      model: mc.model,
+      prompt: `${SKILL_TRANSLATE_SYSTEM_PROMPT}\n\n---\n\n${rawMd}`,
+    })
+    rawOutput = out.text
+  } else if (mc.modelProtocol === 'acp' && mc.acpConfig) {
+    const acpCfg = JSON.parse(mc.acpConfig) as AcpConfig
+    const out = await runAcpPrompt({
+      acp: acpCfg,
+      model: mc.model,
+      prompt: `${SKILL_TRANSLATE_SYSTEM_PROMPT}\n\n---\n\n${rawMd}`,
+    })
+    rawOutput = out.text
+  } else {
+    const cfg = getApiConfig(syntheticStep)
+    if (!cfg) throw new Error(`所选模型（${mc.model}）未配置 API Key，请切换已配置密钥的模型或到「设置 → 密钥」中配置`)
+    const model = buildLanguageModel(
+      cfg,
+      mc.model,
+      mc.modelProvider || 'custom',
+      `skill-translate-${Date.now().toString(36)}`,
+      'skill-translate',
+    )
+    const { text } = await generateText({
+      model,
+      system: SKILL_TRANSLATE_SYSTEM_PROMPT,
+      prompt: rawMd,
+      temperature: 0.2,
+    })
+    rawOutput = text
+  }
+
+  const trimmedOut = rawOutput.trim()
+  if (!trimmedOut) throw new Error('模型返回为空，请重试')
+
+  // 1. 优先解析 XML 标签（彻底规避长 Markdown 内含代码块/引号导致 JSON 解析失败）
+  const alreadyFlag = extractXmlTag(trimmedOut, 'already_chinese')
+  if (alreadyFlag && alreadyFlag.toLowerCase() === 'true') {
+    return { translation: null, alreadyChinese: true }
+  }
+
+  let translation: SkillTranslation = {
+    name_cn: extractXmlTag(trimmedOut, 'name_cn'),
+    description_cn: extractXmlTag(trimmedOut, 'description_cn'),
+    content_cn: extractXmlTag(trimmedOut, 'content_cn'),
+  }
+
+  // 2. 兼容模型返回 JSON 的情况
+  if (!translation.name_cn && !translation.description_cn && !translation.content_cn) {
+    const parsed = extractStrictJson(trimmedOut) as Record<string, unknown> | null
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const pickStr = (v: unknown): string | null =>
+        typeof v === 'string' && v.trim() ? v.trim() : null
+      translation = {
+        name_cn: pickStr(parsed.name_cn ?? parsed.name),
+        description_cn: pickStr(parsed.description_cn ?? parsed.description),
+        content_cn: pickStr(parsed.content_cn ?? parsed.content),
+      }
+    } else if (!trimmedOut.includes('<already_chinese>')) {
+      // 3. 兜底：模型直接输出了译文 Markdown 正文
+      translation = { name_cn: null, description_cn: null, content_cn: trimmedOut }
+    }
+  }
+
+  const isEmpty = !translation.name_cn && !translation.description_cn && !translation.content_cn
+  if (isEmpty) {
+    return { translation: null, alreadyChinese: true }
+  }
+
+  mergeSkillStructured(skillId, translation as Record<string, unknown>, req.dir)
+  return { translation, alreadyChinese: false }
 }

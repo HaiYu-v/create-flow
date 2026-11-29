@@ -17,6 +17,9 @@ import {
   searchKb,
   type EmbedConfig,
 } from './vectorStore'
+import { loadMaterialWorkbenchSnapshot } from './materialWorkbench'
+import { createTask, deleteTask, listTasks, updateTask } from './taskStore'
+import { getSkillDetail, readSkillFile, type SkillTreeEntry } from './skillStore'
 
 export const REQUIRE_JSON_SYSTEM_RULE = [
   '【输出格式强制要求 · 下游已接入 JSON 预览】',
@@ -90,7 +93,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'api-request' | 'node'
+  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -108,6 +111,11 @@ export interface AgentToolRecord {
   timeoutSec?: number
   note?: string
   visualConfig?: string
+  selectedAssets?: string
+  taskTableName?: string
+  treeJson?: string
+  skillIds?: string[]
+  skillsDir?: string
   kbId?: string
   topK?: number
   chunkSize?: number
@@ -149,6 +157,7 @@ export interface ReactAgentContext {
   ) => Promise<ReactSubStepResult>
   onStreamText?: (fullText: string) => void
   onStepOutputs?: (outputs: Record<string, string>) => void
+  abortSignal?: AbortSignal
 }
 
 export function parseBoundAgentTools(step: PlanStep): AgentToolRecord[] {
@@ -226,6 +235,34 @@ export class ReactAgentRunner {
   >()
   protected readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }> = []
   protected readonly jsonPreviewTools: Array<{ nodeId: string; name: string; usageNote?: string; visualConfig: string }> = []
+  protected readonly materialListTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    selectedAssets: string
+    usageNote?: string
+  }> = []
+  protected readonly taskListTools: Array<{
+    nodeId: string
+    name: string
+    tableName: string
+    locked: boolean
+    usageNote?: string
+  }> = []
+  protected readonly textTreeTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    treeJson: string
+    usageNote?: string
+  }> = []
+  protected readonly skillRefTools: Array<{
+    nodeId: string
+    name: string
+    skillIds: string[]
+    skillsDir?: string
+    usageNote?: string
+  }> = []
   protected readonly kbTools: Array<{
     nodeId: string
     name: string
@@ -372,6 +409,38 @@ export class ReactAgentRunner {
           chunkSize: typeof t.chunkSize === 'number' && t.chunkSize >= 100 ? Math.round(t.chunkSize) : 500,
           chunkOverlap: typeof t.chunkOverlap === 'number' && t.chunkOverlap >= 0 ? Math.round(t.chunkOverlap) : 80,
           embedConfig: t.embedConfig,
+        })
+      } else if (t.toolKind === 'material-list') {
+        this.materialListTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          selectedAssets: String(t.selectedAssets ?? '[]'),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'task-list') {
+        this.taskListTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          tableName: String(t.taskTableName ?? '').trim() || t.name,
+          locked: t.locked === true,
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'text-tree') {
+        this.textTreeTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          treeJson: String(t.treeJson ?? '[]'),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'skill-ref') {
+        this.skillRefTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          skillIds: Array.isArray(t.skillIds) ? t.skillIds.map(String).filter(Boolean) : [],
+          skillsDir: t.skillsDir?.trim() || undefined,
+          usageNote: t.usageNote?.trim() || undefined,
         })
       } else if (t.toolKind === 'api-request' && t.step) {
         this.apiTools.push({
@@ -945,6 +1014,530 @@ export class ReactAgentRunner {
       })
     }
 
+    // 2.8 Material Library (素材列表) browse & select tools
+    if (this.materialListTools.length > 0) {
+      const resolveMatList = (listName?: string) =>
+        (listName ? this.materialListTools.find((m) => m.name === listName) : undefined) ??
+        this.materialListTools[0]
+
+      const calcAspectRatio = (w: number, h: number): string => {
+        if (!w || !h) return ''
+        const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+        const g = gcd(Math.round(w), Math.round(h))
+        return `${Math.round(w / g)}:${Math.round(h / g)}`
+      }
+
+      tools.browse_materials = tool({
+        description:
+          '浏览并筛选本地素材库（material.db）中的素材，返回完整元数据（id、名称、类型、扩展名、宽/高尺寸、宽高比、时长、标签、链接、缩略图封面与说明），同时返回素材库可用标签与当前「素材列表」节点已勾选的素材 ID。',
+        inputSchema: z.object({
+          listName: z.string().optional().describe('素材列表节点名称；仅连接 1 个时可省略'),
+          keyword: z.string().optional().describe('关键词筛选（匹配名称、说明、标签或路径）'),
+          kind: z.string().optional().describe('类型筛选：image / video / audio / other'),
+          tag: z.string().optional().describe('按标签名称筛选'),
+          orientation: z
+            .enum(['landscape', 'portrait', 'square'])
+            .optional()
+            .describe('按画面方向筛选：landscape(横屏) / portrait(竖屏) / square(方图)'),
+          limit: z.number().int().min(1).max(100).optional().describe('返回条数上限（默认 30，最大 100）'),
+        }),
+        execute: async ({ listName, keyword, kind, tag, orientation, limit }) => {
+          const target = resolveMatList(listName)
+          const snap = loadMaterialWorkbenchSnapshot()
+          if (!snap.ok) {
+            return { ok: false, error: snap.error || '无法读取本地素材库' }
+          }
+          const kw = keyword?.trim().toLowerCase() ?? ''
+          const kindFilter = kind?.trim().toLowerCase() ?? ''
+          const tagFilter = tag?.trim().toLowerCase() ?? ''
+          const maxN = limit ?? 30
+
+          let list = snap.assets
+          if (kindFilter) {
+            list = list.filter((a) => a.kind.toLowerCase() === kindFilter)
+          }
+          if (tagFilter) {
+            list = list.filter((a) => a.tags.some((t) => t.name.toLowerCase().includes(tagFilter)))
+          }
+          if (orientation) {
+            list = list.filter((a) => {
+              if (!a.width || !a.height) return false
+              if (orientation === 'landscape') return a.width > a.height
+              if (orientation === 'portrait') return a.height > a.width
+              return a.width === a.height
+            })
+          }
+          if (kw) {
+            list = list.filter((a) => {
+              const hay = [a.name, a.description, a.link, ...a.tags.map((t) => t.name)].join(' ').toLowerCase()
+              return hay.includes(kw)
+            })
+          }
+
+          let currentSelectedIds: number[] = []
+          if (target) {
+            try {
+              const parsed = JSON.parse(target.selectedAssets) as Array<{ id?: number }>
+              if (Array.isArray(parsed)) {
+                currentSelectedIds = parsed.map((x) => Number(x.id)).filter((n) => Number.isFinite(n))
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+
+          this.pushLog(`[素材库] 浏览素材：命中 ${list.length} 条（返回前 ${Math.min(list.length, maxN)} 条）`)
+          return {
+            ok: true,
+            totalInLibrary: snap.assets.length,
+            matchedCount: list.length,
+            currentSelectedIds,
+            availableTags: snap.tags.map((t) => t.name),
+            assets: list.slice(0, maxN).map((a) => ({
+              id: a.id,
+              name: a.name,
+              kind: a.kind,
+              ext: a.ext,
+              width: a.width,
+              height: a.height,
+              aspectRatio: calcAspectRatio(a.width, a.height),
+              duration: a.duration,
+              size: a.size,
+              rating: a.rating,
+              link: a.link,
+              cover: a.cover,
+              description: a.description,
+              tags: a.tags.map((t) => t.name),
+            })),
+          }
+        },
+      })
+
+      tools.select_materials = tool({
+        description:
+          '将选中的素材（按 assetIds）写入已连入的「素材列表」节点中实时展示（包含缩略图、名称、标签与输出口），若节点已锁定则禁止修改。',
+        inputSchema: z.object({
+          listName: z.string().optional().describe('素材列表节点名称；仅连接 1 个时可省略'),
+          assetIds: z.array(z.number().int()).describe('要选中并展示到素材列表节点的素材 ID 数组'),
+          mode: z
+            .enum(['replace', 'append'])
+            .optional()
+            .describe('replace（默认，替换当前已选）或 append（追加到当前已选）'),
+        }),
+        execute: async ({ listName, assetIds, mode }) => {
+          const target = resolveMatList(listName)
+          if (!target) return { ok: false, error: '未找到已连入的素材列表节点' }
+          if (target.locked) {
+            this.pushLog(`[素材库] 「${target.name}」已锁定，拒绝修改已选素材`)
+            return { ok: false, error: `素材列表「${target.name}」已锁定，不可修改已选素材` }
+          }
+          const snap = loadMaterialWorkbenchSnapshot()
+          if (!snap.ok) {
+            return { ok: false, error: snap.error || '无法读取本地素材库' }
+          }
+          const byId = new Map(snap.assets.map((a) => [a.id, a]))
+
+          type CompactAsset = {
+            id: number
+            name: string
+            kind: string
+            ext?: string
+            link: string
+            cover?: string
+            description?: string
+            tags?: string[]
+          }
+
+          let existing: CompactAsset[] = []
+          if (mode === 'append') {
+            try {
+              const parsed = JSON.parse(target.selectedAssets) as unknown
+              if (Array.isArray(parsed)) existing = parsed as CompactAsset[]
+            } catch {
+              existing = []
+            }
+          }
+
+          const seen = new Set(existing.map((x) => x.id))
+          const next: CompactAsset[] = [...existing]
+          const missingIds: number[] = []
+          for (const rawId of assetIds) {
+            const id = Number(rawId)
+            if (seen.has(id)) continue
+            const asset = byId.get(id)
+            if (!asset) {
+              missingIds.push(id)
+              continue
+            }
+            seen.add(id)
+            next.push({
+              id: asset.id,
+              name: asset.name,
+              kind: asset.kind,
+              ext: asset.ext,
+              link: asset.link,
+              cover: asset.cover,
+              description: asset.description,
+              tags: asset.tags.map((t) => t.name),
+            })
+          }
+
+          const serialized = JSON.stringify(next)
+          target.selectedAssets = serialized
+          this.emitWidgetSync(target.nodeId, 'selectedAssets', serialized)
+          this.pushLog(`[素材库] 已向「${target.name}」推送展示 ${next.length} 个素材`)
+          return {
+            ok: true,
+            listName: target.name,
+            selectedCount: next.length,
+            selected: next.map((a) => ({ id: a.id, name: a.name, kind: a.kind, link: a.link })),
+            ...(missingIds.length > 0 ? { missingIds } : {}),
+          }
+        },
+      })
+    }
+
+    // 2.9 Task List (任务列表) CRUD tools
+    if (this.taskListTools.length > 0) {
+      const resolveTaskList = (tableName?: string) =>
+        (tableName
+          ? this.taskListTools.find((t) => t.tableName === tableName || t.name === tableName)
+          : undefined) ?? this.taskListTools[0]
+
+      const taskStateEnum = z.enum(['pending', 'running', 'success', 'failed', 'expired', 'canceled'])
+
+      tools.list_tasks = tool({
+        description:
+          '查询已连入「任务列表」中的任务（自动将超过 deadline 的任务标记为 expired，并计算每条任务是否满足 opening 与前置依赖 ready）。',
+        inputSchema: z.object({
+          tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
+          state: taskStateEnum.optional().describe('按任务状态筛选'),
+          date: z.string().optional().describe('按日期 YYYY-MM-dd 筛选'),
+          keyword: z.string().optional().describe('按任务名/id/e_id/数据关键词筛选'),
+          readyOnly: z.boolean().optional().describe('true 时仅返回当前已满足时间与前置条件、可直接执行的 pending 任务'),
+        }),
+        execute: async ({ tableName, state, date, keyword, readyOnly }) => {
+          const target = resolveTaskList(tableName)
+          const tbl = target?.tableName ?? tableName ?? '任务列表'
+          const items = listTasks({ tableName: tbl, state, date, keyword, readyOnly })
+          this.pushLog(`[任务列表] 查询「${tbl}」命中 ${items.length} 条`)
+          return { ok: true, tableName: tbl, count: items.length, tasks: items }
+        },
+      })
+
+      tools.create_task = tool({
+        description:
+          '向已连入「任务列表」中新增一条任务（无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
+        inputSchema: z.object({
+          tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
+          id: z.string().optional().describe('自定义任务 id（字符串，留空自动生成）'),
+          e_id: z.string().optional().describe('对应实体 id（字符串）'),
+          task_name: z.string().describe('任务名'),
+          date: z.string().optional().describe('任务日期 YYYY-MM-dd（默认今天）'),
+          opening: z.string().optional().describe('开始时间 YYYY-MM-dd HH:mm:ss（空表示随时可执行）'),
+          pre_task_table: z.string().optional().describe('前置任务组件名（空表示无前置）'),
+          pre_id: z.string().optional().describe('前置任务 id'),
+          pre_state: taskStateEnum.optional().describe('前置任务需达到的状态'),
+          input_data: z.string().optional().describe('启动数据 JSON 字符串'),
+          output_data: z.string().optional().describe('结束数据 JSON 字符串'),
+          extra_dict: z.string().optional().describe('附加信息 JSON 字符串，默认 {}'),
+          state: taskStateEnum.optional().describe('初始状态，默认 pending'),
+          deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss（留空自动按规则计算）'),
+        }),
+        execute: async ({ tableName, ...rest }) => {
+          const target = resolveTaskList(tableName)
+          if (target?.locked) {
+            return { ok: false, error: `任务列表「${target.name}」已锁定，不可新增任务` }
+          }
+          const tbl = target?.tableName ?? tableName ?? '任务列表'
+          const item = createTask({ ...rest, table_name: tbl })
+          if (target) this.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+          this.pushLog(`[任务列表] 新增任务「${item.task_name}」(#${item.id})`)
+          return { ok: true, task: item }
+        },
+      })
+
+      tools.update_task = tool({
+        description: '更新任务状态（state）、output_data、extra_dict 或其他字段。',
+        inputSchema: z.object({
+          tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
+          id: z.string().describe('任务 id'),
+          state: taskStateEnum.optional(),
+          output_data: z.string().optional().describe('结束数据 JSON 字符串'),
+          input_data: z.string().optional(),
+          extra_dict: z.string().optional(),
+          task_name: z.string().optional(),
+          opening: z.string().optional(),
+          deadline: z.string().optional(),
+        }),
+        execute: async ({ tableName, id, ...patch }) => {
+          const target = resolveTaskList(tableName)
+          if (target?.locked) {
+            return { ok: false, error: `任务列表「${target.name}」已锁定，不可修改任务` }
+          }
+          const updated = updateTask(id, patch)
+          if (!updated) return { ok: false, error: `未找到任务 id=${id}` }
+          if (target) this.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+          this.pushLog(`[任务列表] 更新任务「${updated.task_name}」→ ${updated.state}`)
+          return { ok: true, task: updated }
+        },
+      })
+
+      tools.delete_task = tool({
+        description: '按任务 id 删除一条任务。',
+        inputSchema: z.object({
+          tableName: z.string().optional(),
+          id: z.string().describe('任务 id'),
+        }),
+        execute: async ({ tableName, id }) => {
+          const target = resolveTaskList(tableName)
+          if (target?.locked) {
+            return { ok: false, error: `任务列表「${target.name}」已锁定，不可删除任务` }
+          }
+          const ok = deleteTask(id)
+          if (!ok) return { ok: false, error: `未找到任务 id=${id}` }
+          if (target) this.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+          this.pushLog(`[任务列表] 删除任务 #${id}`)
+          return { ok: true, deletedId: id }
+        },
+      })
+    }
+
+    // 2.10 Text Tree (文本树) read/write tools
+    if (this.textTreeTools.length > 0) {
+      type TreeNodeRec = {
+        id: string
+        title: string
+        content: string
+        locked: boolean
+        collapsed?: boolean
+        children: TreeNodeRec[]
+      }
+
+      const normalizeTree = (raw: unknown): TreeNodeRec[] => {
+        if (!Array.isArray(raw)) return []
+        return raw
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((x, idx) => ({
+            id: String(x.id ?? `tn-${Date.now()}-${idx}`),
+            title: String(x.title ?? `节点 ${idx + 1}`),
+            content: String(x.content ?? ''),
+            locked: x.locked === true,
+            collapsed: x.collapsed === true,
+            children: normalizeTree(x.children),
+          }))
+      }
+
+      const parseTree = (raw: string): TreeNodeRec[] => {
+        try {
+          return normalizeTree(JSON.parse(raw || '[]'))
+        } catch {
+          return []
+        }
+      }
+
+      const findInTree = (list: TreeNodeRec[], id: string): TreeNodeRec | null => {
+        for (const n of list) {
+          if (n.id === id) return n
+          const sub = findInTree(n.children, id)
+          if (sub) return sub
+        }
+        return null
+      }
+
+      const hasLockedInSubtree = (node: TreeNodeRec): boolean =>
+        node.locked || node.children.some((c) => hasLockedInSubtree(c))
+
+      const resolveTextTree = (treeName?: string) =>
+        (treeName ? this.textTreeTools.find((t) => t.name === treeName) : undefined) ??
+        this.textTreeTools[0]
+
+      tools.get_text_tree = tool({
+        description: '读取已连入「文本树」节点的完整树结构（含每个节点的 id、title、content、locked 与 children）。',
+        inputSchema: z.object({
+          treeName: z.string().optional().describe('文本树节点名称；仅连接 1 个时可省略'),
+        }),
+        execute: async ({ treeName }) => {
+          const target = resolveTextTree(treeName)
+          if (!target) return { ok: false, error: '未找到已连入的文本树节点' }
+          const nodes = parseTree(target.treeJson)
+          return { ok: true, treeName: target.name, locked: target.locked, nodes }
+        },
+      })
+
+      tools.upsert_tree_node = tool({
+        description:
+          '在已连入「文本树」中新增或更新一个节点：传入 id 更新已有节点（若该节点已锁定则禁止修改）；不传 id 则新增节点（传 parentId 作为子节点，不传作为根节点），变更会实时刷新到界面。',
+        inputSchema: z.object({
+          treeName: z.string().optional().describe('文本树节点名称；仅连接 1 个时可省略'),
+          id: z.string().optional().describe('要更新的节点 id；留空表示新增节点'),
+          parentId: z.string().optional().describe('新增子节点时的父节点 id；留空表示添加为根节点'),
+          title: z.string().optional().describe('节点标题'),
+          content: z.string().optional().describe('节点 Markdown 正文内容'),
+        }),
+        execute: async ({ treeName, id, parentId, title, content }) => {
+          const target = resolveTextTree(treeName)
+          if (!target) return { ok: false, error: '未找到已连入的文本树节点' }
+          if (target.locked) {
+            return { ok: false, error: `文本树「${target.name}」已锁定，不可修改` }
+          }
+          const nodes = parseTree(target.treeJson)
+          if (id?.trim()) {
+            const existing = findInTree(nodes, id.trim())
+            if (!existing) return { ok: false, error: `未找到节点 id=${id}` }
+            if (existing.locked) {
+              return { ok: false, error: `节点「${existing.title}」(${existing.id}) 已锁定，不可修改` }
+            }
+            if (title !== undefined) existing.title = title.trim()
+            if (content !== undefined) existing.content = content
+            target.treeJson = JSON.stringify(nodes)
+            this.emitWidgetSync(target.nodeId, 'treeJson', target.treeJson)
+            this.pushLog(`[文本树] 更新节点「${existing.title}」`)
+            return { ok: true, action: 'updated', node: { id: existing.id, title: existing.title } }
+          }
+
+          const newNode: TreeNodeRec = {
+            id: `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: title?.trim() || '新节点',
+            content: content ?? '',
+            locked: false,
+            children: [],
+          }
+          if (parentId?.trim()) {
+            const parent = findInTree(nodes, parentId.trim())
+            if (!parent) return { ok: false, error: `未找到父节点 parentId=${parentId}` }
+            parent.collapsed = false
+            parent.children.push(newNode)
+          } else {
+            nodes.push(newNode)
+          }
+          target.treeJson = JSON.stringify(nodes)
+          this.emitWidgetSync(target.nodeId, 'treeJson', target.treeJson)
+          this.pushLog(`[文本树] 新增节点「${newNode.title}」`)
+          return { ok: true, action: 'created', node: { id: newNode.id, title: newNode.title } }
+        },
+      })
+
+      tools.set_text_tree = tool({
+        description:
+          '批量写入整棵文本树（接受树形 JSON 字符串数组，每个元素含 title、content、children；会保护已锁定节点）。',
+        inputSchema: z.object({
+          treeName: z.string().optional().describe('文本树节点名称；仅连接 1 个时可省略'),
+          nodesJson: z.string().describe('JSON 数组字符串，例如 [{"title":"第一章","content":"...","children":[{"title":"1.1","content":"..."}]}]'),
+        }),
+        execute: async ({ treeName, nodesJson }) => {
+          const target = resolveTextTree(treeName)
+          if (!target) return { ok: false, error: '未找到已连入的文本树节点' }
+          if (target.locked) {
+            return { ok: false, error: `文本树「${target.name}」已锁定，不可覆盖` }
+          }
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(nodesJson)
+          } catch {
+            return { ok: false, error: 'nodesJson 不是合法 JSON 数组' }
+          }
+          if (!Array.isArray(parsed)) {
+            return { ok: false, error: 'nodesJson 必须是 JSON 数组' }
+          }
+          const prev = parseTree(target.treeJson)
+          const prevById = new Map<string, TreeNodeRec>()
+          const indexPrev = (list: TreeNodeRec[]) => {
+            for (const n of list) {
+              prevById.set(n.id, n)
+              indexPrev(n.children)
+            }
+          }
+          indexPrev(prev)
+
+          const mergeIncoming = (rawList: unknown[]): TreeNodeRec[] =>
+            rawList
+              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+              .map((x, idx) => {
+                const incomingId = typeof x.id === 'string' && x.id.trim() ? x.id.trim() : ''
+                const old = incomingId ? prevById.get(incomingId) : undefined
+                if (old?.locked) {
+                  return {
+                    ...old,
+                    children: Array.isArray(x.children) ? mergeIncoming(x.children) : old.children,
+                  }
+                }
+                return {
+                  id: incomingId || `tn-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+                  title: String(x.title ?? `节点 ${idx + 1}`),
+                  content: String(x.content ?? ''),
+                  locked: false,
+                  children: Array.isArray(x.children) ? mergeIncoming(x.children) : [],
+                }
+              })
+
+          const nextNodes = mergeIncoming(parsed)
+          target.treeJson = JSON.stringify(nextNodes)
+          this.emitWidgetSync(target.nodeId, 'treeJson', target.treeJson)
+          this.pushLog(`[文本树] 已写入 ${nextNodes.length} 个根节点到「${target.name}」`)
+          return { ok: true, rootCount: nextNodes.length }
+        },
+      })
+
+      tools.delete_tree_node = tool({
+        description: '按节点 id 删除文本树中的指定节点（若节点或其子节点已锁定则拒绝删除）。',
+        inputSchema: z.object({
+          treeName: z.string().optional(),
+          id: z.string().describe('要删除的节点 id'),
+        }),
+        execute: async ({ treeName, id }) => {
+          const target = resolveTextTree(treeName)
+          if (!target) return { ok: false, error: '未找到已连入的文本树节点' }
+          if (target.locked) {
+            return { ok: false, error: `文本树「${target.name}」已锁定，不可删除` }
+          }
+          const nodes = parseTree(target.treeJson)
+          const found = findInTree(nodes, id)
+          if (!found) return { ok: false, error: `未找到节点 id=${id}` }
+          if (hasLockedInSubtree(found)) {
+            return { ok: false, error: `节点「${found.title}」或其子节点已锁定，无法删除` }
+          }
+          const removeRec = (list: TreeNodeRec[]): TreeNodeRec[] =>
+            list.filter((n) => n.id !== id).map((n) => ({ ...n, children: removeRec(n.children) }))
+          const next = removeRec(nodes)
+          target.treeJson = JSON.stringify(next)
+          this.emitWidgetSync(target.nodeId, 'treeJson', target.treeJson)
+          this.pushLog(`[文本树] 已删除节点「${found.title}」`)
+          return { ok: true, deletedId: id }
+        },
+      })
+    }
+
+    // 2.11 Skill Library reference tool (read resource files inside mounted skills)
+    if (this.skillRefTools.length > 0) {
+      const skillDirMap = new Map<string, string | undefined>()
+      for (const sr of this.skillRefTools) {
+        for (const sid of sr.skillIds) {
+          skillDirMap.set(sid, sr.skillsDir)
+        }
+      }
+      tools.read_skill_file = tool({
+        description:
+          '读取已挂载 Skill 技能包内的资源文件（如 references/xxx.md、scripts/xxx.py 等），按需加载详细参考规范。',
+        inputSchema: z.object({
+          skillId: z.string().describe('技能 ID（见下方已挂载 Skill 列表）'),
+          path: z.string().describe('技能目录内的相对文件路径，例如 references/guide.md'),
+        }),
+        execute: async ({ skillId, path }) => {
+          if (!skillDirMap.has(skillId)) {
+            return { ok: false, error: `技能「${skillId}」未挂载到当前节点` }
+          }
+          try {
+            const file = readSkillFile(skillId, path, skillDirMap.get(skillId))
+            this.pushLog(`[Skill] 读取「${skillId}/${file.path}」`)
+            return { ok: true, skillId, path: file.path, content: file.content.slice(0, 20_000) }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          }
+        },
+      })
+    }
+
     // 3. Connected API Request tools
     if (this.apiTools.length > 0) {
       tools.call_api = tool({
@@ -995,13 +1588,19 @@ export class ReactAgentRunner {
           if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
           this.pushLog(`[工具] 执行「${target.name}」…`)
           try {
+            const forwarded = { ...this.getForwardedInputs(target.nodeId) }
+            const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
+            if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
+              extraParams.basePrompt = forwarded.prompt.trim()
+              delete forwarded.prompt
+            }
             const callStep: PlanStep = {
               ...target.step,
-              params: { ...target.step.params, ...(params ?? {}) },
+              params: { ...target.step.params, ...extraParams },
             }
             const res = await this.ctx.runSubStep(
               callStep,
-              { ...this.getForwardedInputs(target.nodeId), ...(inputs ?? {}) },
+              { ...forwarded, ...(inputs ?? {}) },
               `${this.ctx.runId}-tool`,
             )
             const txt = (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '').trim()
@@ -1206,6 +1805,73 @@ export class ReactAgentRunner {
     for (const j of this.jsonPreviewTools) {
       lines.push(this.describeJsonPreviewTool(j))
     }
+    for (const ml of this.materialListTools) {
+      let curCount = 0
+      try {
+        const parsed = JSON.parse(ml.selectedAssets) as unknown
+        if (Array.isArray(parsed)) curCount = parsed.length
+      } catch {
+        curCount = 0
+      }
+      const details = [
+        `- 素材列表「${ml.name}」（当前已选 ${curCount} 个素材，${ml.locked ? '已锁定·仅可浏览素材库' : '可浏览素材库并自动选中展示'}）`,
+        ml.usageNote ? `  使用备注（请遵循）：${ml.usageNote}` : '',
+        `  调用方式：browse_materials({ listName: "${ml.name}", keyword?, kind?, tag?, orientation?, limit? }) 查看本地素材库完整清单（含名称、尺寸、宽高比、标签、缩略图、路径）${ml.locked ? '' : `；select_materials({ listName: "${ml.name}", assetIds: [...], mode?: "replace"|"append" }) 将挑中的素材直接展示到该节点`}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const tl of this.taskListTools) {
+      const curItems = listTasks({ tableName: tl.tableName })
+      const pendingCount = curItems.filter((i) => i.state === 'pending').length
+      const details = [
+        `- 任务列表「${tl.tableName}」（共 ${curItems.length} 条任务，其中 pending ${pendingCount} 条，${tl.locked ? '已锁定·仅可查询' : '可增删改查'}）`,
+        tl.usageNote ? `  使用备注（请遵循）：${tl.usageNote}` : '',
+        `  调用方式：list_tasks({ tableName: "${tl.tableName}", state?, date?, readyOnly? })${tl.locked ? '' : ` / create_task / update_task / delete_task`}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const tt of this.textTreeTools) {
+      let rootCount = 0
+      try {
+        const parsed = JSON.parse(tt.treeJson || '[]') as unknown
+        if (Array.isArray(parsed)) rootCount = parsed.length
+      } catch {
+        rootCount = 0
+      }
+      const details = [
+        `- 文本树「${tt.name}」（当前 ${rootCount} 个根节点，${tt.locked ? '已锁定·仅可读取' : '可读写树形 Markdown 节点，自动保护已锁定节点'}）`,
+        tt.usageNote ? `  使用备注（请遵循）：${tt.usageNote}` : '',
+        `  调用方式：get_text_tree({ treeName: "${tt.name}" })${tt.locked ? '' : ' / upsert_tree_node / set_text_tree / delete_tree_node'}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const sr of this.skillRefTools) {
+      const flattenFiles = (entries: SkillTreeEntry[]): string[] => {
+        const out: string[] = []
+        for (const e of entries) {
+          if (e.isDir && e.children) out.push(...flattenFiles(e.children))
+          else if (!e.isDir && e.path !== 'SKILL.md') out.push(e.path)
+        }
+        return out
+      }
+      for (const sid of sr.skillIds) {
+        try {
+          const detail = getSkillDetail(sid, sr.skillsDir)
+          const extraFiles = flattenFiles(detail.tree)
+          const block = [
+            `- Skill 技能「${detail.meta.name}」（skillId: "${sid}"）${detail.meta.description ? `：${detail.meta.description}` : ''}`,
+            sr.usageNote ? `  使用备注（请遵循）：${sr.usageNote}` : '',
+            extraFiles.length > 0
+              ? `  附属资源文件（可用 read_skill_file({ skillId: "${sid}", path }) 按需读取）：${extraFiles.slice(0, 20).join(', ')}`
+              : '',
+            `  === SKILL.md 规范 ===\n${detail.skillMd.slice(0, 6000)}`,
+          ].filter(Boolean)
+          lines.push(block.join('\n'))
+        } catch {
+          lines.push(`- Skill 技能「${sid}」（未找到或目录不可读）`)
+        }
+      }
+    }
     for (const kb of this.kbTools) {
       const { docs, totalChunks } = listKbDocuments(kb.kbId)
       const docPreview =
@@ -1356,6 +2022,7 @@ export class ReactAgentRunner {
       tools,
       temperature: this.temperature,
       maxOutputTokens: 4096,
+      ...(this.ctx.abortSignal ? { abortSignal: this.ctx.abortSignal } : {}),
       stopWhen: [stepCountIs(this.ctx.maxSteps), () => this.isFinished],
     })
 
@@ -1372,26 +2039,328 @@ export interface ChatTurnMessage {
   content: string
 }
 
+export interface ChatAttachmentInput {
+  name: string
+  kind: 'image' | 'text' | 'file'
+  mime?: string
+  dataUrl?: string
+  textContent?: string
+}
+
 export interface ChatAgentOptions {
   history: ChatTurnMessage[]
   summary?: string
+  attachments?: ChatAttachmentInput[]
+  storyboard?: {
+    items: StoryboardShotRecord[]
+    script?: string
+    prompt?: string
+  }
+}
+
+function findSubtitleAttrKey(attrs?: Record<string, string>): string | null {
+  if (!attrs) return null
+  const keys = Object.keys(attrs)
+  if (keys.length === 0) return null
+  const exact = keys.find((k) => k.trim() === '字幕' || k.toLowerCase().trim() === 'subtitle')
+  if (exact) return exact
+  const sub = keys.find((k) => /字幕|subtitle/i.test(k))
+  if (sub) return sub
+  return keys.find((k) => /旁白|台词|配音|口播|解说|narration|voiceover|caption|tts/i.test(k)) ?? null
 }
 
 /**
  * Multi-turn conversational Smart Agent (`chat-agent`), inheriting directly from `ReactAgentRunner`.
  * Every chat message triggers a full ReAct loop with access to all connected tools
- * (Memory, Python Scripts, Ego Skill, API Request, other workflow nodes).
+ * (Memory, Python Scripts, Ego Skill, API Request, other workflow nodes, and Storyboard tools when mounted in `storyboard`).
  */
+export interface AgentQuestionOption {
+  label: string
+  description?: string
+  recommended?: boolean
+}
+
+export interface AgentQuestionItem {
+  id: string
+  question: string
+  multiSelect?: boolean
+  allowCustom?: boolean
+  options: AgentQuestionOption[]
+}
+
+export interface AgentQuestionCard {
+  title?: string
+  questions: AgentQuestionItem[]
+}
+
 export class ChatAgentRunner extends ReactAgentRunner {
   private readonly chatOpts: ChatAgentOptions
+  private workingRows: StoryboardShotRecord[]
+  private questionCard: AgentQuestionCard | null = null
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
     super(ctx)
     this.chatOpts = chatOpts
+    this.workingRows = (chatOpts.storyboard?.items ?? []).map((r) => ({
+      ...r,
+      attrs: { ...(r.attrs ?? {}) },
+    }))
+  }
+
+  public getQuestionCard(): AgentQuestionCard | null {
+    return this.questionCard
   }
 
   protected override get startStatusText(): string {
-    return '智能体思考中…'
+    return this.chatOpts.storyboard ? '分镜智能体思考中…' : '智能体思考中…'
+  }
+
+  private normalizeShotAttrs(raw: unknown): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const key = k.trim()
+      if (!key) continue
+      out[key] = v === null || v === undefined ? '' : String(v).trim()
+    }
+    return out
+  }
+
+  private syncStoryboardRows() {
+    this.emitWidgetSync(this.ctx.step.id, 'items', JSON.stringify(this.workingRows))
+  }
+
+  protected override async buildTools(): Promise<Record<string, Tool>> {
+    const tools = await super.buildTools()
+
+    // 交互式选项提问工具：让前端渲染可点击的单选/多选/自定义输入卡片
+    tools.ask_user_options = tool({
+      description:
+        '向用户展示交互式选项提问卡片（支持单选、多选、推荐项与自定义补充）。当需求不明确、需要用户决策风格/方案/方向时调用，调用后立即通过 finish 给出简短引导语并等待用户选择。',
+      inputSchema: z.object({
+        title: z.string().optional().describe('可选卡片标题，如「请确认创作方向」'),
+        questions: z
+          .array(
+            z.object({
+              id: z.string().optional(),
+              question: z.string().describe('问题标题'),
+              multiSelect: z.boolean().optional().describe('是否允许多选，默认 false（单选）'),
+              allowCustom: z.boolean().optional().describe('是否允许用户填写其他自定义回答，默认 true'),
+              options: z
+                .array(
+                  z.object({
+                    label: z.string().describe('选项文案（简洁明了）'),
+                    description: z.string().optional().describe('可选一句话补充说明'),
+                    recommended: z.boolean().optional().describe('是否为推荐项'),
+                  }),
+                )
+                .min(2),
+            }),
+          )
+          .min(1),
+      }),
+      execute: async ({ title, questions }) => {
+        const normalized: AgentQuestionItem[] = questions.map((q, qi) => ({
+          id: q.id?.trim() || `q-${qi + 1}`,
+          question: q.question.trim(),
+          multiSelect: q.multiSelect === true,
+          allowCustom: q.allowCustom !== false,
+          options: q.options
+            .map((o) => ({
+              label: o.label.trim(),
+              ...(o.description?.trim() ? { description: o.description.trim() } : {}),
+              ...(o.recommended ? { recommended: true } : {}),
+            }))
+            .filter((o) => o.label.length > 0),
+        }))
+        this.questionCard = {
+          ...(title?.trim() ? { title: title.trim() } : {}),
+          questions: normalized,
+        }
+        this.pushLog(`[提问] 已生成交互式选项卡片（${normalized.length} 个问题）`)
+        return {
+          ok: true,
+          shownToUser: true,
+          questionCount: normalized.length,
+          instruction: '选项卡片已展示给用户，请立即调用 finish({ result }) 输出简短引导语并等待用户选择。',
+        }
+      },
+    })
+
+    if (!this.chatOpts.storyboard) return tools
+
+    tools.get_shots = tool({
+      description: '查看当前分镜列表（包含每条分镜的序号、名称、描述、额外属性、图片/语音及锁定状态）。',
+      inputSchema: z.object({}),
+      execute: async () => ({
+        count: this.workingRows.length,
+        shots: this.workingRows.map((r, i) => ({
+          index: i + 1,
+          id: r.id,
+          name: r.name,
+          desc: r.desc,
+          attrs: r.attrs ?? {},
+          lockText: r.lockText === true,
+          hasImage: Boolean(r.image),
+          hasAudio: Boolean(r.audio),
+        })),
+      }),
+    })
+
+    tools.set_shots = tool({
+      description:
+        '批量写入或替换分镜列表（自动保留已锁定文案 lockText=true 的行），写入后会立即同步刷新前端分镜表。',
+      inputSchema: z.object({
+        shots: z.array(
+          z.object({
+            name: z.string().describe('分镜名称（4-10字）'),
+            desc: z.string().describe('中文分镜画面描述（50-100字，直接用于生图）'),
+            attrs: z
+              .record(z.string(), z.string())
+              .optional()
+              .describe('额外属性对象，例如 {"字幕": "...", "景别": "特写", "运镜": "推进"}'),
+          }),
+        ),
+      }),
+      execute: async ({ shots }) => {
+        const count = Math.max(this.workingRows.length, shots.length)
+        const next: StoryboardShotRecord[] = []
+        let updated = 0
+        for (let i = 0; i < count; i += 1) {
+          const prev = this.workingRows[i]
+          const incoming = shots[i]
+          if (prev?.lockText) {
+            next.push(prev)
+          } else if (incoming) {
+            next.push({
+              id: prev?.id || `s${i + 1}`,
+              name: incoming.name.trim() || prev?.name || `镜头 ${i + 1}`,
+              desc: incoming.desc.trim(),
+              attrs: this.normalizeShotAttrs(incoming.attrs),
+              model: prev?.model ?? '',
+              image: prev?.image ?? '',
+              audio: prev?.audio ?? '',
+              lockText: false,
+              lockImage: prev?.lockImage ?? false,
+              lockAudio: prev?.lockAudio ?? false,
+            })
+            updated += 1
+          }
+        }
+        this.workingRows = next
+        this.syncStoryboardRows()
+        this.pushLog(`[分镜] 已写入 ${this.workingRows.length} 个分镜（更新 ${updated} 条）`)
+        return { ok: true, total: this.workingRows.length, updated }
+      },
+    })
+
+    tools.update_shot = tool({
+      description: '修改指定序号（1-based）的单个分镜名称、画面描述或额外属性（若该行已锁定文案则跳过）。',
+      inputSchema: z.object({
+        index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
+        name: z.string().optional(),
+        desc: z.string().optional(),
+        attrs: z.record(z.string(), z.string()).optional(),
+      }),
+      execute: async ({ index, name, desc, attrs }) => {
+        const row = this.workingRows[index - 1]
+        if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+        if (row.lockText) return { ok: false, error: `分镜 #${index} 文案已锁定，无法修改` }
+        if (name !== undefined) row.name = name.trim()
+        if (desc !== undefined) row.desc = desc.trim()
+        if (attrs !== undefined) row.attrs = { ...(row.attrs ?? {}), ...this.normalizeShotAttrs(attrs) }
+        this.syncStoryboardRows()
+        this.pushLog(`[分镜] 已更新第 #${index} 镜「${row.name}」`)
+        return { ok: true, index, shot: { name: row.name, desc: row.desc, attrs: row.attrs } }
+      },
+    })
+
+    tools.delete_shot = tool({
+      description: '删除指定序号（1-based）的单个分镜。',
+      inputSchema: z.object({
+        index: z.number().int().min(1).describe('要删除的分镜序号（从 1 开始）'),
+      }),
+      execute: async ({ index }) => {
+        const row = this.workingRows[index - 1]
+        if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+        this.workingRows.splice(index - 1, 1)
+        this.syncStoryboardRows()
+        this.pushLog(`[分镜] 已删除第 #${index} 镜「${row.name}」`)
+        return { ok: true, remaining: this.workingRows.length }
+      },
+    })
+
+    const boundImageTool = this.ctx.boundTools.find(
+      (t) => (t.toolKind === 'image-gen' || t.nodeKind === 'text-to-image') && t.step,
+    )
+    if (boundImageTool?.step) {
+      const imgStep = boundImageTool.step
+      tools.generate_shot_image = tool({
+        description: '调用已注入的「生图」工具为指定序号（1-based）的分镜生成画面图片并自动回填到分镜表。',
+        inputSchema: z.object({
+          index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
+          promptOverride: z.string().optional().describe('可选：覆盖本次生图提示词（留空则使用该分镜的 desc）'),
+        }),
+        execute: async ({ index, promptOverride }) => {
+          const row = this.workingRows[index - 1]
+          if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+          if (row.lockImage) return { ok: false, error: `分镜 #${index} 图片已锁定` }
+          const prompt = promptOverride?.trim() || row.desc.trim()
+          if (!prompt) return { ok: false, error: `分镜 #${index} 缺少画面描述` }
+          this.pushLog(`[生图] 正在为第 #${index} 镜「${row.name || row.id}」生成图片…`)
+          try {
+            const res = await this.ctx.runSubStep(imgStep, { prompt }, `${this.ctx.runId}-sbimg-${index}`)
+            if (res.handled && res.outputs?.IMAGE) {
+              row.image = res.outputs.IMAGE
+              this.syncStoryboardRows()
+              this.updateLastLog(`[生图] 第 #${index} 镜「${row.name || row.id}」出图完成`)
+              return { ok: true, index, image: row.image }
+            }
+            return { ok: false, error: res.reason || '生图未返回有效图片' }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          }
+        },
+      })
+    }
+
+    const boundAudioTool = this.ctx.boundTools.find(
+      (t) => (t.toolKind === 'audio-tts' || t.nodeKind === 'text-to-audio') && t.step,
+    )
+    if (boundAudioTool?.step) {
+      const audioStep = boundAudioTool.step
+      tools.generate_shot_audio = tool({
+        description: '调用已注入的「生成语音」工具为指定序号（1-based）的分镜合成配音并自动回填到分镜表。',
+        inputSchema: z.object({
+          index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
+          textOverride: z.string().optional().describe('可选：覆盖配音文本（留空则读取该分镜的字幕/旁白属性）'),
+        }),
+        execute: async ({ index, textOverride }) => {
+          const row = this.workingRows[index - 1]
+          if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+          if (row.lockAudio) return { ok: false, error: `分镜 #${index} 语音已锁定` }
+          const subKey = findSubtitleAttrKey(row.attrs)
+          const text = textOverride?.trim() || (subKey ? (row.attrs?.[subKey] ?? '').trim() : '')
+          if (!text) return { ok: false, error: `分镜 #${index} 缺少字幕/旁白文本` }
+          this.pushLog(`[语音] 正在为第 #${index} 镜「${row.name || row.id}」合成语音…`)
+          try {
+            const res = await this.ctx.runSubStep(audioStep, { text }, `${this.ctx.runId}-sbaud-${index}`)
+            const audioUrl = res.outputs?.AUDIO || Object.values(res.outputs ?? {})[0] || ''
+            if (res.handled && audioUrl) {
+              row.audio = audioUrl
+              this.syncStoryboardRows()
+              this.updateLastLog(`[语音] 第 #${index} 镜「${row.name || row.id}」语音完成`)
+              return { ok: true, index, audio: row.audio }
+            }
+            return { ok: false, error: res.reason || '语音合成未返回有效音频' }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          }
+        },
+      })
+    }
+
+    return tools
   }
 
   protected override async buildSystemPrompt(): Promise<string> {
@@ -1399,10 +2368,24 @@ export class ChatAgentRunner extends ReactAgentRunner {
     const summaryBlock = this.chatOpts.summary?.trim()
       ? `\n【历史对话压缩摘要】\n${this.chatOpts.summary.trim()}`
       : ''
+    const sb = this.chatOpts.storyboard
+    const sbBlock = sb
+      ? [
+          '\n【分镜智能体模式】',
+          `你当前挂载在「分镜」节点中，负责通过对话协助用户拆解、编辑、润色分镜表（当前共 ${this.workingRows.length} 个分镜）。`,
+          '你可以直接调用 get_shots / set_shots / update_shot / delete_shot 读写分镜表，若已注入生图或语音工具还可调用 generate_shot_image / generate_shot_audio 实时生成分镜画面与配音。所有修改会立即同步到界面分镜表。',
+          sb.prompt?.trim() ? `\n【已连入的分镜提示词】\n${sb.prompt.trim()}` : '',
+          sb.script?.trim() ? `\n【已连入的原始文案】\n${sb.script.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : ''
     return [
       base,
       '\n【多轮对话模式】',
-      '你正在与用户进行多轮交互对话。请结合上下文历史自然回复；需要查资料、读写记忆、执行 Python 或操控浏览器时主动调用已连入的工具，完成后调用 finish({ result }) 输出给用户的回复。',
+      '你正在与用户进行多轮交互对话。请结合上下文历史自然回复；需要查资料、读写记忆、执行 Python、操作分镜表或操控浏览器时主动调用已连入的工具，完成后调用 finish({ result }) 输出给用户的回复。',
+      '当你需要向用户提供多个选项、确认风格/方案/细节或引导下一步方向时，请优先调用 ask_user_options 工具生成可点击的交互式选项卡片（可设单选/多选与推荐项），然后通过 finish 输出一句简洁引导语等待用户点击选择。',
+      sbBlock,
       summaryBlock,
     ]
       .filter(Boolean)
@@ -1410,14 +2393,216 @@ export class ChatAgentRunner extends ReactAgentRunner {
   }
 
   protected override buildGenerateInput(): {
-    messages: Array<{ role: 'user' | 'assistant'; content: string }>
+    messages: Array<{
+      role: 'user' | 'assistant'
+      content:
+        | string
+        | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }>
+    }>
   } {
     const cleanHistory = this.chatOpts.history
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
       .map((m) => ({ role: m.role, content: m.content }))
-    return {
-      messages: [...cleanHistory, { role: 'user', content: this.ctx.userPrompt }],
+
+    const atts = this.chatOpts.attachments ?? []
+    const textAttachments = atts
+      .filter((a) => a.kind !== 'image')
+      .map((a) =>
+        a.textContent
+          ? `[附件：${a.name}]\n\`\`\`\n${a.textContent.slice(0, 12_000)}\n\`\`\``
+          : `[附件：${a.name}]`,
+      )
+    const imageAttachments = atts.filter((a) => a.kind === 'image' && a.dataUrl)
+    const combinedText = [this.ctx.userPrompt, ...textAttachments].filter(Boolean).join('\n\n')
+
+    if (imageAttachments.length > 0) {
+      return {
+        messages: [
+          ...cleanHistory,
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: combinedText || '请查看附带的图片' },
+              ...imageAttachments.map((img) => ({
+                type: 'image' as const,
+                image: img.dataUrl!,
+              })),
+            ],
+          },
+        ],
+      }
     }
+
+    return {
+      messages: [...cleanHistory, { role: 'user', content: combinedText }],
+    }
+  }
+
+  /**
+   * 为 ACP Agent（如 Antigravity ACP / Claude Code ACP / Codex ACP）提供完整的 ReAct 工具调用循环：
+   * 复用 ChatAgentRunner 已装配的全部工作流工具（记忆、文本树、任务清单、SKILL、分镜、素材、Python、API、选项卡片等），
+   * 通过结构化 ```tool-call 代码块协议在多轮中执行工具并实时同步画布节点。
+   */
+  public async executeWithAcp(
+    invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
+    abortSignal?: AbortSignal,
+  ): Promise<{ reply: string }> {
+    const tools = await this.buildTools()
+    const systemPrompt = await this.buildSystemPrompt()
+
+    // 序列化每个工具的名称、说明和 JSON Schema
+    const toolSchemas: string[] = []
+    for (const [name, t] of Object.entries(tools)) {
+      if (name === 'finish') continue
+      const toolAny = t as unknown as { description?: string; inputSchema?: z.ZodTypeAny }
+      let schemaStr = '{}'
+      try {
+        if (toolAny.inputSchema) {
+          const js = z.toJSONSchema(toolAny.inputSchema) as Record<string, unknown>
+          delete js.$schema
+          schemaStr = JSON.stringify(js)
+        }
+      } catch {
+        schemaStr = '{}'
+      }
+      toolSchemas.push(`- **${name}**：${toolAny.description ?? ''}\n  参数 JSON Schema：${schemaStr}`)
+    }
+
+    const toolProtocolBlock =
+      toolSchemas.length > 0
+        ? [
+            '\n【CreateFlow 工作流工具调用协议（ACP 模式）】',
+            '你可以通过输出 ```tool-call 代码块来调用下方任意 CreateFlow 工作流工具（单轮可输出多个代码块）。',
+            '格式要求（严格输出合法 JSON）：',
+            '```tool-call',
+            '{"name": "工具名", "arguments": { ... }}',
+            '```',
+            '规则：',
+            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、读取 SKILL 文件、运行脚本或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
+            '2. 当不需要调用工具，或已拿到工具结果可以回答用户时，直接输出自然语言回复（不要再包含 ```tool-call 代码块）。',
+            '\n可用工具列表：',
+            ...toolSchemas,
+          ].join('\n')
+        : ''
+
+    const historyLines = this.chatOpts.history
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
+      .slice(-12)
+      .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content}`)
+      .join('\n')
+
+    const textAttachments = (this.chatOpts.attachments ?? [])
+      .filter((a) => a.kind !== 'image' && a.textContent)
+      .map((a) => `[附件：${a.name}]\n${String(a.textContent).slice(0, 12_000)}`)
+      .join('\n\n')
+
+    const scratchpad: string[] = []
+    const maxRounds = Math.min(Math.max(2, this.ctx.maxSteps || 8), 10)
+    let lastText = ''
+
+    for (let round = 1; round <= maxRounds; round += 1) {
+      if (abortSignal?.aborted) {
+        throw new Error('已取消执行')
+      }
+
+      const fullPrompt = [
+        systemPrompt,
+        toolProtocolBlock,
+        historyLines ? `\n【历史对话】\n${historyLines}` : '',
+        textAttachments ? `\n【本轮附件】\n${textAttachments}` : '',
+        `\n【用户本轮消息】\n${this.ctx.userPrompt}`,
+        scratchpad.length > 0 ? `\n【本轮已执行的工具记录与返回结果】\n${scratchpad.join('\n\n')}\n\n请根据以上工具执行结果继续调用下一步工具，或直接向用户输出最终回复。` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      this.pushLog(`[ACP 第 ${round} 轮] 正在思考…`)
+      const res = await invokeAcpPrompt(fullPrompt)
+      lastText = (res.text ?? '').trim()
+
+      // 解析所有 ```tool-call 代码块
+      const callRe = /```tool-call\s*\r?\n([\s\S]*?)\r?\n```/gi
+      const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+      let match: RegExpExecArray | null
+      while ((match = callRe.exec(lastText)) !== null) {
+        try {
+          const parsed = JSON.parse(match[1].trim()) as {
+            name?: string
+            arguments?: Record<string, unknown>
+            args?: Record<string, unknown>
+          }
+          if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
+            calls.push({
+              name: parsed.name.trim(),
+              arguments:
+                (parsed.arguments && typeof parsed.arguments === 'object' ? parsed.arguments : undefined) ??
+                (parsed.args && typeof parsed.args === 'object' ? parsed.args : undefined) ??
+                {},
+            })
+          }
+        } catch (err) {
+          this.pushLog(`[ACP 工具解析失败] ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+
+      // 没有工具调用：直接作为最终回复返回
+      if (calls.length === 0) {
+        this.pushLog(`[ACP (${res.commandLabel})] 完成响应（${lastText.length} 字）`)
+        return { reply: lastText }
+      }
+
+      const roundResults: string[] = []
+      let finishedReply: string | null = null
+      let onlyAskedOptions = true
+
+      for (let ci = 0; ci < calls.length; ci += 1) {
+        const c = calls[ci]
+        if (c.name !== 'ask_user_options') onlyAskedOptions = false
+        if (c.name === 'finish') {
+          finishedReply = String(c.arguments.result ?? c.arguments.text ?? '').trim()
+          break
+        }
+        const targetTool = tools[c.name] as unknown as
+          | { execute?: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> }
+          | undefined
+        if (!targetTool?.execute) {
+          const errMsg = `未找到名为「${c.name}」的工具`
+          this.pushLog(`[ACP 工具] ${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行失败：${errMsg}`)
+          continue
+        }
+        try {
+          this.pushLog(`[ACP 工具] 调用 ${c.name}…`)
+          const out = await targetTool.execute(c.arguments, {
+            toolCallId: `acp-${round}-${ci}`,
+            messages: [],
+          })
+          const outStr = typeof out === 'string' ? out : JSON.stringify(out)
+          this.pushLog(`[ACP 工具] ${c.name} 完成`)
+          roundResults.push(`工具 ${c.name} 返回：\n${outStr.slice(0, 6000)}`)
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          this.pushLog(`[ACP 工具] ${c.name} 失败：${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行出错：${errMsg}`)
+        }
+      }
+
+      if (finishedReply !== null) {
+        return { reply: finishedReply || '（已完成）' }
+      }
+
+      // 若本轮只调用了 ask_user_options，无需再多跑一轮 ACP，直接返回引导语 + 选项卡片
+      if (onlyAskedOptions && this.questionCard) {
+        const prose = lastText.replace(callRe, '').trim()
+        return { reply: prose || '请从下方选项中选择你的偏好：' }
+      }
+
+      scratchpad.push(`第 ${round} 轮工具调用结果：\n${roundResults.join('\n\n')}`)
+    }
+
+    // 达到最大轮次，移除残留 tool-call 块返回
+    const cleaned = lastText.replace(/```tool-call[\s\S]*?```/gi, '').trim()
+    return { reply: cleaned || '（已完成工具执行）' }
   }
 }
 
@@ -1807,6 +2992,202 @@ export class ApiFilterReactAgent extends ReactAgentRunner {
       logMessage:
         this.finishSummary ||
         `ReAct 筛选完成：调用 API ${this.batches.length} 次，共保留 ${this.keptItems.length} 条（${stepCount} 步）`,
+    }
+  }
+}
+
+export interface StoryboardShotRecord {
+  id: string
+  name: string
+  desc: string
+  attrs?: Record<string, string>
+  model?: string
+  image: string
+  audio?: string
+  lockText?: boolean
+  lockImage?: boolean
+  lockAudio?: boolean
+}
+
+export interface StoryboardReactOptions {
+  rows: StoryboardShotRecord[]
+  script: string
+  sys: string
+  onRowsUpdate?: (rows: StoryboardShotRecord[]) => void
+}
+
+/**
+ * Storyboard ReAct Agent — inherits `ReactAgentRunner` so `分镜` shares all ReAct tool capabilities
+ * (memory, vector KB, Python scripts, API tools, Ego skill, tool usage notes) while authoring shots
+ * and using bound `生图` (`image-gen`) / `语音` (`audio-tts`) tools.
+ */
+export class StoryboardReactAgent extends ReactAgentRunner {
+  private readonly sbOpts: StoryboardReactOptions
+  private workingRows: StoryboardShotRecord[]
+  private finishSummary = ''
+
+  constructor(ctx: ReactAgentContext, sbOpts: StoryboardReactOptions) {
+    super(ctx)
+    this.sbOpts = sbOpts
+    this.workingRows = sbOpts.rows.map((r) => ({ ...r, attrs: { ...(r.attrs ?? {}) } }))
+  }
+
+  public getRows(): StoryboardShotRecord[] {
+    return this.workingRows
+  }
+
+  public getFinishSummary(): string {
+    return this.finishSummary
+  }
+
+  private normalizeAttrs(raw: unknown): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const key = k.trim()
+      if (!key) continue
+      out[key] = v === null || v === undefined ? '' : String(v).trim()
+    }
+    return out
+  }
+
+  private syncRows() {
+    this.sbOpts.onRowsUpdate?.(this.workingRows)
+    this.ctx.onStepOutputs?.({ ITEMS_JSON: JSON.stringify(this.workingRows) })
+  }
+
+  protected override async buildTools(): Promise<Record<string, Tool>> {
+    const tools = await super.buildTools()
+
+    tools.get_shots = tool({
+      description: '查看当前分镜列表（包含每条分镜的索引、名称、描述、额外属性及锁定状态）。',
+      inputSchema: z.object({}),
+      execute: async () => ({
+        count: this.workingRows.length,
+        shots: this.workingRows.map((r, i) => ({
+          index: i + 1,
+          id: r.id,
+          name: r.name,
+          desc: r.desc,
+          attrs: r.attrs,
+          lockText: r.lockText,
+          hasImage: Boolean(r.image),
+          hasAudio: Boolean(r.audio),
+        })),
+      }),
+    })
+
+    tools.set_shots = tool({
+      description:
+        '批量写入分镜列表（自动跳过已锁定文案 lockText=true 的行）。每条需包含 name（4-10字）、desc（50-100字中文生图画面描述）、attrs（额外属性键值对象，如 字幕/景别/运镜/时长 等）。',
+      inputSchema: z.object({
+        shots: z.array(
+          z.object({
+            name: z.string().describe('分镜名称（4-10字）'),
+            desc: z.string().describe('中文分镜画面描述（50-100字，直接用于生图）'),
+            attrs: z
+              .record(z.string(), z.string())
+              .optional()
+              .describe('额外属性对象，例如 {"字幕": "...", "景别": "特写", "运镜": "推进"}'),
+          }),
+        ),
+      }),
+      execute: async ({ shots }) => {
+        const count = Math.max(this.workingRows.length, shots.length)
+        const next: StoryboardShotRecord[] = []
+        let updated = 0
+        for (let i = 0; i < count; i += 1) {
+          const prev = this.workingRows[i]
+          const incoming = shots[i]
+          if (prev?.lockText) {
+            next.push(prev)
+          } else if (incoming) {
+            next.push({
+              id: prev?.id || `s${i + 1}`,
+              name: incoming.name.trim() || prev?.name || `镜头 ${i + 1}`,
+              desc: incoming.desc.trim(),
+              attrs: this.normalizeAttrs(incoming.attrs),
+              model: prev?.model ?? '',
+              image: prev?.image ?? '',
+              audio: prev?.audio ?? '',
+              lockText: false,
+              lockImage: prev?.lockImage ?? false,
+              lockAudio: prev?.lockAudio ?? false,
+            })
+            updated += 1
+          }
+        }
+        this.workingRows = next
+        this.syncRows()
+        return { ok: true, total: this.workingRows.length, updated }
+      },
+    })
+
+    tools.update_shot = tool({
+      description: '修改指定序号（1-based）的单个分镜（若该行已锁定文案则跳过）。',
+      inputSchema: z.object({
+        index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
+        name: z.string().optional(),
+        desc: z.string().optional(),
+        attrs: z.record(z.string(), z.string()).optional(),
+      }),
+      execute: async ({ index, name, desc, attrs }) => {
+        const row = this.workingRows[index - 1]
+        if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+        if (row.lockText) return { ok: false, error: `分镜 #${index} 文案已锁定，无法修改` }
+        if (name !== undefined) row.name = name.trim()
+        if (desc !== undefined) row.desc = desc.trim()
+        if (attrs !== undefined) row.attrs = { ...row.attrs, ...this.normalizeAttrs(attrs) }
+        this.syncRows()
+        return { ok: true, index, shot: { name: row.name, desc: row.desc, attrs: row.attrs } }
+      },
+    })
+
+    tools.finish = tool({
+      description: '完成所有分镜拆解与检查后调用此工具结束。',
+      inputSchema: z.object({
+        summary: z.string().describe('一句简短的中文总结（说明共拆解了几个分镜）'),
+      }),
+      execute: async ({ summary }) => {
+        this.finishSummary = summary
+        this.isFinished = true
+        return { done: true, total: this.workingRows.length, summary }
+      },
+    })
+
+    return tools
+  }
+
+  protected override async buildSystemPrompt(): Promise<string> {
+    const inventoryLines = this.buildToolInventoryLines()
+    const memoryBlock = this.buildMemoryContextBlock()
+    const { script, sys } = this.sbOpts
+    return [
+      '你是一名基于 ReAct 架构的专业影视分镜导演。你的任务是根据用户文案与提示词要求，逐镜拆解并完善分镜列表（若连入了记忆、知识库、API 等工具，也可在拆解前先查询参考资料）。',
+      inventoryLines.length > 0 ? `\n【已接入的可用工具】\n${inventoryLines.join('\n')}` : '',
+      memoryBlock,
+      sys ? `\n【统一分镜提示词与属性要求】\n${sys}` : '',
+      `\n【原始文案】\n${script}`,
+      '\n工作流程（ReAct）：',
+      '1. 完整覆盖文案中的所有章节、段落、情节或要点，严禁删减或压缩镜头数量，顺序与文案完全一致。',
+      '2. 每个分镜聚焦一个清晰可拍的具体画面；desc 用 50-100 字中文画面描述（直接用于生图）。',
+      '3. 根据提示词要求在 attrs 中生成结构化额外属性（例如 字幕/旁白、景别、运镜、时长、色调 等；若提示词指定了属性键名，必须严格按指定键名生成）。',
+      '4. 调用 set_shots 一次性写入所有分镜（已锁定文案的行会自动保留），必要时用 update_shot 微调；确认无误后调用 finish 结束。',
+      this.egoSkillGuideBlock,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  protected override buildResult(stepCount: number): ReactSubStepResult {
+    return {
+      handled: true,
+      outputs: {
+        ITEMS_JSON: JSON.stringify(this.workingRows),
+        ...this.getSyncOutputs(),
+      },
+      logMessage:
+        this.finishSummary || `ReAct 分镜拆解完成，共 ${this.workingRows.length} 个镜头（${stepCount} 步）`,
     }
   }
 }

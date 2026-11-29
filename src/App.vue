@@ -46,6 +46,7 @@ import ToastHost from '@/components/ToastHost.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
+import SkillLibraryView from '@/components/SkillLibraryView.vue'
 import WelcomeDialog from '@/components/WelcomeDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import AgentNode from '@/nodes/AgentNode.vue'
@@ -64,9 +65,12 @@ import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
 import PublishNode from '@/nodes/PublishNode.vue'
 import PythonScriptsNode from '@/nodes/PythonScriptsNode.vue'
 import SearchWorkNode from '@/nodes/SearchWorkNode.vue'
+import SkillRefNode from '@/nodes/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/SmartAgentNode.vue'
 import StoryboardNode from '@/nodes/StoryboardNode.vue'
+import TaskListNode from '@/nodes/TaskListNode.vue'
 import TextInputNode from '@/nodes/TextInputNode.vue'
+import TextTreeNode from '@/nodes/TextTreeNode.vue'
 import TextToAudioNode from '@/nodes/TextToAudioNode.vue'
 import TextToImageNode from '@/nodes/TextToImageNode.vue'
 import VectorKbNode from '@/nodes/VectorKbNode.vue'
@@ -125,6 +129,9 @@ const nodeTypes = {
   'material-list': markRaw(MaterialListNode),
   'material-extract': markRaw(MaterialAiNode),
   'material-save': markRaw(MaterialAiNode),
+  'task-list': markRaw(TaskListNode),
+  'text-tree': markRaw(TextTreeNode),
+  'skill-ref': markRaw(SkillRefNode),
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, markRaw(PublishNode)])),
   ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, markRaw(SearchWorkNode)])),
   ...Object.fromEntries(PREVIEW_WORK_PLATFORMS.map((p) => [p.kind, markRaw(WorkPreviewNode)])),
@@ -147,6 +154,7 @@ const flow = shallowRef<VueFlowStore | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
+const activeView = ref<'canvas' | 'skills'>('canvas')
 /** 首运行：没确认过版本须知就先弹 */
 const welcomeOpen = ref(
   (() => {
@@ -1206,11 +1214,15 @@ const antdTheme = computed(() => {
       <div class="flex h-screen overflow-hidden bg-ui-950 text-ui-100">
     <SideNav
       :collapsed="settings.panelCollapsed"
+      :active-view="activeView"
       @toggle="settings.toggleCollapsed()"
       @open-settings="settingsOpen = true"
+      @select-view="activeView = $event"
     />
 
-    <div class="flex min-w-0 flex-1 flex-col">
+    <SkillLibraryView v-if="activeView === 'skills'" />
+
+    <div v-else class="flex min-w-0 flex-1 flex-col">
       <div class="flex h-11 shrink-0 items-center bg-ui-900 pr-2">
         <TabStrip />
         <ActionBar @open-json="jsonOpen = true" />

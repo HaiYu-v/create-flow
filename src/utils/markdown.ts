@@ -1,7 +1,48 @@
-/**
- * Lightweight, XSS-safe Markdown → HTML renderer tailored for streaming AI output
- * inside compact node preview cards.
- */
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfm } from 'micromark-extension-gfm'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { math } from 'micromark-extension-llm-math'
+import { mathFromMarkdown } from 'mdast-util-math'
+import katex from 'katex'
+import Prism from 'prismjs'
+import 'prismjs/components/prism-bash'
+import 'prismjs/components/prism-c'
+import 'prismjs/components/prism-cpp'
+import 'prismjs/components/prism-css'
+import 'prismjs/components/prism-diff'
+import 'prismjs/components/prism-go'
+import 'prismjs/components/prism-java'
+import 'prismjs/components/prism-javascript'
+import 'prismjs/components/prism-json'
+import 'prismjs/components/prism-markdown'
+import 'prismjs/components/prism-markup'
+import 'prismjs/components/prism-python'
+import 'prismjs/components/prism-rust'
+import 'prismjs/components/prism-sql'
+import 'prismjs/components/prism-typescript'
+import 'prismjs/components/prism-yaml'
+import type { Content, PhrasingContent, Root, TableCell, TableRow } from 'mdast'
+
+const LANG_ALIASES: Record<string, string> = {
+  py: 'python',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  jsx: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  html: 'markup',
+  xml: 'markup',
+  svg: 'markup',
+  vue: 'markup',
+  yml: 'yaml',
+  md: 'markdown',
+  rs: 'rust',
+  'c++': 'cpp',
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -9,123 +50,211 @@ function escapeHtml(raw: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
 }
 
-function renderInline(line: string): string {
-  let out = escapeHtml(line)
-  // inline code
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>')
-  // bold + italic
-  out = out.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>')
-  // bold
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  // italic
-  out = out.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
-  // safe http(s) links
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
-  )
-  return out
+function isSafeUrl(url: string, allowDataImage = false): boolean {
+  const trimmed = url.trim()
+  if (!trimmed) return false
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) return true
+  if (trimmed.startsWith('/api/')) return true
+  if (allowDataImage && /^data:image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,/i.test(trimmed)) {
+    return true
+  }
+  return false
 }
 
+function highlightWithPrism(code: string, rawLang?: string | null): { langLabel: string; html: string } {
+  const cleaned = (rawLang ?? '').trim().toLowerCase().split(/\s+/)[0] || ''
+  const resolved = LANG_ALIASES[cleaned] ?? cleaned
+  const grammar = resolved ? Prism.languages[resolved] : undefined
+  if (grammar) {
+    try {
+      return {
+        langLabel: cleaned || resolved,
+        html: Prism.highlight(code, grammar, resolved),
+      }
+    } catch {
+      /* fallback */
+    }
+  }
+  return {
+    langLabel: cleaned || 'text',
+    html: escapeHtml(code),
+  }
+}
+
+function renderMath(tex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    })
+  } catch {
+    return `<code class="md-math-fallback">${escapeHtml(tex)}</code>`
+  }
+}
+
+type ExtraNode = {
+  type: string
+  value?: string
+  children?: Content[]
+  ordered?: boolean
+  start?: number | null
+  checked?: boolean | null
+  align?: Array<'left' | 'right' | 'center' | null> | null
+  depth?: number
+  lang?: string | null
+  url?: string
+  alt?: string | null
+  title?: string | null
+}
+
+function renderInlineNodes(nodes?: PhrasingContent[]): string {
+  if (!nodes || nodes.length === 0) return ''
+  return nodes.map((node) => renderNode(node as unknown as ExtraNode)).join('')
+}
+
+function renderTable(node: ExtraNode): string {
+  const rows = (node.children ?? []) as unknown as TableRow[]
+  if (rows.length === 0) return ''
+  const aligns = node.align ?? []
+
+  const renderCells = (row: TableRow, tag: 'th' | 'td') =>
+    (row.children as TableCell[])
+      .map((cell, idx) => {
+        const align = aligns[idx]
+        const style = align ? ` style="text-align:${align}"` : ''
+        return `<${tag}${style}>${renderInlineNodes(cell.children)}</${tag}>`
+      })
+      .join('')
+
+  const [head, ...body] = rows
+  const thead = head ? `<thead><tr>${renderCells(head, 'th')}</tr></thead>` : ''
+  const tbody =
+    body.length > 0
+      ? `<tbody>${body.map((r) => `<tr>${renderCells(r, 'td')}</tr>`).join('')}</tbody>`
+      : ''
+
+  return `<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`
+}
+
+function renderNode(node: ExtraNode): string {
+  switch (node.type) {
+    case 'text':
+      return escapeHtml(node.value ?? '').replace(/\r?\n/g, '<br />')
+
+    case 'strong':
+      return `<strong>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</strong>`
+
+    case 'emphasis':
+      return `<em>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</em>`
+
+    case 'delete':
+      return `<del>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</del>`
+
+    case 'inlineCode':
+      return `<code class="md-inline-code">${escapeHtml(node.value ?? '')}</code>`
+
+    case 'break':
+      return '<br />'
+
+    case 'inlineMath':
+      return `<span class="md-math-inline">${renderMath(node.value ?? '', false)}</span>`
+
+    case 'math':
+      return `<div class="md-math-block">${renderMath(node.value ?? '', true)}</div>`
+
+    case 'link': {
+      const url = node.url ?? ''
+      const label = renderInlineNodes(node.children as unknown as PhrasingContent[])
+      if (!isSafeUrl(url)) return label
+      const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ''
+      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${label}</a>`
+    }
+
+    case 'image': {
+      const url = node.url ?? ''
+      if (!isSafeUrl(url, true)) return ''
+      const alt = escapeHtml(node.alt ?? '')
+      const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ''
+      return `<img src="${escapeHtml(url)}" alt="${alt}"${titleAttr} loading="lazy" class="md-img" />`
+    }
+
+    case 'paragraph':
+      return `<p>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</p>`
+
+    case 'heading': {
+      const depth = Math.min(6, Math.max(1, node.depth ?? 2))
+      return `<h${depth}>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</h${depth}>`
+    }
+
+    case 'thematicBreak':
+      return '<hr />'
+
+    case 'blockquote':
+      return `<blockquote>${(node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')}</blockquote>`
+
+    case 'list': {
+      const tag = node.ordered ? 'ol' : 'ul'
+      const startAttr = node.ordered && node.start && node.start !== 1 ? ` start="${node.start}"` : ''
+      const items = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')
+      return `<${tag}${startAttr}>${items}</${tag}>`
+    }
+
+    case 'listItem': {
+      const checkbox =
+        typeof node.checked === 'boolean'
+          ? `<input type="checkbox" disabled ${node.checked ? 'checked' : ''} class="md-task-cb" />`
+          : ''
+      const inner = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')
+      return `<li${typeof node.checked === 'boolean' ? ' class="md-task-item"' : ''}>${checkbox}${inner}</li>`
+    }
+
+    case 'table':
+      return renderTable(node)
+
+    case 'code': {
+      const rawCode = node.value ?? ''
+      const lang = (node.lang ?? '').trim().toLowerCase()
+      const encoded = encodeURIComponent(rawCode)
+
+      if (lang === 'mermaid') {
+        return `<div class="md-mermaid-wrap"><div class="md-code-head"><span class="md-code-lang">mermaid</span><button type="button" class="md-code-copy" data-md-copy="${encoded}">复制</button></div><div class="md-mermaid" data-mermaid="${encoded}"><pre class="md-code-pre"><code>${escapeHtml(rawCode)}</code></pre></div></div>`
+      }
+
+      const { langLabel, html } = highlightWithPrism(rawCode, lang)
+      return `<div class="md-code-wrap"><div class="md-code-head"><span class="md-code-lang">${escapeHtml(langLabel)}</span><button type="button" class="md-code-copy" data-md-copy="${encoded}">复制</button></div><pre class="md-code-pre"><code class="language-${escapeHtml(langLabel)}">${html}</code></pre></div>`
+    }
+
+    case 'html':
+      // Escape raw HTML for XSS safety
+      return `<p>${escapeHtml(node.value ?? '')}</p>`
+
+    default:
+      if (Array.isArray(node.children)) {
+        return node.children.map((c) => renderNode(c as unknown as ExtraNode)).join('')
+      }
+      return node.value ? escapeHtml(node.value) : ''
+  }
+}
+
+/**
+ * Full mdast + GFM + KaTeX + PrismJS Markdown renderer (ported from deepseek-ai/chat-demo stack).
+ * Drop-in compatible across all nodes, previews, and chat panels.
+ */
 export function renderMarkdown(source: string): string {
   if (!source) return ''
-  const lines = source.replaceAll('\r\n', '\n').split('\n')
-  const html: string[] = []
-  let inCode = false
-  let codeLines: string[] = []
-  let listType: 'ul' | 'ol' | null = null
-
-  const closeList = () => {
-    if (listType) {
-      html.push(`</${listType}>`)
-      listType = null
-    }
+  try {
+    const normalized = source.replaceAll('\r\n', '\n')
+    const tree: Root = fromMarkdown(normalized, {
+      extensions: [gfm(), math()],
+      mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
+    })
+    return tree.children.map((child) => renderNode(child as unknown as ExtraNode)).join('')
+  } catch {
+    return `<p>${escapeHtml(source)}</p>`
   }
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim()
-
-    if (trimmed.startsWith('```')) {
-      closeList()
-      if (inCode) {
-        html.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`)
-        codeLines = []
-        inCode = false
-      } else {
-        inCode = true
-      }
-      continue
-    }
-
-    if (inCode) {
-      codeLines.push(rawLine)
-      continue
-    }
-
-    if (!trimmed) {
-      closeList()
-      continue
-    }
-
-    // Headings
-    const heading = trimmed.match(/^(#{1,4})\s+(.+)$/)
-    if (heading) {
-      closeList()
-      const level = heading[1].length
-      html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`)
-      continue
-    }
-
-    // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      closeList()
-      html.push('<hr />')
-      continue
-    }
-
-    // Blockquote
-    const quote = trimmed.match(/^>\s?(.*)$/)
-    if (quote) {
-      closeList()
-      html.push(`<blockquote>${renderInline(quote[1])}</blockquote>`)
-      continue
-    }
-
-    // Unordered list
-    const ul = trimmed.match(/^[-*+]\s+(.+)$/)
-    if (ul) {
-      if (listType !== 'ul') {
-        closeList()
-        html.push('<ul>')
-        listType = 'ul'
-      }
-      html.push(`<li>${renderInline(ul[1])}</li>`)
-      continue
-    }
-
-    // Ordered list
-    const ol = trimmed.match(/^\d+\.\s+(.+)$/)
-    if (ol) {
-      if (listType !== 'ol') {
-        closeList()
-        html.push('<ol>')
-        listType = 'ol'
-      }
-      html.push(`<li>${renderInline(ol[1])}</li>`)
-      continue
-    }
-
-    closeList()
-    html.push(`<p>${renderInline(rawLine)}</p>`)
-  }
-
-  // Handle unclosed fenced code block cleanly during streaming
-  if (inCode) {
-    html.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`)
-  }
-  closeList()
-
-  return html.join('')
 }

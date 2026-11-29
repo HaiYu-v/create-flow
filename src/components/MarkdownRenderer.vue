@@ -1,0 +1,131 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { renderMarkdown } from '@/utils/markdown'
+
+const props = withDefaults(
+  defineProps<{
+    source: string
+    streaming?: boolean
+  }>(),
+  {
+    streaming: false,
+  },
+)
+
+const containerRef = ref<HTMLElement | null>(null)
+const renderedHtml = ref('')
+let throttleTimer: ReturnType<typeof setTimeout> | null = null
+let mermaidSeq = 0
+
+function updateHtmlNow() {
+  renderedHtml.value = renderMarkdown(props.source)
+  if (!props.streaming) {
+    void nextTick(renderMermaidBlocks)
+  }
+}
+
+function scheduleUpdate() {
+  if (!props.streaming) {
+    if (throttleTimer) {
+      clearTimeout(throttleTimer)
+      throttleTimer = null
+    }
+    updateHtmlNow()
+    return
+  }
+  if (throttleTimer) return
+  throttleTimer = setTimeout(() => {
+    throttleTimer = null
+    updateHtmlNow()
+  }, 60)
+}
+
+let mermaidInitialized = false
+async function renderMermaidBlocks() {
+  const el = containerRef.value
+  if (!el) return
+  const nodes = el.querySelectorAll<HTMLElement>('.md-mermaid[data-mermaid]:not([data-mermaid-rendered])')
+  if (nodes.length === 0) return
+
+  try {
+    const mermaidMod = await import('mermaid')
+    const mermaid = mermaidMod.default
+    if (!mermaidInitialized) {
+      const isDark = !document.documentElement.classList.contains('light')
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: isDark ? 'dark' : 'default',
+      })
+      mermaidInitialized = true
+    }
+    for (const node of nodes) {
+      const encoded = node.dataset.mermaid
+      if (!encoded) continue
+      node.dataset.mermaidRendered = '1'
+      try {
+        const code = decodeURIComponent(encoded)
+        const id = `cf-mmd-${++mermaidSeq}`
+        const { svg } = await mermaid.render(id, code)
+        node.innerHTML = svg
+      } catch {
+        // Keep fallback code block on syntax error
+      }
+    }
+  } catch {
+    /* ignore mermaid load failure */
+  }
+}
+
+async function onContainerClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const btn = target?.closest<HTMLButtonElement>('button[data-md-copy]')
+  if (!btn) return
+  e.stopPropagation()
+  const encoded = btn.dataset.mdCopy
+  if (!encoded) return
+  try {
+    await navigator.clipboard.writeText(decodeURIComponent(encoded))
+    const prev = btn.textContent
+    btn.textContent = '已复制'
+    btn.classList.add('is-copied')
+    setTimeout(() => {
+      btn.textContent = prev || '复制'
+      btn.classList.remove('is-copied')
+    }, 1200)
+  } catch {
+    /* ignore */
+  }
+}
+
+watch(() => props.source, scheduleUpdate, { immediate: true })
+watch(
+  () => props.streaming,
+  (isStreaming) => {
+    if (!isStreaming) {
+      if (throttleTimer) {
+        clearTimeout(throttleTimer)
+        throttleTimer = null
+      }
+      updateHtmlNow()
+    }
+  },
+)
+
+onMounted(() => {
+  void nextTick(renderMermaidBlocks)
+})
+
+onBeforeUnmount(() => {
+  if (throttleTimer) clearTimeout(throttleTimer)
+})
+</script>
+
+<template>
+  <div
+    ref="containerRef"
+    class="md-prose break-words"
+    @click="onContainerClick"
+    v-html="renderedHtml"
+  />
+</template>

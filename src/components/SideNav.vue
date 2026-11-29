@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Sortable from 'sortablejs'
 import {
+  BookOpen,
   Boxes,
   Copy,
   Ellipsis,
@@ -26,11 +27,15 @@ import { useToastStore } from '@/stores/useToastStore'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
-const props = withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false })
+const props = withDefaults(
+  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' }>(),
+  { collapsed: false, activeView: 'canvas' },
+)
 
 const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'open-settings'): void
+  (event: 'select-view', view: 'canvas' | 'skills'): void
 }>()
 
 const projects = useProjectStore()
@@ -94,6 +99,7 @@ onBeforeUnmount(() => {
 })
 
 const MENU = [
+  { key: 'skills', title: 'SKILL 库', icon: BookOpen, disabled: false },
   { key: 'nodes', title: '节点库', icon: Boxes, disabled: true },
   { key: 'runs', title: '运行状态', icon: Gauge, disabled: true },
 ]
@@ -272,15 +278,26 @@ function toggleTheme() {
           props.collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
           item.disabled
             ? 'cursor-not-allowed text-ui-300 opacity-45'
-            : 'text-ui-300 hover:bg-[var(--overlay-soft)]',
+            : props.activeView === item.key
+              ? 'bg-[var(--overlay-hover)] text-ui-100'
+              : 'text-ui-300 hover:bg-[var(--overlay-soft)] hover:text-ui-100',
         ]"
         :disabled="item.disabled"
-        :title="props.collapsed ? item.title : '暂未实现'"
+        :title="props.collapsed ? item.title : item.disabled ? '暂未实现' : item.title"
+        @click="!item.disabled && item.key === 'skills' && emit('select-view', 'skills')"
       >
-        <component :is="item.icon" :size="14" class="shrink-0" />
+        <component
+          :is="item.icon"
+          :size="14"
+          class="shrink-0"
+          :class="!item.disabled && props.activeView === item.key ? 'text-accent-hi' : ''"
+        />
         <template v-if="!props.collapsed">
           <span class="flex-1 truncate text-left">{{ item.title }}</span>
-          <span class="rounded bg-[var(--overlay-hover)] px-1.5 py-[1px] text-[8.5px] text-ui-500">
+          <span
+            v-if="item.disabled"
+            class="rounded bg-[var(--overlay-hover)] px-1.5 py-[1px] text-[8.5px] text-ui-500"
+          >
             待上线
           </span>
         </template>
@@ -323,9 +340,9 @@ function toggleTheme() {
               ? `${project.name}${project.locked ? '（已锁定）' : ''}`
               : undefined
           "
-          @click="openProject(project.id)"
-          @keydown.enter.prevent="openProject(project.id)"
-          @keydown.space.prevent="openProject(project.id)"
+          @click="openProject(project.id); emit('select-view', 'canvas')"
+          @keydown.enter.prevent="openProject(project.id); emit('select-view', 'canvas')"
+          @keydown.space.prevent="openProject(project.id); emit('select-view', 'canvas')"
           @contextmenu="onProjectMenu($event, project.id)"
         >
           <span

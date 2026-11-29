@@ -451,7 +451,7 @@ function extractStoryboardLoops(
 }
 
 interface AgentToolEntry {
-  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'api-request' | 'node'
+  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -469,6 +469,11 @@ interface AgentToolEntry {
   timeoutSec?: number
   note?: string
   visualConfig?: string
+  selectedAssets?: string
+  taskTableName?: string
+  treeJson?: string
+  skillIds?: string[]
+  skillsDir?: string
   kbId?: string
   topK?: number
   chunkSize?: number
@@ -487,7 +492,6 @@ interface AgentToolExtraction {
 const PURE_DATA_KINDS = new Set<NodeKind>([
   'text-input',
   'image-input',
-  'material-list',
   'prompt-template',
 ])
 
@@ -495,6 +499,7 @@ const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
   agent: new Set(['tools']),
   'chat-agent': new Set(['tools']),
   'api-filter': new Set(['apiTool', 'tools', 'data']),
+  storyboard: new Set(['tools']),
 }
 
 function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
@@ -632,6 +637,69 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
         continue
       }
 
+      if (src.data.kind === 'material-list') {
+        entries.push({
+          toolKind: 'material-list',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          selectedAssets: String(src.data.widgets?.selectedAssets ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'task-list') {
+        entries.push({
+          toolKind: 'task-list',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          taskTableName: String(src.data.widgets?.tableName ?? '').trim() || name,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'text-tree') {
+        entries.push({
+          toolKind: 'text-tree',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          treeJson: String(src.data.widgets?.treeJson ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'skill-ref') {
+        let skillIds: string[] = []
+        try {
+          const parsed = JSON.parse(String(src.data.widgets?.selectedSkillIds ?? '[]')) as unknown
+          if (Array.isArray(parsed)) skillIds = parsed.map(String).filter(Boolean)
+        } catch {
+          skillIds = []
+        }
+        entries.push({
+          toolKind: 'skill-ref',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          skillIds,
+          skillsDir: String(src.data.widgets?.skillsDir ?? '').trim() || undefined,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
       if (src.data.kind === 'vector-kb') {
         const rawTopK = Number(src.data.widgets?.topK)
         const rawChunkSize = Number(src.data.widgets?.chunkSize)
@@ -665,11 +733,47 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
       for (const [k, link] of Object.entries(toolStep.inputs)) {
         forwardedInputs[k] = link
       }
+      // For text-to-image bound as a tool, also embed any cached reference images wired to its `images` input
+      // and any wired base prompt / prompt-template connected to its `prompt` input.
+      if (src.data.kind === 'text-to-image') {
+        const extRefUrls: string[] = []
+        const basePrompts: string[] = []
+        for (const e of edges) {
+          if (e.target !== src.id) continue
+          const refNode = byId.get(e.source)
+          if (!refNode) continue
+          if (e.targetHandle === 'images') {
+            const cached = collectCachedOutputs(refNode)
+            if (cached.IMAGE) extRefUrls.push(cached.IMAGE)
+          } else if (e.targetHandle === 'prompt') {
+            const cached = collectCachedOutputs(refNode)
+            const txt =
+              refNode.data.kind === 'prompt-template'
+                ? String(refNode.data.widgets?.template ?? cached.TEXT ?? '').trim()
+                : String(cached.TEXT ?? refNode.data.widgets?.text ?? refNode.data.previewText ?? '').trim()
+            if (txt) basePrompts.push(txt)
+          }
+        }
+        if (extRefUrls.length > 0) {
+          toolStep.params.refImages = JSON.stringify(extRefUrls)
+        }
+        if (basePrompts.length > 0) {
+          toolStep.params.basePrompt = basePrompts.join('\n')
+        }
+      }
       toolStep.inputs = {}
 
       const srcDef = NODE_DEFS[src.data.kind]
+      const resolvedToolKind: AgentToolEntry['toolKind'] =
+        src.data.kind === 'api-request'
+          ? 'api-request'
+          : src.data.kind === 'text-to-image'
+            ? 'image-gen'
+            : src.data.kind === 'text-to-audio'
+              ? 'audio-tts'
+              : 'node'
       entries.push({
-        toolKind: src.data.kind === 'api-request' ? 'api-request' : 'node',
+        toolKind: resolvedToolKind,
         nodeId: src.id,
         name,
         nodeKind: src.data.kind,
@@ -784,7 +888,8 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     if (
       node.data.kind === 'agent' ||
       node.data.kind === 'chat-agent' ||
-      node.data.kind === 'api-filter'
+      node.data.kind === 'api-filter' ||
+      node.data.kind === 'storyboard'
     ) {
       const tools = toolsByAgent.get(node.id)
       if (tools && tools.length > 0) {

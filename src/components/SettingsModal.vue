@@ -35,7 +35,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; icon: typeof Palette }> = 
   { id: 'models', label: '模型', icon: Cpu },
   { id: 'credentials', label: '密钥', icon: KeyRound },
   { id: 'site-sessions', label: '网站会话', icon: Globe },
-  { id: 'execution', label: '执行', icon: Zap },
+  { id: 'execution', label: '工作区', icon: Zap },
 ]
 
 const THEMES: Array<{ id: ThemeId; label: string; color: string; desc: string }> = [
@@ -51,6 +51,8 @@ async function syncServerInfo() {
   if (result.defaultResourcesDir) settings.defaultResourcesDir = result.defaultResourcesDir
   if (result.pythonScriptsDir) settings.resolvedPythonScriptsDir = result.pythonScriptsDir
   if (result.defaultPythonScriptsDir) settings.defaultPythonScriptsDir = result.defaultPythonScriptsDir
+  if (result.skillsDir) settings.resolvedSkillsDir = result.skillsDir
+  if (result.defaultSkillsDir) settings.defaultSkillsDir = result.defaultSkillsDir
   return result
 }
 
@@ -242,6 +244,39 @@ watch(open, (isOpen) => {
                 :title="settings.resolvedPythonScriptsDir"
               >
                 当前生效：{{ settings.resolvedPythonScriptsDir }}
+              </span>
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            title="SKILL 目录"
+            desc="SKILL 库与「Skill 技能」节点的默认目录（留空则使用默认 skills 目录）。"
+          >
+            <div class="flex flex-col items-end gap-1.5">
+              <div class="flex items-center gap-1.5">
+                <DirectoryInput
+                  v-model="settings.skillsDir"
+                  class="w-[240px]"
+                  dialog-title="选择 SKILL 库目录"
+                  :initial-dir="settings.resolvedSkillsDir || settings.defaultSkillsDir"
+                  :placeholder="settings.defaultSkillsDir || 'skills'"
+                  @change="syncServerInfo"
+                />
+                <a-button
+                  v-if="settings.skillsDir"
+                  size="small"
+                  title="恢复默认 skills 目录"
+                  @click="settings.skillsDir = ''; syncServerInfo()"
+                >
+                  默认
+                </a-button>
+              </div>
+              <span
+                v-if="settings.resolvedSkillsDir"
+                class="mono max-w-[300px] truncate text-[9.5px] text-ui-500"
+                :title="settings.resolvedSkillsDir"
+              >
+                当前生效：{{ settings.resolvedSkillsDir }}
               </span>
             </div>
           </SettingRow>

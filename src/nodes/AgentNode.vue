@@ -61,6 +61,26 @@ async function copyLog() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+      >
+        <template #header-extra>
+          <span
+            v-if="requiresJsonOutput"
+            class="inline-flex shrink-0 items-center gap-0.5 rounded bg-teal-500/15 px-1.5 py-[1px] text-[9px] text-teal-300"
+            title="下游已接入「JSON 预览」，执行时将强制要求模型输出严格合法 JSON"
+          >
+            <Braces :size="9" />
+            <span>强制 JSON</span>
+          </span>
+        </template>
+      </ReactToolList>
+    </template>
+
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
         <!-- 执行模型 + 最大步数 -->
@@ -97,25 +117,6 @@ async function copyLog() {
             />
           </div>
         </div>
-
-        <!-- 已连接工具列表（支持为每个工具添加使用备注） -->
-        <ReactToolList
-          :tools="connectedTools"
-          :tool-badge-class="toolBadgeClass"
-          :get-tool-note="getToolNote"
-          :set-tool-note="setToolNote"
-        >
-          <template #header-extra>
-            <span
-              v-if="requiresJsonOutput"
-              class="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-[1px] text-emerald-400"
-              title="下游已接入「JSON 预览」，已自动强制要求输出合法 JSON"
-            >
-              <Braces :size="8.5" />
-              <span>强制 JSON</span>
-            </span>
-          </template>
-        </ReactToolList>
 
         <!-- 执行情况（仅实时显示执行流程日志，最终结果交由下游预览组件查看） -->
         <div

@@ -1,7 +1,8 @@
+import { spawn } from 'node:child_process'
 import { createReadStream, existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { basename, extname, isAbsolute, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
@@ -24,6 +25,7 @@ import {
   runApiNodeReactAgent,
   runChatAgentTurn,
   runCompactChatHistory,
+  runTranslateSkill,
   type ApiNodeAgentRequest,
   type ApiRequestConfigAiRequest,
   type JsonVisualConfigRequest,
@@ -58,6 +60,36 @@ import {
 import { isBrowserId, isSiteId } from '../src/data/siteSessions'
 import { renderVideoEditorProject } from './videoEditorRenderer'
 import { loadMaterialWorkbenchSnapshot } from './materialWorkbench'
+import {
+  createTask,
+  deleteTask,
+  listTasks,
+  updateTask,
+  type CreateTaskInput,
+  type UpdateTaskPatch,
+} from './taskStore'
+import {
+  createRootFolder,
+  defaultSkillsDir,
+  deleteRootPath,
+  deleteSkill,
+  getSkillDetail,
+  getSkillsRootTree,
+  importSkillFromText,
+  importSkillsFromGithub,
+  importSkillsFromZipBuffer,
+  inspectGithubSkills,
+  listSkills,
+  readRootRelativeFile,
+  readSkillFile,
+  readSkillStructured,
+  renameRootPath,
+  resolveSkillsDir,
+  revealSkillDir,
+  setCustomSkillsDir,
+  writeRootRelativeFile,
+  writeSkillFile,
+} from './skillStore'
 import { pickSystemDirectory } from './directoryPicker'
 import {
   addKbDocument,
@@ -88,12 +120,16 @@ function emitWorkspace(ev: WorkspaceEvent) {
 const initialSettings = db.loadSettings() as {
   resourcesDir?: string
   pythonScriptsDir?: string
+  skillsDir?: string
 } | null
 if (initialSettings?.resourcesDir) {
   setCustomResourcesDir(initialSettings.resourcesDir)
 }
 if (initialSettings?.pythonScriptsDir) {
   setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
+}
+if (initialSettings?.skillsDir) {
+  setCustomSkillsDir(initialSettings.skillsDir)
 }
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
@@ -221,6 +257,8 @@ const server = createServer(async (req, res) => {
         defaultResourcesDir: defaultResourcesDir(),
         pythonScriptsDir: resolvePythonScriptsDir(),
         defaultPythonScriptsDir: defaultPythonScriptsDir(),
+        skillsDir: resolveSkillsDir(),
+        defaultSkillsDir: defaultSkillsDir(),
       })
       return
     }
@@ -246,15 +284,17 @@ const server = createServer(async (req, res) => {
       }
       if (req.method === 'PUT') {
         const body = (await readJsonBody(req)) as
-          | { resourcesDir?: string; pythonScriptsDir?: string }
+          | { resourcesDir?: string; pythonScriptsDir?: string; skillsDir?: string }
           | undefined
         db.saveSettings(body)
         setCustomResourcesDir(body?.resourcesDir)
         setCustomPythonScriptsDir(body?.pythonScriptsDir)
+        setCustomSkillsDir(body?.skillsDir ?? '')
         sendJson(res, 200, {
           ok: true,
           resourcesDir: resolveMediaDir(),
           pythonScriptsDir: resolvePythonScriptsDir(),
+          skillsDir: resolveSkillsDir(),
         })
         return
       }
@@ -759,6 +799,12 @@ const server = createServer(async (req, res) => {
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*',
       })
+      const abortController = new AbortController()
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          abortController.abort()
+        }
+      })
       const sendEvent = (payload: Record<string, unknown>) => {
         if (!res.writableEnded) {
           res.write(`data: ${JSON.stringify(payload)}\n\n`)
@@ -768,10 +814,13 @@ const server = createServer(async (req, res) => {
         const result = await runChatAgentTurn(body, {
           onProgress: (logText) => sendEvent({ type: 'progress', logText }),
           onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
+          abortSignal: abortController.signal,
         })
         sendEvent({ type: 'done', ...result })
       } catch (err) {
-        sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
+        if (!abortController.signal.aborted) {
+          sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
+        }
       } finally {
         if (!res.writableEnded) res.end()
       }
@@ -906,7 +955,391 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    // --- Skill Library (SKILL 库) CRUD & Import ---
+    if (pathname === '/api/skills' && req.method === 'GET') {
+      const dirParam = url.searchParams.get('dir') ?? ''
+      try {
+        sendJson(res, 200, { ok: true, ...listSkills(dirParam) })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/dir' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { dir?: string }
+      try {
+        setCustomSkillsDir(typeof body?.dir === 'string' ? body.dir : '')
+        sendJson(res, 200, { ok: true, ...listSkills() })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/detail' && req.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const dirParam = url.searchParams.get('dir') ?? ''
+      try {
+        sendJson(res, 200, { ok: true, ...getSkillDetail(id, dirParam) })
+      } catch (err) {
+        sendJson(res, 404, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/structured' && req.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const dirParam = url.searchParams.get('dir') ?? ''
+      try {
+        sendJson(res, 200, { ok: true, structured: readSkillStructured(id, dirParam) })
+      } catch (err) {
+        sendJson(res, 404, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/translate' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        id?: string
+        dir?: string
+        modelConfig?: {
+          model: string
+          modelProvider?: string
+          modelProtocol?: string
+          apiBaseUrl?: string
+          apiKeyEnv?: string
+          cliConfig?: string
+          acpConfig?: string
+        }
+      }
+      try {
+        const result = await runTranslateSkill({
+          skillId: String(body?.id ?? ''),
+          dir: typeof body?.dir === 'string' ? body.dir : undefined,
+          modelConfig: body?.modelConfig,
+        })
+        sendJson(res, 200, { ok: true, ...result })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/file') {
+      if (req.method === 'GET') {
+        const id = url.searchParams.get('id') ?? ''
+        const filePath = url.searchParams.get('path') ?? 'SKILL.md'
+        const dirParam = url.searchParams.get('dir') ?? ''
+        try {
+          sendJson(res, 200, { ok: true, ...readSkillFile(id, filePath, dirParam) })
+        } catch (err) {
+          sendJson(res, 404, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+      if (req.method === 'POST' || req.method === 'PUT') {
+        const body = (await readJsonBody(req)) as {
+          id?: string
+          path?: string
+          content?: string
+          dir?: string
+        }
+        try {
+          const saved = writeSkillFile(
+            String(body?.id ?? ''),
+            String(body?.path ?? 'SKILL.md'),
+            String(body?.content ?? ''),
+            typeof body?.dir === 'string' ? body.dir : undefined,
+          )
+          sendJson(res, 200, saved)
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
+    if (pathname === '/api/skills/delete' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { id?: string; dir?: string }
+      try {
+        const deleted = deleteSkill(
+          String(body?.id ?? ''),
+          typeof body?.dir === 'string' ? body.dir : undefined,
+        )
+        sendJson(res, 200, { ok: true, deleted })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/reveal' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { id?: string; dir?: string }
+      try {
+        const opened = revealSkillDir(
+          typeof body?.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
+          typeof body?.dir === 'string' ? body.dir : undefined,
+        )
+        sendJson(res, 200, { ok: true, path: opened })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/tree' && req.method === 'GET') {
+      const dirParam = url.searchParams.get('dir') ?? ''
+      try {
+        sendJson(res, 200, { ok: true, ...getSkillsRootTree(dirParam) })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/root-file') {
+      if (req.method === 'GET') {
+        const relPath = url.searchParams.get('path') ?? ''
+        const dirParam = url.searchParams.get('dir') ?? ''
+        try {
+          sendJson(res, 200, { ok: true, ...readRootRelativeFile(relPath, dirParam) })
+        } catch (err) {
+          sendJson(res, 404, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+      if (req.method === 'POST' || req.method === 'PUT') {
+        const body = (await readJsonBody(req)) as {
+          path?: string
+          content?: string
+          dir?: string
+          createOnly?: boolean
+        }
+        try {
+          sendJson(
+            res,
+            200,
+            writeRootRelativeFile(
+              String(body?.path ?? ''),
+              String(body?.content ?? ''),
+              typeof body?.dir === 'string' ? body.dir : undefined,
+              { createOnly: Boolean(body?.createOnly) },
+            ),
+          )
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
+    if (pathname === '/api/skills/root-folder' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { path?: string; dir?: string }
+      try {
+        sendJson(
+          res,
+          200,
+          createRootFolder(String(body?.path ?? ''), typeof body?.dir === 'string' ? body.dir : undefined),
+        )
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/root-rename' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { path?: string; newName?: string; dir?: string }
+      try {
+        sendJson(
+          res,
+          200,
+          renameRootPath(
+            String(body?.path ?? ''),
+            String(body?.newName ?? ''),
+            typeof body?.dir === 'string' ? body.dir : undefined,
+          ),
+        )
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/root-delete' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { path?: string; dir?: string }
+      try {
+        const deleted = deleteRootPath(
+          String(body?.path ?? ''),
+          typeof body?.dir === 'string' ? body.dir : undefined,
+        )
+        sendJson(res, 200, { ok: true, deleted })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/import/text' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        name?: string
+        targetDir?: string
+        description?: string
+        content?: string
+        dir?: string
+      }
+      try {
+        const meta = importSkillFromText({
+          name: String(body?.name ?? ''),
+          targetDir: typeof body?.targetDir === 'string' ? body.targetDir : undefined,
+          description: typeof body?.description === 'string' ? body.description : undefined,
+          content: String(body?.content ?? ''),
+          dir: typeof body?.dir === 'string' ? body.dir : undefined,
+        })
+        sendJson(res, 200, { ok: true, skill: meta })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/import/zip' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        zipBase64?: string
+        fileName?: string
+        targetDir?: string
+        dir?: string
+      }
+      try {
+        const skills = await importSkillsFromZipBuffer({
+          zipBase64: String(body?.zipBase64 ?? ''),
+          fileName: typeof body?.fileName === 'string' ? body.fileName : undefined,
+          targetDir: typeof body?.targetDir === 'string' ? body.targetDir : undefined,
+          dir: typeof body?.dir === 'string' ? body.dir : undefined,
+        })
+        sendJson(res, 200, { ok: true, skills })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/import/github/inspect' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { url?: string }
+      try {
+        const result = await inspectGithubSkills(String(body?.url ?? ''))
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/skills/import/github' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        url?: string
+        targetDir?: string
+        dir?: string
+        selectedPaths?: string[]
+      }
+      try {
+        const skills = await importSkillsFromGithub({
+          url: String(body?.url ?? ''),
+          targetDir: typeof body?.targetDir === 'string' ? body.targetDir : undefined,
+          dir: typeof body?.dir === 'string' ? body.dir : undefined,
+          selectedPaths: Array.isArray(body?.selectedPaths) ? body.selectedPaths.map(String) : undefined,
+        })
+        sendJson(res, 200, { ok: true, skills })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Task List (SQLite workflow_tasks) CRUD ---
+    if (pathname === '/api/tasks') {
+      if (req.method === 'GET') {
+        try {
+          const items = listTasks({
+            tableName: url.searchParams.get('table') ?? undefined,
+            state: url.searchParams.get('state') ?? undefined,
+            date: url.searchParams.get('date') ?? undefined,
+            keyword: url.searchParams.get('keyword') ?? undefined,
+            readyOnly: url.searchParams.get('readyOnly') === '1',
+            limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+          })
+          sendJson(res, 200, { ok: true, items })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+      if (req.method === 'POST') {
+        const body = (await readJsonBody(req)) as CreateTaskInput
+        try {
+          const item = createTask(body ?? { table_name: '任务列表', task_name: '' })
+          sendJson(res, 200, { ok: true, item })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
+    if (pathname.startsWith('/api/tasks/')) {
+      const taskId = decodeURIComponent(pathname.slice('/api/tasks/'.length))
+      if (req.method === 'PATCH' || req.method === 'PUT') {
+        const body = (await readJsonBody(req)) as UpdateTaskPatch
+        try {
+          const item = updateTask(taskId, body ?? {})
+          if (!item) {
+            sendJson(res, 404, { error: `未找到任务 ${taskId}` })
+            return
+          }
+          sendJson(res, 200, { ok: true, item })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+      if (req.method === 'DELETE') {
+        try {
+          const deleted = deleteTask(taskId)
+          sendJson(res, 200, { ok: true, deleted })
+        } catch (err) {
+          sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        }
+        return
+      }
+    }
+
     // --- Python Scripts Directory CRUD & Manual Test Run ---
+    if (pathname === '/api/python/scripts/reveal' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { dir?: string; name?: string }
+      const targetDir = resolvePythonScriptsDir(typeof body?.dir === 'string' ? body.dir : undefined)
+      const safeName = typeof body?.name === 'string' ? basename(body.name.trim()) : ''
+      const filePath = safeName ? join(targetDir, safeName) : ''
+      const hasFile = Boolean(filePath && existsSync(filePath))
+      try {
+        if (process.platform === 'win32') {
+          const args = hasFile ? [`/select,${filePath}`] : [targetDir]
+          const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' })
+          child.unref()
+        } else if (process.platform === 'darwin') {
+          const args = hasFile ? ['-R', filePath] : [targetDir]
+          const child = spawn('open', args, { detached: true, stdio: 'ignore' })
+          child.unref()
+        } else {
+          const child = spawn('xdg-open', [targetDir], { detached: true, stdio: 'ignore' })
+          child.unref()
+        }
+        sendJson(res, 200, { ok: true, path: hasFile ? filePath : targetDir })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
     if (pathname === '/api/python/scripts') {
       if (req.method === 'GET') {
         const dirParam = url.searchParams.get('dir') ?? ''

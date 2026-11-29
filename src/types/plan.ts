@@ -57,6 +57,8 @@ export interface PingResult {
   defaultResourcesDir?: string
   pythonScriptsDir?: string
   defaultPythonScriptsDir?: string
+  skillsDir?: string
+  defaultSkillsDir?: string
 }
 
 export type { NodeRuntimeState, PortType, StepExecutor }

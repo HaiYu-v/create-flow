@@ -13,6 +13,8 @@ import {
   Group,
   Image as ImageIcon,
   ImagePlus,
+  ListTodo,
+  ListTree,
   MessageSquare,
   Save,
   ScanEye,
@@ -210,7 +212,10 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       { id: 'prompt', label: '提示词', type: 'TEXT' },
       { id: 'images', label: '参考图片', type: 'IMAGE', optional: true, multiple: true },
     ],
-    outputs: [{ id: 'IMAGE', label: '图片', type: 'IMAGE' }],
+    outputs: [
+      { id: 'IMAGE', label: '图片', type: 'IMAGE' },
+      { id: 'IMAGE_TOOL', label: '生图工具', type: 'ANY', placement: 'top' },
+    ],
     widgets: [
       { key: 'model', label: '模型', kind: 'model', modelKind: 'image', default: '' },
       {
@@ -318,7 +323,10 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '将输入文本合成为语音音频，支持 Edge TTS 及其他已配置的 TTS 服务与音色。',
     width: 280,
     inputs: [{ id: 'text', label: '文本', type: 'TEXT' }],
-    outputs: [{ id: 'AUDIO', label: '语音', type: 'AUDIO' }],
+    outputs: [
+      { id: 'AUDIO', label: '语音', type: 'AUDIO' },
+      { id: 'AUDIO_TOOL', label: '语音工具', type: 'ANY', placement: 'top' },
+    ],
     widgets: [
       { key: 'ttsProvider', label: 'TTS 服务', kind: 'select', default: '', options: [] },
       { key: 'voice', label: '音色', kind: 'select', default: '', options: [] },
@@ -333,15 +341,21 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'Storyboard',
     category: 'generate',
     icon: Film,
-    description: '支持文本模型 ReAct 自动拆解分镜，并通过内循环连线生图组件统一或单条独立生图与预览。',
-    width: 780,
+    description: '基于智能体的分镜工作台，支持对话拆解与编辑分镜，可将「生图」「生成语音」「记忆」「知识库」等作为工具连入顶部工具口，自动生成画面、配音并合成带字幕视频。',
+    width: 840,
     inputs: [
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
     outputs: [{ id: 'VIDEO', label: '视频', type: 'VIDEO' }],
     widgets: [
+      { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 24, min: 2, max: 50, step: 1 },
       { key: 'textModel', label: '分镜文本模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 24, min: 2, max: 50, step: 1 },
+      { key: 'toolNotes', label: '工具备注', kind: 'textarea', rows: 2, default: '{}' },
       { key: 'imageConcurrency', label: '生图并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
       { key: 'autoGenerateImage', label: '自动生图', kind: 'toggle', default: false },
       { key: 'audioConcurrency', label: '语音并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
@@ -412,12 +426,13 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'MaterialList',
     category: 'input',
     icon: FolderOpen,
-    description: '弹窗浏览本地素材工作台（material.db），按类型与标签筛选并勾选素材输出给下游。',
-    width: 288,
+    description: '弹窗浏览本地素材工作台（material.db），按类型与标签筛选并勾选素材输出给下游，也可作为 ReAct 工具连入智能体。',
+    width: 620,
     inputs: [],
     outputs: [
       { id: 'OUT', label: '素材', type: 'ANY' },
       { id: 'TEXT', label: '素材清单', type: 'TEXT' },
+      { id: 'MATERIAL_TOOL', label: '素材工具', type: 'ANY', placement: 'top' },
     ],
     widgets: [
       { key: 'selectedAssets', label: '已选素材', kind: 'text', default: '[]' },
@@ -430,12 +445,15 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'MaterialExtract',
     category: 'generate',
     icon: FileSearch,
-    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具检索并返回相关素材。',
+    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具检索并返回相关素材，也可作为 ReAct 工具连入智能体。',
     width: 304,
     inputs: [
       { id: 'prompt', label: '需求/文案', type: 'TEXT', optional: true },
     ],
-    outputs: [{ id: 'TEXT', label: '提取结果', type: 'TEXT' }],
+    outputs: [
+      { id: 'TEXT', label: '提取结果', type: 'TEXT' },
+      { id: 'MATERIAL_TOOL', label: '提取工具', type: 'ANY', placement: 'top' },
+    ],
     widgets: [
       { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
       { key: 'limit', label: '条数', kind: 'number', default: 10, min: 1, max: 50, step: 1 },
@@ -450,17 +468,82 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'MaterialSave',
     category: 'output',
     icon: FolderPlus,
-    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具将素材超链接与元数据存入素材库。',
+    description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具将素材超链接与元数据存入素材库，也可作为 ReAct 工具连入智能体。',
     width: 304,
     inputs: [
       { id: 'media', label: '素材链接/文件', type: 'ANY', optional: true },
       { id: 'content', label: '素材信息/文案', type: 'TEXT', optional: true },
     ],
-    outputs: [{ id: 'TEXT', label: '存入结果', type: 'TEXT' }],
+    outputs: [
+      { id: 'TEXT', label: '存入结果', type: 'TEXT' },
+      { id: 'MATERIAL_TOOL', label: '存入工具', type: 'ANY', placement: 'top' },
+    ],
     widgets: [
       { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
       { key: 'prompt', label: '存入提示词', kind: 'textarea', rows: 3, default: '', placeholder: '描述入库规则、标签归类与命名规范…' },
       { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 180, min: 0, max: 3600, step: 30 },
+    ],
+  },
+
+  'task-list': {
+    kind: 'task-list',
+    title: '任务列表',
+    typeName: 'TaskList',
+    category: 'transform',
+    icon: ListTodo,
+    description: '持久化任务调度表（支持开始时间、截止时间、前置任务依赖、输入输出 JSON 与状态流转），可独立管理也可作为 ReAct 工具连入智能体。',
+    width: 780,
+    inputs: [],
+    outputs: [
+      { id: 'JSON', label: '任务 JSON', type: 'TEXT' },
+      { id: 'TASK_TOOL', label: '任务工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'tableName', label: '任务表名', kind: 'text', default: '' },
+      { key: 'stateFilter', label: '状态筛选', kind: 'text', default: 'all' },
+      { key: 'taskRev', label: '同步版本', kind: 'text', default: '' },
+    ],
+  },
+
+  'text-tree': {
+    kind: 'text-tree',
+    title: '文本树',
+    typeName: 'TextTree',
+    category: 'generate',
+    icon: ListTree,
+    description: '树形结构长文本创作与管理，每个节点支持 Markdown 预览、独立/级联锁定与 AI 重新生成，输出完整 Markdown 文档。',
+    width: 560,
+    inputs: [
+      { id: 'prompt', label: '提示词', type: 'TEXT', optional: true },
+      { id: 'context', label: '参考内容', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'TEXT', label: 'Markdown', type: 'TEXT' },
+      { id: 'JSON', label: '树 JSON', type: 'TEXT' },
+      { id: 'TEXT_TREE_TOOL', label: '文本树工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'model', label: '生成模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'treeJson', label: '树数据', kind: 'text', default: '[]' },
+    ],
+  },
+
+  'skill-ref': {
+    kind: 'skill-ref',
+    title: 'Skill 技能',
+    typeName: 'SkillRef',
+    category: 'input',
+    icon: BookOpen,
+    description: '从 SKILL 库勾选一个或多个技能挂载到智能体（自动注入 SKILL.md 规范并支持按需读取 references/scripts 资源）。',
+    width: 300,
+    inputs: [],
+    outputs: [
+      { id: 'TEXT', label: '技能指令', type: 'TEXT' },
+      { id: 'SKILL_TOOL', label: '技能工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'skillsDir', label: '技能目录', kind: 'text', default: '' },
+      { key: 'selectedSkillIds', label: '已选技能', kind: 'text', default: '[]' },
     ],
   },
 

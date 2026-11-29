@@ -36,6 +36,7 @@ interface Persisted {
   nodeFontSize: number
   resourcesDir: string
   pythonScriptsDir: string
+  skillsDir: string
   ttsProviders: TtsProviderConfig[]
   defaultTtsId: string
   siteSessions: SiteSessionConfig[]
@@ -151,6 +152,7 @@ function load(): Persisted {
     nodeFontSize: 14,
     resourcesDir: '',
     pythonScriptsDir: '',
+    skillsDir: '',
     ttsProviders: defaultList,
     defaultTtsId: defaultList[0].id,
     siteSessions: [],
@@ -174,6 +176,7 @@ function load(): Persisted {
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
+      skillsDir: typeof parsed.skillsDir === 'string' ? parsed.skillsDir.trim() : '',
       ttsProviders,
       defaultTtsId,
       siteSessions: normalizeSiteSessions(parsed.siteSessions),
@@ -199,6 +202,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const pythonScriptsDir = ref(initial.pythonScriptsDir)
   const resolvedPythonScriptsDir = ref('')
   const defaultPythonScriptsDir = ref('')
+  const skillsDir = ref(initial.skillsDir)
+  const resolvedSkillsDir = ref('')
+  const defaultSkillsDir = ref('')
   const ttsProviders = ref<TtsProviderConfig[]>(initial.ttsProviders)
   const defaultTtsId = ref(initial.defaultTtsId)
   const siteSessions = ref<SiteSessionConfig[]>(initial.siteSessions)
@@ -251,6 +257,7 @@ export const useSettingsStore = defineStore('settings', () => {
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
       resourcesDir: resourcesDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
+      skillsDir: skillsDir.value.trim(),
       ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
       defaultTtsId: defaultTtsId.value,
       siteSessions: siteSessions.value.map((s) => ({ ...s })),
@@ -279,6 +286,9 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       if (typeof saved.pythonScriptsDir === 'string') {
         pythonScriptsDir.value = saved.pythonScriptsDir.trim()
+      }
+      if (typeof saved.skillsDir === 'string') {
+        skillsDir.value = saved.skillsDir.trim()
       }
       if (saved.ttsProviders || saved.ttsVoice) {
         const list = normalizeTtsProviders(saved.ttsProviders, saved)
@@ -366,6 +376,7 @@ export const useSettingsStore = defineStore('settings', () => {
       nodeFontSize,
       resourcesDir,
       pythonScriptsDir,
+      skillsDir,
       ttsProviders,
       defaultTtsId,
       siteSessions,
@@ -404,6 +415,9 @@ export const useSettingsStore = defineStore('settings', () => {
     pythonScriptsDir,
     resolvedPythonScriptsDir,
     defaultPythonScriptsDir,
+    skillsDir,
+    resolvedSkillsDir,
+    defaultSkillsDir,
     ttsProviders,
     defaultTtsId,
     activeTts,

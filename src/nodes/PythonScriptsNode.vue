@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
-  Code2,
+  Eye,
+  FileCode2,
   FolderOpen,
-  LoaderCircle,
   Lock,
-  Play,
-  Plus,
   RefreshCw,
   Terminal,
   Trash2,
@@ -14,6 +12,7 @@ import {
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
+import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -115,79 +114,44 @@ watch(
   },
 )
 
-// Editor modal state
+// 脚本 Markdown 预览弹窗状态
 const modalOpen = ref(false)
-const editingName = ref<string | null>(null)
-const draftName = ref('')
-const draftDesc = ref('')
-const draftCode = ref('')
-const saving = ref(false)
-const running = ref(false)
-const runOutput = ref<{ ok: boolean; stdout: string; stderr: string } | null>(null)
+const previewName = ref('')
+const previewDesc = ref('')
+const previewCode = ref('')
 
-function openCreateModal() {
-  if (locked.value) return
-  editingName.value = null
-  draftName.value = `script_${scripts.value.length + 1}.py`
-  draftDesc.value = ''
-  draftCode.value = '# -*- coding: utf-8 -*-\nimport sys\n\nprint("Hello from Python!")\n'
-  runOutput.value = null
-  modalOpen.value = true
-}
+const previewMarkdown = computed(() => {
+  const safeCode = previewCode.value.replace(/```/g, '``\\`')
+  return `\`\`\`python\n${safeCode}\n\`\`\``
+})
 
-function openEditModal(item: PyScriptItem) {
-  editingName.value = item.name
-  draftName.value = item.name
-  draftDesc.value = item.description
-  draftCode.value = item.code
-  runOutput.value = null
+function openPreviewModal(item: PyScriptItem) {
+  previewName.value = item.name
+  previewDesc.value = item.description
+  previewCode.value = item.code
   modalOpen.value = true
 }
 
 function closeModal() {
-  if (running.value || saving.value) return
   modalOpen.value = false
 }
 
-async function commitModal() {
-  if (locked.value || saving.value) return
-  const name = draftName.value.trim()
-  if (!name) {
-    toast.push('warning', '脚本名称不能为空')
-    return
-  }
-  saving.value = true
+async function revealInExplorer(name?: string) {
   try {
-    const resp = await fetch(`${settings.normalizedUrl}/api/python/scripts`, {
+    const resp = await fetch(`${settings.normalizedUrl}/api/python/scripts/reveal`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         dir: scriptsDir.value.trim() || undefined,
-        name,
-        code: draftCode.value,
-        description: draftDesc.value.trim(),
-        previousName: editingName.value && editingName.value !== name ? editingName.value : undefined,
+        name: name?.trim() || undefined,
       }),
     })
-    const data = (await resp.json().catch(() => ({}))) as {
-      dir?: string
-      name?: string
-      scripts?: PyScriptItem[]
-      error?: string
-    }
+    const data = (await resp.json().catch(() => ({}))) as { error?: string }
     if (!resp.ok) {
-      throw new Error(data.error || `保存失败 (${resp.status})`)
+      throw new Error(data.error || `打开目录失败 (${resp.status})`)
     }
-    if (data.dir) resolvedDir.value = data.dir
-    if (Array.isArray(data.scripts)) {
-      syncWidgetScripts(data.scripts)
-    }
-    modalOpen.value = false
-    toast.push('success', `已保存脚本「${data.name || name}」`)
   } catch (err) {
-    toast.push('error', '保存脚本失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    saving.value = false
+    toast.push('error', '打开文件位置失败', err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -215,50 +179,6 @@ async function removeScript(item: PyScriptItem) {
     toast.push('info', `已删除脚本「${item.name}」`)
   } catch (err) {
     toast.push('error', '删除脚本失败', err instanceof Error ? err.message : String(err))
-  }
-}
-
-async function testRunScript(code: string, name: string) {
-  if (!code.trim()) return
-  running.value = true
-  runOutput.value = null
-  try {
-    const resp = await fetch(`${settings.normalizedUrl}/api/python/run`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code,
-        dir: scriptsDir.value.trim() || undefined,
-        timeoutMs: 30_000,
-      }),
-    })
-    const data = (await resp.json().catch(() => ({}))) as {
-      ok?: boolean
-      stdout?: string
-      stderr?: string
-      error?: string
-    }
-    if (!resp.ok) {
-      throw new Error(data.error || `执行失败 (${resp.status})`)
-    }
-    runOutput.value = {
-      ok: Boolean(data.ok),
-      stdout: data.stdout ?? '',
-      stderr: data.stderr ?? '',
-    }
-    if (!modalOpen.value) {
-      toast.push(
-        data.ok ? 'success' : 'error',
-        `脚本「${name}」${data.ok ? '运行成功' : '运行失败'}`,
-        (data.ok ? data.stdout : data.stderr || data.stdout)?.slice(0, 120),
-      )
-    }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    runOutput.value = { ok: false, stdout: '', stderr: msg }
-    if (!modalOpen.value) toast.push('error', '脚本运行失败', msg)
-  } finally {
-    running.value = false
   }
 }
 </script>
@@ -297,7 +217,7 @@ async function testRunScript(code: string, name: string) {
             />
             <button
               type="button"
-              class="nodrag nopan grid size-[22px] shrink-0 place-items-center rounded border border-line bg-ui-900 text-ui-400 transition hover:border-line-strong hover:text-ui-100"
+              class="nodrag nopan flex size-[22px] shrink-0 items-center justify-center rounded bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
               title="从目录重新扫描 .py 脚本"
               :disabled="loadingDir"
               @mousedown.stop
@@ -308,7 +228,7 @@ async function testRunScript(code: string, name: string) {
           </div>
         </div>
 
-        <!-- 顶部栏 -->
+        <!-- 顶部统计 -->
         <div class="flex shrink-0 items-center justify-between gap-1 text-[9px]">
           <div class="flex items-center gap-1.5 text-ui-400">
             <span class="mono">共 {{ scripts.length }} 个脚本</span>
@@ -323,45 +243,43 @@ async function testRunScript(code: string, name: string) {
           </div>
 
           <button
-            v-if="!locked"
             type="button"
-            class="nodrag nopan inline-flex items-center gap-0.5 rounded border border-line bg-ui-900 px-1.5 py-0.5 text-[9px] text-ui-300 transition hover:border-accent/60 hover:text-accent-hi"
+            class="nodrag nopan inline-flex items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
+            title="在文件资源管理器中打开脚本目录"
             @mousedown.stop
-            @click.stop="openCreateModal"
+            @click.stop="revealInExplorer()"
           >
-            <Plus :size="9.5" />
-            <span>新建脚本</span>
+            <FolderOpen :size="9.5" />
+            <span>打开目录</span>
           </button>
         </div>
 
         <!-- 脚本列表 -->
         <div
-          class="nodrag nopan flex flex-col gap-1 overflow-y-auto rounded-lg border border-line bg-ui-950/75 p-1.5"
+          class="nodrag nopan flex flex-col gap-1 overflow-y-auto rounded-lg bg-ui-950/75 p-1.5"
           :class="data.height ? 'min-h-[100px] flex-1' : 'max-h-[220px] min-h-[100px]'"
           @mousedown.stop
           @wheel.stop
         >
           <div
             v-if="scripts.length === 0"
-            class="grid flex-1 place-items-center py-4 text-center text-[10px] text-ui-500"
+            class="flex flex-1 flex-col items-center justify-center py-4 text-center text-[10px] text-ui-500"
           >
-            <div>
-              <div>当前目录暂无 .py 脚本</div>
-              <div class="mt-0.5 text-[9px] text-ui-600">
-                可手动新建，或连入「ReAct」由 AI 自动创建与维护
-              </div>
+            <div>当前目录暂无 .py 脚本</div>
+            <div class="mt-0.5 text-[9px] text-ui-600">
+              放入脚本目录后刷新，或连入智能体自动创建
             </div>
           </div>
 
           <div
             v-for="item in scripts"
             :key="item.id"
-            class="group/py flex items-center justify-between gap-1.5 rounded-md border border-line/80 bg-ui-900/75 px-2 py-1.5 transition hover:border-line-strong"
+            class="group/py flex items-center justify-between gap-1.5 rounded-md bg-ui-900/75 px-2 py-1.5 transition hover:bg-ui-900"
           >
             <button
               type="button"
               class="min-w-0 flex-1 text-left"
-              @click.stop="openEditModal(item)"
+              @click.stop="openPreviewModal(item)"
             >
               <div class="flex items-center gap-1.5">
                 <Terminal :size="10" class="shrink-0 text-amber-400" />
@@ -380,25 +298,24 @@ async function testRunScript(code: string, name: string) {
             <div class="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
-                class="grid size-5 place-items-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-emerald-400"
-                title="试运行脚本"
-                :disabled="running"
-                @click.stop="testRunScript(item.code, item.name)"
+                class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
+                title="预览代码"
+                @click.stop="openPreviewModal(item)"
               >
-                <Play :size="10" />
+                <Eye :size="10" />
               </button>
               <button
                 type="button"
-                class="grid size-5 place-items-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
-                :title="locked ? '查看源码（已锁定只读）' : '编辑源码'"
-                @click.stop="openEditModal(item)"
+                class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-amber-300"
+                title="在文件资源管理器中显示文件"
+                @click.stop="revealInExplorer(item.name)"
               >
-                <Code2 :size="10" />
+                <FileCode2 :size="10" />
               </button>
               <button
                 v-if="!locked"
                 type="button"
-                class="grid size-5 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-danger"
+                class="flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-danger"
                 title="删除脚本"
                 @click.stop="removeScript(item)"
               >
@@ -409,7 +326,7 @@ async function testRunScript(code: string, name: string) {
         </div>
       </div>
 
-      <!-- Python 脚本编辑/查看弹窗 -->
+      <!-- Python 脚本 Markdown 预览弹窗 -->
       <Teleport to="body">
         <div
           v-if="modalOpen"
@@ -418,116 +335,61 @@ async function testRunScript(code: string, name: string) {
           @click.self="closeModal"
         >
           <div
-            class="flex max-h-[86vh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
+            class="flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl bg-ui-900 shadow-float"
             @mousedown.stop
           >
-            <div class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-              <div class="flex items-center gap-2">
-                <span class="grid size-6 place-items-center rounded-lg bg-amber-500/15 text-amber-300">
+            <!-- 弹窗头部 -->
+            <div class="flex shrink-0 items-center justify-between px-4 py-3">
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300">
                   <Terminal :size="13" />
                 </span>
-                <div>
-                  <div class="text-[13px] font-medium text-ui-100">
-                    {{ locked ? '查看 Python 脚本（已锁定只读）' : editingName ? '编辑 Python 脚本' : '新建 Python 脚本' }}
+                <div class="min-w-0">
+                  <div class="truncate text-[13px] font-medium text-ui-100">
+                    {{ previewName || 'Python 脚本' }}
                   </div>
-                  <div class="mono max-w-[440px] truncate text-[10px] text-ui-500" :title="resolvedDir">
-                    目录：{{ resolvedDir || '全局默认目录' }}
+                  <div class="mono max-w-[400px] truncate text-[10px] text-ui-500" :title="resolvedDir">
+                    {{ resolvedDir || '全局默认目录' }}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                class="grid size-6 place-items-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="closeModal"
-              >
-                <X :size="14" />
-              </button>
-            </div>
 
-            <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
-              <div class="grid grid-cols-[180px_minmax(0,1fr)] gap-2">
-                <div class="space-y-1">
-                  <label class="text-[11px] text-ui-400">脚本名称</label>
-                  <input
-                    v-model="draftName"
-                    :readonly="locked"
-                    class="field mono h-[30px] w-full px-2 text-[11.5px]"
-                    placeholder="parse_data.py"
-                    spellcheck="false"
-                  />
-                </div>
-                <div class="space-y-1">
-                  <label class="text-[11px] text-ui-400">功能说明（写入文件头注释，供智能体理解）</label>
-                  <input
-                    v-model="draftDesc"
-                    :readonly="locked"
-                    class="field h-[30px] w-full px-2 text-[11.5px]"
-                    placeholder="例如：清洗 JSON 数据并统计词频"
-                  />
-                </div>
-              </div>
-
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">Python 源码</label>
-                <textarea
-                  v-model="draftCode"
-                  :readonly="locked"
-                  rows="12"
-                  spellcheck="false"
-                  class="field mono !h-auto min-h-[220px] w-full resize-y px-2.5 py-2 text-[11.5px] leading-relaxed"
-                  placeholder="编写 Python 代码…"
-                />
-              </div>
-
-              <div
-                v-if="runOutput"
-                class="rounded-lg border p-2.5"
-                :class="
-                  runOutput.ok
-                    ? 'border-emerald-500/35 bg-emerald-500/8'
-                    : 'border-danger/35 bg-danger/8'
-                "
-              >
-                <div class="mb-1 text-[10.5px] font-medium" :class="runOutput.ok ? 'text-emerald-400' : 'text-danger'">
-                  {{ runOutput.ok ? '运行成功' : '运行失败' }}
-                </div>
-                <pre
-                  v-if="runOutput.stdout"
-                  class="mono m-0 max-h-[120px] overflow-auto whitespace-pre-wrap break-all text-[10.5px] text-ui-200"
-                >{{ runOutput.stdout }}</pre>
-                <pre
-                  v-if="runOutput.stderr"
-                  class="mono mt-1 max-h-[120px] overflow-auto whitespace-pre-wrap break-all text-[10.5px] text-danger"
-                >{{ runOutput.stderr }}</pre>
-              </div>
-            </div>
-
-            <div class="flex shrink-0 items-center justify-between border-t border-line bg-ui-950/60 px-4 py-2.5">
-              <button
-                type="button"
-                class="btn h-[28px] px-3 text-[11.5px]"
-                :disabled="running || !draftCode.trim()"
-                @click="testRunScript(draftCode, draftName)"
-              >
-                <LoaderCircle v-if="running" :size="12" class="animate-spin-slow" />
-                <Play v-else :size="12" />
-                <span>{{ running ? '运行中…' : '试运行' }}</span>
-              </button>
-
-              <div class="flex items-center gap-2">
-                <button type="button" class="btn h-[28px] px-3 text-[11.5px]" @click="closeModal">
-                  {{ locked ? '关闭' : '取消' }}
+              <div class="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  class="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2.5 text-[11px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-amber-300"
+                  title="在文件资源管理器中定位该文件"
+                  @click="revealInExplorer(previewName)"
+                >
+                  <FileCode2 :size="12" />
+                  <span>打开所在位置</span>
                 </button>
                 <button
-                  v-if="!locked"
                   type="button"
-                  class="btn btn-primary h-[28px] px-3 text-[11.5px]"
-                  :disabled="saving"
-                  @click="commitModal"
+                  class="flex size-6 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click="closeModal"
                 >
-                  {{ saving ? '保存中…' : '保存脚本' }}
+                  <X :size="14" />
                 </button>
               </div>
+            </div>
+
+            <!-- 弹窗正文：Markdown ```python 代码预览 -->
+            <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 pb-4">
+              <div v-if="previewDesc" class="rounded-lg bg-ui-950/60 px-3 py-1.5 text-[11px] text-ui-300">
+                {{ previewDesc }}
+              </div>
+
+              <div class="py-md-preview select-text overflow-auto rounded-xl bg-ui-950 p-1">
+                <MarkdownRenderer :source="previewMarkdown" />
+              </div>
+            </div>
+
+            <!-- 弹窗底部 -->
+            <div class="flex shrink-0 items-center justify-end gap-2 bg-ui-950/60 px-4 py-2.5">
+              <button type="button" class="btn h-[28px] px-3 text-[11.5px]" @click="closeModal">
+                关闭
+              </button>
             </div>
           </div>
         </div>
@@ -535,3 +397,18 @@ async function testRunScript(code: string, name: string) {
     </template>
   </BaseNode>
 </template>
+
+<style scoped>
+.py-md-preview :deep(pre) {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  color: var(--color-ui-200);
+}
+.py-md-preview :deep(code) {
+  font-family: inherit;
+}
+</style>
