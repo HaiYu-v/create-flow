@@ -79,11 +79,21 @@ const embedProviderId = computed({
     if (!v) {
       graph.updateWidget(props.id, 'embedMode', 'local')
       graph.updateWidget(props.id, 'embedBaseUrl', '')
+      graph.updateWidget(props.id, 'embedApiKey', '')
       graph.updateWidget(props.id, 'embedApiKeyEnv', '')
+    } else if (v.startsWith('embed:')) {
+      const id = v.slice('embed:'.length)
+      const ep = settings.embeddingProviders.find((x) => x.id === id)
+      graph.updateWidget(props.id, 'embedMode', 'api')
+      graph.updateWidget(props.id, 'embedBaseUrl', ep?.baseURL ?? '')
+      graph.updateWidget(props.id, 'embedModel', ep?.model ?? '')
+      graph.updateWidget(props.id, 'embedApiKey', ep?.apiKey ?? 'none')
+      graph.updateWidget(props.id, 'embedApiKeyEnv', ep?.apiKeyEnv ?? '')
     } else {
       const p = onlineProviders.value.find((x) => x.id === v)
       graph.updateWidget(props.id, 'embedMode', 'api')
       graph.updateWidget(props.id, 'embedBaseUrl', p?.baseURL ?? '')
+      graph.updateWidget(props.id, 'embedApiKey', '')
       graph.updateWidget(props.id, 'embedApiKeyEnv', p?.apiKeyEnv ?? '')
     }
   },
@@ -128,6 +138,17 @@ const chunkSize = computed({
 function buildEmbedConfig() {
   if (!embedProviderId.value) {
     return { mode: 'local' as const }
+  }
+  if (embedProviderId.value.startsWith('embed:')) {
+    const id = embedProviderId.value.slice('embed:'.length)
+    const ep = settings.embeddingProviders.find((x) => x.id === id)
+    return {
+      mode: 'api' as const,
+      baseUrl: ep?.baseURL ?? String(props.data.widgets.embedBaseUrl ?? ''),
+      apiKey: ep?.apiKey ?? String(props.data.widgets.embedApiKey ?? 'none'),
+      apiKeyEnv: ep?.apiKeyEnv ?? String(props.data.widgets.embedApiKeyEnv ?? ''),
+      model: (embedModel.value || ep?.model || '').trim(),
+    }
   }
   const p = onlineProviders.value.find((x) => x.id === embedProviderId.value)
   return {
@@ -359,9 +380,20 @@ async function runTestSearch() {
               @mousedown.stop
             >
               <option value="">内置本地向量（免配置）</option>
-              <option v-for="p in onlineProviders" :key="p.id" :value="p.id">
-                在线：{{ p.name }}
-              </option>
+              <optgroup v-if="settings.embeddingProviders.length > 0" label="向量模型配置">
+                <option
+                  v-for="ep in settings.embeddingProviders"
+                  :key="ep.id"
+                  :value="`embed:${ep.id}`"
+                >
+                  {{ ep.name }}（{{ ep.model }}）
+                </option>
+              </optgroup>
+              <optgroup v-if="onlineProviders.length > 0" label="在线提供商">
+                <option v-for="p in onlineProviders" :key="p.id" :value="p.id">
+                  在线：{{ p.name }}
+                </option>
+              </optgroup>
             </select>
           </div>
           <div>

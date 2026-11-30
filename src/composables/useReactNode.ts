@@ -34,7 +34,7 @@ export function useReactNode(
   const graph = useGraphStore()
   const models = useModelStore()
   const toolHandles = new Set(options.toolHandles ?? ['tools'])
-  const defaultMaxSteps = options.defaultMaxSteps ?? 20
+  const defaultMaxSteps = options.defaultMaxSteps ?? 99
   const preferOnlineModel = options.preferOnlineModel ?? true
 
   const textModelGroups = computed(() => models.groupedModelsFor('text'))
@@ -61,11 +61,11 @@ export function useReactNode(
   const maxSteps = computed({
     get: () => {
       const n = Number(getData().widgets.maxSteps)
-      return Number.isFinite(n) && n >= 2 ? Math.min(50, Math.round(n)) : defaultMaxSteps
+      return Number.isFinite(n) && n >= 2 ? Math.min(99, Math.round(n)) : defaultMaxSteps
     },
     set: (v: number) => {
       const n = Number(v)
-      const clamped = Number.isFinite(n) ? Math.max(2, Math.min(50, Math.round(n))) : defaultMaxSteps
+      const clamped = Number.isFinite(n) ? Math.max(2, Math.min(99, Math.round(n))) : defaultMaxSteps
       graph.updateWidget(getId(), 'maxSteps', clamped)
     },
   })

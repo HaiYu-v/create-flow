@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   Eye,
   Film,
+  FolderOpen,
   Globe,
   HardDrive,
   Image as ImageIcon,
@@ -13,16 +14,18 @@ import {
 } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import HtmlFrame from '@/components/HtmlFrame.vue'
-import type { MediaCacheItem, MediaKind } from '@/services/cloudApi'
+import { revealMediaCacheItem, type MediaCacheItem, type MediaKind } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useMediaStore } from '@/stores/useMediaStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { MenuItem } from '@/types/menu'
 
 const media = useMediaStore()
 const graph = useGraphStore()
 const confirm = useConfirmStore()
+const settings = useSettingsStore()
 const toast = useToastStore()
 
 const menu = ref<{ x: number; y: number; item: MediaCacheItem } | null>(null)
@@ -38,6 +41,7 @@ const FILTERS: Array<{ id: 'all' | MediaKind; label: string }> = [
 
 const menuItems = computed<MenuItem[]>(() => [
   { id: 'insert', label: '添加到画布预览', icon: Eye },
+  { id: 'reveal', label: '打开文件所在位置', icon: FolderOpen },
   { id: 'sep', separator: true },
   { id: 'delete', label: '删除缓存文件', icon: Trash, danger: true },
 ])
@@ -100,6 +104,14 @@ async function onMenuSelect(action: string) {
 
   if (action === 'insert') {
     insertAsPreview(target)
+    return
+  }
+
+  if (action === 'reveal') {
+    const res = await revealMediaCacheItem(settings.normalizedUrl, target.id)
+    if (!res.ok) {
+      toast.push('error', '打开位置失败', res.error || '找不到该缓存文件')
+    }
     return
   }
 

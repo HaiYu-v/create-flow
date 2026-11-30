@@ -8,6 +8,7 @@ export interface EmbedConfig {
   /** Empty / 'local' means built-in zero-config local hashing vector (no API needed). */
   mode?: 'local' | 'api'
   baseUrl?: string
+  apiKey?: string
   apiKeyEnv?: string
   model?: string
 }
@@ -224,6 +225,7 @@ async function computeEmbeddings(
   const model = cfg!.model!.trim()
   const apiKey =
     (cfg?.apiKeyEnv ? resolveCredential(cfg.apiKeyEnv) : undefined) ||
+    cfg?.apiKey?.trim() ||
     process.env.OPENAI_API_KEY?.trim() ||
     ''
 
@@ -262,6 +264,37 @@ async function computeEmbeddings(
   }
 
   return { vectors, embedMode: `api:${model}` }
+}
+
+/** 测试 OpenAI 兼容 Embeddings 接口连通性，并返回实际向量维度与耗时 */
+export async function testEmbeddingConnection(
+  cfg: EmbedConfig,
+  sampleText = '你好，测试本地向量服务',
+): Promise<{ ok: true; dims: number; latencyMs: number; model: string; endpoint: string }> {
+  const baseUrl = (cfg.baseUrl ?? '').trim().replace(/\/+$/, '')
+  const model = (cfg.model ?? '').trim()
+  if (!baseUrl) throw new Error('请填写接口地址（Base URL）')
+  if (!model) throw new Error('请填写向量模型名称')
+
+  const endpoint = baseUrl.endsWith('/embeddings') ? baseUrl : `${baseUrl}/embeddings`
+  const t0 = Date.now()
+  const { vectors } = await computeEmbeddings([sampleText.trim() || '你好，测试本地向量服务'], {
+    ...cfg,
+    mode: 'api',
+    baseUrl,
+    model,
+  })
+  const first = vectors[0]
+  if (!first || first.length === 0) {
+    throw new Error('接口未返回有效向量')
+  }
+  return {
+    ok: true,
+    dims: first.length,
+    latencyMs: Date.now() - t0,
+    model,
+    endpoint,
+  }
 }
 
 // ---------------------------------------------------------------------------

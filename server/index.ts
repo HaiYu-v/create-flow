@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import { createReadStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ExecutionPlan } from '../src/types/plan'
@@ -32,10 +32,12 @@ import {
 } from './executors'
 import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
 import {
+  cacheMediaBuffer,
   defaultResourcesDir,
   deleteCachedMedia,
   mediaUrlFor,
   readCachedMedia,
+  resolveCachedMediaLocalPath,
   resolveMediaDir,
   setCustomResourcesDir,
   setMediaCacheBridge,
@@ -97,8 +99,17 @@ import {
   deleteKbDocument,
   listKbDocuments,
   searchKb,
+  testEmbeddingConnection,
   type EmbedConfig,
 } from './vectorStore'
+import {
+  getWechatAccountStatus,
+  pollWechatQrStatus,
+  pollWechatUpdates,
+  sendWechatTextMessage,
+  startWechatQrLogin,
+  unbindWechatAccount,
+} from './wechatIlink'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)
@@ -482,6 +493,79 @@ const server = createServer(async (req, res) => {
     }
 
     // --- Local Media Cache ---
+    if (req.method === 'POST' && pathname === '/api/media/upload') {
+      try {
+        const rawNameHeader = req.headers['x-file-name']
+        const rawName = Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? '')
+        let fileName = 'file'
+        try {
+          fileName = basename(decodeURIComponent(rawName || 'file')) || 'file'
+        } catch {
+          fileName = basename(rawName || 'file') || 'file'
+        }
+        const rawMime = String(req.headers['content-type'] ?? 'application/octet-stream')
+          .split(';')[0]
+          .trim()
+          .toLowerCase()
+        const ext = extname(fileName).toLowerCase()
+
+        const inferKind = (): 'image' | 'video' | 'audio' | 'html' => {
+          if (rawMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(ext)) return 'image'
+          if (rawMime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(ext)) return 'video'
+          if (rawMime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(ext)) return 'audio'
+          if (rawMime === 'text/html' || /\.(html|htm)$/.test(ext)) return 'html'
+          return 'image'
+        }
+        const kind = inferKind()
+
+        const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+        const chunks: Buffer[] = []
+        let total = 0
+        await new Promise<void>((resolveRead, rejectRead) => {
+          req.on('data', (chunk: Buffer) => {
+            total += chunk.length
+            if (total > MAX_UPLOAD_BYTES) {
+              rejectRead(new Error('文件体积超过 512MB 上限'))
+              req.destroy()
+              return
+            }
+            chunks.push(chunk)
+          })
+          req.on('end', () => resolveRead())
+          req.on('error', (err) => rejectRead(err))
+        })
+        const buffer = Buffer.concat(chunks)
+        if (buffer.byteLength === 0) {
+          sendJson(res, 400, { error: '上传文件为空' })
+          return
+        }
+
+        const effectiveMime =
+          rawMime && rawMime !== 'application/octet-stream'
+            ? rawMime
+            : kind === 'video'
+              ? 'video/mp4'
+              : kind === 'audio'
+                ? 'audio/mpeg'
+                : kind === 'html'
+                  ? 'text/html'
+                  : 'image/png'
+
+        const url = await cacheMediaBuffer({
+          kind,
+          buffer,
+          mime: effectiveMime,
+          prompt: fileName,
+          model: 'local-upload',
+          nodeTitle: fileName,
+        })
+        sendJson(res, 200, { ok: true, kind, filename: fileName, mime: effectiveMime, size: buffer.byteLength, url })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
     if (req.method === 'GET' && pathname === '/api/media') {
       syncResourcesHtmlCache(db)
       const items = db.listMedia(300).map((item) => ({
@@ -489,6 +573,36 @@ const server = createServer(async (req, res) => {
         url: mediaUrlFor(item.id),
       }))
       sendJson(res, 200, { items })
+      return
+    }
+
+    const mediaRevealMatch = pathname.match(/^\/api\/media\/([^/]+)\/reveal$/)
+    if (mediaRevealMatch && req.method === 'POST') {
+      const mediaId = decodeURIComponent(mediaRevealMatch[1])
+      const filePath = resolveCachedMediaLocalPath(mediaUrlFor(mediaId))
+      if (!filePath) {
+        sendJson(res, 404, { error: `找不到缓存文件 ${mediaId}` })
+        return
+      }
+      const hasFile = existsSync(filePath)
+      const targetDir = hasFile ? dirname(filePath) : resolveMediaDir()
+      try {
+        if (process.platform === 'win32') {
+          const args = hasFile ? [`/select,${filePath}`] : [targetDir]
+          const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' })
+          child.unref()
+        } else if (process.platform === 'darwin') {
+          const args = hasFile ? ['-R', filePath] : [targetDir]
+          const child = spawn('open', args, { detached: true, stdio: 'ignore' })
+          child.unref()
+        } else {
+          const child = spawn('xdg-open', [targetDir], { detached: true, stdio: 'ignore' })
+          child.unref()
+        }
+        sendJson(res, 200, { ok: true, path: hasFile ? filePath : targetDir })
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
       return
     }
 
@@ -920,6 +1034,32 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'POST' && pathname === '/api/kb/embed/test') {
+      const body = (await readJsonBody(req)) as {
+        baseUrl?: string
+        model?: string
+        apiKey?: string
+        apiKeyEnv?: string
+        sampleText?: string
+      }
+      try {
+        const result = await testEmbeddingConnection(
+          {
+            mode: 'api',
+            baseUrl: String(body?.baseUrl ?? ''),
+            model: String(body?.model ?? ''),
+            apiKey: typeof body?.apiKey === 'string' ? body.apiKey : undefined,
+            apiKeyEnv: typeof body?.apiKeyEnv === 'string' ? body.apiKeyEnv : undefined,
+          },
+          typeof body?.sampleText === 'string' ? body.sampleText : undefined,
+        )
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
     if (req.method === 'POST' && pathname === '/api/kb/clear') {
       const body = (await readJsonBody(req)) as { kbId?: string }
       const kbId = String(body?.kbId ?? '').trim()
@@ -1256,6 +1396,81 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    // --- 微信 iLink Bot 扫码绑定与消息收发 ---
+    if (pathname === '/api/wechat/status' && req.method === 'GET') {
+      const nodeId = (url.searchParams.get('nodeId') ?? 'default').trim()
+      sendJson(res, 200, { ok: true, account: getWechatAccountStatus(nodeId) })
+      return
+    }
+
+    if (pathname === '/api/wechat/qr/start' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { baseUrl?: string }
+      try {
+        const qr = await startWechatQrLogin(typeof body?.baseUrl === 'string' ? body.baseUrl : undefined)
+        sendJson(res, 200, { ok: true, ...qr })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/wechat/qr/poll' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        nodeId?: string
+        qrcode?: string
+        baseUrl?: string
+      }
+      try {
+        const result = await pollWechatQrStatus({
+          nodeId: String(body?.nodeId ?? 'default'),
+          qrcode: String(body?.qrcode ?? ''),
+          baseUrl: typeof body?.baseUrl === 'string' ? body.baseUrl : undefined,
+        })
+        sendJson(res, 200, { ok: true, ...result })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/wechat/unbind' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { nodeId?: string }
+      sendJson(res, 200, { ok: true, account: unbindWechatAccount(String(body?.nodeId ?? 'default')) })
+      return
+    }
+
+    if (pathname === '/api/wechat/updates' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as { nodeId?: string }
+      try {
+        const result = await pollWechatUpdates(String(body?.nodeId ?? 'default'))
+        sendJson(res, 200, { ok: true, ...result })
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (pathname === '/api/wechat/send' && req.method === 'POST') {
+      const body = (await readJsonBody(req)) as {
+        nodeId?: string
+        text?: string
+        toUserId?: string
+        contextToken?: string
+      }
+      try {
+        const result = await sendWechatTextMessage({
+          nodeId: String(body?.nodeId ?? 'default'),
+          text: String(body?.text ?? ''),
+          toUserId: typeof body?.toUserId === 'string' ? body.toUserId : undefined,
+          contextToken: typeof body?.contextToken === 'string' ? body.contextToken : undefined,
+        })
+        sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
     // --- Task List (SQLite workflow_tasks) CRUD ---
     if (pathname === '/api/tasks') {
       if (req.method === 'GET') {
@@ -1315,8 +1530,16 @@ const server = createServer(async (req, res) => {
 
     // --- Python Scripts Directory CRUD & Manual Test Run ---
     if (pathname === '/api/python/scripts/reveal' && req.method === 'POST') {
-      const body = (await readJsonBody(req)) as { dir?: string; name?: string }
-      const targetDir = resolvePythonScriptsDir(typeof body?.dir === 'string' ? body.dir : undefined)
+      const body = (await readJsonBody(req)) as { dir?: string; nodeId?: string; name?: string }
+      const targetDir = resolvePythonScriptsDir(
+        typeof body?.dir === 'string' ? body.dir : undefined,
+        typeof body?.nodeId === 'string' ? body.nodeId : undefined,
+      )
+      try {
+        mkdirSync(targetDir, { recursive: true })
+      } catch {
+        /* ignore */
+      }
       const safeName = typeof body?.name === 'string' ? basename(body.name.trim()) : ''
       const filePath = safeName ? join(targetDir, safeName) : ''
       const hasFile = Boolean(filePath && existsSync(filePath))
@@ -1343,8 +1566,9 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/python/scripts') {
       if (req.method === 'GET') {
         const dirParam = url.searchParams.get('dir') ?? ''
+        const nodeIdParam = url.searchParams.get('nodeId') ?? ''
         try {
-          const result = await listPythonScriptsInDir(dirParam)
+          const result = await listPythonScriptsInDir(dirParam, nodeIdParam)
           sendJson(res, 200, result)
         } catch (err) {
           sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
@@ -1355,6 +1579,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST') {
         const body = (await readJsonBody(req)) as {
           dir?: string
+          nodeId?: string
           name?: string
           code?: string
           description?: string
@@ -1362,6 +1587,7 @@ const server = createServer(async (req, res) => {
         }
         const name = typeof body?.name === 'string' ? body.name.trim() : ''
         const code = typeof body?.code === 'string' ? body.code : ''
+        const nodeId = typeof body?.nodeId === 'string' ? body.nodeId : undefined
         if (!name) {
           sendJson(res, 400, { error: '脚本名称不能为空' })
           return
@@ -1369,12 +1595,16 @@ const server = createServer(async (req, res) => {
         try {
           const saved = await savePythonScriptInDir({
             nodeDir: typeof body?.dir === 'string' ? body.dir : undefined,
+            nodeId,
             name,
             code,
             description: typeof body?.description === 'string' ? body.description : undefined,
             previousName: typeof body?.previousName === 'string' ? body.previousName : undefined,
           })
-          const listed = await listPythonScriptsInDir(typeof body?.dir === 'string' ? body.dir : undefined)
+          const listed = await listPythonScriptsInDir(
+            typeof body?.dir === 'string' ? body.dir : undefined,
+            nodeId,
+          )
           sendJson(res, 200, { ok: true, ...saved, scripts: listed.scripts })
         } catch (err) {
           sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
@@ -1383,8 +1613,9 @@ const server = createServer(async (req, res) => {
       }
 
       if (req.method === 'DELETE') {
-        const body = (await readJsonBody(req)) as { dir?: string; name?: string }
+        const body = (await readJsonBody(req)) as { dir?: string; nodeId?: string; name?: string }
         const name = typeof body?.name === 'string' ? body.name.trim() : ''
+        const nodeId = typeof body?.nodeId === 'string' ? body.nodeId : undefined
         if (!name) {
           sendJson(res, 400, { error: '脚本名称不能为空' })
           return
@@ -1393,8 +1624,12 @@ const server = createServer(async (req, res) => {
           const del = await deletePythonScriptInDir(
             typeof body?.dir === 'string' ? body.dir : undefined,
             name,
+            nodeId,
           )
-          const listed = await listPythonScriptsInDir(typeof body?.dir === 'string' ? body.dir : undefined)
+          const listed = await listPythonScriptsInDir(
+            typeof body?.dir === 'string' ? body.dir : undefined,
+            nodeId,
+          )
           sendJson(res, 200, { ok: true, ...del, scripts: listed.scripts })
         } catch (err) {
           sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })

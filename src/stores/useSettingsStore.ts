@@ -24,6 +24,19 @@ export interface TtsProviderConfig {
   model?: string
 }
 
+export interface EmbeddingProviderConfig {
+  id: string
+  name: string
+  baseURL: string
+  model: string
+  /** 本地/占位密钥（例如 "none"），无需进入系统密钥库 */
+  apiKey?: string
+  /** 可选：从「设置 → 密钥」引用的密钥名 */
+  apiKeyEnv?: string
+  /** 最近测试测得的向量维度（例如 1024） */
+  dimensions?: number
+}
+
 const KEY = 'createflow.settings.v1'
 
 interface Persisted {
@@ -39,11 +52,54 @@ interface Persisted {
   skillsDir: string
   ttsProviders: TtsProviderConfig[]
   defaultTtsId: string
+  embeddingProviders: EmbeddingProviderConfig[]
+  defaultEmbeddingId: string
   siteSessions: SiteSessionConfig[]
   /** Legacy fields (auto-migrated into ttsProviders) */
   ttsVoice?: string
   ttsRate?: string
   ttsPitch?: string
+}
+
+export function createDefaultLocalEmbedding(
+  overrides?: Partial<EmbeddingProviderConfig>,
+): EmbeddingProviderConfig {
+  return {
+    id: 'local-qwen3-embed',
+    name: '本地向量服务 (Qwen3)',
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'qwen3-embedding-0.6b',
+    apiKey: 'none',
+    dimensions: 1024,
+    ...overrides,
+  }
+}
+
+function normalizeEmbeddingProviders(raw?: unknown): EmbeddingProviderConfig[] {
+  if (!Array.isArray(raw)) return [createDefaultLocalEmbedding()]
+  const list: EmbeddingProviderConfig[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Partial<EmbeddingProviderConfig>
+    const id = String(rec.id ?? '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    list.push({
+      id,
+      name: String(rec.name ?? '').trim() || id,
+      baseURL: String(rec.baseURL ?? '').trim() || 'http://127.0.0.1:8080/v1',
+      model: String(rec.model ?? '').trim() || 'qwen3-embedding-0.6b',
+      ...(typeof rec.apiKey === 'string' && rec.apiKey.trim() ? { apiKey: rec.apiKey.trim() } : {}),
+      ...(typeof rec.apiKeyEnv === 'string' && rec.apiKeyEnv.trim()
+        ? { apiKeyEnv: rec.apiKeyEnv.trim() }
+        : {}),
+      ...(typeof rec.dimensions === 'number' && Number.isFinite(rec.dimensions) && rec.dimensions > 0
+        ? { dimensions: Math.round(rec.dimensions) }
+        : {}),
+    })
+  }
+  return list
 }
 
 export function createDefaultEdgeTts(overrides?: Partial<TtsProviderConfig>): TtsProviderConfig {
@@ -142,6 +198,7 @@ function clampNodeFontSize(raw: unknown): number {
 
 function load(): Persisted {
   const defaultList = [createDefaultEdgeTts()]
+  const defaultEmbeds = [createDefaultLocalEmbedding()]
   const fallback: Persisted = {
     baseUrl: 'http://127.0.0.1:8188',
     clientId: makeClientId(),
@@ -155,6 +212,8 @@ function load(): Persisted {
     skillsDir: '',
     ttsProviders: defaultList,
     defaultTtsId: defaultList[0].id,
+    embeddingProviders: defaultEmbeds,
+    defaultEmbeddingId: defaultEmbeds[0].id,
     siteSessions: [],
   }
   try {
@@ -166,6 +225,11 @@ function load(): Persisted {
       parsed.defaultTtsId && ttsProviders.some((p) => p.id === parsed.defaultTtsId)
         ? parsed.defaultTtsId
         : ttsProviders[0].id
+    const embeddingProviders = normalizeEmbeddingProviders(parsed.embeddingProviders)
+    const defaultEmbeddingId =
+      parsed.defaultEmbeddingId && embeddingProviders.some((p) => p.id === parsed.defaultEmbeddingId)
+        ? parsed.defaultEmbeddingId
+        : (embeddingProviders[0]?.id ?? '')
     return {
       baseUrl: parsed.baseUrl?.trim() || fallback.baseUrl,
       clientId: parsed.clientId || fallback.clientId,
@@ -179,6 +243,8 @@ function load(): Persisted {
       skillsDir: typeof parsed.skillsDir === 'string' ? parsed.skillsDir.trim() : '',
       ttsProviders,
       defaultTtsId,
+      embeddingProviders,
+      defaultEmbeddingId,
       siteSessions: normalizeSiteSessions(parsed.siteSessions),
     }
   } catch {
@@ -207,6 +273,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const defaultSkillsDir = ref('')
   const ttsProviders = ref<TtsProviderConfig[]>(initial.ttsProviders)
   const defaultTtsId = ref(initial.defaultTtsId)
+  const embeddingProviders = ref<EmbeddingProviderConfig[]>(initial.embeddingProviders)
+  const defaultEmbeddingId = ref(initial.defaultEmbeddingId)
   const siteSessions = ref<SiteSessionConfig[]>(initial.siteSessions)
 
   const serverOnline = ref<boolean | null>(null)
@@ -246,6 +314,13 @@ export const useSettingsStore = defineStore('settings', () => {
       createDefaultEdgeTts(),
   )
 
+  const activeEmbedding = computed<EmbeddingProviderConfig | null>(
+    () =>
+      embeddingProviders.value.find((p) => p.id === defaultEmbeddingId.value) ??
+      embeddingProviders.value[0] ??
+      null,
+  )
+
   function snapshot(): Persisted {
     return {
       baseUrl: baseUrl.value,
@@ -260,6 +335,8 @@ export const useSettingsStore = defineStore('settings', () => {
       skillsDir: skillsDir.value.trim(),
       ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
       defaultTtsId: defaultTtsId.value,
+      embeddingProviders: embeddingProviders.value.map((p) => ({ ...p })),
+      defaultEmbeddingId: defaultEmbeddingId.value,
       siteSessions: siteSessions.value.map((s) => ({ ...s })),
     }
   }
@@ -298,6 +375,14 @@ export const useSettingsStore = defineStore('settings', () => {
             ? saved.defaultTtsId
             : list[0].id
       }
+      if (Array.isArray(saved.embeddingProviders)) {
+        const list = normalizeEmbeddingProviders(saved.embeddingProviders)
+        embeddingProviders.value = list
+        defaultEmbeddingId.value =
+          saved.defaultEmbeddingId && list.some((p) => p.id === saved.defaultEmbeddingId)
+            ? saved.defaultEmbeddingId
+            : (list[0]?.id ?? '')
+      }
       if (Array.isArray(saved.siteSessions)) {
         siteSessions.value = normalizeSiteSessions(saved.siteSessions)
       }
@@ -321,6 +406,24 @@ export const useSettingsStore = defineStore('settings', () => {
     ttsProviders.value = ttsProviders.value.filter((p) => p.id !== id)
     if (defaultTtsId.value === id) {
       defaultTtsId.value = ttsProviders.value[0]?.id ?? ''
+    }
+  }
+
+  function saveEmbeddingProvider(next: EmbeddingProviderConfig) {
+    const copy: EmbeddingProviderConfig = { ...next }
+    const idx = embeddingProviders.value.findIndex((p) => p.id === copy.id)
+    if (idx === -1) {
+      embeddingProviders.value = [...embeddingProviders.value, copy]
+      if (!defaultEmbeddingId.value) defaultEmbeddingId.value = copy.id
+    } else {
+      embeddingProviders.value = embeddingProviders.value.map((p, i) => (i === idx ? copy : p))
+    }
+  }
+
+  function removeEmbeddingProvider(id: string) {
+    embeddingProviders.value = embeddingProviders.value.filter((p) => p.id !== id)
+    if (defaultEmbeddingId.value === id) {
+      defaultEmbeddingId.value = embeddingProviders.value[0]?.id ?? ''
     }
   }
 
@@ -379,6 +482,8 @@ export const useSettingsStore = defineStore('settings', () => {
       skillsDir,
       ttsProviders,
       defaultTtsId,
+      embeddingProviders,
+      defaultEmbeddingId,
       siteSessions,
     ],
     () => {
@@ -423,6 +528,11 @@ export const useSettingsStore = defineStore('settings', () => {
     activeTts,
     saveTtsProvider,
     removeTtsProvider,
+    embeddingProviders,
+    defaultEmbeddingId,
+    activeEmbedding,
+    saveEmbeddingProvider,
+    removeEmbeddingProvider,
     siteSessions,
     saveSiteSession,
     removeSiteSession,

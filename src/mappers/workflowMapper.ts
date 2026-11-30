@@ -190,6 +190,13 @@ function buildStepForNode(
   }
 
   const inputs: Record<string, PlanLink> = {}
+  const promptInputMeta: Array<{
+    inputKey: string
+    label: string
+    portType: string
+    sourceKind: string
+    sourcePort: string
+  }> = []
   for (const edge of edges) {
     if (edge.target !== node.id) continue
     const source = byId.get(edge.source)
@@ -205,10 +212,23 @@ function buildStepForNode(
     const port = def.inputs.find((item) => item.id === edge.targetHandle)
     if (!port) continue
     if (port.multiple) {
-      inputs[`${port.id}#${edge.source}`] = link
+      const baseSlotKey = `${port.id}#${edge.source}`
+      const slotKey = inputs[baseSlotKey] ? `${baseSlotKey}#${link[1]}` : baseSlotKey
+      inputs[slotKey] = link
       const key = source.data.title.trim() || source.id
       if (key !== port.id) {
         inputs[key] = link
+      }
+      if ((node.data.kind === 'agent' || node.data.kind === 'chat-agent') && port.id === 'prompt') {
+        const srcDef = NODE_DEFS[source.data.kind]
+        const srcPortDef = srcDef?.outputs.find((o) => o.id === link[1])
+        promptInputMeta.push({
+          inputKey: slotKey,
+          label: key,
+          portType: srcPortDef?.type ?? 'ANY',
+          sourceKind: source.data.kind,
+          sourcePort: link[1],
+        })
       }
       if (source.data.kind === 'text-input' || source.data.kind === 'image-input') {
         const multiItems = parseMultiInputItems(source.data.widgets?.items)
@@ -226,6 +246,9 @@ function buildStepForNode(
     } else {
       inputs[port.id] = link
     }
+  }
+  if (promptInputMeta.length > 0) {
+    params.__inputMetaJson = JSON.stringify(promptInputMeta)
   }
 
   const isLocked = node.data.locked === true
@@ -451,7 +474,7 @@ function extractStoryboardLoops(
 }
 
 interface AgentToolEntry {
-  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -761,6 +784,19 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
           toolStep.params.basePrompt = basePrompts.join('\n')
         }
       }
+      if (src.data.kind === 'video-read') {
+        for (const e of edges) {
+          if (e.target !== src.id || e.targetHandle !== 'video') continue
+          const vNode = byId.get(e.source)
+          if (!vNode) continue
+          const cached = collectCachedOutputs(vNode)
+          const vUrl = String(cached.VIDEO ?? vNode.data.preview ?? '').trim()
+          if (vUrl) {
+            toolStep.params.defaultVideo = vUrl
+            break
+          }
+        }
+      }
       toolStep.inputs = {}
 
       const srcDef = NODE_DEFS[src.data.kind]
@@ -771,7 +807,9 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
             ? 'image-gen'
             : src.data.kind === 'text-to-audio'
               ? 'audio-tts'
-              : 'node'
+              : src.data.kind === 'video-read'
+                ? 'video-read'
+                : 'node'
       entries.push({
         toolKind: resolvedToolKind,
         nodeId: src.id,
@@ -808,6 +846,58 @@ export function extractBoundToolsForNode(
   const { toolsByAgent } = extractAgentTools(execNodes, edges)
   const list = toolsByAgent.get(nodeId) ?? []
   return list.map(({ forwardedInputs: _f, ...rest }) => rest)
+}
+
+export interface UpstreamInputPayload {
+  label: string
+  portType: string
+  value: string
+}
+
+/** 提取连入指定节点 `prompt` 多元输入端口的所有上游节点当前可用值（用于智能体交互对话）。 */
+export function extractUpstreamInputsForNode(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  nodeId: string,
+): UpstreamInputPayload[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const result: UpstreamInputPayload[] = []
+  for (const edge of edges) {
+    if (edge.target !== nodeId || edge.targetHandle !== 'prompt') continue
+    const src = byId.get(edge.source)
+    if (!src) continue
+    const def = NODE_DEFS[src.data.kind]
+    const outPortId = outputPortId(src, edge.sourceHandle)
+    const outPortDef = def?.outputs.find((o) => o.id === outPortId) ?? def?.outputs[0]
+    const portType = outPortDef?.type ?? 'ANY'
+    const cached = collectCachedOutputs(src)
+    let val = String(cached[outPortId] ?? '').trim()
+    if (!val) {
+      if (src.data.kind === 'prompt-template') {
+        val = String(src.data.widgets?.template ?? cached.TEXT ?? '').trim()
+      } else {
+        val = String(
+          cached.VIDEO ??
+            cached.IMAGE ??
+            cached.AUDIO ??
+            cached.TEXT ??
+            cached.JSON ??
+            src.data.preview ??
+            src.data.previewText ??
+            src.data.widgets?.text ??
+            src.data.widgets?.url ??
+            '',
+        ).trim()
+      }
+    }
+    if (!val) continue
+    result.push({
+      label: src.data.title.trim() || src.id,
+      portType,
+      value: val,
+    })
+  }
+  return result
 }
 
 export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled'): ExecutionPlan {
@@ -889,7 +979,8 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       node.data.kind === 'agent' ||
       node.data.kind === 'chat-agent' ||
       node.data.kind === 'api-filter' ||
-      node.data.kind === 'storyboard'
+      node.data.kind === 'storyboard' ||
+      node.data.kind === 'video-download'
     ) {
       const tools = toolsByAgent.get(node.id)
       if (tools && tools.length > 0) {

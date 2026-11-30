@@ -3,6 +3,7 @@ import {
   Bot,
   Braces,
   Database,
+  Download,
   Eye,
   FileSearch,
   Film,
@@ -31,6 +32,7 @@ import {
   PREVIEW_WORK_PLATFORM_ICONS,
   PUBLISH_PLATFORM_ICONS,
   SEARCH_PLATFORM_ICONS,
+  WechatIcon,
 } from '@/components/icons/PlatformIcons'
 import { PREVIEW_WORK_PLATFORMS, type PreviewWorkNodeKind } from './previewWorkPlatforms'
 import { PUBLISH_PLATFORMS, type PublishNodeKind } from './publishPlatforms'
@@ -392,6 +394,64 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
+  'video-read': {
+    kind: 'video-read',
+    title: '读视频',
+    typeName: 'VideoRead',
+    category: 'generate',
+    icon: ScanEye,
+    description:
+      '参考 dsh-see-now 的视频阅读技能组件：按场景变化量自适应抽帧并拼成 42px 对齐宫格图，交给视觉模型做带时间码的视频理解；支持作为 ReAct 技能连入智能体，并按时间码精看任意单帧。',
+    width: 356,
+    inputs: [
+      { id: 'video', label: '视频', type: 'VIDEO', optional: true },
+      { id: 'prompt', label: '分析要求', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'TEXT', label: '视频理解', type: 'TEXT' },
+      { id: 'SHEETS', label: '宫格图集', type: 'TEXT' },
+      { id: 'VIDEO_READ_TOOL', label: '读视频技能', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'quality', label: '清晰度档位', kind: 'select', default: 'low', options: ['low', 'standard', 'high'] },
+      { key: 'mode', label: '出图模式', kind: 'select', default: 'grid', options: ['grid', 'scene'] },
+      { key: 'maxSheets', label: '最大图数', kind: 'number', default: 4, min: 1, max: 8, step: 1 },
+      {
+        key: 'prompt',
+        label: '分析提示词',
+        kind: 'textarea',
+        rows: 2,
+        default: '请按时间线拆解这个视频的核心画面、场景切换与关键信息，尽量标注对应时间码。',
+      },
+      { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
+    ],
+  },
+
+  'video-download': {
+    kind: 'video-download',
+    title: '视频下载',
+    typeName: 'VideoDownload',
+    category: 'transform',
+    icon: Download,
+    description: '基于 ReAct 智能体的视频下载组件：输入视频网页或直链，自主解析（yt-dlp / 网页提取 / HLS / 外接工具）并下载输出本地视频。',
+    width: 340,
+    inputs: [
+      { id: 'url', label: '链接', type: 'TEXT', optional: true },
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+    ],
+    outputs: [
+      { id: 'VIDEO', label: '视频', type: 'VIDEO' },
+      { id: 'META', label: '元信息', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'url', label: '视频链接', kind: 'text', default: '', placeholder: '粘贴视频网页链接或直链（连入「链接」端口时优先使用上游）' },
+      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 12, min: 2, max: 30, step: 1 },
+      { key: 'quality', label: '画质偏好', kind: 'select', default: 'best', options: ['best', '1080p', '720p'] },
+    ],
+  },
+
   'video-editor': {
     kind: 'video-editor',
     title: '视频剪辑',
@@ -547,6 +607,26 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
+  'wechat-ilink': {
+    kind: 'wechat-ilink',
+    title: '微信接入',
+    typeName: 'WechatIlink',
+    category: 'transform',
+    icon: WechatIcon,
+    description: '基于微信 iLink Bot API 扫码绑定个人微信，支持消息拉取与回复发送。',
+    width: 316,
+    inputs: [
+      { id: 'text', label: '发送文本', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'TEXT', label: '收到消息', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'baseUrl', label: '网关地址', kind: 'text', default: 'https://ilinkai.weixin.qq.com' },
+      { key: 'accountKey', label: '绑定键', kind: 'text', default: '' },
+    ],
+  },
+
   'api-request': {
     kind: 'api-request',
     title: 'API 请求',
@@ -628,11 +708,11 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'Agent',
     category: 'generate',
     icon: Bot,
-    description: '通用 ReAct 循环节点：连入任意组件（记忆、Python 脚本、API 请求、其他节点等）作为可调用工具，按外部「任务输入」自主推理执行。',
+    description: '通用 ReAct 循环节点：支持同时连入多个文本、图片、视频、音频或文件作为多元输入，并挂载任意工具/技能自主推理执行。',
     width: 312,
     inputs: [
       { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
-      { id: 'prompt', label: '任务输入', type: 'TEXT' },
+      { id: 'prompt', label: '多元输入', type: 'ANY', multiple: true },
     ],
     outputs: [
       { id: 'TEXT', label: '输出', type: 'TEXT' },
@@ -640,7 +720,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 20, min: 2, max: 50, step: 1 },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 99, min: 2, max: 99, step: 1 },
     ],
   },
 
@@ -654,11 +734,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 440,
     inputs: [
       { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'prompt', label: '多元输入', type: 'ANY', optional: true, multiple: true },
     ],
     outputs: [],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 20, min: 2, max: 50, step: 1 },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 99, min: 2, max: 99, step: 1 },
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
     ],

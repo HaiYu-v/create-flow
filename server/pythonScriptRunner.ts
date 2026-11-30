@@ -40,11 +40,21 @@ export function setCustomPythonScriptsDir(dir: string | undefined | null): void 
   customGlobalPythonDir = trimmed ? expandPath(trimmed) : ''
 }
 
-export function resolvePythonScriptsDir(nodeDir?: string | null): string {
+function sanitizeNodeScope(nodeId?: string | null): string {
+  const raw = typeof nodeId === 'string' ? nodeId.trim() : ''
+  if (!raw) return ''
+  return raw.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64)
+}
+
+export function resolvePythonScriptsDir(
+  nodeDir?: string | null,
+  nodeId?: string | null,
+): string {
   const local = typeof nodeDir === 'string' ? nodeDir.trim() : ''
   if (local) return expandPath(local)
-  if (customGlobalPythonDir) return customGlobalPythonDir
-  return defaultPythonScriptsDir()
+  const base = customGlobalPythonDir || defaultPythonScriptsDir()
+  const scope = sanitizeNodeScope(nodeId)
+  return scope ? join(base, scope) : base
 }
 
 export function sanitizePyScriptName(rawName: string): string {
@@ -97,8 +107,9 @@ function applyDescriptionHeader(code: string, description?: string): string {
 
 export async function listPythonScriptsInDir(
   nodeDir?: string | null,
+  nodeId?: string | null,
 ): Promise<{ dir: string; scripts: DiskPyScriptItem[] }> {
-  const dir = resolvePythonScriptsDir(nodeDir)
+  const dir = resolvePythonScriptsDir(nodeDir, nodeId)
   let entries: string[] = []
   try {
     entries = await readdir(dir)
@@ -133,12 +144,13 @@ export async function listPythonScriptsInDir(
 
 export async function savePythonScriptInDir(opts: {
   nodeDir?: string | null
+  nodeId?: string | null
   name: string
   code: string
   description?: string
   previousName?: string
 }): Promise<{ dir: string; name: string; filePath: string }> {
-  const dir = resolvePythonScriptsDir(opts.nodeDir)
+  const dir = resolvePythonScriptsDir(opts.nodeDir, opts.nodeId)
   const cleanName = sanitizePyScriptName(opts.name)
   if (!cleanName) {
     throw new Error('脚本名称不合法')
@@ -161,8 +173,9 @@ export async function savePythonScriptInDir(opts: {
 export async function deletePythonScriptInDir(
   nodeDir: string | null | undefined,
   name: string,
+  nodeId?: string | null,
 ): Promise<{ dir: string; deleted: boolean; name: string }> {
-  const dir = resolvePythonScriptsDir(nodeDir)
+  const dir = resolvePythonScriptsDir(nodeDir, nodeId)
   const cleanName = sanitizePyScriptName(name)
   if (!cleanName) return { dir, deleted: false, name: '' }
   try {
@@ -268,7 +281,7 @@ async function spawnPythonFile(
 
 export async function runPythonScript(
   code: string,
-  opts: { stdin?: string; args?: string[]; timeoutMs?: number; dir?: string } = {},
+  opts: { stdin?: string; args?: string[]; timeoutMs?: number; dir?: string; nodeId?: string } = {},
 ): Promise<PythonRunResult> {
   const tempDir = join(tmpdir(), 'createflow-py-scripts')
   await mkdir(tempDir, { recursive: true })
@@ -276,7 +289,7 @@ export async function runPythonScript(
   const filePath = join(tempDir, filename)
   await writeFile(filePath, code, 'utf-8')
 
-  const effectiveCwd = resolvePythonScriptsDir(opts.dir)
+  const effectiveCwd = resolvePythonScriptsDir(opts.dir, opts.nodeId)
   let cwdToUse: string | undefined
   try {
     const st = await stat(effectiveCwd)
@@ -300,9 +313,9 @@ export async function runPythonScript(
 export async function runPythonFileInDir(
   nodeDir: string | null | undefined,
   scriptName: string,
-  opts: { stdin?: string; args?: string[]; timeoutMs?: number } = {},
+  opts: { stdin?: string; args?: string[]; timeoutMs?: number; nodeId?: string } = {},
 ): Promise<PythonRunResult> {
-  const dir = resolvePythonScriptsDir(nodeDir)
+  const dir = resolvePythonScriptsDir(nodeDir, opts.nodeId)
   const cleanName = sanitizePyScriptName(scriptName)
   if (!cleanName) {
     return { ok: false, exitCode: null, stdout: '', stderr: '脚本名称不合法' }

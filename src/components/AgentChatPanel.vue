@@ -25,7 +25,7 @@ import {
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard, { type AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
-import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
+import { extractBoundToolsForNode, extractUpstreamInputsForNode } from '@/mappers/workflowMapper'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -609,6 +609,7 @@ async function runAgentStreamTurn(opts: {
     const boundTools = enrichBoundTools(
       extractBoundToolsForNode(graph.nodes, graph.edges, props.nodeId),
     )
+    const upstreamInputs = extractUpstreamInputsForNode(graph.nodes, graph.edges, props.nodeId)
     const extra = props.extraPayload ? props.extraPayload() : {}
     const resp = await fetch(`${settings.normalizedUrl}/api/agent/chat`, {
       method: 'POST',
@@ -622,6 +623,7 @@ async function runAgentStreamTurn(opts: {
         summary: opts.summary,
         maxSteps: props.maxSteps,
         boundTools,
+        ...(upstreamInputs.length > 0 ? { upstreamInputs } : {}),
         attachments: opts.attachments?.map((a) => ({
           name: a.name,
           kind: a.kind,

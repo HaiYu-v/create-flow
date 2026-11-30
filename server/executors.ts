@@ -1,6 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { generateText, hasToolCall, stepCountIs, streamText, tool, type Tool } from 'ai'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
@@ -28,6 +29,15 @@ import { isPreviewWorkNodeKind, PREVIEW_WORK_PLATFORM_MAP } from '../src/data/pr
 import { searchKb, type EmbedConfig } from './vectorStore'
 import { listTasks } from './taskStore'
 import { getSkillDetail, mergeSkillStructured, type SkillTranslation } from './skillStore'
+import { getWechatAccountStatus, pollWechatUpdates, sendWechatTextMessage } from './wechatIlink'
+import { extractFirstVideoUrl } from './videoDownloadRunner'
+import {
+  extractSingleVideoFrame,
+  extractVideoContactSheets,
+  formatTimecode,
+  type VideoReadMode,
+  type VideoReadQuality,
+} from './videoReadRunner'
 import {
   ApiFilterReactAgent,
   ChatAgentRunner,
@@ -39,6 +49,7 @@ import {
   ReactAgentRunner,
   REQUIRE_JSON_SYSTEM_RULE,
   StoryboardReactAgent,
+  VideoDownloadReactAgent,
   type AgentQuestionCard,
   type AgentToolRecord,
   type ChatAttachmentInput,
@@ -1823,10 +1834,9 @@ export async function runAutoExecutor(
       }
       const rawSys = paramStr(step, 'systemPrompt')
       const rawPrompt = paramStr(step, 'prompt')
-      const upstreamPrompt = (resolvedInputs.prompt ?? '').trim()
       const rawMaxSteps = Number(step.params?.maxSteps)
       const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 20
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(99, Math.round(rawMaxSteps)) : 99
 
       const namedInputs: Record<string, string> = {}
       for (const [k, v] of Object.entries(resolvedInputs)) {
@@ -1844,9 +1854,150 @@ export async function runAutoExecutor(
           return cred ?? full
         })
 
-      const finalPrompt = [upstreamPrompt, renderVars(rawPrompt).trim()].filter(Boolean).join('\n\n')
+      // 解析所有连入「多元输入」端口的文本、图片、视频、音频与文件
+      interface InputMetaEntry {
+        inputKey: string
+        label: string
+        portType: string
+        sourceKind: string
+        sourcePort: string
+      }
+      let inputMetaList: InputMetaEntry[] = []
+      const rawMetaJson = paramStr(step, '__inputMetaJson')
+      if (rawMetaJson) {
+        try {
+          const parsed = JSON.parse(rawMetaJson) as unknown
+          if (Array.isArray(parsed)) {
+            inputMetaList = parsed.filter(
+              (x): x is InputMetaEntry => Boolean(x && typeof x === 'object' && typeof (x as InputMetaEntry).inputKey === 'string'),
+            )
+          }
+        } catch {
+          inputMetaList = []
+        }
+      }
+      if (inputMetaList.length === 0) {
+        const promptKeys = Object.keys(resolvedInputs).filter((k) => k.startsWith('prompt#'))
+        if (promptKeys.length > 0) {
+          inputMetaList = promptKeys.map((k, idx) => ({
+            inputKey: k,
+            label: `输入 ${idx + 1}`,
+            portType: 'ANY',
+            sourceKind: '',
+            sourcePort: '',
+          }))
+        } else if ((resolvedInputs.prompt ?? '').trim()) {
+          inputMetaList = [
+            { inputKey: 'prompt', label: '任务输入', portType: 'TEXT', sourceKind: '', sourcePort: '' },
+          ]
+        }
+      }
+
+      const resolveImageForVision = (rawUrl: string): string => {
+        const trimmed = rawUrl.trim()
+        if (!trimmed) return ''
+        if (/^data:image\//i.test(trimmed)) return trimmed
+        const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
+        if (localPath && existsSync(localPath)) {
+          try {
+            const buf = readFileSync(localPath)
+            const ext = extname(localPath).toLowerCase()
+            const mime =
+              ext === '.png'
+                ? 'image/png'
+                : ext === '.webp'
+                  ? 'image/webp'
+                  : ext === '.gif'
+                    ? 'image/gif'
+                    : 'image/jpeg'
+            return `data:${mime};base64,${buf.toString('base64')}`
+          } catch {
+            return trimmed
+          }
+        }
+        return trimmed
+      }
+
+      const inferMediaKind = (val: string, portType: string): 'image' | 'video' | 'audio' | 'text' => {
+        if (portType === 'IMAGE') return 'image'
+        if (portType === 'VIDEO') return 'video'
+        if (portType === 'AUDIO') return 'audio'
+        const trimmed = val.trim()
+        if (/^data:image\//i.test(trimmed)) return 'image'
+        if (/^data:video\//i.test(trimmed)) return 'video'
+        if (/^data:audio\//i.test(trimmed)) return 'audio'
+        const cleanPath = trimmed.split('?')[0].toLowerCase()
+        if (/\.(png|jpe?g|webp|gif|bmp|avif)$/.test(cleanPath)) return 'image'
+        if (/\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(cleanPath)) return 'video'
+        if (/\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(cleanPath)) return 'audio'
+        return 'text'
+      }
+
+      const textEntries: Array<{ label: string; content: string }> = []
+      const userImages: Array<{ label: string; image: string; rawUrl: string }> = []
+      const userVideos: Array<{ label: string; url: string }> = []
+      const userAudios: Array<{ label: string; url: string }> = []
+
+      for (const meta of inputMetaList) {
+        const rawVal = (resolvedInputs[meta.inputKey] ?? '').trim()
+        if (!rawVal) continue
+        const kind = inferMediaKind(rawVal, meta.portType)
+        if (kind === 'image') {
+          const resolvedImg = resolveImageForVision(rawVal)
+          if (resolvedImg) {
+            userImages.push({ label: meta.label, image: resolvedImg, rawUrl: rawVal })
+          }
+        } else if (kind === 'video') {
+          userVideos.push({ label: meta.label, url: rawVal })
+        } else if (kind === 'audio') {
+          userAudios.push({ label: meta.label, url: rawVal })
+        } else {
+          textEntries.push({ label: meta.label, content: rawVal })
+        }
+      }
+
+      const inlinePrompt = renderVars(rawPrompt).trim()
+      const boundTools = parseBoundAgentTools(step)
+      const hasVideoReader = boundTools.some((t) => t.toolKind === 'video-read')
+
+      const promptParts: string[] = []
+      if (textEntries.length === 1 && userImages.length === 0 && userVideos.length === 0 && userAudios.length === 0) {
+        promptParts.push(textEntries[0].content)
+      } else {
+        for (const t of textEntries) {
+          promptParts.push(`【输入 · ${t.label}】\n${t.content}`)
+        }
+      }
+      if (inlinePrompt) {
+        promptParts.push(inlinePrompt)
+      }
+
+      const mediaLines: string[] = []
+      for (const img of userImages) {
+        mediaLines.push(`- [图片 · ${img.label}] ${img.rawUrl}（已附带图片画面，可直接观察）`)
+      }
+      for (const vid of userVideos) {
+        mediaLines.push(
+          `- [视频 · ${vid.label}] ${vid.url}${
+            hasVideoReader
+              ? '（可调用 read_video_overview / inspect_video_frame 查看视频画面内容）'
+              : ''
+          }`,
+        )
+      }
+      for (const aud of userAudios) {
+        mediaLines.push(`- [音频 · ${aud.label}] ${aud.url}`)
+      }
+      if (mediaLines.length > 0) {
+        promptParts.push(`【已输入媒体 / 文件】\n${mediaLines.join('\n')}`)
+        if (textEntries.length === 0 && !inlinePrompt) {
+          promptParts.push('请结合已连入的工具与技能，分析并处理以上输入的文件或媒体内容。')
+        }
+      }
+
+      const finalPrompt = promptParts.filter(Boolean).join('\n\n')
       if (!finalPrompt) {
-        throw new Error(`节点「${step.title}」缺少任务输入，请连接上游文本到「任务输入」端口`)
+        throw new Error(`节点「${step.title}」缺少输入，请连接上游文本、图片、视频或文件到「多元输入」端口`)
       }
 
       const cfg = getApiConfig(step)
@@ -1872,8 +2023,10 @@ export async function runAutoExecutor(
         model,
         maxSteps,
         userPrompt: finalPrompt,
+        ...(userImages.length > 0 ? { userImages } : {}),
+        ...(userVideos.length > 0 ? { userVideos } : {}),
         systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
-        boundTools: parseBoundAgentTools(step),
+        boundTools,
         runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
         onStreamText,
         onStepOutputs,
@@ -1883,13 +2036,12 @@ export async function runAutoExecutor(
     }
 
     case 'chat-agent': {
-      // Pipeline run mode: if upstream prompt is wired, run one ReAct turn in the active session;
+      // Pipeline run mode: if upstream prompt/media inputs are wired, run one ReAct turn in the active session;
       // otherwise pass through the active session's latest assistant reply to downstream nodes.
       const modelId = paramStr(step, 'model')
-      const upstreamPrompt = (resolvedInputs.prompt ?? '').trim()
       const rawMaxSteps = Number(step.params?.maxSteps)
       const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 20
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(99, Math.round(rawMaxSteps)) : 99
 
       interface StoredSession {
         id: string
@@ -1907,7 +2059,10 @@ export async function runAutoExecutor(
       const activeId = paramStr(step, 'activeSessionId')
       const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
 
-      if (!upstreamPrompt) {
+      const boundTools = parseBoundAgentTools(step)
+      const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
+
+      if (!mm.prompt) {
         const lastAssistant = [...(activeSession?.messages ?? [])]
           .reverse()
           .find((m) => m.role === 'assistant' && m.content.trim())
@@ -1951,8 +2106,10 @@ export async function runAutoExecutor(
           runId,
           model,
           maxSteps,
-          userPrompt: upstreamPrompt,
-          boundTools: parseBoundAgentTools(step),
+          userPrompt: mm.prompt,
+          ...(mm.userImages.length > 0 ? { userImages: mm.userImages } : {}),
+          ...(mm.userVideos.length > 0 ? { userVideos: mm.userVideos } : {}),
+          boundTools,
           runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
           onStreamText,
           onStepOutputs,
@@ -2551,6 +2708,240 @@ export async function runAutoExecutor(
         }
       }
       return callAiImage(finalPrompt, step, runId, refImages)
+    }
+
+    case 'video-download': {
+      const rawUrlInput = (resolvedInputs.url ?? '').trim() || paramStr(step, 'url')
+      const sourceUrl = extractFirstVideoUrl(rawUrlInput)
+      if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) {
+        throw new Error(
+          rawUrlInput
+            ? `未在输入文本中识别到合法的视频链接：${rawUrlInput.slice(0, 80)}`
+            : '请输入或连入待下载的视频链接',
+        )
+      }
+      const qualityRaw = paramStr(step, 'quality', 'best')
+      const quality: 'best' | '1080p' | '720p' =
+        qualityRaw === '1080p' || qualityRaw === '720p' ? qualityRaw : 'best'
+      const rawMaxSteps = Number(step.params?.maxSteps)
+      const maxSteps =
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(30, Math.round(rawMaxSteps)) : 12
+      const cfg = getApiConfig(step)
+      if (!cfg) throw new Error('请先为「视频下载」选择已配置 API Key 的文本模型')
+      const modelId = paramStr(step, 'model')
+      const providerId = paramStr(step, 'modelProvider', 'custom')
+      const model = buildLanguageModel(cfg, modelId, providerId, runId, step.id)
+      const boundTools = parseBoundAgentTools(step)
+
+      const dlAgent = new VideoDownloadReactAgent(
+        {
+          step,
+          resolvedInputs,
+          runId,
+          model,
+          maxSteps,
+          userPrompt:
+            rawUrlInput !== sourceUrl
+              ? `请下载以下视频并缓存到本地媒体库：\n链接：${sourceUrl}\n原始消息：${rawUrlInput}`
+              : `请下载以下视频并缓存到本地媒体库：${sourceUrl}`,
+          boundTools,
+          runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+          onStreamText,
+          onStepOutputs,
+        },
+        { sourceUrl, quality },
+      )
+      return await dlAgent.execute()
+    }
+
+    case 'video-read': {
+      const videoSource = (resolvedInputs.video ?? '').trim()
+      if (!videoSource) {
+        throw new Error('缺少视频输入：请将上游视频输出（如「视频下载」）连入「读视频」的 video 端口')
+      }
+      const cfg = getApiConfig(step)
+      if (!cfg) throw new Error('请先为「读视频」选择已配置 API Key 的视觉模型')
+      const modelId = paramStr(step, 'model')
+      if (!modelId) throw new Error('请先为「读视频」选择一个视觉模型')
+      const providerId = paramStr(step, 'modelProvider', 'custom')
+      const model = buildLanguageModel(cfg, modelId, providerId, runId, step.id)
+
+      const action = paramStr(step, '__action', 'overview')
+      if (action === 'inspect-frame') {
+        const tsSec = Math.max(0, Number(step.params?.__timestampSec ?? 0) || 0)
+        const question =
+          (resolvedInputs.prompt ?? '').trim() ||
+          paramStr(step, 'prompt') ||
+          `请仔细观察 ${formatTimecode(tsSec)} 这一帧的高清画面，详细描述其中的文字、人物动作、界面细节或关键元素。`
+        onStreamText?.(`正在截取 ${formatTimecode(tsSec)} 高清单帧…`)
+        const frame = await extractSingleVideoFrame({
+          videoSource,
+          timestampSec: tsSec,
+          width: 1260,
+          nodeTitle: step.title,
+        })
+        onStreamText?.(`已截取 ${frame.timeLabel} 单帧，正在调用视觉模型精看…`)
+        const { text } = await generateText({
+          model,
+          temperature: 0.2,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `这是视频在 ${frame.timeLabel}（${frame.timeSec.toFixed(1)}s）处的高清满幅单帧截图。\n\n${question}`,
+                },
+                { type: 'image', image: frame.dataUrl },
+              ],
+            },
+          ],
+        })
+        const finalText = text.trim()
+        return {
+          handled: true,
+          outputs: {
+            TEXT: finalText,
+            FRAME_URL: frame.url,
+            TIME_LABEL: frame.timeLabel,
+          },
+          previewUrl: frame.url,
+          previewText: finalText,
+          logMessage: `读视频精看 @ ${frame.timeLabel} 完成（${finalText.length} 字）`,
+        }
+      }
+
+      const qualityRaw = paramStr(step, 'quality', 'standard')
+      const quality: VideoReadQuality =
+        qualityRaw === 'low' || qualityRaw === 'high' ? qualityRaw : 'standard'
+      const modeRaw = paramStr(step, 'mode', 'grid')
+      const mode: VideoReadMode = modeRaw === 'scene' ? 'scene' : 'grid'
+      const rawMaxSheets = Number(step.params?.maxSheets)
+      const maxSheets = Number.isFinite(rawMaxSheets) && rawMaxSheets >= 1 ? Math.min(20, Math.round(rawMaxSheets)) : 6
+      const userPrompt =
+        (resolvedInputs.prompt ?? '').trim() ||
+        paramStr(step, 'prompt') ||
+        '请按时间线梳理这个视频的核心内容、画面变化、文字信息与重点总结。'
+
+      onStreamText?.('正在用 FFmpeg 提取关键帧并拼装宫格图…')
+      const extracted = await extractVideoContactSheets({
+        videoSource,
+        quality,
+        mode,
+        maxSheets,
+        nodeTitle: step.title,
+      })
+
+      const publicSheets = extracted.sheets.map((s) => ({
+        url: s.url,
+        startSec: s.startSec,
+        endSec: s.endSec,
+        startLabel: s.startLabel,
+        endLabel: s.endLabel,
+        frameCount: s.frameCount,
+        frameLabels: s.frameLabels,
+      }))
+      const sheetsJson = JSON.stringify(publicSheets)
+      const syncPayload = JSON.stringify([{ nodeId: step.id, key: 'sheetsJson', value: sheetsJson }])
+      onStepOutputs?.({ __SYNC_WIDGETS__: syncPayload })
+      onStreamText?.(
+        `已提取 ${extracted.frameCount} 帧（时长 ${formatTimecode(extracted.durationSec)}），拼装为 ${extracted.sheets.length} 张${mode === 'scene' ? '场景帧' : '宫格图'}，正在调用视觉模型分析…`,
+      )
+
+      const timelineLines = extracted.sheets.map(
+        (s, idx) =>
+          `- 图 ${idx + 1}（${s.startLabel} ~ ${s.endLabel}，共 ${s.frameCount} 帧，按从左到右、从上到下顺序）：${s.frameLabels.join('、')}`,
+      )
+      const systemPrompt = [
+        '你是一名专业的视频内容分析助手。用户提供了通过 dsh-see-now 自适应密度分级与 2D 装箱生成的视频宫格图：',
+        '- 每格画面左上角烧录了黄色描边编号（1, 2, 3…），与下方时间码索引 `#1, #2, #3…` 一一对应（大格表示慢镜头/停留较久，小格表示快切）；',
+        '- 宫格底部的细条为音轨响度波形条（青色柱=声音/人声强弱，深灰=静音段，顶部黄色短竖线=镜头切点刻度）。',
+        '请结合给定的精确时间码（MM:SS）准确回答用户需求：',
+        '- 尽量在关键事件、转场、画面文字或演示步骤旁标注对应时间码（如 `[00:12]`）；',
+        '- 只陈述画面中真实可见的信息，不编造未出现的细节；',
+        '- 如果某个细节在宫格中较小看不清，可以明确标注该时间码，便于后续单帧精看。',
+      ].join('\n')
+
+      const contentParts: Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> = [
+        {
+          type: 'text',
+          text: [
+            `视频总时长：${formatTimecode(extracted.durationSec)}（${extracted.durationSec}s），共提取 ${extracted.frameCount} 个关键帧，分为 ${extracted.sheets.length} 张图：`,
+            ...timelineLines,
+            '',
+            `【分析要求】\n${userPrompt}`,
+          ].join('\n'),
+        },
+        ...extracted.sheets.map((s) => ({ type: 'image' as const, image: s.dataUrl })),
+      ]
+
+      const result = streamText({
+        model,
+        system: systemPrompt,
+        temperature: 0.3,
+        messages: [{ role: 'user', content: contentParts }],
+      })
+
+      let text = ''
+      let lastEmit = 0
+      for await (const part of result.fullStream) {
+        if (part.type === 'text-delta') {
+          text += part.text
+          const now = Date.now()
+          if (onStreamText && now - lastEmit >= 50) {
+            lastEmit = now
+            onStreamText(text)
+          }
+        }
+      }
+      const finalText = text.trim() || '（视觉模型未返回内容）'
+      onStreamText?.(finalText)
+
+      return {
+        handled: true,
+        outputs: {
+          TEXT: finalText,
+          SHEETS: sheetsJson,
+          __SYNC_WIDGETS__: syncPayload,
+        },
+        previewText: finalText,
+        logMessage: `读视频完成：提取 ${extracted.frameCount} 帧 / ${extracted.sheets.length} 张图，输出 ${finalText.length} 字`,
+      }
+    }
+
+    case 'wechat-ilink': {
+      const accountKey = paramStr(step, 'accountKey') || step.id
+      const textToSend = (resolvedInputs.text ?? '').trim()
+      if (textToSend) {
+        await sendWechatTextMessage({ nodeId: accountKey, text: textToSend })
+        return {
+          handled: true,
+          outputs: { TEXT: textToSend },
+          previewText: `已发送到微信：${textToSend.slice(0, 120)}`,
+          logMessage: `微信 iLink 已发送消息（${textToSend.length} 字）`,
+        }
+      }
+      // 作为消息源运行时：先做一次短超时拉取，确保刚发来的微信消息能立即拿到
+      let status = getWechatAccountStatus(accountKey)
+      if (!status.bound) {
+        throw new Error('微信接入节点尚未扫码绑定，请先点击「扫码绑定」')
+      }
+      try {
+        const polled = await pollWechatUpdates(accountKey, 3000)
+        status = polled.account
+      } catch {
+        /* 网络波动时回退到最近缓存消息 */
+      }
+      const latest = (status.lastMessageText ?? '').trim()
+      if (!latest) {
+        throw new Error('尚未收到微信消息，请先在微信给 Bot 发一条包含链接的消息')
+      }
+      return {
+        handled: true,
+        outputs: { TEXT: latest },
+        previewText: latest.slice(0, 200),
+        logMessage: `微信 iLink 已输出最新消息（${latest.length} 字）`,
+      }
     }
 
     case 'skill-ref': {
@@ -3944,6 +4335,7 @@ export interface ChatAgentTurnRequest {
   requireJsonOutput?: boolean
   boundTools?: AgentToolRecord[]
   attachments?: ChatAttachmentInput[]
+  upstreamInputs?: Array<{ label: string; portType: string; value: string }>
   storyboard?: {
     items: StoryboardShotRecord[]
     script?: string
@@ -4227,6 +4619,161 @@ export function extractQuestionCardFromReply(reply: string): {
   }
 }
 
+function resolveImageForVisionHelper(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return ''
+  if (/^data:image\//i.test(trimmed)) return trimmed
+  const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
+  if (localPath && existsSync(localPath)) {
+    try {
+      const buf = readFileSync(localPath)
+      const ext = extname(localPath).toLowerCase()
+      const mime =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.gif'
+              ? 'image/gif'
+              : 'image/jpeg'
+      return `data:${mime};base64,${buf.toString('base64')}`
+    } catch {
+      return trimmed
+    }
+  }
+  return trimmed
+}
+
+function inferMultimodalKind(val: string, portType: string): 'image' | 'video' | 'audio' | 'text' {
+  if (portType === 'IMAGE') return 'image'
+  if (portType === 'VIDEO') return 'video'
+  if (portType === 'AUDIO') return 'audio'
+  const trimmed = val.trim()
+  if (/^data:image\//i.test(trimmed)) return 'image'
+  if (/^data:video\//i.test(trimmed)) return 'video'
+  if (/^data:audio\//i.test(trimmed)) return 'audio'
+  const cleanPath = trimmed.split('?')[0].toLowerCase()
+  if (/\.(png|jpe?g|webp|gif|bmp|avif)$/.test(cleanPath)) return 'image'
+  if (/\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(cleanPath)) return 'video'
+  if (/\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(cleanPath)) return 'audio'
+  return 'text'
+}
+
+function buildMultimodalPayload(
+  items: Array<{ label: string; portType: string; value: string }>,
+  boundTools: AgentToolRecord[],
+  baseMessage = '',
+): {
+  prompt: string
+  userImages: Array<{ label: string; image: string; rawUrl: string }>
+  userVideos: Array<{ label: string; url: string }>
+} {
+  const textEntries: Array<{ label: string; content: string }> = []
+  const userImages: Array<{ label: string; image: string; rawUrl: string }> = []
+  const userVideos: Array<{ label: string; url: string }> = []
+  const userAudios: Array<{ label: string; url: string }> = []
+
+  for (const item of items) {
+    const rawVal = (item.value ?? '').trim()
+    if (!rawVal) continue
+    const kind = inferMultimodalKind(rawVal, item.portType)
+    if (kind === 'image') {
+      const resolvedImg = resolveImageForVisionHelper(rawVal)
+      if (resolvedImg) userImages.push({ label: item.label, image: resolvedImg, rawUrl: rawVal })
+    } else if (kind === 'video') {
+      userVideos.push({ label: item.label, url: rawVal })
+    } else if (kind === 'audio') {
+      userAudios.push({ label: item.label, url: rawVal })
+    } else {
+      textEntries.push({ label: item.label, content: rawVal })
+    }
+  }
+
+  const hasVideoReader = boundTools.some((t) => t.toolKind === 'video-read')
+  const parts: string[] = []
+  if (
+    !baseMessage.trim() &&
+    textEntries.length === 1 &&
+    userImages.length === 0 &&
+    userVideos.length === 0 &&
+    userAudios.length === 0
+  ) {
+    parts.push(textEntries[0].content)
+  } else {
+    for (const t of textEntries) {
+      parts.push(`【上游输入 · ${t.label}】\n${t.content}`)
+    }
+  }
+
+  const mediaLines: string[] = []
+  for (const img of userImages) {
+    mediaLines.push(`- [图片 · ${img.label}] ${img.rawUrl}（已附带图片画面，可直接观察）`)
+  }
+  for (const vid of userVideos) {
+    mediaLines.push(
+      `- [视频 · ${vid.label}] ${vid.url}${
+        hasVideoReader ? '（可调用 read_video_overview / inspect_video_frame 查看视频画面内容）' : ''
+      }`,
+    )
+  }
+  for (const aud of userAudios) {
+    mediaLines.push(`- [音频 · ${aud.label}] ${aud.url}`)
+  }
+  if (mediaLines.length > 0) {
+    parts.push(`【已连入上游媒体 / 文件】\n${mediaLines.join('\n')}`)
+  }
+
+  if (baseMessage.trim()) {
+    parts.push(baseMessage.trim())
+  } else if (mediaLines.length > 0 && textEntries.length === 0) {
+    parts.push('请结合已连入的工具与技能，分析并处理以上输入的文件或媒体内容。')
+  }
+
+  return { prompt: parts.filter(Boolean).join('\n\n'), userImages, userVideos }
+}
+
+function collectStepMultimodalInputs(
+  step: PlanStep,
+  resolvedInputs: Record<string, string>,
+  boundTools: AgentToolRecord[],
+) {
+  interface InputMetaEntry {
+    inputKey: string
+    label: string
+    portType: string
+  }
+  let metaList: InputMetaEntry[] = []
+  const rawMetaJson = paramStr(step, '__inputMetaJson')
+  if (rawMetaJson) {
+    try {
+      const parsed = JSON.parse(rawMetaJson) as unknown
+      if (Array.isArray(parsed)) {
+        metaList = parsed.filter(
+          (x): x is InputMetaEntry => Boolean(x && typeof x === 'object' && typeof (x as InputMetaEntry).inputKey === 'string'),
+        )
+      }
+    } catch {
+      metaList = []
+    }
+  }
+  if (metaList.length === 0) {
+    const promptKeys = Object.keys(resolvedInputs).filter((k) => k.startsWith('prompt#'))
+    if (promptKeys.length > 0) {
+      metaList = promptKeys.map((k, idx) => ({ inputKey: k, label: `输入 ${idx + 1}`, portType: 'ANY' }))
+    } else if ((resolvedInputs.prompt ?? '').trim()) {
+      metaList = [{ inputKey: 'prompt', label: '任务输入', portType: 'TEXT' }]
+    }
+  }
+  const items = metaList
+    .map((m) => ({
+      label: m.label,
+      portType: m.portType,
+      value: (resolvedInputs[m.inputKey] ?? '').trim(),
+    }))
+    .filter((x) => Boolean(x.value))
+  return buildMultimodalPayload(items, boundTools)
+}
+
 export async function runChatAgentTurn(
   req: ChatAgentTurnRequest,
   callbacks: {
@@ -4237,6 +4784,12 @@ export async function runChatAgentTurn(
 ): Promise<ChatAgentTurnResult> {
   const userMessage = (req.message ?? '').trim()
   if (!userMessage) throw new Error('请输入对话内容')
+  const boundTools = Array.isArray(req.boundTools) ? req.boundTools : []
+  const upstreamMm =
+    Array.isArray(req.upstreamInputs) && req.upstreamInputs.length > 0
+      ? buildMultimodalPayload(req.upstreamInputs, boundTools, userMessage)
+      : { prompt: userMessage, userImages: [], userVideos: [] }
+  const effectiveUserPrompt = upstreamMm.prompt || userMessage
   const mc = req.modelConfig
   if (!mc?.model) throw new Error('请先选择执行模型')
   if (mc.modelProtocol === 'local-cli') {
@@ -4247,8 +4800,8 @@ export async function runChatAgentTurn(
     if (!acp) throw new Error('所选 ACP Agent 缺少配置')
     const maxStepsAcp =
       typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
-        ? Math.min(20, Math.round(req.maxSteps))
-        : 8
+        ? Math.min(99, Math.round(req.maxSteps))
+        : 99
     const acpStep: PlanStep = {
       id: req.nodeId || 'chat-agent',
       type: 'chat-agent',
@@ -4266,8 +4819,10 @@ export async function runChatAgentTurn(
         taskId: `acp-chat-${Date.now().toString(36)}`,
         step: acpStep,
         model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
-        userPrompt: userMessage,
-        boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
+        userPrompt: effectiveUserPrompt,
+        ...(upstreamMm.userImages.length > 0 ? { userImages: upstreamMm.userImages } : {}),
+        ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
+        boundTools,
         maxSteps: maxStepsAcp,
         requireJsonOutput: false,
         abortSignal: callbacks.abortSignal,
@@ -4335,8 +4890,8 @@ export async function runChatAgentTurn(
 
   const maxSteps =
     typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
-      ? Math.min(50, Math.round(req.maxSteps))
-      : 20
+      ? Math.min(99, Math.round(req.maxSteps))
+      : 99
 
   const syntheticStep: PlanStep = {
     id: req.nodeId || 'chat-agent',
@@ -4403,8 +4958,10 @@ export async function runChatAgentTurn(
         runId,
         model,
         maxSteps,
-        userPrompt: userMessage,
-        boundTools: Array.isArray(req.boundTools) ? req.boundTools : [],
+        userPrompt: effectiveUserPrompt,
+        ...(upstreamMm.userImages.length > 0 ? { userImages: upstreamMm.userImages } : {}),
+        ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
+        boundTools,
         runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
         onStreamText: callbacks.onProgress,
         abortSignal: callbacks.abortSignal,

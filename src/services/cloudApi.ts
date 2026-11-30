@@ -292,6 +292,44 @@ export async function deleteMediaCacheItem(baseUrl: string, id: string): Promise
   return response.ok
 }
 
+export async function revealMediaCacheItem(baseUrl: string, id: string): Promise<{ ok: boolean; path?: string; error?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/media/${encodeURIComponent(id)}/reveal`, {
+    method: 'POST',
+  })
+  const data = (await response.json().catch(() => ({}))) as { ok?: boolean; path?: string; error?: string }
+  if (!response.ok) {
+    return { ok: false, error: data.error || `HTTP ${response.status}` }
+  }
+  return { ok: true, path: data.path }
+}
+
+export async function uploadMediaCacheFile(
+  baseUrl: string,
+  file: File,
+): Promise<{ ok: boolean; url?: string; kind?: MediaKind; filename?: string; error?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/media/upload`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name || 'file'),
+    },
+    body: file,
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean
+    url?: string
+    kind?: MediaKind
+    filename?: string
+    error?: string
+  }
+  if (!response.ok || !data.url) {
+    return { ok: false, error: data.error || `HTTP ${response.status}` }
+  }
+  return { ok: true, url: data.url, kind: data.kind, filename: data.filename }
+}
+
 /* ── 本地 CLI 检测与会话发现 ───────────────────────────── */
 
 export interface DetectedCli {

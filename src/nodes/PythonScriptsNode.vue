@@ -76,10 +76,12 @@ function syncWidgetScripts(next: PyScriptItem[]) {
 async function refreshFromDisk(silent = true) {
   loadingDir.value = true
   try {
-    const q = scriptsDir.value.trim()
-      ? `?dir=${encodeURIComponent(scriptsDir.value.trim())}`
-      : ''
-    const resp = await fetch(`${settings.normalizedUrl}/api/python/scripts${q}`)
+    const params = new URLSearchParams()
+    params.set('nodeId', props.id)
+    if (scriptsDir.value.trim()) {
+      params.set('dir', scriptsDir.value.trim())
+    }
+    const resp = await fetch(`${settings.normalizedUrl}/api/python/scripts?${params.toString()}`)
     const data = (await resp.json().catch(() => ({}))) as {
       dir?: string
       scripts?: PyScriptItem[]
@@ -143,6 +145,7 @@ async function revealInExplorer(name?: string) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         dir: scriptsDir.value.trim() || undefined,
+        nodeId: props.id,
         name: name?.trim() || undefined,
       }),
     })
@@ -163,6 +166,7 @@ async function removeScript(item: PyScriptItem) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         dir: scriptsDir.value.trim() || undefined,
+        nodeId: props.id,
         name: item.name,
       }),
     })
@@ -199,7 +203,7 @@ async function removeScript(item: PyScriptItem) {
               class="mono max-w-[190px] truncate text-[8.5px] text-ui-500/80"
               :title="resolvedDir"
             >
-              {{ scriptsDir.trim() ? '自定义' : '全局默认' }}
+              {{ scriptsDir.trim() ? '自定义' : '独立目录' }}
             </span>
           </div>
           <div class="flex items-center gap-1">
@@ -211,8 +215,8 @@ async function removeScript(item: PyScriptItem) {
               :readonly="locked"
               dialog-title="选择 Python 脚本目录"
               :initial-dir="resolvedDir || settings.resolvedPythonScriptsDir"
-              :placeholder="settings.resolvedPythonScriptsDir || settings.pythonScriptsDir || '留空使用全局设置目录'"
-              :title="resolvedDir || '留空则使用「设置 → 执行 → Python 脚本目录」'"
+              :placeholder="resolvedDir || '留空自动分配本节点独立目录'"
+              :title="resolvedDir || '每个 Python 脚本节点默认拥有独立子目录，互不共用'"
               @change="refreshFromDisk(false)"
             />
             <button

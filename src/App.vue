@@ -74,7 +74,10 @@ import TextTreeNode from '@/nodes/TextTreeNode.vue'
 import TextToAudioNode from '@/nodes/TextToAudioNode.vue'
 import TextToImageNode from '@/nodes/TextToImageNode.vue'
 import VectorKbNode from '@/nodes/VectorKbNode.vue'
+import VideoDownloadNode from '@/nodes/VideoDownloadNode.vue'
 import VideoEditorNode from '@/nodes/VideoEditorNode.vue'
+import VideoReadNode from '@/nodes/VideoReadNode.vue'
+import WechatIlinkNode from '@/nodes/WechatIlinkNode.vue'
 import WorkPreviewNode from '@/nodes/WorkPreviewNode.vue'
 import { CATEGORY_META, NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
 import { PREVIEW_WORK_PLATFORMS } from '@/data/previewWorkPlatforms'
@@ -88,7 +91,7 @@ import { useMediaStore } from '@/stores/useMediaStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTabsStore } from '@/stores/useTabsStore'
-import { pingServer, subscribeWorkspaceEvents, type MediaCacheItem } from '@/services/cloudApi'
+import { pingServer, subscribeWorkspaceEvents, uploadMediaCacheFile, type MediaCacheItem } from '@/services/cloudApi'
 import { computeLayout } from '@/utils/autoLayout'
 import type { NodeKind } from '@/types/graph'
 import type { MenuItem } from '@/types/menu'
@@ -126,12 +129,15 @@ const nodeTypes = {
   'image-to-text': markRaw(BaseNode),
   storyboard: markRaw(StoryboardNode),
   'video-editor': markRaw(VideoEditorNode),
+  'video-download': markRaw(VideoDownloadNode),
+  'video-read': markRaw(VideoReadNode),
   'material-list': markRaw(MaterialListNode),
   'material-extract': markRaw(MaterialAiNode),
   'material-save': markRaw(MaterialAiNode),
   'task-list': markRaw(TaskListNode),
   'text-tree': markRaw(TextTreeNode),
   'skill-ref': markRaw(SkillRefNode),
+  'wechat-ilink': markRaw(WechatIlinkNode),
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, markRaw(PublishNode)])),
   ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, markRaw(SearchWorkNode)])),
   ...Object.fromEntries(PREVIEW_WORK_PLATFORMS.map((p) => [p.kind, markRaw(WorkPreviewNode)])),
@@ -253,11 +259,21 @@ const menuItems = computed<MenuItem[]>(() => {
   if (state.kind === 'pane') {
     const inputKinds: NodeKind[] = ['text-input', 'image-input']
     const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
-    const agentKinds: NodeKind[] = ['chat-agent', 'agent', 'agent-memory', 'vector-kb', 'python-scripts', 'ego-skill']
-    const apiKinds: NodeKind[] = ['api-request', 'api-filter']
+    const agentKinds: NodeKind[] = [
+      'chat-agent',
+      'agent',
+      'agent-memory',
+      'vector-kb',
+      'text-tree',
+      'skill-ref',
+      'video-read',
+      'python-scripts',
+      'ego-skill',
+    ]
+    const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
     const previewKinds: NodeKind[] = ['preview', 'json-preview']
     const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
-    const specialKinds = new Set<NodeKind>(['storyboard', 'video-editor'])
+    const specialKinds = new Set<NodeKind>(['storyboard', 'video-editor', 'video-download'])
     const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
     const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
     const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))
@@ -509,7 +525,105 @@ function onDragLeave(event: DragEvent) {
   if (!next || !canvas.value?.contains(next)) dragOver.value = false
 }
 
+function classifyDroppedFile(file: File): 'image' | 'video' | 'audio' | 'html' | 'text' | 'other' {
+  const mime = (file.type || '').toLowerCase()
+  const name = (file.name || '').toLowerCase()
+  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(name)) return 'image'
+  if (mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(name)) return 'video'
+  if (mime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(name)) return 'audio'
+  if (mime === 'text/html' || /\.(html|htm)$/.test(name)) return 'html'
+  if (
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    /\.(txt|md|markdown|json|jsonl|csv|tsv|xml|yml|yaml|log|py|js|ts|tsx|jsx|vue|css|scss|sql|sh|bat|ps1|ini|toml|env|conf)$/.test(
+      name,
+    )
+  ) {
+    return 'text'
+  }
+  return 'other'
+}
+
+async function importDroppedFilesToCanvas(files: File[], clientX: number, clientY: number) {
+  const basePoint = projectPoint(clientX, clientY)
+  let uploadedMedia = false
+
+  await Promise.all(
+    files.map(async (file, idx) => {
+      const pos = {
+        x: basePoint.x - 140 + idx * 36,
+        y: basePoint.y - 60 + idx * 36,
+      }
+      const created = graph.addNode('preview', pos)
+      const title = file.name || '未命名文件'
+      created.data.title = title
+      const fileKind = classifyDroppedFile(file)
+
+      if (fileKind === 'text') {
+        try {
+          const text = await file.text()
+          created.data.locked = true
+          created.data.state = 'done'
+          created.data.progress = 100
+          created.data.previewText = text
+          created.data.outputs = { TEXT: text }
+          graph.dirty = true
+        } catch (err) {
+          created.data.state = 'error'
+          created.data.error = err instanceof Error ? err.message : '读取文本文件失败'
+        }
+        return
+      }
+
+      created.data.state = 'running'
+      created.data.previewText = '正在导入文件…'
+      try {
+        const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+        if (!res.ok || !res.url) {
+          throw new Error(res.error || '导入文件失败')
+        }
+        uploadedMedia = true
+        created.data.locked = true
+        created.data.state = 'done'
+        created.data.progress = 100
+        created.data.previewText = undefined
+        if (fileKind === 'image') {
+          created.data.preview = res.url
+          created.data.outputs = { IMAGE: res.url }
+        } else if (fileKind === 'video') {
+          created.data.outputs = { VIDEO: res.url }
+        } else if (fileKind === 'audio') {
+          created.data.outputs = { AUDIO: res.url }
+        } else if (fileKind === 'html') {
+          created.data.outputs = { HTML: res.url, TEXT: res.url }
+          created.data.previewText = res.url
+        } else {
+          created.data.outputs = { TEXT: res.url, OUT: res.url }
+          created.data.previewText = `[${title}](${res.url})`
+        }
+        graph.dirty = true
+      } catch (err) {
+        created.data.state = 'error'
+        created.data.previewText = undefined
+        created.data.error = err instanceof Error ? err.message : '导入文件失败'
+        toast.push('error', `导入「${title}」失败`, created.data.error)
+      }
+    }),
+  )
+
+  if (uploadedMedia) {
+    void media.refresh()
+  }
+  toast.push(
+    'success',
+    files.length === 1 ? '已导入预览节点' : `已导入 ${files.length} 个预览节点`,
+    files.length === 1 ? `「${files[0].name}」已锁定缓存` : '文件已添加到工作台并锁定',
+  )
+}
+
 function onDrop(event: DragEvent) {
+  event.preventDefault()
   dragOver.value = false
   const mediaRaw = event.dataTransfer?.getData('application/x-createflow-media')
   if (mediaRaw) {
@@ -542,9 +656,16 @@ function onDrop(event: DragEvent) {
   }
 
   const kind = event.dataTransfer?.getData('application/x-createflow-node') as NodeKind | undefined
-  if (!kind || !NODE_DEFS[kind]) return
-  const point = projectPoint(event.clientX, event.clientY)
-  graph.addNode(kind, { x: point.x - 110, y: point.y - 40 })
+  if (kind && NODE_DEFS[kind]) {
+    const point = projectPoint(event.clientX, event.clientY)
+    graph.addNode(kind, { x: point.x - 110, y: point.y - 40 })
+    return
+  }
+
+  const droppedFiles = Array.from(event.dataTransfer?.files ?? [])
+  if (droppedFiles.length > 0) {
+    void importDroppedFilesToCanvas(droppedFiles, event.clientX, event.clientY)
+  }
 }
 
 function tidy() {

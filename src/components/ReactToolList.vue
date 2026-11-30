@@ -4,6 +4,7 @@ import {
   BookOpen,
   Braces,
   Database,
+  Film,
   Globe,
   ImagePlus,
   Lock,
@@ -74,6 +75,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'json-preview') return 'JSON 预览'
   if (kind === 'vector-kb') return '知识库'
   if (kind === 'api-request') return 'API'
+  if (kind === 'video-read') return '读视频'
   return '节点'
 }
 
@@ -125,6 +127,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
                   <Webhook v-else-if="t.kind === 'api-request'" :size="9" />
+                  <Film v-else-if="t.kind === 'video-read'" :size="9" />
                   <Wrench v-else :size="9" />
                   <span>{{ kindLabel(t.kind) }}</span>
                 </span>

@@ -13,6 +13,7 @@ import {
 } from '@lucide/vue'
 import AcpSettings from './AcpSettings.vue'
 import CliSettings from './CliSettings.vue'
+import EmbeddingSettings from './EmbeddingSettings.vue'
 import ModelPickerDialog from './ModelPickerDialog.vue'
 import TtsSettings from './TtsSettings.vue'
 import {
@@ -51,6 +52,9 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 type AddMode = 'catalog' | 'custom'
+type ModelTabId = 'api' | 'embedding' | 'cli' | 'acp' | 'tts'
+
+const activeTab = ref<ModelTabId>('api')
 
 const apiProviders = computed(() =>
   models.providers.filter((provider) => provider.protocol !== 'local-cli' && provider.protocol !== 'acp'),
@@ -576,7 +580,11 @@ function setProtocol(value: string) {
 
 <template>
   <div>
-    <p class="pb-3 text-[11px] leading-[18px] text-ui-500">填入各提供商的 API 密钥即可使用其模型。</p>
+    <!-- 模型配置多 Tab 页 -->
+    <a-tabs v-model:activeKey="activeTab" size="small">
+      <!-- Tab 1：在线 API 模型 -->
+      <a-tab-pane key="api" tab="在线模型">
+        <p class="pb-3 text-[11px] leading-[18px] text-ui-500">填入各提供商的 API 密钥即可使用其模型。</p>
 
     <div class="border-t border-line">
       <template v-for="provider in apiProviders" :key="provider.id">
@@ -1397,21 +1405,28 @@ function setProtocol(value: string) {
         </button>
       </div>
     </div>
+      </a-tab-pane>
 
-    <!-- 本地 CLI -->
-    <div class="mt-6">
-      <CliSettings />
-    </div>
+      <!-- Tab 2：向量模型（Embeddings） -->
+      <a-tab-pane key="embedding" tab="向量模型">
+        <EmbeddingSettings />
+      </a-tab-pane>
 
-    <!-- ACP (Agent Client Protocol) -->
-    <div class="mt-6">
-      <AcpSettings />
-    </div>
+      <!-- Tab 3：本地 CLI -->
+      <a-tab-pane key="cli" tab="本地 CLI">
+        <CliSettings />
+      </a-tab-pane>
 
-    <!-- TTS 语音合成 -->
-    <div class="mt-6">
-      <TtsSettings />
-    </div>
+      <!-- Tab 4：ACP -->
+      <a-tab-pane key="acp" tab="ACP">
+        <AcpSettings />
+      </a-tab-pane>
+
+      <!-- Tab 5：语音 TTS -->
+      <a-tab-pane key="tts" tab="语音 TTS">
+        <TtsSettings />
+      </a-tab-pane>
+    </a-tabs>
 
     <ModelPickerDialog
       :open="pickerOpen"
