@@ -34,6 +34,16 @@ export function getVisualConfigCluster(graph: GraphStore, startNodeId: string): 
   return Array.from(visited)
 }
 
+export function isVisualConfigLocked(raw?: unknown): boolean {
+  if (typeof raw !== 'string' || !raw.trim()) return false
+  try {
+    const parsed = JSON.parse(raw) as { locked?: unknown }
+    return parsed?.locked === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Updates `visualConfig` on `nodeId` and synchronously propagates the same config
  * to all nodes connected via `VISUAL_CONFIG` / `visualConfig` edges (bidirectional).

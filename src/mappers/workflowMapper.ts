@@ -474,7 +474,7 @@ function extractStoryboardLoops(
 }
 
 interface AgentToolEntry {
-  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -617,6 +617,19 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
         continue
       }
 
+      if (src.data.kind === 'system-prompt') {
+        entries.push({
+          toolKind: 'system-prompt',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          content: String(src.data.widgets?.content ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
       if (src.data.kind === 'python-scripts') {
         entries.push({
           toolKind: 'python-scripts',
@@ -648,13 +661,24 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
       }
 
       if (src.data.kind === 'json-preview') {
+        const rawVisualConfig = String(src.data.widgets?.visualConfig ?? '')
+        let configLocked = false
+        if (rawVisualConfig.trim()) {
+          try {
+            const parsed = JSON.parse(rawVisualConfig) as { locked?: unknown }
+            configLocked = parsed?.locked === true
+          } catch {
+            /* ignore */
+          }
+        }
         entries.push({
           toolKind: 'json-preview',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          visualConfig: String(src.data.widgets?.visualConfig ?? ''),
+          locked: src.data.locked === true || configLocked,
+          visualConfig: rawVisualConfig,
           forwardedInputs: {},
         })
         continue
@@ -809,7 +833,9 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
               ? 'audio-tts'
               : src.data.kind === 'video-read'
                 ? 'video-read'
-                : 'node'
+                : src.data.kind === 'subtitle-asr'
+                  ? 'subtitle-asr'
+                  : 'node'
       entries.push({
         toolKind: resolvedToolKind,
         nodeId: src.id,

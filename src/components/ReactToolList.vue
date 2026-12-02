@@ -8,6 +8,7 @@ import {
   Globe,
   ImagePlus,
   Lock,
+  ScrollText,
   Terminal,
   Volume2,
   Webhook,
@@ -70,6 +71,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'text-to-image') return '生图'
   if (kind === 'text-to-audio') return '语音'
   if (kind === 'agent-memory') return '记忆'
+  if (kind === 'system-prompt') return '提示词'
   if (kind === 'python-scripts') return 'Python'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
@@ -122,6 +124,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <ImagePlus v-if="t.kind === 'text-to-image'" :size="9" />
                   <Volume2 v-else-if="t.kind === 'text-to-audio'" :size="9" />
                   <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
+                  <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
                   <Terminal v-else-if="t.kind === 'python-scripts'" :size="9" />
                   <Globe v-else-if="t.kind === 'ego-skill'" :size="9" />
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />

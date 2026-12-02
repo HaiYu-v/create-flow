@@ -1,0 +1,686 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { extname } from 'node:path'
+import {
+  runAgentLoop,
+  type AgentContext,
+  type AgentEvent,
+  type AgentMessage,
+  type AgentTool,
+  type AgentToolResult,
+} from '@mariozechner/pi-agent-core'
+import {
+  getOrCreatePiAgent,
+  savePiSession,
+} from './piSessionStore'
+import {
+  completeSimple,
+  streamSimple,
+  type Api,
+  type AssistantMessage,
+  type Context,
+  type ImageContent,
+  type Message,
+  type Model,
+  type TextContent,
+  type UserMessage,
+} from '@mariozechner/pi-ai'
+import { z } from 'zod'
+import { resolveCachedMediaLocalPath } from './mediaCache'
+
+export interface PiModelBundle {
+  model: Model<Api>
+  apiKey: string
+}
+
+export interface PiToolDef<TInput = any> {
+  description: string
+  inputSchema?: z.ZodTypeAny
+  jsonSchema?: Record<string, unknown>
+  execute: (input: TInput) => Promise<unknown> | unknown
+}
+
+/** Drop-in helper for defining Zod or raw JSON-Schema tools for `pi-agent-core`. */
+export function piTool<TSchema extends z.ZodTypeAny>(def: {
+  description: string
+  inputSchema: TSchema
+  execute: (input: z.infer<TSchema>) => Promise<unknown> | unknown
+}): PiToolDef<z.infer<TSchema>> {
+  return def
+}
+
+export type InputMessageLike = {
+  role: 'user' | 'assistant'
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }>
+}
+
+const resolvedV1BaseUrls = new Map<string, string>()
+
+function isStatus404Or405(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return /\b(404|405)\b/.test(msg)
+}
+
+function nextV1FallbackBundle(bundle: PiModelBundle): PiModelBundle | null {
+  const api = bundle.model.api
+  if (api !== 'openai-completions' && api !== 'openai-responses') return null
+  const cur = bundle.model.baseUrl.replace(/\/+$/, '')
+  if (!cur || cur.endsWith('/v1')) return null
+  const nextUrl = `${cur}/v1`
+  resolvedV1BaseUrls.set(cur, nextUrl)
+  return {
+    ...bundle,
+    model: { ...bundle.model, baseUrl: nextUrl },
+  }
+}
+
+function mapProtocolToPiApi(protocol: string, providerId: string): Api {
+  const p = (protocol || '').trim().toLowerCase()
+  if (p === 'openai-completions') return 'openai-completions'
+  if (p === 'openai-responses') return 'openai-responses'
+  if (p === 'anthropic' || p === 'anthropic-messages') return 'anthropic-messages'
+  if (p === 'google' || p === 'gemini' || p === 'google-generative-ai') return 'google-generative-ai'
+
+  const prov = (providerId || '').toLowerCase()
+  if (prov.includes('anthropic') || prov.includes('claude')) {
+    return 'anthropic-messages'
+  }
+  if (prov.includes('google') || prov.includes('gemini')) {
+    return 'google-generative-ai'
+  }
+  return 'openai-completions'
+}
+
+export function buildPiModel(
+  cfg: { baseUrl: string; apiKey: string; protocol: string },
+  modelId: string,
+  providerId = 'custom',
+  runId = '',
+  stepId = '',
+): PiModelBundle {
+  const api = mapProtocolToPiApi(cfg.protocol, providerId)
+  let baseUrl = cfg.baseUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(chat\/completions|responses|messages)$/i, '')
+  if (api === 'anthropic-messages') {
+    baseUrl = baseUrl.replace(/\/v1$/i, '')
+  } else if (resolvedV1BaseUrls.has(baseUrl)) {
+    baseUrl = resolvedV1BaseUrls.get(baseUrl)!
+  }
+  const isOpenCode = baseUrl.toLowerCase().includes('opencode.ai')
+  const headers: Record<string, string> | undefined = isOpenCode
+    ? {
+        'x-opencode-session': runId || `cf-${Date.now().toString(36)}`,
+        'x-opencode-request': `${stepId || 'req'}-${Date.now().toString(36)}`,
+      }
+    : undefined
+
+  const model: Model<Api> = {
+    id: modelId,
+    name: modelId,
+    api,
+    provider: providerId || 'custom',
+    baseUrl,
+    reasoning: false,
+    input: ['text', 'image'],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 128_000,
+    maxTokens: 8192,
+    ...(headers ? { headers } : {}),
+  }
+
+  return { model, apiKey: cfg.apiKey }
+}
+
+function mimeFromExt(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  if (ext === '.png') return 'image/png'
+  if (ext === '.webp') return 'image/webp'
+  if (ext === '.gif') return 'image/gif'
+  if (ext === '.bmp') return 'image/bmp'
+  return 'image/jpeg'
+}
+
+/** Converts a `data:` URL, `/api/media/...` local cache URL, local path, or HTTP URL into pi-ai `ImageContent`. */
+export async function toPiImageContent(src: string): Promise<ImageContent | null> {
+  const trimmed = (src ?? '').trim()
+  if (!trimmed) return null
+
+  // 1. data:image/...;base64,...
+  const dataMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/i.exec(trimmed)
+  if (dataMatch) {
+    return {
+      type: 'image',
+      mimeType: dataMatch[1].toLowerCase(),
+      data: dataMatch[2].replace(/\s+/g, ''),
+    }
+  }
+
+  // 2. Local cached media (/api/media/...) or direct file path
+  const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
+  if (localPath && existsSync(localPath)) {
+    try {
+      const buf = readFileSync(localPath)
+      return {
+        type: 'image',
+        mimeType: mimeFromExt(localPath),
+        data: buf.toString('base64'),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  // 3. Remote HTTP(S) image
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const resp = await fetch(trimmed, { redirect: 'follow', signal: AbortSignal.timeout(30_000) })
+      if (!resp.ok) return null
+      const ct = (resp.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+      const buf = Buffer.from(await resp.arrayBuffer())
+      return {
+        type: 'image',
+        mimeType: ct.startsWith('image/') ? ct : mimeFromExt(trimmed.split('?')[0]),
+        data: buf.toString('base64'),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  return null
+}
+
+function makeAssistantHistoryMessage(text: string, bundle: PiModelBundle, ts: number): AssistantMessage {
+  return {
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: bundle.model.api,
+    provider: bundle.model.provider,
+    model: bundle.model.id,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'stop',
+    timestamp: ts,
+  }
+}
+
+export async function toPiMessages(
+  input: { prompt?: string; messages?: InputMessageLike[] },
+  bundle: PiModelBundle,
+): Promise<Message[]> {
+  const now = Date.now()
+  if (Array.isArray(input.messages) && input.messages.length > 0) {
+    const out: Message[] = []
+    for (let i = 0; i < input.messages.length; i += 1) {
+      const m = input.messages[i]
+      const ts = now - (input.messages.length - i) * 10
+      if (m.role === 'assistant') {
+        const text =
+          typeof m.content === 'string'
+            ? m.content
+            : m.content
+                .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+                .map((p) => p.text)
+                .join('\n')
+        out.push(makeAssistantHistoryMessage(text, bundle, ts))
+      } else if (typeof m.content === 'string') {
+        out.push({ role: 'user', content: m.content, timestamp: ts })
+      } else {
+        const parts: Array<TextContent | ImageContent> = []
+        for (const p of m.content) {
+          if (p.type === 'text') {
+            parts.push({ type: 'text', text: p.text })
+          } else if (p.type === 'image') {
+            const img = await toPiImageContent(p.image)
+            if (img) parts.push(img)
+          }
+        }
+        out.push({
+          role: 'user',
+          content: parts.length > 0 ? parts : '',
+          timestamp: ts,
+        })
+      }
+    }
+    return out
+  }
+
+  return [{ role: 'user', content: input.prompt ?? '', timestamp: now }]
+}
+
+function extractAssistantText(msg: AssistantMessage): { text: string; reasoning: string } {
+  let text = ''
+  let reasoning = ''
+  for (const block of msg.content) {
+    if (block.type === 'text') text += block.text
+    else if (block.type === 'thinking') reasoning += block.thinking
+  }
+  return { text, reasoning }
+}
+
+/** One-shot non-streaming text/vision completion via `@mariozechner/pi-ai`. */
+export async function piCompleteText(opts: {
+  bundle: PiModelBundle
+  system?: string
+  prompt?: string
+  messages?: InputMessageLike[]
+  temperature?: number
+  maxTokens?: number
+  signal?: AbortSignal
+}): Promise<{ text: string; reasoning: string }> {
+  const messages = await toPiMessages(
+    { prompt: opts.prompt, messages: opts.messages },
+    opts.bundle,
+  )
+  const ctx: Context = {
+    ...(opts.system ? { systemPrompt: opts.system } : {}),
+    messages,
+  }
+  const runCall = async (bundle: PiModelBundle) => {
+    const res = await completeSimple(bundle.model, ctx, {
+      apiKey: bundle.apiKey,
+      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })
+    if (res.stopReason === 'error') {
+      throw new Error(res.errorMessage || '模型调用失败')
+    }
+    return extractAssistantText(res)
+  }
+
+  try {
+    return await runCall(opts.bundle)
+  } catch (err) {
+    if (!opts.signal?.aborted && isStatus404Or405(err)) {
+      const retryBundle = nextV1FallbackBundle(opts.bundle)
+      if (retryBundle) return await runCall(retryBundle)
+    }
+    throw err
+  }
+}
+
+/** Streaming text/vision completion via `@mariozechner/pi-ai`. */
+export async function piStreamText(opts: {
+  bundle: PiModelBundle
+  system?: string
+  prompt?: string
+  messages?: InputMessageLike[]
+  temperature?: number
+  maxTokens?: number
+  signal?: AbortSignal
+  onText?: (fullText: string) => void
+  onReasoning?: (fullReasoning: string) => void
+}): Promise<{ text: string; reasoning: string }> {
+  const messages = await toPiMessages(
+    { prompt: opts.prompt, messages: opts.messages },
+    opts.bundle,
+  )
+  const ctx: Context = {
+    ...(opts.system ? { systemPrompt: opts.system } : {}),
+    messages,
+  }
+  const runStream = async (bundle: PiModelBundle) => {
+    const stream = streamSimple(bundle.model, ctx, {
+      apiKey: bundle.apiKey,
+      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })
+
+    let text = ''
+    let reasoning = ''
+    let lastEmit = 0
+
+    for await (const ev of stream) {
+      if (ev.type === 'text_delta') {
+        text += ev.delta
+        const now = Date.now()
+        if (opts.onText && now - lastEmit >= 40) {
+          lastEmit = now
+          opts.onText(text)
+        }
+      } else if (ev.type === 'thinking_delta') {
+        reasoning += ev.delta
+        const now = Date.now()
+        if (opts.onReasoning && now - lastEmit >= 40) {
+          lastEmit = now
+          opts.onReasoning(reasoning)
+        }
+      } else if (ev.type === 'error') {
+        throw new Error(ev.error.errorMessage || '模型流式调用失败')
+      }
+    }
+
+    const finalMsg = await stream.result()
+    if (finalMsg.stopReason === 'error') {
+      throw new Error(finalMsg.errorMessage || '模型流式调用失败')
+    }
+    const extracted = extractAssistantText(finalMsg)
+    const finalText = extracted.text || text
+    const finalReasoning = extracted.reasoning || reasoning
+    if (finalText) opts.onText?.(finalText)
+    return { text: finalText, reasoning: finalReasoning }
+  }
+
+  try {
+    return await runStream(opts.bundle)
+  } catch (err) {
+    if (!opts.signal?.aborted && isStatus404Or405(err)) {
+      const retryBundle = nextV1FallbackBundle(opts.bundle)
+      if (retryBundle) return await runStream(retryBundle)
+    }
+    throw err
+  }
+}
+
+function zodToJsonSchemaObj(schema?: z.ZodTypeAny): Record<string, unknown> {
+  if (!schema) return { type: 'object', properties: {} }
+  try {
+    const raw = z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>
+    // Strip $schema to keep provider compatibility clean
+    const { $schema: _s, ...rest } = raw
+    return rest
+  } catch {
+    return { type: 'object', properties: {} }
+  }
+}
+
+/** Converts CreateFlow's tool dictionary into native `pi-agent-core` `AgentTool[]`. */
+export function convertToPiAgentTools(tools: Record<string, PiToolDef>): AgentTool<any>[] {
+  const out: AgentTool<any>[] = []
+  for (const [name, def] of Object.entries(tools)) {
+    const parameters = (def.jsonSchema ?? zodToJsonSchemaObj(def.inputSchema)) as any
+    out.push({
+      name,
+      label: name,
+      description: def.description,
+      parameters,
+      execute: async (_toolCallId, params): Promise<AgentToolResult<unknown>> => {
+        let parsedParams: unknown = params ?? {}
+        if (def.inputSchema) {
+          const parsed = def.inputSchema.safeParse(parsedParams)
+          if (parsed.success) {
+            parsedParams = parsed.data
+          }
+        }
+        const rawRes = await def.execute(parsedParams)
+        const text =
+          typeof rawRes === 'string'
+            ? rawRes
+            : JSON.stringify(rawRes ?? { ok: true })
+        return {
+          content: [{ type: 'text', text }],
+          details: rawRes,
+        }
+      },
+    })
+  }
+  return out
+}
+
+/**
+ * Unified agent loop powered by `@mariozechner/pi-agent-core`'s `runAgentLoop`.
+ * Supports multi-turn history, multimodal images, dynamic tool injection, maxSteps,
+ * early stop conditions, and streaming text/tool callbacks.
+ */
+export async function piRunAgent(opts: {
+  bundle: PiModelBundle
+  system: string
+  prompt?: string
+  messages?: InputMessageLike[]
+  tools?: Record<string, PiToolDef>
+  maxSteps?: number
+  temperature?: number
+  maxTokens?: number
+  signal?: AbortSignal
+  shouldStop?: () => boolean
+  stopOnToolNames?: string[]
+  /** When set, Pi's stateful Agent + SQLite store owns and persists the session transcript. */
+  sessionId?: string
+  nodeId?: string
+  sessionTitle?: string
+  summary?: string
+  /** Replace Pi's stored history with `messages` before running (e.g. edit-and-resend / regenerate). */
+  resetHistory?: boolean
+  onText?: (fullText: string) => void
+  onReasoning?: (fullReasoning: string) => void
+  onEvent?: (ev: AgentEvent) => void
+}): Promise<{ text: string; steps: number; messages: AgentMessage[]; sessionMessageCount?: number }> {
+  const allMessages = await toPiMessages(
+    { prompt: opts.prompt, messages: opts.messages },
+    opts.bundle,
+  )
+
+  // Split history vs the final prompt message(s) for `runAgentLoop`
+  let history: Message[] = []
+  let prompts: UserMessage[] = []
+  if (allMessages.length > 0 && allMessages[allMessages.length - 1].role === 'user') {
+    history = allMessages.slice(0, -1)
+    prompts = [allMessages[allMessages.length - 1] as UserMessage]
+  } else {
+    history = allMessages
+    prompts = [{ role: 'user', content: opts.prompt ?? '', timestamp: Date.now() }]
+  }
+
+  const piTools = opts.tools ? convertToPiAgentTools(opts.tools) : []
+  const maxTurns =
+    typeof opts.maxSteps === 'number' && Number.isFinite(opts.maxSteps) && opts.maxSteps > 0
+      ? Math.max(1, Math.round(opts.maxSteps))
+      : Number.POSITIVE_INFINITY
+  const stopNames = new Set(opts.stopOnToolNames ?? [])
+
+  // Stateful Pi session management: reuse Pi's Agent transcript (including prior tool calls/results)
+  const sessionId = opts.sessionId?.trim() || ''
+  const sessionAgent = sessionId ? getOrCreatePiAgent(sessionId) : null
+  let baseMessages: AgentMessage[] = history
+  if (sessionAgent) {
+    if (opts.resetHistory) {
+      sessionAgent.state.messages = [...history]
+    } else if (sessionAgent.state.messages.length === 0 && history.length > 0) {
+      // Cold-start migration or initial memory/upstream seed messages
+      sessionAgent.state.messages = [...history]
+    }
+    sessionAgent.state.systemPrompt = opts.system
+    sessionAgent.state.model = opts.bundle.model
+    sessionAgent.state.tools = piTools
+    baseMessages = [...sessionAgent.state.messages]
+  }
+
+  let turnCount = 0
+  let latestAssistantText = ''
+  let streamingText = ''
+  let streamingReasoning = ''
+  let lastEmit = 0
+  let fatalError = ''
+
+  const context: AgentContext = {
+    systemPrompt: opts.system,
+    messages: baseMessages,
+    tools: piTools,
+  }
+
+  const newMessages = await runAgentLoop(
+    prompts,
+    context,
+    {
+      model: opts.bundle.model,
+      apiKey: opts.bundle.apiKey,
+      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      convertToLlm: (msgs) =>
+        msgs.filter(
+          (m): m is Message =>
+            m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
+        ),
+      shouldStopAfterTurn: ({ message, toolResults }) => {
+        turnCount += 1
+        if (message.stopReason === 'error') {
+          fatalError = message.errorMessage || '智能体执行失败'
+          return true
+        }
+        if (opts.shouldStop?.()) return true
+        if (stopNames.size > 0 && toolResults.some((tr) => stopNames.has(tr.toolName))) {
+          return true
+        }
+        if (turnCount >= maxTurns) return true
+        return false
+      },
+    },
+    (ev) => {
+      opts.onEvent?.(ev)
+      if (ev.type === 'message_start' && ev.message.role === 'assistant') {
+        streamingText = ''
+        streamingReasoning = ''
+      } else if (ev.type === 'message_update') {
+        const ae = ev.assistantMessageEvent
+        if (ae.type === 'text_delta') {
+          streamingText += ae.delta
+          const now = Date.now()
+          if (opts.onText && now - lastEmit >= 40) {
+            lastEmit = now
+            opts.onText(streamingText)
+          }
+        } else if (ae.type === 'thinking_delta') {
+          streamingReasoning += ae.delta
+          const now = Date.now()
+          if (opts.onReasoning && now - lastEmit >= 40) {
+            lastEmit = now
+            opts.onReasoning(streamingReasoning)
+          }
+        }
+      } else if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+        const am = ev.message as AssistantMessage
+        if (am.stopReason === 'error') {
+          fatalError = am.errorMessage || '智能体调用模型失败'
+        }
+        const extracted = extractAssistantText(am)
+        if (extracted.text.trim()) {
+          latestAssistantText = extracted.text
+          opts.onText?.(latestAssistantText)
+        }
+      }
+    },
+    opts.signal,
+  )
+
+  if (fatalError && !latestAssistantText && !opts.shouldStop?.()) {
+    if (!opts.signal?.aborted && isStatus404Or405(fatalError)) {
+      const retryBundle = nextV1FallbackBundle(opts.bundle)
+      if (retryBundle) {
+        return await piRunAgent({ ...opts, bundle: retryBundle })
+      }
+    }
+    throw new Error(fatalError)
+  }
+
+  if (sessionAgent && sessionId && newMessages.length > 0) {
+    sessionAgent.state.messages = [...baseMessages, ...newMessages]
+    savePiSession(sessionId, {
+      nodeId: opts.nodeId,
+      title: opts.sessionTitle,
+      summary: opts.summary,
+      messages: [...sessionAgent.state.messages],
+    })
+  }
+
+  return {
+    text: latestAssistantText,
+    steps: Math.max(1, turnCount),
+    messages: newMessages,
+    ...(sessionAgent ? { sessionMessageCount: sessionAgent.state.messages.length } : {}),
+  }
+}
+
+export interface PiSystemPromptOptions {
+  /** Custom preamble overriding Pi's default preamble. */
+  customPrompt?: string
+  /** Force exact full system prompt (opaque override, e.g. from SystemPrompt node). */
+  forceSystemPrompt?: string
+  /** Registered tools map to build Pi's `<tools>` section. */
+  tools?: Record<string, PiToolDef>
+  /** Extra guideline bullets appended to Pi's `<rules>` section. */
+  promptGuidelines?: string[]
+  /** Optional user-defined extra prompt appended as `<addendum>`. */
+  appendSystemPrompt?: string
+  /** Additional XML-wrapped sections keyed by tag name (e.g. `tool_context`, `storyboard`, `summary`). */
+  sections?: Record<string, string | undefined>
+  /** Working directory (formatted with forward slashes, matching Pi). */
+  cwd?: string
+}
+
+const PI_DEFAULT_PREAMBLE =
+  'You are an assistant running inside pi, an agent harness inside CreateFlow. Help users inspect context, run tools, and complete tasks.'
+
+/**
+ * Build a minimal, section-structured system prompt modeled directly on Pi's
+ * `packages/coding-agent/src/core/system-prompt.ts` (`preamble` + XML-tagged sections).
+ */
+export function buildPiSystemPrompt(opts: PiSystemPromptOptions = {}): string {
+  if (opts.forceSystemPrompt !== undefined) {
+    return opts.forceSystemPrompt
+  }
+
+  const promptSections: Record<string, string> = {}
+  promptSections.preamble = opts.customPrompt?.trim() || PI_DEFAULT_PREAMBLE
+
+  if (!opts.customPrompt?.trim()) {
+    const toolEntries = Object.entries(opts.tools ?? {})
+    const toolLines =
+      toolEntries.length > 0
+        ? toolEntries
+            .map(([name, def]) => {
+              const snippet = (def.description || '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 140)
+              return snippet ? `- ${name}: ${snippet}` : `- ${name}`
+            })
+            .join('\n')
+        : '(none)'
+    promptSections.tools = `${toolLines}\n\nAdditional tools may be available.`
+
+    const rules: string[] = []
+    const seen = new Set<string>()
+    const addRule = (rule: string) => {
+      const normalized = rule.trim()
+      if (!normalized || seen.has(normalized)) return
+      seen.add(normalized)
+      rules.push(normalized)
+    }
+    for (const r of opts.promptGuidelines ?? []) addRule(r)
+    addRule('Be concise in your responses')
+    addRule('Show file paths clearly when working with files')
+    promptSections.rules = rules.map((r) => `- ${r}`).join('\n')
+  }
+
+  if (opts.appendSystemPrompt?.trim()) {
+    promptSections.addendum = opts.appendSystemPrompt.trim()
+  }
+
+  if (opts.cwd?.trim()) {
+    promptSections.cwd = opts.cwd.trim().replace(/\\/g, '/')
+  }
+
+  for (const [name, content] of Object.entries(opts.sections ?? {})) {
+    const trimmed = content?.trim()
+    if (trimmed && name !== 'preamble') {
+      promptSections[name] = trimmed
+    }
+  }
+
+  const parts: string[] = [promptSections.preamble]
+  for (const [name, content] of Object.entries(promptSections)) {
+    if (name !== 'preamble') {
+      parts.push(`<${name}>\n${content}\n</${name}>`)
+    }
+  }
+  return parts.join('\n\n')
+}

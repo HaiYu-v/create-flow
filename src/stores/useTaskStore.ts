@@ -9,6 +9,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
+import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 
 export type TaskStatus = 'idle' | 'running' | 'success' | 'error'
 export type LogLevel = 'info' | 'ok' | 'warn' | 'error' | 'run'
@@ -153,6 +154,11 @@ export const useTaskStore = defineStore('task', () => {
                     continue
                   }
                   if (target.data.locked === true) continue
+                  if (p.key === 'visualConfig') {
+                    if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
+                    syncConnectedVisualConfig(graph, target.id, String(p.value))
+                    continue
+                  }
                   target.data.widgets = { ...target.data.widgets, [p.key]: p.value }
                   graph.dirty = true
                 }

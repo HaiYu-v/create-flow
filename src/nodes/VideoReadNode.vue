@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, watchEffect } from 'vue'
-import { Film, Grid2x2, Sparkles } from '@lucide/vue'
+import { Grid2x2, Sparkles } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -43,32 +43,10 @@ watchEffect(() => {
   }
 })
 
-const quality = computed({
-  get: () => String(props.data.widgets.quality ?? 'standard'),
-  set: (v: string) => graph.updateWidget(props.id, 'quality', v),
-})
-
-const mode = computed({
-  get: () => String(props.data.widgets.mode ?? 'grid'),
-  set: (v: string) => graph.updateWidget(props.id, 'mode', v),
-})
-
-const maxSheets = computed({
-  get: () => Number(props.data.widgets.maxSheets ?? 6) || 6,
-  set: (v: number) => {
-    const n = Number.isFinite(v) ? Math.min(20, Math.max(1, Math.round(v))) : 6
-    graph.updateWidget(props.id, 'maxSheets', n)
-  },
-})
-
 const prompt = computed({
   get: () => String(props.data.widgets.prompt ?? ''),
   set: (v: string) => graph.updateWidget(props.id, 'prompt', v),
 })
-
-const hasUpstreamVideo = computed(() =>
-  graph.edges.some((e) => e.target === props.id && e.targetHandle === 'video'),
-)
 
 const sheets = computed<ContactSheetPreview[]>(() => {
   const raw = String(props.data.outputs?.SHEETS || props.data.widgets.sheetsJson || '').trim()
@@ -98,71 +76,28 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
-        <!-- 视觉模型选择 + 清晰度 + 模式 + 宫格上限 -->
-        <div class="grid grid-cols-[minmax(0,1fr)_64px_56px_42px] gap-1">
-          <select
-            v-model="model"
-            class="field h-[24px] w-full px-1.5 text-[10px]"
-            title="视觉分析模型"
-          >
-            <option v-if="visionModelGroups.length === 0" value="">未配置视觉模型</option>
-            <optgroup v-for="group in visionModelGroups" :key="group.id" :label="group.name">
-              <option v-for="m in group.models" :key="m.id" :value="m.id">
-                {{ m.name || m.id }}
-              </option>
-            </optgroup>
-          </select>
-
-          <select
-            v-model="quality"
-            class="field h-[24px] w-full px-1 text-[10px]"
-            title="画布清晰度（对齐 42px patch 网格）"
-          >
-            <option value="low">省流</option>
-            <option value="standard">标准</option>
-            <option value="high">高清</option>
-          </select>
-
-          <select
-            v-model="mode"
-            class="field h-[24px] w-full px-1 text-[10px]"
-            title="抽帧模式：宫格拼图 / 单帧场景"
-          >
-            <option value="grid">宫格</option>
-            <option value="scene">单帧</option>
-          </select>
-
-          <input
-            type="number"
-            min="1"
-            max="20"
-            step="1"
-            :value="maxSheets"
-            title="最多生成张数（1-20）"
-            class="field mono h-[24px] w-full px-1 text-center text-[10px]"
-            @change="maxSheets = Number(($event.target as HTMLInputElement).value)"
-          />
-        </div>
+        <!-- 视觉模型选择 -->
+        <select
+          v-model="model"
+          class="field h-[26px] w-full px-2 text-[10.5px]"
+          title="视觉分析模型"
+        >
+          <option v-if="visionModelGroups.length === 0" value="">未配置视觉模型</option>
+          <optgroup v-for="group in visionModelGroups" :key="group.id" :label="group.name">
+            <option v-for="m in group.models" :key="m.id" :value="m.id">
+              {{ m.name || m.id }}
+            </option>
+          </optgroup>
+        </select>
 
         <!-- 分析提示词 -->
         <a-textarea
           v-model:value="prompt"
           :auto-size="{ minRows: 2, maxRows: 4 }"
           size="small"
-          placeholder="分析要求（可选），例如：按时间线总结画面内容、提取字幕文字与重点步骤…"
+          placeholder="分析要求（可选）"
           class="text-[11px]"
         />
-
-        <!-- 输入状态提示 -->
-        <div
-          v-if="!hasUpstreamVideo && sheets.length === 0"
-          class="flex items-center gap-1.5 rounded-lg bg-ui-900/60 px-2.5 py-1.5 text-[10.5px] text-ui-400"
-        >
-          <span class="flex items-center justify-center text-sky-400">
-            <Film :size="12" />
-          </span>
-          <span>可连入上游视频直接分析，或从顶部「技能」口连入智能体按需读视频 / 单帧精看</span>
-        </div>
 
         <!-- 抽帧宫格缩略图预览区 -->
         <div v-if="sheets.length > 0" class="flex flex-col gap-1.5">
@@ -171,7 +106,7 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
               <span class="flex items-center justify-center text-sky-400">
                 <Grid2x2 :size="11" />
               </span>
-              <span>已提取 {{ totalFrames }} 帧 · {{ sheets.length }} 张{{ mode === 'scene' ? '场景图' : '宫格图' }}</span>
+              <span>已提取 {{ totalFrames }} 帧 · {{ sheets.length }} 张宫格图</span>
             </div>
             <span class="text-ui-500">点击放大</span>
           </div>

@@ -2,11 +2,23 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
-import { generateText, hasToolCall, stepCountIs, streamText, tool, type Tool } from 'ai'
-import { createAnthropic } from '@ai-sdk/anthropic'
-import { createGoogleGenerativeAI } from '@ai-sdk/google'
-import { createOpenAI } from '@ai-sdk/openai'
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import {
+  buildPiModel,
+  piCompleteText,
+  piRunAgent,
+  piStreamText,
+  piTool as tool,
+  toPiMessages,
+  type PiToolDef as Tool,
+} from './piRuntime'
+import {
+  estimatePiContextTokens,
+  getOrCreatePiAgent,
+  PI_DEFAULT_COMPACTION_SETTINGS,
+  piMessagesToPlainTurns,
+  replacePiSessionMessages,
+  shouldCompactPiContext,
+} from './piSessionStore'
 import { z } from 'zod'
 import type { AcpConfig, CliConfig } from '../src/types/model'
 import type { PlanStep } from '../src/types/plan'
@@ -38,6 +50,7 @@ import {
   type VideoReadMode,
   type VideoReadQuality,
 } from './videoReadRunner'
+import { runLocalWhisperGpu } from './whisperRunner'
 import {
   ApiFilterReactAgent,
   ChatAgentRunner,
@@ -159,38 +172,7 @@ function buildLanguageModel(
   runId: string,
   stepId: string,
 ) {
-  const customFetch = makeProviderFetch(cfg.baseUrl, runId, `${runId}-${stepId}`)
-  if (cfg.protocol === 'anthropic-messages') {
-    const anthropic = createAnthropic({
-      baseURL: cfg.baseUrl.endsWith('/v1') ? cfg.baseUrl : `${cfg.baseUrl}/v1`,
-      apiKey: cfg.apiKey,
-      fetch: customFetch,
-    })
-    return anthropic(modelId)
-  }
-  if (cfg.protocol === 'gemini') {
-    const google = createGoogleGenerativeAI({
-      baseURL: cfg.baseUrl,
-      apiKey: cfg.apiKey,
-      fetch: customFetch,
-    })
-    return google(modelId)
-  }
-  if (cfg.protocol === 'openai-responses') {
-    const openai = createOpenAI({
-      baseURL: cfg.baseUrl,
-      apiKey: cfg.apiKey,
-      fetch: customFetch,
-    })
-    return openai.responses(modelId)
-  }
-  const compat = createOpenAICompatible({
-    name: providerName || 'custom',
-    baseURL: cfg.baseUrl,
-    apiKey: cfg.apiKey,
-    fetch: customFetch,
-  })
-  return compat.chatModel(modelId)
+  return buildPiModel(cfg, modelId, providerName, runId, stepId)
 }
 
 function parseCliConfig(raw: string): CliConfig | null {
@@ -313,94 +295,83 @@ async function callAiText(
     step.id,
   )
 
-  const result = imageUrl
-    ? streamText({
-        model,
-        ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
-        maxOutputTokens,
-        temperature,
-        ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
+  let text = ''
+  let reasoning = ''
+
+  const inputPayload = imageUrl
+    ? {
         messages: [
           {
-            role: 'user',
+            role: 'user' as const,
             content: [
-              { type: 'text', text: prompt },
-              { type: 'image', image: imageUrl },
+              { type: 'text' as const, text: prompt },
+              { type: 'image' as const, image: imageUrl },
             ],
           },
         ],
-      })
-    : streamText({
-        model,
-        ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
-        maxOutputTokens,
-        temperature,
-        ...(tools ? { tools, stopWhen: stepCountIs(12) } : {}),
-        prompt,
-      })
+      }
+    : { prompt }
 
-  let text = ''
-  let reasoning = ''
-  let lastEmit = 0
-
-  const emitPreview = (force = false) => {
-    if (!onStreamText) return
-    const now = Date.now()
-    if (!force && now - lastEmit < 40) return
-    lastEmit = now
-    if (text) {
-      onStreamText(text)
-    } else if (reasoning) {
-      onStreamText(`> 思考中…\n\n${reasoning}`)
-    }
+  const onText = (full: string) => {
+    text = full
+    onStreamText?.(full)
+  }
+  const onReasoning = (full: string) => {
+    reasoning = full
+    if (!text) onStreamText?.(`> 思考中…\n\n${full}`)
   }
 
-  for await (const rawPart of result.fullStream) {
-    const part = rawPart as { type: string; text?: string; delta?: string; error?: unknown }
-    if (part.type === 'text-delta') {
-      const chunk = part.text ?? part.delta ?? ''
-      if (chunk) {
-        text += chunk
-        emitPreview()
-      }
-    } else if (part.type === 'reasoning-delta') {
-      const chunk = part.text ?? part.delta ?? ''
-      if (chunk) {
-        reasoning += chunk
-        emitPreview()
-      }
-    } else if (part.type === 'error') {
-      const err = part.error
-      throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : JSON.stringify(err))
-    }
+  if (tools && Object.keys(tools).length > 0) {
+    const res = await piRunAgent({
+      bundle: model,
+      system: requireJson ? REQUIRE_JSON_SYSTEM_RULE : '',
+      ...inputPayload,
+      tools,
+      maxSteps: 12,
+      temperature,
+      maxTokens: maxOutputTokens,
+      onText,
+      onReasoning,
+    })
+    text = res.text || text
+  } else {
+    const res = await piStreamText({
+      bundle: model,
+      ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
+      ...inputPayload,
+      temperature,
+      maxTokens: maxOutputTokens,
+      onText,
+      onReasoning,
+    })
+    text = res.text || text
+    reasoning = res.reasoning || reasoning
   }
-
-  const finishReason = await result.finishReason
 
   if (!text.trim()) {
     if (reasoning.trim()) {
       text = `> 提示：模型在思考阶段耗尽了字数上限（${maxOutputTokens}），未输出正文。请调大该节点的「字数上限」后重试。\n\n${reasoning}`
-      emitPreview(true)
+      onStreamText?.(text)
       return {
         handled: true,
         outputs: { TEXT: text },
         previewText: text,
-        logMessage: `模型思考耗尽字数上限 (${maxOutputTokens}, finishReason=${finishReason})`,
+        logMessage: `模型思考耗尽字数上限 (${maxOutputTokens})`,
       }
     }
-    throw new Error(`模型返回空内容 (model=${modelId}, finishReason=${finishReason})`)
+    throw new Error(`模型返回空内容 (model=${modelId})`)
   }
 
   if (requireJson) {
     let parsed = extractStrictJson(text)
     if (!parsed.ok) {
       onStreamText?.('下游已接入 JSON 预览，正在自动修正为合法 JSON…')
-      const repair = await generateText({
-        model,
+      const repair = await piCompleteText({
+        bundle: model,
         system: REQUIRE_JSON_SYSTEM_RULE,
         prompt: `请将以下内容整理并转换为严格合法的纯 JSON（推荐对象数组 [...] 或对象 {...}），不要包含任何 Markdown 代码块或解释文字：\n\n${text}`,
         temperature: 0.1,
-        maxOutputTokens: Math.max(maxOutputTokens, 2048),
+        maxTokens: Math.max(maxOutputTokens, 2048),
       })
       parsed = extractStrictJson(repair.text)
     }
@@ -408,16 +379,16 @@ async function callAiText(
       throw new Error(`节点「${step.title}」下游已接入「JSON 预览」，但模型未能生成合法的 JSON 数据`)
     }
     text = parsed.formatted
-    emitPreview(true)
+    onStreamText?.(text)
     return {
       handled: true,
       outputs: { TEXT: text, JSON: text },
       previewText: text,
-      logMessage: `Vercel AI SDK (${modelId}) 生成了 JSON（${text.length} 字）`,
+      logMessage: `pi-ai (${modelId}) 生成了 JSON（${text.length} 字）`,
     }
   }
 
-  emitPreview(true)
+  onStreamText?.(text)
   return {
     handled: true,
     outputs: { TEXT: text },
@@ -923,20 +894,21 @@ ${script}`
    - 任何 lockText=true 的分镜绝对不要修改或删除，围绕它们做好前后衔接即可。
 3. 拆解完成后，先核对分镜列表是否完整覆盖文案每一段；确认无遗漏后调用 finish_storyboard 结束。${sys ? `\n\n统一提示词与属性要求：${sys}` : ''}`
 
-  const result = await generateText({
-    model,
+  const result = await piRunAgent({
+    bundle: model,
     system: systemPrompt,
     prompt: `请根据以下文案拆解并完善分镜表：\n\n${script}`,
     tools,
     temperature: 0.7,
-    maxOutputTokens: 4096,
-    stopWhen: [stepCountIs(30), hasToolCall('finish_storyboard')],
+    maxTokens: 4096,
+    maxSteps: 30,
+    stopOnToolNames: ['finish_storyboard'],
   })
 
   if (mutated) {
     return {
       rows: working,
-      note: `ReAct ${result.steps.length} 步拆解完成`,
+      note: `ReAct ${result.steps} 步拆解完成`,
     }
   }
 
@@ -970,7 +942,7 @@ ${script}`
   }
 
   throw new Error(
-    `分镜 ReAct 未生成任何分镜（model=${textModelId}，steps=${result.steps.length}）`,
+    `分镜 ReAct 未生成任何分镜（model=${textModelId}，steps=${result.steps}）`,
   )
 }
 
@@ -1834,9 +1806,7 @@ export async function runAutoExecutor(
       }
       const rawSys = paramStr(step, 'systemPrompt')
       const rawPrompt = paramStr(step, 'prompt')
-      const rawMaxSteps = Number(step.params?.maxSteps)
-      const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(99, Math.round(rawMaxSteps)) : 99
+      const maxSteps = undefined
 
       const namedInputs: Record<string, string> = {}
       for (const [k, v] of Object.entries(resolvedInputs)) {
@@ -2039,9 +2009,7 @@ export async function runAutoExecutor(
       // Pipeline run mode: if upstream prompt/media inputs are wired, run one ReAct turn in the active session;
       // otherwise pass through the active session's latest assistant reply to downstream nodes.
       const modelId = paramStr(step, 'model')
-      const rawMaxSteps = Number(step.params?.maxSteps)
-      const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(99, Math.round(rawMaxSteps)) : 99
+      const maxSteps = undefined
 
       interface StoredSession {
         id: string
@@ -2754,6 +2722,64 @@ export async function runAutoExecutor(
       return await dlAgent.execute()
     }
 
+    case 'subtitle-asr': {
+      const mediaSource = (
+        resolvedInputs.media ??
+        resolvedInputs.video ??
+        resolvedInputs.audio ??
+        ''
+      ).trim()
+      if (!mediaSource) {
+        throw new Error('缺少音视频输入：请将视频或音频节点连入「字幕识别」的输入口')
+      }
+      const model = paramStr(step, 'model', 'small') || 'small'
+      const language = paramStr(step, 'language', 'auto') || 'auto'
+      const initialPrompt = (resolvedInputs.prompt ?? '').trim() || paramStr(step, 'initialPrompt')
+      const vadRaw = step.params?.vadFilter
+      const vadFilter = vadRaw === false || vadRaw === 'false' ? false : true
+
+      onStreamText?.(`正在启动本机 Whisper（${model} · CUDA）…`)
+      const res = await runLocalWhisperGpu({
+        mediaSource,
+        model,
+        language,
+        initialPrompt,
+        vadFilter,
+        onProgress: (msg) => onStreamText?.(msg),
+      })
+
+      const segmentsJson = JSON.stringify(res.segments)
+      const metaJson = JSON.stringify({
+        model: res.model,
+        device: res.device,
+        computeType: res.computeType,
+        language: res.language,
+        duration: res.duration,
+        count: res.segments.length,
+      })
+      onStepOutputs?.({
+        SRT: res.srt,
+        TEXT: res.text,
+        SEGMENTS: segmentsJson,
+        __SYNC_WIDGETS__: JSON.stringify([
+          { nodeId: step.id, key: 'srtText', value: res.srt },
+          { nodeId: step.id, key: 'segmentsJson', value: segmentsJson },
+          { nodeId: step.id, key: 'metaJson', value: metaJson },
+        ]),
+      })
+
+      return {
+        handled: true,
+        outputs: {
+          SRT: res.srt,
+          TEXT: res.text,
+          SEGMENTS: segmentsJson,
+        },
+        previewText: res.srt || res.text,
+        logMessage: `字幕识别完成（${res.model} · ${res.device}/${res.computeType} · ${res.language || 'auto'} · 共 ${res.segments.length} 条）`,
+      }
+    }
+
     case 'video-read': {
       const videoSource = (resolvedInputs.video ?? '').trim()
       if (!videoSource) {
@@ -2781,8 +2807,8 @@ export async function runAutoExecutor(
           nodeTitle: step.title,
         })
         onStreamText?.(`已截取 ${frame.timeLabel} 单帧，正在调用视觉模型精看…`)
-        const { text } = await generateText({
-          model,
+        const { text } = await piCompleteText({
+          bundle: model,
           temperature: 0.2,
           messages: [
             {
@@ -2875,25 +2901,13 @@ export async function runAutoExecutor(
         ...extracted.sheets.map((s) => ({ type: 'image' as const, image: s.dataUrl })),
       ]
 
-      const result = streamText({
-        model,
+      const { text } = await piStreamText({
+        bundle: model,
         system: systemPrompt,
         temperature: 0.3,
         messages: [{ role: 'user', content: contentParts }],
+        onText: (full) => onStreamText?.(full),
       })
-
-      let text = ''
-      let lastEmit = 0
-      for await (const part of result.fullStream) {
-        if (part.type === 'text-delta') {
-          text += part.text
-          const now = Date.now()
-          if (onStreamText && now - lastEmit >= 50) {
-            lastEmit = now
-            onStreamText(text)
-          }
-        }
-      }
       const finalText = text.trim() || '（视觉模型未返回内容）'
       onStreamText?.(finalText)
 
@@ -3446,14 +3460,15 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
 
           onStreamText?.(`正在启动 Ego 浏览器执行「${platform.platformName}」发布…`)
 
-          const reactRes = await generateText({
-            model,
+          const reactRes = await piRunAgent({
+            bundle: model,
             system: systemPrompt,
             prompt: publishPrompt,
             tools,
             temperature: 0.2,
-            maxOutputTokens: 4096,
-            stopWhen: [stepCountIs(25), hasToolCall('finish')],
+            maxTokens: 4096,
+            maxSteps: 25,
+            stopOnToolNames: ['finish'],
           })
 
           const receiptText =
@@ -4306,14 +4321,15 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
    - 若用户要求配置/优化响应表格预览（挑字段、改中文列名、图片/Markdown/链接/视频/标签渲染、对齐、排序等），调用 update_visual_preview。
 3. 全部完成后调用 finish 结束，用一句简洁中文总结所做的改动。`
 
-  const result = await generateText({
-    model,
+  const result = await piRunAgent({
+    bundle: model,
     system: systemPrompt,
     prompt: userPrompt,
     tools,
     temperature: 0.2,
-    maxOutputTokens: 4096,
-    stopWhen: [stepCountIs(12), hasToolCall('finish')],
+    maxTokens: 4096,
+    maxSteps: 12,
+    stopOnToolNames: ['finish'],
   })
 
   return {
@@ -4321,13 +4337,16 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
     ...(visualMutated ? { visualConfig: workingVisual, switchToVisual: true } : {}),
     ...(testedLive ? { testResponseText: workingResponseText } : {}),
     summary: finishSummary || result.text.trim().slice(0, 120) || 'AI 已完成配置',
-    steps: result.steps.length,
+    steps: result.steps,
   }
 }
 
 export interface ChatAgentTurnRequest {
   nodeId: string
   nodeTitle?: string
+  sessionId?: string
+  sessionTitle?: string
+  resetSessionHistory?: boolean
   message: string
   history?: ChatTurnMessage[]
   summary?: string
@@ -4336,6 +4355,7 @@ export interface ChatAgentTurnRequest {
   boundTools?: AgentToolRecord[]
   attachments?: ChatAttachmentInput[]
   upstreamInputs?: Array<{ label: string; portType: string; value: string }>
+  upstreamInjectedInHistory?: boolean
   storyboard?: {
     items: StoryboardShotRecord[]
     script?: string
@@ -4785,11 +4805,16 @@ export async function runChatAgentTurn(
   const userMessage = (req.message ?? '').trim()
   if (!userMessage) throw new Error('请输入对话内容')
   const boundTools = Array.isArray(req.boundTools) ? req.boundTools : []
+  const hasPriorAssistant =
+    Array.isArray(req.history) && req.history.some((m) => m.role === 'assistant' && m.content.trim())
+  const rawUpstream = Array.isArray(req.upstreamInputs) ? req.upstreamInputs : []
   const upstreamMm =
-    Array.isArray(req.upstreamInputs) && req.upstreamInputs.length > 0
-      ? buildMultimodalPayload(req.upstreamInputs, boundTools, userMessage)
+    rawUpstream.length > 0
+      ? buildMultimodalPayload(rawUpstream, boundTools, req.upstreamInjectedInHistory ? '' : userMessage)
       : { prompt: userMessage, userImages: [], userVideos: [] }
-  const effectiveUserPrompt = upstreamMm.prompt || userMessage
+  // 上游输入已在会话消息列表开头注入时，本轮不再重复拼接上游文本，也不在后续轮次重复发送图片
+  const effectiveUserPrompt = req.upstreamInjectedInHistory ? userMessage : upstreamMm.prompt || userMessage
+  const effectiveUserImages = req.upstreamInjectedInHistory && hasPriorAssistant ? [] : upstreamMm.userImages
   const mc = req.modelConfig
   if (!mc?.model) throw new Error('请先选择执行模型')
   if (mc.modelProtocol === 'local-cli') {
@@ -4820,7 +4845,7 @@ export async function runChatAgentTurn(
         step: acpStep,
         model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
         userPrompt: effectiveUserPrompt,
-        ...(upstreamMm.userImages.length > 0 ? { userImages: upstreamMm.userImages } : {}),
+        ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
         maxSteps: maxStepsAcp,
@@ -4890,8 +4915,8 @@ export async function runChatAgentTurn(
 
   const maxSteps =
     typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
-      ? Math.min(99, Math.round(req.maxSteps))
-      : 99
+      ? Math.round(req.maxSteps)
+      : undefined
 
   const syntheticStep: PlanStep = {
     id: req.nodeId || 'chat-agent',
@@ -4924,33 +4949,48 @@ export async function runChatAgentTurn(
     syntheticStep.id,
   )
 
+  const sessionId = req.sessionId?.trim() || ''
   let effectiveHistory: ChatTurnMessage[] = Array.isArray(req.history) ? req.history : []
   let effectiveSummary: string | undefined = req.summary
+  let effectiveResetHistory = Boolean(req.resetSessionHistory)
   let compactedState: { summary: string; keptCount: number } | undefined
 
-  // 第一层防线：发送前估算上下文体量，超过阈值自动压缩较早历史
-  const totalChars =
-    (effectiveSummary?.length ?? 0) +
-    effectiveHistory.reduce((acc, m) => acc + (m.content?.length ?? 0), 0) +
-    userMessage.length
-  if (effectiveHistory.length >= 6 && totalChars > 24_000) {
+  // 使用 Pi 官方默认压缩判定：contextTokens > contextWindow - reserveTokens (16384)
+  const piSessionMsgs = sessionId && !effectiveResetHistory ? getOrCreatePiAgent(sessionId).state.messages : []
+  const contextTokens =
+    piSessionMsgs.length > 0
+      ? estimatePiContextTokens(piSessionMsgs)
+      : Math.ceil(effectiveHistory.reduce((acc, m) => acc + (m.content?.length ?? 0), 0) / 4)
+  const sourceTurns =
+    piSessionMsgs.length > 0 ? piMessagesToPlainTurns(piSessionMsgs) : effectiveHistory
+  if (shouldCompactPiContext(contextTokens, model.model.contextWindow, PI_DEFAULT_COMPACTION_SETTINGS)) {
     callbacks.onProgress?.('[上下文] 历史对话较长，正在自动压缩较早记录…')
     try {
       const comp = await compactChatHistory({
         model,
         previousSummary: effectiveSummary,
-        messages: effectiveHistory,
+        messages: sourceTurns,
       })
       effectiveSummary = comp.summary
       effectiveHistory = comp.keptMessages
+      effectiveResetHistory = true
       compactedState = { summary: comp.summary, keptCount: comp.keptMessages.length }
+      if (sessionId) {
+        const keptPi = await toPiMessages({ messages: comp.keptMessages }, model)
+        replacePiSessionMessages(sessionId, keptPi, {
+          nodeId: req.nodeId,
+          title: req.sessionTitle,
+          summary: comp.summary,
+        })
+      }
     } catch {
-      // 压缩失败时保留最近 6 条继续执行
-      effectiveHistory = effectiveHistory.slice(-6)
+      // 压缩失败时保留最近 4 条继续执行
+      effectiveHistory = effectiveHistory.slice(-4)
+      effectiveResetHistory = true
     }
   }
 
-  const runOnce = async (hist: ChatTurnMessage[], sum?: string) => {
+  const runOnce = async (hist: ChatTurnMessage[], sum?: string, resetHist = effectiveResetHistory) => {
     const runner = new ChatAgentRunner(
       {
         step: syntheticStep,
@@ -4959,7 +4999,7 @@ export async function runChatAgentTurn(
         model,
         maxSteps,
         userPrompt: effectiveUserPrompt,
-        ...(upstreamMm.userImages.length > 0 ? { userImages: upstreamMm.userImages } : {}),
+        ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
         runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
@@ -4981,6 +5021,9 @@ export async function runChatAgentTurn(
         },
       },
       {
+        sessionId: sessionId || undefined,
+        sessionTitle: req.sessionTitle,
+        resetSessionHistory: resetHist,
         history: hist,
         summary: sum,
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
@@ -5027,13 +5070,54 @@ export async function runChatAgentTurn(
       } catch {
         effectiveHistory = effectiveHistory.slice(-2)
       }
-      return await runOnce(effectiveHistory, effectiveSummary)
+      return await runOnce(effectiveHistory, effectiveSummary, true)
     }
     throw err
   }
 }
 
+export async function previewAgentSystemPrompt(req: {
+  targetKind?: string
+  nodeId?: string
+  nodeTitle?: string
+  boundTools?: AgentToolRecord[]
+  requireJsonOutput?: boolean
+}): Promise<{ systemPrompt: string }> {
+  const kind = (req.targetKind ?? 'chat-agent').trim() || 'chat-agent'
+  const syntheticStep: PlanStep = {
+    id: req.nodeId || kind,
+    type: kind,
+    title: req.nodeTitle || (kind === 'chat-agent' ? '智能体' : 'ReAct'),
+    executor: 'auto',
+    inputs: {},
+    params: {
+      ...(req.requireJsonOutput ? { __requireJsonOutput: true } : {}),
+    },
+  }
+  const tools = (Array.isArray(req.boundTools) ? req.boundTools : []).filter(
+    (t) => t.toolKind !== 'system-prompt',
+  )
+  const baseCtx = {
+    step: syntheticStep,
+    resolvedInputs: {},
+    runId: `sys-preview-${Date.now().toString(36)}`,
+    model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+    maxSteps: 20,
+    userPrompt: '',
+    boundTools: tools,
+    runSubStep: async () => ({ handled: false }),
+  }
+
+  const runner =
+    kind === 'chat-agent'
+      ? new ChatAgentRunner(baseCtx, { history: [] })
+      : new ReactAgentRunner(baseCtx)
+  const systemPrompt = await runner.previewDefaultSystemPrompt()
+  return { systemPrompt }
+}
+
 export interface CompactChatRequest {
+  sessionId?: string
   previousSummary?: string
   messages: ChatTurnMessage[]
   modelConfig: {
@@ -5071,11 +5155,24 @@ export async function runCompactChatHistory(req: CompactChatRequest) {
     `compact-${Date.now().toString(36)}`,
     'chat-compact',
   )
-  return await compactChatHistory({
+  const sid = req.sessionId?.trim() || ''
+  const piMsgs = sid ? getOrCreatePiAgent(sid).state.messages : []
+  const turnsToCompact =
+    piMsgs.length > 0
+      ? piMessagesToPlainTurns(piMsgs)
+      : Array.isArray(req.messages)
+        ? req.messages
+        : []
+  const result = await compactChatHistory({
     model,
     previousSummary: req.previousSummary,
-    messages: Array.isArray(req.messages) ? req.messages : [],
+    messages: turnsToCompact,
   })
+  if (sid) {
+    const keptPi = await toPiMessages({ messages: result.keptMessages }, model)
+    replacePiSessionMessages(sid, keptPi, { summary: result.summary })
+  }
+  return result
 }
 
 export interface TranslateSkillRequest {
@@ -5173,8 +5270,8 @@ export async function runTranslateSkill(req: TranslateSkillRequest): Promise<{
       `skill-translate-${Date.now().toString(36)}`,
       'skill-translate',
     )
-    const { text } = await generateText({
-      model,
+    const { text } = await piCompleteText({
+      bundle: model,
       system: SKILL_TRANSLATE_SYSTEM_PROMPT,
       prompt: rawMd,
       temperature: 0.2,

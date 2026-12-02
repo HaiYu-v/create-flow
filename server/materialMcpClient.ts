@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { jsonSchema, tool, type Tool } from 'ai'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { resolveMaterialWorkbenchDir } from './materialWorkbench'
+import type { PiToolDef } from './piRuntime'
 
 function resolveMaterialWorkbenchCommand(): string | null {
   const envBin = process.env.MATERIAL_WORKBENCH_BIN?.trim()
@@ -50,7 +50,7 @@ function formatMcpToolResult(res: unknown): string {
  * and tear down the child process cleanly when finished.
  */
 export async function withMaterialMcpTools<T>(
-  fn: (tools: Record<string, Tool>) => Promise<T>,
+  fn: (tools: Record<string, PiToolDef>) => Promise<T>,
 ): Promise<T> {
   const command = resolveMaterialWorkbenchCommand()
   if (!command) {
@@ -78,7 +78,7 @@ export async function withMaterialMcpTools<T>(
   try {
     await client.connect(transport)
     const listed = await client.listTools()
-    const sdkTools: Record<string, Tool> = {}
+    const sdkTools: Record<string, PiToolDef> = {}
 
     for (const t of listed.tools) {
       const schemaObj =
@@ -86,9 +86,9 @@ export async function withMaterialMcpTools<T>(
           ? (t.inputSchema as Record<string, unknown>)
           : { type: 'object', properties: {} }
 
-      sdkTools[`mcp__material__${t.name}`] = tool({
+      sdkTools[`mcp__material__${t.name}`] = {
         description: t.description || `Material Workbench tool: ${t.name}`,
-        inputSchema: jsonSchema(schemaObj as Parameters<typeof jsonSchema>[0]),
+        jsonSchema: schemaObj,
         execute: async (input: unknown) => {
           const callRes = await client.callTool({
             name: t.name,
@@ -97,7 +97,7 @@ export async function withMaterialMcpTools<T>(
           })
           return formatMcpToolResult(callRes)
         },
-      })
+      }
     }
 
     return await fn(sdkTools)

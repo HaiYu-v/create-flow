@@ -309,11 +309,11 @@ export async function uploadMediaCacheFile(
   file: File,
 ): Promise<{ ok: boolean; url?: string; kind?: MediaKind; filename?: string; error?: string }> {
   const root = cleanBaseUrl(baseUrl)
-  const response = await fetch(`${root}/api/media/upload`, {
+  const fileName = file.name || 'file'
+  const response = await fetch(`${root}/api/media/upload?name=${encodeURIComponent(fileName)}`, {
     method: 'POST',
     headers: {
       'Content-Type': file.type || 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name || 'file'),
     },
     body: file,
   })

@@ -191,13 +191,12 @@ function clip(s: string): string {
   return `${s.slice(0, 18_000)}\n\n... [已截断 ${s.length - 22_000} 字符] ...\n\n${s.slice(-4_000)}`
 }
 
-async function spawnPythonFile(
-  filePath: string,
-  opts: { stdin?: string; args?: string[]; timeoutMs?: number; cwd?: string } = {},
+async function spawnPythonArgs(
+  cliArgs: string[],
+  opts: { stdin?: string; timeoutMs?: number; cwd?: string } = {},
 ): Promise<PythonRunResult> {
   const timeoutMs = Math.max(3_000, Math.min(300_000, opts.timeoutMs ?? 60_000))
-  const cliArgs = [filePath, ...(opts.args ?? [])]
-  const cwd = opts.cwd || dirname(filePath)
+  const cwd = opts.cwd || process.cwd()
 
   const trySpawn = (
     cmd: string,
@@ -279,25 +278,50 @@ async function spawnPythonFile(
   return { ok: res.ok, exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr }
 }
 
+async function spawnPythonFile(
+  filePath: string,
+  opts: { stdin?: string; args?: string[]; timeoutMs?: number; cwd?: string } = {},
+): Promise<PythonRunResult> {
+  return await spawnPythonArgs([filePath, ...(opts.args ?? [])], {
+    stdin: opts.stdin,
+    timeoutMs: opts.timeoutMs,
+    cwd: opts.cwd || dirname(filePath),
+  })
+}
+
+/**
+ * 执行一次性临时 Python 代码：
+ * 优先直接用 `python -c <code>` 在内存中执行，不写任何 .py 文件；
+ * 仅在代码超长（可能触及 Windows 命令行长度限制）时回退到系统临时文件并在执行后立即删除。
+ */
 export async function runPythonScript(
   code: string,
   opts: { stdin?: string; args?: string[]; timeoutMs?: number; dir?: string; nodeId?: string } = {},
 ): Promise<PythonRunResult> {
-  const tempDir = join(tmpdir(), 'createflow-py-scripts')
-  await mkdir(tempDir, { recursive: true })
-  const filename = `script-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.py`
-  const filePath = join(tempDir, filename)
-  await writeFile(filePath, code, 'utf-8')
-
   const effectiveCwd = resolvePythonScriptsDir(opts.dir, opts.nodeId)
   let cwdToUse: string | undefined
   try {
     const st = await stat(effectiveCwd)
     if (st.isDirectory()) cwdToUse = effectiveCwd
   } catch {
-    cwdToUse = tempDir
+    cwdToUse = process.cwd()
   }
 
+  // 短/中等长度代码直接 `python -c` 执行，零落盘
+  if (code.length <= 20_000 && !code.includes('\0')) {
+    return await spawnPythonArgs(['-c', code, ...(opts.args ?? [])], {
+      stdin: opts.stdin,
+      timeoutMs: opts.timeoutMs,
+      cwd: cwdToUse,
+    })
+  }
+
+  // 超长代码回退到 OS tmpdir 临时文件，跑完立即删除
+  const tempDir = join(tmpdir(), 'createflow-py-scripts')
+  await mkdir(tempDir, { recursive: true })
+  const filename = `script-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.py`
+  const filePath = join(tempDir, filename)
+  await writeFile(filePath, code, 'utf-8')
   try {
     return await spawnPythonFile(filePath, {
       stdin: opts.stdin,

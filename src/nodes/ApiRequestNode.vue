@@ -415,6 +415,9 @@ function buildModelConfigPayload(chosenModel: string) {
           ...(owner.protocol === 'local-cli' && owner.cli
             ? { cliConfig: JSON.stringify(owner.cli) }
             : {}),
+          ...(owner.protocol === 'acp' && owner.acp
+            ? { acpConfig: JSON.stringify(owner.acp) }
+            : {}),
         }
       : {}),
   }

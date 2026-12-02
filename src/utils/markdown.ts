@@ -230,14 +230,14 @@ function renderNode(node: ExtraNode): string {
     }
 
     case 'html':
-      // Escape raw HTML for XSS safety
-      return `<p>${escapeHtml(node.value ?? '')}</p>`
+      // Escape raw HTML/XML blocks (e.g. Pi's <tools>/<rules> sections) while preserving line breaks
+      return `<p>${escapeHtml(node.value ?? '').replace(/\r?\n/g, '<br />')}</p>`
 
     default:
       if (Array.isArray(node.children)) {
         return node.children.map((c) => renderNode(c as unknown as ExtraNode)).join('')
       }
-      return node.value ? escapeHtml(node.value) : ''
+      return node.value ? escapeHtml(node.value).replace(/\r?\n/g, '<br />') : ''
   }
 }
 
@@ -255,6 +255,6 @@ export function renderMarkdown(source: string): string {
     })
     return tree.children.map((child) => renderNode(child as unknown as ExtraNode)).join('')
   } catch {
-    return `<p>${escapeHtml(source)}</p>`
+    return `<p>${escapeHtml(source).replace(/\r?\n/g, '<br />')}</p>`
   }
 }

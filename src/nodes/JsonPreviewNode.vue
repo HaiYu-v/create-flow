@@ -29,6 +29,17 @@ const { visualConfig } = useVisualConfigSync(
   () => props.data,
 )
 
+const isVisualConfigLocked = computed(() => {
+  if (props.data.locked === true) return true
+  if (!visualConfig.value) return false
+  try {
+    const parsed = JSON.parse(visualConfig.value) as { locked?: unknown }
+    return parsed?.locked === true
+  } catch {
+    return false
+  }
+})
+
 const panelRef = ref<InstanceType<typeof JsonPreviewPanel> | null>(null)
 
 const previewText = computed(
@@ -63,7 +74,7 @@ const AI_PREVIEW_EXAMPLES = [
 ]
 
 function openAiModal() {
-  if (aiLoading.value) return
+  if (aiLoading.value || isVisualConfigLocked.value) return
   aiError.value = ''
   aiModalOpen.value = true
 }
@@ -133,6 +144,9 @@ async function submitAiPreviewConfig() {
                 ...(owner.protocol === 'local-cli' && owner.cli
                   ? { cliConfig: JSON.stringify(owner.cli) }
                   : {}),
+                ...(owner.protocol === 'acp' && owner.acp
+                  ? { acpConfig: JSON.stringify(owner.acp) }
+                  : {}),
               }
             : {}),
         },
@@ -163,14 +177,20 @@ async function submitAiPreviewConfig() {
     <template #header-actions>
       <button
         type="button"
-        class="nodrag nopan grid size-5 place-items-center rounded-md transition disabled:cursor-wait"
+        class="nodrag nopan flex size-5 items-center justify-center rounded-md transition disabled:cursor-not-allowed disabled:opacity-40"
         :class="
           aiLoading
             ? 'bg-violet-500/20 text-violet-300'
             : 'text-violet-400/90 hover:bg-violet-500/15 hover:text-violet-300'
         "
-        :disabled="aiLoading"
-        :title="aiLoading ? 'AI 正在配置预览…' : 'AI 配置表格预览'"
+        :disabled="aiLoading || isVisualConfigLocked"
+        :title="
+          isVisualConfigLocked
+            ? '表格配置已锁定，请先解锁后再修改'
+            : aiLoading
+              ? 'AI 正在配置预览…'
+              : 'AI 配置表格预览'
+        "
         aria-label="AI 配置表格预览"
         @mousedown.stop
         @click.stop="openAiModal"
@@ -186,6 +206,7 @@ async function submitAiPreviewConfig() {
           ref="panelRef"
           :text="previewText"
           :visual-config="visualConfig"
+          :locked="data.locked === true"
           :fill-height="Boolean(data.height)"
           default-height-class="h-[280px]"
           empty-text="连入任意 JSON 输出（如 API 请求、筛选 API 数据、ReAct）后运行即可预览"

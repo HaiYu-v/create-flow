@@ -22,6 +22,7 @@ import { WorkflowEngine } from './engine'
 import {
   generateApiRequestConfig,
   generateJsonVisualConfig,
+  previewAgentSystemPrompt,
   runApiNodeReactAgent,
   runChatAgentTurn,
   runCompactChatHistory,
@@ -31,6 +32,11 @@ import {
   type JsonVisualConfigRequest,
 } from './executors'
 import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
+import {
+  deletePiSession,
+  getPiSessionRecord,
+  resetPiSession,
+} from './piSessionStore'
 import {
   cacheMediaBuffer,
   defaultResourcesDir,
@@ -150,7 +156,7 @@ setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
 function setCors(res: ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, X-File-Name')
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
@@ -496,7 +502,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/media/upload') {
       try {
         const rawNameHeader = req.headers['x-file-name']
-        const rawName = Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? '')
+        const rawName =
+          url.searchParams.get('name') ??
+          (Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? ''))
         let fileName = 'file'
         try {
           fileName = basename(decodeURIComponent(rawName || 'file')) || 'file'
@@ -551,7 +559,7 @@ const server = createServer(async (req, res) => {
                   ? 'text/html'
                   : 'image/png'
 
-        const url = await cacheMediaBuffer({
+        const mediaUrl = await cacheMediaBuffer({
           kind,
           buffer,
           mime: effectiveMime,
@@ -559,7 +567,7 @@ const server = createServer(async (req, res) => {
           model: 'local-upload',
           nodeTitle: fileName,
         })
-        sendJson(res, 200, { ok: true, kind, filename: fileName, mime: effectiveMime, size: buffer.byteLength, url })
+        sendJson(res, 200, { ok: true, kind, filename: fileName, mime: effectiveMime, size: buffer.byteLength, url: mediaUrl })
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       }
@@ -941,6 +949,17 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'POST' && pathname === '/api/agent/system-prompt-preview') {
+      try {
+        const body = (await readJsonBody(req)) as Parameters<typeof previewAgentSystemPrompt>[0]
+        const resData = await previewAgentSystemPrompt(body ?? {})
+        sendJson(res, 200, resData)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
     if (req.method === 'POST' && pathname === '/api/agent/compact') {
       const body = (await readJsonBody(req)) as Parameters<typeof runCompactChatHistory>[0]
       try {
@@ -950,6 +969,36 @@ const server = createServer(async (req, res) => {
         sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       }
       return
+    }
+
+    // --- Pi-Managed Stateful Agent Session APIs ---
+    const piSessionResetMatch = pathname.match(/^\/api\/agent\/sessions\/([^/]+)\/reset$/)
+    if (piSessionResetMatch && req.method === 'POST') {
+      const sid = decodeURIComponent(piSessionResetMatch[1])
+      resetPiSession(sid)
+      sendJson(res, 200, { ok: true, sessionId: sid })
+      return
+    }
+
+    const piSessionMatch = pathname.match(/^\/api\/agent\/sessions\/([^/]+)$/)
+    if (piSessionMatch) {
+      const sid = decodeURIComponent(piSessionMatch[1])
+      if (req.method === 'GET') {
+        const rec = getPiSessionRecord(sid)
+        sendJson(res, 200, {
+          sessionId: sid,
+          exists: Boolean(rec),
+          summary: rec?.summary ?? '',
+          messagesCount: rec?.messages.length ?? 0,
+          messages: rec?.messages ?? [],
+        })
+        return
+      }
+      if (req.method === 'DELETE') {
+        deletePiSession(sid)
+        sendJson(res, 200, { ok: true, sessionId: sid })
+        return
+      }
     }
 
     // --- SQLite Vector Knowledge Base CRUD & Search ---

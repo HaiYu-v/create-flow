@@ -2,6 +2,7 @@ import {
   BookOpen,
   Bot,
   Braces,
+  Captions,
   Database,
   Download,
   Eye,
@@ -20,6 +21,7 @@ import {
   Save,
   ScanEye,
   Scissors,
+  ScrollText,
   Send,
   Sparkles,
   Terminal,
@@ -339,7 +341,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
 
   storyboard: {
     kind: 'storyboard',
-    title: '分镜',
+    title: '视频-图片分镜',
     typeName: 'Storyboard',
     category: 'generate',
     icon: Film,
@@ -414,9 +416,6 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     widgets: [
       { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'quality', label: '清晰度档位', kind: 'select', default: 'low', options: ['low', 'standard', 'high'] },
-      { key: 'mode', label: '出图模式', kind: 'select', default: 'grid', options: ['grid', 'scene'] },
-      { key: 'maxSheets', label: '最大图数', kind: 'number', default: 4, min: 1, max: 8, step: 1 },
       {
         key: 'prompt',
         label: '分析提示词',
@@ -425,6 +424,46 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
         default: '请按时间线拆解这个视频的核心画面、场景切换与关键信息，尽量标注对应时间码。',
       },
       { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
+    ],
+  },
+
+  'subtitle-asr': {
+    kind: 'subtitle-asr',
+    title: '字幕识别',
+    typeName: 'SubtitleAsr',
+    category: 'generate',
+    icon: Captions,
+    description:
+      '使用本机 faster-whisper（CUDA 显卡加速）识别视频或音频字幕，输出 SRT、纯文本与时间轴分段；可作为工具连入智能体或 ReAct。',
+    width: 340,
+    inputs: [
+      { id: 'media', label: '视频/音频', type: 'ANY', optional: true },
+      { id: 'prompt', label: '提示词', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'SRT', label: 'SRT 字幕', type: 'TEXT' },
+      { id: 'TEXT', label: '纯文本', type: 'TEXT' },
+      { id: 'SEGMENTS', label: '分段 JSON', type: 'TEXT' },
+      { id: 'SUBTITLE_ASR_TOOL', label: '字幕识别工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      {
+        key: 'model',
+        label: 'Whisper 模型',
+        kind: 'select',
+        default: 'small',
+        options: ['tiny', 'base', 'small', 'medium', 'large-v3-turbo', 'large-v3'],
+      },
+      {
+        key: 'language',
+        label: '识别语言',
+        kind: 'select',
+        default: 'auto',
+        options: ['auto', 'zh', 'en', 'ja', 'ko', 'yue'],
+      },
+      { key: 'srtText', label: 'SRT 缓存', kind: 'textarea', rows: 2, default: '' },
+      { key: 'segmentsJson', label: '分段缓存', kind: 'text', default: '[]' },
+      { key: 'metaJson', label: '元信息', kind: 'text', default: '' },
     ],
   },
 
@@ -720,7 +759,6 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 99, min: 2, max: 99, step: 1 },
     ],
   },
 
@@ -739,7 +777,6 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     outputs: [],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 99, min: 2, max: 99, step: 1 },
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
     ],
@@ -762,6 +799,30 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       { key: 'items', label: '记忆列表', kind: 'textarea', rows: 4, default: '[]' },
       { key: 'maxItems', label: '条数上限', kind: 'number', default: 20, min: 0, max: 500, step: 5 },
       { key: 'maxChars', label: '每条字数上限', kind: 'number', default: 500, min: 0, max: 50000, step: 100 },
+    ],
+  },
+
+  'system-prompt': {
+    kind: 'system-prompt',
+    title: '系统提示词',
+    typeName: 'SystemPrompt',
+    category: 'input',
+    icon: ScrollText,
+    description: '作为工具连入 ReAct 或智能体顶部「工具」口，自动将该系统提示词同步注入到智能体的 System Prompt 中。',
+    width: 312,
+    inputs: [],
+    outputs: [
+      { id: 'SYSTEM_PROMPT', label: '系统提示词', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      {
+        key: 'content',
+        label: '系统提示词',
+        kind: 'textarea',
+        rows: 6,
+        default: '',
+        placeholder: '输入角色设定、回复规范、输出格式或行为约束…',
+      },
     ],
   },
 

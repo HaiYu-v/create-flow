@@ -77,6 +77,8 @@ import VectorKbNode from '@/nodes/VectorKbNode.vue'
 import VideoDownloadNode from '@/nodes/VideoDownloadNode.vue'
 import VideoEditorNode from '@/nodes/VideoEditorNode.vue'
 import VideoReadNode from '@/nodes/VideoReadNode.vue'
+import SubtitleAsrNode from '@/nodes/SubtitleAsrNode.vue'
+import SystemPromptNode from '@/nodes/SystemPromptNode.vue'
 import WechatIlinkNode from '@/nodes/WechatIlinkNode.vue'
 import WorkPreviewNode from '@/nodes/WorkPreviewNode.vue'
 import { CATEGORY_META, NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
@@ -131,6 +133,8 @@ const nodeTypes = {
   'video-editor': markRaw(VideoEditorNode),
   'video-download': markRaw(VideoDownloadNode),
   'video-read': markRaw(VideoReadNode),
+  'subtitle-asr': markRaw(SubtitleAsrNode),
+  'system-prompt': markRaw(SystemPromptNode),
   'material-list': markRaw(MaterialListNode),
   'material-extract': markRaw(MaterialAiNode),
   'material-save': markRaw(MaterialAiNode),
@@ -262,11 +266,13 @@ const menuItems = computed<MenuItem[]>(() => {
     const agentKinds: NodeKind[] = [
       'chat-agent',
       'agent',
+      'system-prompt',
       'agent-memory',
       'vector-kb',
       'text-tree',
       'skill-ref',
       'video-read',
+      'subtitle-asr',
       'python-scripts',
       'ego-skill',
     ]
@@ -549,6 +555,13 @@ async function importDroppedFilesToCanvas(files: File[], clientX: number, client
   const basePoint = projectPoint(clientX, clientY)
   let uploadedMedia = false
 
+  const patchPreviewNode = (nodeId: string, patch: Partial<(typeof graph.nodes)[number]['data']>) => {
+    const live = graph.nodes.find((n) => n.id === nodeId)
+    if (!live) return
+    live.data = { ...live.data, ...patch }
+    graph.dirty = true
+  }
+
   await Promise.all(
     files.map(async (file, idx) => {
       const pos = {
@@ -556,58 +569,92 @@ async function importDroppedFilesToCanvas(files: File[], clientX: number, client
         y: basePoint.y - 60 + idx * 36,
       }
       const created = graph.addNode('preview', pos)
+      const nodeId = created.id
       const title = file.name || '未命名文件'
-      created.data.title = title
       const fileKind = classifyDroppedFile(file)
 
       if (fileKind === 'text') {
         try {
           const text = await file.text()
-          created.data.locked = true
-          created.data.state = 'done'
-          created.data.progress = 100
-          created.data.previewText = text
-          created.data.outputs = { TEXT: text }
-          graph.dirty = true
+          patchPreviewNode(nodeId, {
+            title,
+            locked: true,
+            state: 'done',
+            progress: 100,
+            previewText: text,
+            outputs: { TEXT: text },
+          })
         } catch (err) {
-          created.data.state = 'error'
-          created.data.error = err instanceof Error ? err.message : '读取文本文件失败'
+          patchPreviewNode(nodeId, {
+            title,
+            state: 'error',
+            error: err instanceof Error ? err.message : '读取文本文件失败',
+          })
         }
         return
       }
 
-      created.data.state = 'running'
-      created.data.previewText = '正在导入文件…'
+      patchPreviewNode(nodeId, {
+        title,
+        state: 'running',
+        previewText: '正在导入文件…',
+      })
       try {
         const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
         if (!res.ok || !res.url) {
           throw new Error(res.error || '导入文件失败')
         }
         uploadedMedia = true
-        created.data.locked = true
-        created.data.state = 'done'
-        created.data.progress = 100
-        created.data.previewText = undefined
         if (fileKind === 'image') {
-          created.data.preview = res.url
-          created.data.outputs = { IMAGE: res.url }
+          patchPreviewNode(nodeId, {
+            locked: true,
+            state: 'done',
+            progress: 100,
+            preview: res.url,
+            previewText: undefined,
+            outputs: { IMAGE: res.url },
+          })
         } else if (fileKind === 'video') {
-          created.data.outputs = { VIDEO: res.url }
+          patchPreviewNode(nodeId, {
+            locked: true,
+            state: 'done',
+            progress: 100,
+            previewText: undefined,
+            outputs: { VIDEO: res.url },
+          })
         } else if (fileKind === 'audio') {
-          created.data.outputs = { AUDIO: res.url }
+          patchPreviewNode(nodeId, {
+            locked: true,
+            state: 'done',
+            progress: 100,
+            previewText: undefined,
+            outputs: { AUDIO: res.url },
+          })
         } else if (fileKind === 'html') {
-          created.data.outputs = { HTML: res.url, TEXT: res.url }
-          created.data.previewText = res.url
+          patchPreviewNode(nodeId, {
+            locked: true,
+            state: 'done',
+            progress: 100,
+            previewText: res.url,
+            outputs: { HTML: res.url, TEXT: res.url },
+          })
         } else {
-          created.data.outputs = { TEXT: res.url, OUT: res.url }
-          created.data.previewText = `[${title}](${res.url})`
+          patchPreviewNode(nodeId, {
+            locked: true,
+            state: 'done',
+            progress: 100,
+            previewText: `[${title}](${res.url})`,
+            outputs: { TEXT: res.url, OUT: res.url },
+          })
         }
-        graph.dirty = true
       } catch (err) {
-        created.data.state = 'error'
-        created.data.previewText = undefined
-        created.data.error = err instanceof Error ? err.message : '导入文件失败'
-        toast.push('error', `导入「${title}」失败`, created.data.error)
+        const msg = err instanceof Error ? err.message : '导入文件失败'
+        patchPreviewNode(nodeId, {
+          state: 'error',
+          previewText: undefined,
+          error: msg,
+        })
+        toast.push('error', `导入「${title}」失败`, msg)
       }
     }),
   )
@@ -1205,7 +1252,7 @@ function onKeydown(event: KeyboardEvent) {
       return
     }
   }
-  if (event.key === 'Delete' || event.key === 'Backspace') {
+  if (event.key === 'Delete') {
     if (multiSelectedIds.value.length > 1) {
       event.preventDefault()
       void requestDeleteMultiple(multiSelectedIds.value)

@@ -11,12 +11,12 @@ export type FieldRenderKind =
 export type ResolvedRenderKind = Exclude<FieldRenderKind, 'auto'>
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico)(\?.*|#.*)?$/i
-const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|m3u8)(\?.*|#.*)?$/i
-const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac)(\?.*|#.*)?$/i
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|m3u8|mkv|avi|flv|ogv)(\?.*|#.*)?$/i
+const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac|opus|wma|aiff|weba|amr)(\?.*|#.*)?$/i
 
 const IMAGE_KEY_RE = /(img|image|cover|avatar|thumb|poster|pic|photo|icon|banner|logo)/i
-const VIDEO_KEY_RE = /(video|play_?url|mp4|stream)/i
-const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound)/i
+const VIDEO_KEY_RE = /(video|play_?url|mp4|stream|movie|clip)/i
+const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound|tts|speech|podcast|bgm)/i
 const MD_KEY_RE = /(markdown|md|content|desc|description|summary|body|article|note|text|prompt|answer|reply|message)/i
 
 export function isHttpUrl(val: unknown): val is string {
@@ -25,14 +25,31 @@ export function isHttpUrl(val: unknown): val is string {
   return /^https?:\/\/\S+$/i.test(s)
 }
 
+export function isMediaUrlLike(val: unknown): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s) return false
+  return (
+    /^https?:\/\/\S+$/i.test(s) ||
+    /^\/api\/media\/\S+$/i.test(s) ||
+    /^blob:\S+$/i.test(s) ||
+    /^data:(image|video|audio)\//i.test(s)
+  )
+}
+
 export function isImageUrl(val: unknown, keyHint?: string): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
+  if (s.startsWith('data:video/') || s.startsWith('data:audio/')) return false
+  if (VIDEO_EXT_RE.test(s) || AUDIO_EXT_RE.test(s)) return false
+  if (/\/api\/media\/(vid|aud)-/i.test(s)) return false
   if (s.startsWith('data:image/') || /\/api\/media\/(img|ima)-/i.test(s)) return true
-  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (!isMediaUrlLike(s)) return false
   if (IMAGE_EXT_RE.test(s)) return true
-  if (keyHint && IMAGE_KEY_RE.test(keyHint)) return true
+  if (keyHint && IMAGE_KEY_RE.test(keyHint) && !VIDEO_KEY_RE.test(keyHint) && !AUDIO_KEY_RE.test(keyHint)) {
+    return true
+  }
   // Common image CDN patterns without file extension
   if (
     /sns-webpic|xhscdn\.com|p\d+-sign|douyinpic\.com|hdslb\.com\/bfs|qpic\.cn|mmbiz\.qpic\.cn|alicdn\.com.*!|twimg\.com\/media/i.test(
@@ -48,10 +65,12 @@ export function isVideoUrl(val: unknown, keyHint?: string): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
-  if (s.startsWith('data:video/') || /\/api\/media\/vid-/i.test(s)) return true
-  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (s.startsWith('data:video/') || /\/api\/media\/(vid|video)-/i.test(s)) return true
+  if (!isMediaUrlLike(s)) return false
   if (VIDEO_EXT_RE.test(s)) return true
-  if (keyHint && VIDEO_KEY_RE.test(keyHint)) return true
+  if (keyHint && VIDEO_KEY_RE.test(keyHint) && !IMAGE_EXT_RE.test(s) && !AUDIO_EXT_RE.test(s)) {
+    return true
+  }
   return false
 }
 
@@ -59,10 +78,12 @@ export function isAudioUrl(val: unknown, keyHint?: string): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
-  if (s.startsWith('data:audio/') || /\/api\/media\/aud-/i.test(s)) return true
-  if (!/^https?:\/\/\S+$/i.test(s)) return false
+  if (s.startsWith('data:audio/') || /\/api\/media\/(aud|audio)-/i.test(s)) return true
+  if (!isMediaUrlLike(s)) return false
   if (AUDIO_EXT_RE.test(s)) return true
-  if (keyHint && AUDIO_KEY_RE.test(keyHint)) return true
+  if (keyHint && AUDIO_KEY_RE.test(keyHint) && !IMAGE_EXT_RE.test(s) && !VIDEO_EXT_RE.test(s)) {
+    return true
+  }
   return false
 }
 
@@ -86,19 +107,77 @@ export function looksLikeMarkdown(val: unknown, keyHint?: string): boolean {
 export function extractImageUrls(val: unknown, keyHint?: string): string[] {
   if (typeof val === 'string') {
     const s = val.trim()
-    return s && (isImageUrl(s, keyHint) || isHttpUrl(s)) ? [s] : []
+    return s && (isImageUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
   }
   if (Array.isArray(val)) {
     const out: string[] = []
     for (const item of val) {
-      if (typeof item === 'string' && isHttpUrl(item)) {
+      if (typeof item === 'string' && isMediaUrlLike(item)) {
         out.push(item.trim())
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>
         const urlCandidate =
           obj.url ?? obj.src ?? obj.url_default ?? obj.info_list ?? obj.image ?? obj.cover
-        if (typeof urlCandidate === 'string' && isHttpUrl(urlCandidate)) {
+        if (typeof urlCandidate === 'string' && isMediaUrlLike(urlCandidate)) {
           out.push(urlCandidate.trim())
+        }
+      }
+    }
+    return out
+  }
+  return []
+}
+
+export function extractVideoUrls(val: unknown, keyHint?: string): string[] {
+  if (typeof val === 'string') {
+    const s = val.trim()
+    return s && (isVideoUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
+  }
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const obj = val as Record<string, unknown>
+    const candidate = obj.url ?? obj.src ?? obj.video ?? obj.video_url ?? obj.play_url
+    if (typeof candidate === 'string' && isMediaUrlLike(candidate)) return [candidate.trim()]
+    return []
+  }
+  if (Array.isArray(val)) {
+    const out: string[] = []
+    for (const item of val) {
+      if (typeof item === 'string' && isMediaUrlLike(item)) {
+        out.push(item.trim())
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>
+        const candidate = obj.url ?? obj.src ?? obj.video ?? obj.video_url ?? obj.play_url
+        if (typeof candidate === 'string' && isMediaUrlLike(candidate)) {
+          out.push(candidate.trim())
+        }
+      }
+    }
+    return out
+  }
+  return []
+}
+
+export function extractAudioUrls(val: unknown, keyHint?: string): string[] {
+  if (typeof val === 'string') {
+    const s = val.trim()
+    return s && (isAudioUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
+  }
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const obj = val as Record<string, unknown>
+    const candidate = obj.url ?? obj.src ?? obj.audio ?? obj.audio_url ?? obj.voice_url
+    if (typeof candidate === 'string' && isMediaUrlLike(candidate)) return [candidate.trim()]
+    return []
+  }
+  if (Array.isArray(val)) {
+    const out: string[] = []
+    for (const item of val) {
+      if (typeof item === 'string' && isMediaUrlLike(item)) {
+        out.push(item.trim())
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>
+        const candidate = obj.url ?? obj.src ?? obj.audio ?? obj.audio_url ?? obj.voice_url
+        if (typeof candidate === 'string' && isMediaUrlLike(candidate)) {
+          out.push(candidate.trim())
         }
       }
     }
@@ -109,15 +188,23 @@ export function extractImageUrls(val: unknown, keyHint?: string): string[] {
 
 export function inferFieldRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
   if (typeof val === 'string') {
-    if (isImageUrl(val, keyHint)) return 'image'
     if (isVideoUrl(val, keyHint)) return 'video'
     if (isAudioUrl(val, keyHint)) return 'audio'
+    if (isImageUrl(val, keyHint)) return 'image'
     if (isHttpUrl(val)) return 'link'
     if (looksLikeMarkdown(val, keyHint)) return 'markdown'
     return 'text'
   }
   if (Array.isArray(val) && val.length > 0) {
-    const imgs = extractImageUrls(val, keyHint)
+    const vids = extractVideoUrls(val, keyHint).filter((u) => isVideoUrl(u, keyHint))
+    if (vids.length > 0 && (vids.length >= val.length / 2 || (keyHint && VIDEO_KEY_RE.test(keyHint)))) {
+      return 'video'
+    }
+    const auds = extractAudioUrls(val, keyHint).filter((u) => isAudioUrl(u, keyHint))
+    if (auds.length > 0 && (auds.length >= val.length / 2 || (keyHint && AUDIO_KEY_RE.test(keyHint)))) {
+      return 'audio'
+    }
+    const imgs = extractImageUrls(val, keyHint).filter((u) => isImageUrl(u, keyHint))
     if (imgs.length > 0 && (imgs.length >= val.length / 2 || (keyHint && IMAGE_KEY_RE.test(keyHint)))) {
       return 'image'
     }

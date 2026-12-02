@@ -1,4 +1,11 @@
-import { generateText, stepCountIs, tool, type Tool } from 'ai'
+import {
+  buildPiSystemPrompt,
+  piCompleteText,
+  piRunAgent,
+  piTool as tool,
+  type PiModelBundle,
+  type PiToolDef as Tool,
+} from './piRuntime'
 import { z } from 'zod'
 import type { PlanStep } from '../src/types/plan'
 import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
@@ -101,7 +108,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -147,14 +154,14 @@ interface MemoryItemRecord {
   updatedAt?: number
 }
 
-export type AiSdkModel = Parameters<typeof generateText>[0]['model']
+export type AiSdkModel = PiModelBundle
 
 export interface ReactAgentContext {
   step: PlanStep
   resolvedInputs: Record<string, string>
   runId: string
   model: AiSdkModel
-  maxSteps: number
+  maxSteps?: number
   userPrompt: string
   userImages?: Array<{ label: string; image: string; rawUrl: string }>
   userVideos?: Array<{ label: string; url: string }>
@@ -244,7 +251,13 @@ export class ReactAgentRunner {
     { nodeId: string; name: string; locked: boolean; usageNote?: string; scriptsDir: string; scripts: PyScriptItem[] }
   >()
   protected readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }> = []
-  protected readonly jsonPreviewTools: Array<{ nodeId: string; name: string; usageNote?: string; visualConfig: string }> = []
+  protected readonly jsonPreviewTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    usageNote?: string
+    visualConfig: string
+  }> = []
   protected readonly materialListTools: Array<{
     nodeId: string
     name: string
@@ -278,6 +291,18 @@ export class ReactAgentRunner {
     name: string
     usageNote?: string
     step: PlanStep
+  }> = []
+  protected readonly subtitleAsrTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }> = []
+  protected readonly systemPromptTools: Array<{
+    nodeId: string
+    name: string
+    content: string
+    usageNote?: string
   }> = []
   protected readonly kbTools: Array<{
     nodeId: string
@@ -369,6 +394,16 @@ export class ReactAgentRunner {
           maxChars: typeof t.maxChars === 'number' && t.maxChars >= 0 ? Math.round(t.maxChars) : 500,
           items,
         })
+      } else if (t.toolKind === 'system-prompt') {
+        const text = String(t.content ?? '').trim()
+        if (text) {
+          this.systemPromptTools.push({
+            nodeId: t.nodeId,
+            name: t.name,
+            content: text,
+            usageNote: t.usageNote?.trim() || undefined,
+          })
+        }
       } else if (t.toolKind === 'python-scripts') {
         let list: PyScriptItem[] = []
         try {
@@ -408,11 +443,22 @@ export class ReactAgentRunner {
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'json-preview') {
+        const rawCfg = String(t.visualConfig ?? '').trim()
+        let cfgLocked = false
+        if (rawCfg) {
+          try {
+            const parsed = JSON.parse(rawCfg) as { locked?: unknown }
+            cfgLocked = parsed?.locked === true
+          } catch {
+            /* ignore */
+          }
+        }
         this.jsonPreviewTools.push({
           nodeId: t.nodeId,
           name: t.name,
+          locked: t.locked === true || cfgLocked,
           usageNote: t.usageNote?.trim() || undefined,
-          visualConfig: String(t.visualConfig ?? '').trim(),
+          visualConfig: rawCfg,
         })
       } else if (t.toolKind === 'vector-kb') {
         this.kbTools.push({
@@ -460,6 +506,13 @@ export class ReactAgentRunner {
         })
       } else if (t.toolKind === 'video-read' && t.step) {
         this.videoReadTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
+      } else if (t.toolKind === 'subtitle-asr' && t.step) {
+        this.subtitleAsrTools.push({
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
@@ -790,8 +843,35 @@ export class ReactAgentRunner {
         },
       })
 
+      tools.run_python_code = tool({
+        description:
+          '直接执行一次性临时 Python 代码（通过 python -c 内存运行，不保存 .py 文件、跑完即弃），适合临时计算、解析、验证或一次性处理。',
+        inputSchema: z.object({
+          boxName: z.string().optional(),
+          code: z.string().describe('要立即执行的临时 Python 代码'),
+          args: z.array(z.string()).optional().describe('命令行参数列表（对应 sys.argv[1:]）'),
+          stdin: z.string().optional().describe('传给脚本的标准输入文本'),
+        }),
+        execute: async ({ boxName, code, args, stdin }) => {
+          const box = (boxName ? this.pyStates.get(boxName) : undefined) ?? this.pyStates.get(defaultPyName)
+          if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+          if (!code.trim()) return { ok: false, error: 'Python 代码不能为空' }
+          this.pushLog('[Python] 运行临时代码…')
+          const pyRes = await runPythonScript(code, {
+            args,
+            stdin,
+            dir: box.scriptsDir,
+            nodeId: box.nodeId,
+            timeoutMs: 60_000,
+          })
+          this.updateLastLog(`[Python] 运行临时代码(${pyRes.ok ? '成功' : '失败'})`)
+          return pyRes
+        },
+      })
+
       tools.save_python_script = tool({
-        description: '在 Python 脚本节点所在目录中新建或更新一个 .py 脚本文件（节点锁定时禁止修改）。',
+        description:
+          '保存或更新一个需要长期复用的 .py 持久化脚本到 Python 脚本节点目录（节点锁定时禁止修改）。一次性临时脚本请直接用 run_python_code，不要落盘保存。',
         inputSchema: z.object({
           boxName: z.string().optional(),
           scriptName: z.string().describe('脚本名称，如 parse_data.py'),
@@ -851,7 +931,7 @@ export class ReactAgentRunner {
       })
 
       tools.run_python_script = tool({
-        description: '执行 Python 脚本节点所在目录中的指定脚本（锁定状态下仍可执行），返回 stdout / stderr / exitCode。',
+        description: '执行 Python 脚本节点目录中已保存的长期 .py 脚本（锁定状态下仍可执行），返回 stdout / stderr / exitCode。',
         inputSchema: z.object({
           boxName: z.string().optional(),
           scriptName: z.string().describe('要执行的脚本名称'),
@@ -925,19 +1005,86 @@ export class ReactAgentRunner {
       })
     }
 
-    // 2.6 JSON Preview tool (push structured JSON directly to connected JSON 预览 node)
+    // 2.6 JSON Preview tools (push structured JSON data & configure table columns)
     if (this.jsonPreviewTools.length > 0) {
+      const resolveJsonPreview = (previewName?: string) =>
+        (previewName ? this.jsonPreviewTools.find((j) => j.name === previewName) : undefined) ??
+        this.jsonPreviewTools[0]
+
+      const visualFieldModeEnum = z.enum(['auto', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags'])
+      const visualConfigPatchSchema = z.object({
+        sourcePath: z.string().optional().describe('数据源路径：根数组为 ""，嵌套数组如 "data.items"'),
+        selectedFields: z.array(z.string()).optional().describe('要显示的表格列字段路径列表（按列顺序）'),
+        fieldLabels: z.record(z.string(), z.string()).optional().describe('字段路径到中文/自定义列标题的映射'),
+        fieldModes: z
+          .record(z.string(), visualFieldModeEnum)
+          .optional()
+          .describe('字段渲染方式：auto/image/markdown/text/link/video/audio/tags'),
+        alignX: z.enum(['left', 'center', 'right']).optional().describe('水平对齐方式'),
+        alignY: z.enum(['top', 'middle', 'bottom']).optional().describe('垂直对齐方式'),
+      })
+
+      const applyVisualConfigPatch = (
+        existingRaw: string,
+        patch: z.infer<typeof visualConfigPatchSchema>,
+      ): { serialized: string; merged: Record<string, unknown> } => {
+        let base: Record<string, unknown> = {}
+        if (existingRaw.trim()) {
+          try {
+            const parsed = JSON.parse(existingRaw) as unknown
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              base = { ...(parsed as Record<string, unknown>) }
+            }
+          } catch {
+            base = {}
+          }
+        }
+
+        if (patch.sourcePath !== undefined) {
+          base.sourcePath = patch.sourcePath.trim()
+        }
+        if (patch.selectedFields !== undefined) {
+          base.selectedFields = patch.selectedFields.map((f) => f.trim()).filter(Boolean)
+        }
+        if (patch.fieldLabels !== undefined) {
+          const nextLabels: Record<string, string> = {}
+          for (const [k, v] of Object.entries(patch.fieldLabels)) {
+            const key = k.trim()
+            const val = v.trim()
+            if (key && val) nextLabels[key] = val
+          }
+          base.fieldLabels = nextLabels
+        }
+        if (patch.fieldModes !== undefined) {
+          const nextModes: Record<string, string> = {}
+          for (const [k, v] of Object.entries(patch.fieldModes)) {
+            const key = k.trim()
+            if (key && v !== 'auto') nextModes[key] = v
+          }
+          base.fieldModes = nextModes
+        }
+        if (patch.alignX !== undefined) {
+          base.alignX = patch.alignX
+        }
+        if (patch.alignY !== undefined) {
+          base.alignY = patch.alignY
+        }
+
+        return { serialized: JSON.stringify(base), merged: base }
+      }
+
       tools.show_json_preview = tool({
         description:
-          '将结构化 JSON 数据推送到已连入的「JSON 预览」节点上进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）。',
+          '将结构化 JSON 数据推送到已连入的「JSON 预览」节点进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）；若该节点未锁定，也可通过 visualConfig 一并配置表格列字段。',
         inputSchema: z.object({
           previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
           data: z.string().describe('严格合法的 JSON 字符串（数组或对象）'),
+          visualConfig: visualConfigPatchSchema
+            .optional()
+            .describe('可选的表格配置（节点已锁定时会被忽略，仅更新 JSON 数据）'),
         }),
-        execute: async ({ previewName, data }) => {
-          const target =
-            (previewName ? this.jsonPreviewTools.find((j) => j.name === previewName) : undefined) ??
-            this.jsonPreviewTools[0]
+        execute: async ({ previewName, data, visualConfig }) => {
+          const target = resolveJsonPreview(previewName)
           if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
           const parsed = extractStrictJson(data)
           if (!parsed.ok) {
@@ -947,15 +1094,69 @@ export class ReactAgentRunner {
             }
           }
           this.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', parsed.formatted)
+
+          let configUpdated = false
+          let configSkipped = false
+          let configMessage: string | undefined
+          if (visualConfig && Object.keys(visualConfig).length > 0) {
+            if (target.locked) {
+              configSkipped = true
+              configMessage = '表格配置已锁定，已保留原有表格字段配置，仅更新了 JSON 数据'
+            } else {
+              const { serialized } = applyVisualConfigPatch(target.visualConfig, visualConfig)
+              target.visualConfig = serialized
+              this.emitWidgetSync(target.nodeId, 'visualConfig', serialized)
+              configUpdated = true
+            }
+          }
+
           const itemCount = Array.isArray(parsed.value) ? parsed.value.length : undefined
           this.pushLog(
-            `[JSON预览] 已推送数据到「${target.name}」${itemCount !== undefined ? `（${itemCount} 条）` : `（${parsed.formatted.length} 字符）`}`,
+            `[JSON预览] 已推送数据到「${target.name}」${itemCount !== undefined ? `（${itemCount} 条）` : `（${parsed.formatted.length} 字符）`}${configUpdated ? '，并更新表格配置' : ''}`,
           )
           return {
             ok: true,
             previewName: target.name,
             ...(itemCount !== undefined ? { itemCount } : {}),
             length: parsed.formatted.length,
+            ...(configUpdated ? { configUpdated: true } : {}),
+            ...(configSkipped ? { configSkipped: true, configMessage } : {}),
+          }
+        },
+      })
+
+      tools.configure_json_preview = tool({
+        description:
+          '修改已连入的「JSON 预览」节点的表格配置（显示的列字段、自定义列名、渲染类型、数据源路径、对齐方式）；若该节点已锁定表格配置则禁止修改。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          sourcePath: visualConfigPatchSchema.shape.sourcePath,
+          selectedFields: visualConfigPatchSchema.shape.selectedFields,
+          fieldLabels: visualConfigPatchSchema.shape.fieldLabels,
+          fieldModes: visualConfigPatchSchema.shape.fieldModes,
+          alignX: visualConfigPatchSchema.shape.alignX,
+          alignY: visualConfigPatchSchema.shape.alignY,
+        }),
+        execute: async ({ previewName, ...patch }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          if (target.locked) {
+            return {
+              ok: false,
+              error: `「${target.name}」的表格配置已锁定，无法修改表格字段或配置；如需展示数据请直接调用 show_json_preview 推送 JSON 数据。`,
+            }
+          }
+          const { serialized, merged } = applyVisualConfigPatch(target.visualConfig, patch)
+          target.visualConfig = serialized
+          this.emitWidgetSync(target.nodeId, 'visualConfig', serialized)
+          const fieldCount = Array.isArray(merged.selectedFields) ? merged.selectedFields.length : undefined
+          this.pushLog(
+            `[JSON预览] 已更新「${target.name}」表格配置${fieldCount !== undefined ? `（${fieldCount} 列）` : ''}`,
+          )
+          return {
+            ok: true,
+            previewName: target.name,
+            visualConfig: merged,
           }
         },
       })
@@ -1564,6 +1765,89 @@ export class ReactAgentRunner {
       })
     }
 
+    // 2.13 Subtitle ASR tool (local Whisper GPU)
+    if (this.subtitleAsrTools.length > 0) {
+      const resolveAsr = (toolName?: string) =>
+        (toolName ? this.subtitleAsrTools.find((t) => t.name === toolName) : undefined) ??
+        this.subtitleAsrTools[0]
+
+      const resolveMediaSource = (target: { nodeId: string; step: PlanStep }, mediaUrl?: string): string => {
+        const direct = (mediaUrl ?? '').trim()
+        if (direct) return direct
+        const forwarded = this.getForwardedInputs(target.nodeId)
+        if (forwarded.media?.trim()) return forwarded.media.trim()
+        if (forwarded.video?.trim()) return forwarded.video.trim()
+        if (forwarded.audio?.trim()) return forwarded.audio.trim()
+        if (this.ctx.userVideos?.[0]?.url) return this.ctx.userVideos[0].url
+        return ''
+      }
+
+      tools.transcribe_subtitles = tool({
+        description:
+          '使用本机 Whisper（CUDA 显卡加速）识别视频或音频中的语音，返回带时间码的 SRT 字幕、纯文本以及分段列表。',
+        inputSchema: z.object({
+          toolName: z.string().optional().describe('字幕识别节点名称；仅连接 1 个时可省略'),
+          mediaUrl: z
+            .string()
+            .optional()
+            .describe('视频/音频路径或缓存 URL（如 /api/media/... 或本地路径）；若节点已连入上游音视频可省略'),
+          language: z.string().optional().describe('可选语言代码，如 zh / en / ja / auto'),
+          model: z.string().optional().describe('可选覆盖 Whisper 模型，如 small / medium / large-v3'),
+        }),
+        execute: async ({ toolName, mediaUrl, language, model }) => {
+          const target = resolveAsr(toolName)
+          if (!target) return { ok: false, error: '未找到已连入的「字幕识别」节点' }
+          const source = resolveMediaSource(target, mediaUrl)
+          if (!source) {
+            return {
+              ok: false,
+              error: '未提供 mediaUrl，且「字幕识别」节点未连入上游音视频；请先传入视频或音频路径/URL',
+            }
+          }
+          this.pushLog(`[字幕识别] 正在使用本机 Whisper（CUDA）识别字幕…`)
+          try {
+            const callStep: PlanStep = {
+              ...target.step,
+              params: {
+                ...target.step.params,
+                ...(language ? { language } : {}),
+                ...(model ? { model } : {}),
+              },
+            }
+            const res = await this.ctx.runSubStep(
+              callStep,
+              { media: source },
+              `${this.ctx.runId}-asr-${Date.now().toString(36)}`,
+            )
+            if (!res.handled) {
+              return { ok: false, error: '字幕识别执行器未返回结果' }
+            }
+            const srt = res.outputs?.SRT ?? ''
+            const text = res.outputs?.TEXT ?? ''
+            let segments: unknown[] = []
+            try {
+              const parsed = JSON.parse(res.outputs?.SEGMENTS ?? '[]') as unknown
+              if (Array.isArray(parsed)) segments = parsed
+            } catch {
+              /* ignore */
+            }
+            this.updateLastLog(`[字幕识别] 完成（共 ${segments.length} 条字幕）`)
+            return {
+              ok: true,
+              count: segments.length,
+              text,
+              srt,
+              segments,
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            this.updateLastLog(`[字幕识别] 失败：${msg}`)
+            return { ok: false, error: msg }
+          }
+        },
+      })
+    }
+
     // 2.12 Video Read skill tools (contact-sheet overview + frame@ zoom-in)
     if (this.videoReadTools.length > 0) {
       const resolveVideoReader = (toolName?: string) =>
@@ -1759,42 +2043,6 @@ export class ReactAgentRunner {
       })
     }
 
-    // 5. Generic finish tool
-    tools.finish = tool({
-      description: this.requireJsonOutput
-        ? '完成所有思考与工具调用后，调用此工具输出严格合法的纯 JSON 字符串作为最终结果并结束循环。'
-        : '完成所有思考与工具调用后，调用此工具输出最终结果并结束循环。',
-      inputSchema: z.object({
-        result: z
-          .string()
-          .describe(
-            this.requireJsonOutput
-              ? '最终输出内容（必须是严格合法的纯 JSON 字符串，如 JSON 数组或对象）'
-              : '最终输出内容',
-          ),
-      }),
-      execute: async ({ result }) => {
-        if (this.requireJsonOutput) {
-          const parsed = extractStrictJson(result)
-          if (!parsed.ok) {
-            this.pushLog('[JSON校验] finish 输出非合法 JSON，已要求智能体修正重试…')
-            return {
-              done: false,
-              ok: false,
-              error:
-                '下游已接入「JSON 预览」组件，result 必须是严格合法的纯 JSON 字符串（如 JSON 数组 [...] 或对象 {...}），当前内容无法解析为 JSON，请修正后重新调用 finish。',
-            }
-          }
-          this.finishedResult = parsed.formatted
-          this.isFinished = true
-          return { done: true, ok: true }
-        }
-        this.finishedResult = result
-        this.isFinished = true
-        return { done: true }
-      },
-    })
-
     return tools
   }
 
@@ -1892,23 +2140,36 @@ export class ReactAgentRunner {
     return details.join('\n')
   }
 
-  private describeJsonPreviewTool(j: { name: string; usageNote?: string; visualConfig: string }): string {
+  private describeJsonPreviewTool(j: {
+    name: string
+    locked: boolean
+    usageNote?: string
+    visualConfig: string
+  }): string {
     const details = [
-      `- JSON 预览「${j.name}」：调用 show_json_preview({ previewName: "${j.name}", data }) 可将 JSON 数据推送到该节点以表格/树形展示。`,
+      `### JSON 预览 · ${j.name}`,
+      `- **状态**：${j.locked ? '已锁定表格配置 · 仅可推送 JSON 数据，不可修改表格字段' : '未锁定 · 可推送 JSON 数据，也可修改表格配置'}`,
+      j.locked
+        ? `- **调用**：\`show_json_preview({ previewName: "${j.name}", data })\` 将 JSON 数据推送到该节点展示。`
+        : `- **调用**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` 推送 JSON 数据 / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\` 修改表格列配置。`,
     ]
-    if (j.usageNote) details.push(`  使用备注（请遵循）：${j.usageNote}`)
+    if (j.usageNote) details.push(`- **使用备注**：${j.usageNote}`)
     if (j.visualConfig) {
       try {
         const cfg = JSON.parse(j.visualConfig) as {
           sourcePath?: string
           selectedFields?: string[]
           fieldLabels?: Record<string, string>
+          fieldModes?: Record<string, string>
         }
         if (Array.isArray(cfg.selectedFields) && cfg.selectedFields.length > 0) {
-          const cols = cfg.selectedFields.map((f) =>
-            cfg.fieldLabels?.[f] ? `${f}(${cfg.fieldLabels[f]})` : f,
-          )
-          details.push(`  已配置表格列（建议输出包含这些字段）：${cols.join(', ')}`)
+          const cols = cfg.selectedFields.map((f) => {
+            const label = cfg.fieldLabels?.[f]
+            const mode = cfg.fieldModes?.[f]
+            const meta = [label, mode && mode !== 'auto' ? mode : ''].filter(Boolean).join('/')
+            return meta ? `\`${f}\`(${meta})` : `\`${f}\``
+          })
+          details.push(`- **表格列字段**：${cols.join('、')}${j.locked ? '（已锁定，请按此字段结构组织推送的数据）' : ''}`)
         }
       } catch {
         /* ignore */
@@ -1921,32 +2182,43 @@ export class ReactAgentRunner {
     const lines: string[] = []
     for (const m of this.memoryStates.values()) {
       const lockedCnt = m.items.filter((i) => i.locked).length
-      const noteLine = m.usageNote ? `\n  使用备注（请遵循）：${m.usageNote}` : ''
-      lines.push(
-        `- 记忆「${m.name}」：已直接注入全部 ${m.items.length} 条记忆到下方（上限 ${m.maxItems || '不限'} 条，每条 ${m.maxChars || '不限'} 字，已锁定 ${lockedCnt} 条）；需要增删改时调用 add_memory / update_memory / delete_memory。${noteLine}`,
-      )
+      const parts = [
+        `### 记忆 · ${m.name}`,
+        `- 已作为用户消息注入全部 **${m.items.length}** 条记忆（上限 ${m.maxItems || '不限'} 条，每条 ${m.maxChars || '不限'} 字，已锁定 ${lockedCnt} 条）。`,
+        `- **工具**：\`add_memory\` / \`update_memory\` / \`delete_memory\``,
+      ]
+      if (m.usageNote) parts.push(`- **使用备注**：${m.usageNote}`)
+      lines.push(parts.join('\n'))
     }
     for (const p of this.pyStates.values()) {
       const dir = resolvePythonScriptsDir(p.scriptsDir, p.nodeId)
-      const header = `- Python 脚本库「${p.name}」（目录：${dir}，${p.locked ? '已锁定·仅可执行' : '可新建/修改/执行'}，调用 run_python_script({ boxName: "${p.name}", scriptName, args?, stdin? })）：`
-      const noteLine = p.usageNote ? `  使用备注（请遵循）：${p.usageNote}` : ''
+      const parts = [
+        `### Python 脚本库 · ${p.name}`,
+        `- **目录**：\`${dir}\`（${p.locked ? '已锁定 · 仅可执行' : '可新建 / 修改 / 删除 / 执行'}）`,
+        `- **临时脚本（不落盘、跑完即弃）**：\`run_python_code({ boxName: "${p.name}", code, args?, stdin? })\``,
+        `- **长期脚本（持久化 .py）**：\`list_python_scripts\` / \`read_python_script\` / \`run_python_script({ boxName: "${p.name}", scriptName, args?, stdin? })\`${p.locked ? '' : ' / `save_python_script`（仅保存需长期复用的脚本） / `delete_python_script`'}`,
+      ]
+      if (p.usageNote) parts.push(`- **使用备注**：${p.usageNote}`)
       if (p.scripts.length === 0) {
-        lines.push([header, noteLine, '  （当前目录暂无脚本）'].filter(Boolean).join('\n'))
+        parts.push('- **脚本列表**：_当前目录暂无脚本_')
       } else {
-        const scriptLines = p.scripts.map((s) => {
+        parts.push('- **脚本列表**：')
+        for (const s of p.scripts) {
           const usage = this.inspectPythonScriptUsage(s.code)
-          const desc = s.description ? `：${s.description}` : ''
-          const usagePart = usage ? ` [${usage}]` : ''
-          return `  · ${s.name}${desc}${usagePart}`
-        })
-        lines.push([header, noteLine, ...scriptLines].filter(Boolean).join('\n'))
+          const desc = s.description ? ` — ${s.description}` : ''
+          const usagePart = usage ? ` _(${usage})_` : ''
+          parts.push(`  - \`${s.name}\`${desc}${usagePart}`)
+        }
       }
+      lines.push(parts.join('\n'))
     }
     for (const e of this.egoSkills) {
-      const noteLine = e.usageNote ? `\n  使用备注（请遵循）：${e.usageNote}` : ''
-      lines.push(
-        `- Ego 技能「${e.name}」：调用 run_ego_script({ summary, code }) 操控本机已登录的 Ego 浏览器（完整 API 指南见下方）。${noteLine}`,
-      )
+      const parts = [
+        `### Ego 浏览器 · ${e.name}`,
+        '- **调用**：`run_ego_script({ summary, code })` 操控本机已登录的 Ego 浏览器（完整 API 指南见文末）。',
+      ]
+      if (e.usageNote) parts.push(`- **使用备注**：${e.usageNote}`)
+      lines.push(parts.join('\n'))
     }
     for (const j of this.jsonPreviewTools) {
       lines.push(this.describeJsonPreviewTool(j))
@@ -1960,9 +2232,10 @@ export class ReactAgentRunner {
         curCount = 0
       }
       const details = [
-        `- 素材列表「${ml.name}」（当前已选 ${curCount} 个素材，${ml.locked ? '已锁定·仅可浏览素材库' : '可浏览素材库并自动选中展示'}）`,
-        ml.usageNote ? `  使用备注（请遵循）：${ml.usageNote}` : '',
-        `  调用方式：browse_materials({ listName: "${ml.name}", keyword?, kind?, tag?, orientation?, limit? }) 查看本地素材库完整清单（含名称、尺寸、宽高比、标签、缩略图、路径）${ml.locked ? '' : `；select_materials({ listName: "${ml.name}", assetIds: [...], mode?: "replace"|"append" }) 将挑中的素材直接展示到该节点`}`,
+        `### 素材列表 · ${ml.name}`,
+        `- 当前已选 **${curCount}** 个素材（${ml.locked ? '已锁定 · 仅可浏览' : '可浏览并自动选中展示'}）。`,
+        ml.usageNote ? `- **使用备注**：${ml.usageNote}` : '',
+        `- **调用**：\`browse_materials({ listName: "${ml.name}", keyword?, kind?, tag?, orientation?, limit? })\`${ml.locked ? '' : ` / \`select_materials({ listName: "${ml.name}", assetIds, mode? })\``}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -1970,9 +2243,10 @@ export class ReactAgentRunner {
       const curItems = listTasks({ tableName: tl.tableName })
       const pendingCount = curItems.filter((i) => i.state === 'pending').length
       const details = [
-        `- 任务列表「${tl.tableName}」（共 ${curItems.length} 条任务，其中 pending ${pendingCount} 条，${tl.locked ? '已锁定·仅可查询' : '可增删改查'}）`,
-        tl.usageNote ? `  使用备注（请遵循）：${tl.usageNote}` : '',
-        `  调用方式：list_tasks({ tableName: "${tl.tableName}", state?, date?, readyOnly? })${tl.locked ? '' : ` / create_task / update_task / delete_task`}`,
+        `### 任务列表 · ${tl.tableName}`,
+        `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${tl.locked ? '已锁定 · 仅可查询' : '可增删改查'}）。`,
+        tl.usageNote ? `- **使用备注**：${tl.usageNote}` : '',
+        `- **调用**：\`list_tasks({ tableName: "${tl.tableName}", state?, date?, readyOnly? })\`${tl.locked ? '' : ' / `create_task` / `update_task` / `delete_task`'}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -1985,9 +2259,10 @@ export class ReactAgentRunner {
         rootCount = 0
       }
       const details = [
-        `- 文本树「${tt.name}」（当前 ${rootCount} 个根节点，${tt.locked ? '已锁定·仅可读取' : '可读写树形 Markdown 节点，自动保护已锁定节点'}）`,
-        tt.usageNote ? `  使用备注（请遵循）：${tt.usageNote}` : '',
-        `  调用方式：get_text_tree({ treeName: "${tt.name}" })${tt.locked ? '' : ' / upsert_tree_node / set_text_tree / delete_tree_node'}`,
+        `### 文本树 · ${tt.name}`,
+        `- 当前 **${rootCount}** 个根节点（${tt.locked ? '已锁定 · 仅可读取' : '可读写树形 Markdown，自动保护已锁定节点'}）。`,
+        tt.usageNote ? `- **使用备注**：${tt.usageNote}` : '',
+        `- **调用**：\`get_text_tree({ treeName: "${tt.name}" })\`${tt.locked ? '' : ' / `upsert_tree_node` / `set_text_tree` / `delete_tree_node`'}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -2005,26 +2280,40 @@ export class ReactAgentRunner {
           const detail = getSkillDetail(sid, sr.skillsDir)
           const extraFiles = flattenFiles(detail.tree)
           const block = [
-            `- Skill 技能「${detail.meta.name}」（skillId: "${sid}"）${detail.meta.description ? `：${detail.meta.description}` : ''}`,
-            sr.usageNote ? `  使用备注（请遵循）：${sr.usageNote}` : '',
+            `### Skill 技能 · ${detail.meta.name} (\`${sid}\`)`,
+            detail.meta.description ? `> ${detail.meta.description}` : '',
+            sr.usageNote ? `- **使用备注**：${sr.usageNote}` : '',
             extraFiles.length > 0
-              ? `  附属资源文件（可用 read_skill_file({ skillId: "${sid}", path }) 按需读取）：${extraFiles.slice(0, 20).join(', ')}`
+              ? `- **附属资源**（可用 \`read_skill_file({ skillId: "${sid}", path })\` 按需读取）：${extraFiles.slice(0, 20).map((f) => `\`${f}\``).join('、')}`
               : '',
-            `  === SKILL.md 规范 ===\n${detail.skillMd.slice(0, 6000)}`,
+            `\n${detail.skillMd.slice(0, 6000)}`,
           ].filter(Boolean)
           lines.push(block.join('\n'))
         } catch {
-          lines.push(`- Skill 技能「${sid}」（未找到或目录不可读）`)
+          lines.push(`### Skill 技能 · \`${sid}\`\n- _未找到或目录不可读_`)
         }
       }
+    }
+    for (const asr of this.subtitleAsrTools) {
+      const m = String(asr.step.params?.model ?? 'small')
+      const lang = String(asr.step.params?.language ?? 'auto')
+      const details = [
+        `### 字幕识别 · ${asr.name}`,
+        `- 使用本机 faster-whisper（CUDA 显卡，默认模型 \`${m}\`，语言 \`${lang}\`）。`,
+        asr.usageNote ? `- **使用备注**：${asr.usageNote}` : '',
+        `- **调用**：\`transcribe_subtitles({ toolName: "${asr.name}", mediaUrl?, language?, model? })\``,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
     }
     for (const vr of this.videoReadTools) {
       const quality = String(vr.step.params?.quality ?? 'standard')
       const mode = String(vr.step.params?.mode ?? 'grid')
       const details = [
-        `- 读视频技能「${vr.name}」（FFmpeg 关键帧切分 + 宫格拼图 + 视觉模型分析，默认 ${quality}/${mode}）`,
-        vr.usageNote ? `  使用备注（请遵循）：${vr.usageNote}` : '',
-        `  调用方式：先调用 read_video_overview({ toolName: "${vr.name}", videoUrl?, prompt? }) 获取带精确时间码的整体画面分析；若某时间点细节看不清，再调用 inspect_video_frame({ toolName: "${vr.name}", videoUrl?, timestampSec, question? }) 截取单帧高清放大精看`,
+        `### 读视频技能 · ${vr.name}`,
+        `- 基于 FFmpeg 关键帧切分 + 宫格拼图 + 视觉模型分析（默认 \`${quality}/${mode}\`）。`,
+        vr.usageNote ? `- **使用备注**：${vr.usageNote}` : '',
+        `- **整体概览**：\`read_video_overview({ toolName: "${vr.name}", videoUrl?, prompt? })\` 获取带精确时间码的画面分析。`,
+        `- **单帧精看**：\`inspect_video_frame({ toolName: "${vr.name}", videoUrl?, timestampSec, question? })\` 截取指定秒数高清满幅帧细看。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -2034,18 +2323,19 @@ export class ReactAgentRunner {
         docs.length > 0
           ? docs
               .slice(0, 10)
-              .map((d) => `${d.source}(${d.chunkCount}块, id=${d.id})`)
-              .join(', ') + (docs.length > 10 ? ` 等共 ${docs.length} 篇` : '')
-          : '暂无文档'
+              .map((d) => `\`${d.source}\` (${d.chunkCount}块, id=${d.id})`)
+              .join('、') + (docs.length > 10 ? ` 等共 ${docs.length} 篇` : '')
+          : '_暂无文档_'
       const modeDesc =
         kb.embedConfig?.mode === 'api' && kb.embedConfig.model
-          ? `在线向量 ${kb.embedConfig.model}`
+          ? `在线向量 \`${kb.embedConfig.model}\``
           : '内置本地向量'
       const details = [
-        `- 向量知识库「${kb.name}」（SQLite，${modeDesc}，共 ${docs.length} 篇文档 / ${totalChunks} 个分块，默认 Top-${kb.topK}，${kb.locked ? '已锁定·仅可检索' : '可检索与写入'}）`,
-        kb.usageNote ? `  使用备注（请遵循）：${kb.usageNote}` : '',
-        `  已存文档：${docPreview}`,
-        `  调用方式：search_knowledge({ kbName: "${kb.name}", query, topK? })${kb.locked ? '' : ` / add_knowledge({ kbName: "${kb.name}", source, content })`}`,
+        `### 向量知识库 · ${kb.name}`,
+        `- SQLite（${modeDesc}，共 **${docs.length}** 篇 / **${totalChunks}** 块，默认 Top-${kb.topK}，${kb.locked ? '已锁定 · 仅可检索' : '可检索与写入'}）。`,
+        kb.usageNote ? `- **使用备注**：${kb.usageNote}` : '',
+        `- **已存文档**：${docPreview}`,
+        `- **调用**：\`search_knowledge({ kbName: "${kb.name}", query, topK? })\`${kb.locked ? '' : ` / \`add_knowledge({ kbName: "${kb.name}", source, content })\``}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -2053,13 +2343,16 @@ export class ReactAgentRunner {
       lines.push(this.describeApiTool(a))
     }
     for (const nt of this.nodeTools) {
-      const details = [`- 工作流节点「${nt.name}」（类型：${nt.nodeKind}）${nt.description ? `：${nt.description}` : ''}`]
-      if (nt.usageNote) details.push(`  使用备注（请遵循）：${nt.usageNote}`)
+      const details = [
+        `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`,
+        nt.description ? `> ${nt.description}` : '',
+      ].filter(Boolean)
+      if (nt.usageNote) details.push(`- **使用备注**：${nt.usageNote}`)
       if (nt.inputPorts && nt.inputPorts.length > 0) {
         const portsStr = nt.inputPorts
-          .map((p) => `${p.id}(${p.label}, ${p.type}${p.optional ? ', 可选' : ', 必填'})`)
-          .join(', ')
-        details.push(`  输入端口（通过 inputs 传入）：${portsStr}`)
+          .map((p) => `\`${p.id}\`(${p.label}, ${p.type}${p.optional ? ', 可选' : ', 必填'})`)
+          .join('、')
+        details.push(`- **输入端口**：${portsStr}`)
       }
       const keyParams = Object.entries(nt.step.params)
         .filter(([k, v]) => {
@@ -2068,11 +2361,11 @@ export class ReactAgentRunner {
           return String(v).length <= 120
         })
         .slice(0, 8)
-        .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+        .map(([k, v]) => `\`${k}=${JSON.stringify(v)}\``)
       if (keyParams.length > 0) {
-        details.push(`  当前参数（可用 params 覆盖）：${keyParams.join(', ')}`)
+        details.push(`- **当前参数**：${keyParams.join('、')}`)
       }
-      details.push(`  调用方式：call_node_tool({ toolName: "${nt.name}", inputs?, params? })`)
+      details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
       lines.push(details.join('\n'))
     }
     return lines
@@ -2080,41 +2373,73 @@ export class ReactAgentRunner {
 
   protected buildMemoryContextBlock(): string {
     if (this.memoryStates.size === 0) return ''
-    const blocks: string[] = []
+    const blocks: string[] = [
+      '## 已注入的记忆（背景参考）',
+      '> 以下记忆仅作为背景偏好与执行规范参考；**用户当前消息的优先级永远高于记忆内容**。「已锁定」仅代表你无权修改/删除该条目，不代表每轮都要自动执行其中任务。',
+    ]
     for (const m of this.memoryStates.values()) {
-      const header = `【已注入的记忆 · 「${m.name}」】（当前 ${m.items.length} / ${m.maxItems || '不限'} 条，每条上限 ${m.maxChars || '不限'} 字，${m.locked ? '节点已锁定·只读' : '可增删改未锁定条目'}）`
-      const promptLine = m.writePrompt
-        ? `写入提示词（新建/编辑此记忆时必须参考遵循）：${m.writePrompt}`
-        : ''
-      const bodyLines =
-        m.items.length > 0
-          ? m.items.map(
-              (item, idx) =>
-                `${idx + 1}. [id=${item.id} | ${item.locked ? '已锁定·只读' : '可修改'}]\n${item.content}`,
-            )
-          : ['（暂无记忆条目）']
-      blocks.push([header, promptLine, ...bodyLines].filter(Boolean).join('\n'))
+      const meta = `当前 ${m.items.length} / ${m.maxItems || '不限'} 条，每条上限 ${m.maxChars || '不限'} 字，${m.locked ? '只读' : '可维护未锁定条目'}`
+      const parts = [`### ${m.name}`, `> ${meta}`]
+      if (m.writePrompt) {
+        parts.push(`> **写入规范**：${m.writePrompt}`)
+      }
+      if (m.items.length > 0) {
+        m.items.forEach((item, idx) => {
+          const status = item.locked ? '仅不可修改' : '可修改'
+          const indented = item.content
+            .split(/\r?\n/)
+            .map((l) => `  ${l}`)
+            .join('\n')
+          parts.push(`${idx + 1}. **\`${item.id}\`** _(${status})_\n${indented}`)
+        })
+      } else {
+        parts.push('_暂无记忆条目_')
+      }
+      blocks.push(parts.join('\n\n'))
     }
-    return `\n${blocks.join('\n\n')}`
+    return blocks.join('\n\n')
+  }
+
+  protected builtTools: Record<string, Tool> = {}
+
+  protected async buildDefaultSystemPrompt(): Promise<string> {
+    const inventoryLines = this.buildToolInventoryLines()
+    return buildPiSystemPrompt({
+      tools: this.builtTools,
+      promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
+      appendSystemPrompt: this.ctx.systemPromptExtra,
+      cwd: process.cwd(),
+      sections: {
+        tool_context: inventoryLines.length > 0 ? inventoryLines.join('\n\n') : undefined,
+        ego_guide: this.egoSkillGuideBlock || undefined,
+      },
+    })
   }
 
   protected async buildSystemPrompt(): Promise<string> {
-    const inventoryLines = this.buildToolInventoryLines()
-    const memoryBlock = this.buildMemoryContextBlock()
-    return [
-      '你是 CreateFlow 中的通用 ReAct 智能体，可以通过工具循环自主完成复杂任务。',
-      this.ctx.systemPromptExtra ? `\n【系统角色与规则】\n${this.ctx.systemPromptExtra}` : '',
-      inventoryLines.length > 0 ? `\n【已连入的可用工具】\n${inventoryLines.join('\n')}` : '',
-      memoryBlock,
-      '\n工作原则：',
-      '1. 若连入了「记忆」节点，其全部记忆条目已直接注入在上方，直接参考使用即可（无需调用工具读取）；有值得长期记住的新结论时，可按需使用 add_memory / update_memory / delete_memory 维护未锁定条目（被用户锁定的条目仅可读不可修改/删除；若配置了「写入提示词」，务必严格参考其格式与要求）。',
-      '2. 若连入了「Python 脚本」节点，可先 list_python_scripts 查看现有脚本，按需 run_python_script 执行；若未锁定，可自己用 save_python_script 编写或维护脚本。',
-      '3. 完成任务后务必调用 finish({ result }) 输出最终结果。',
-      this.requireJsonOutput ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
-      this.egoSkillGuideBlock,
-    ]
-      .filter(Boolean)
-      .join('\n')
+    if (this.systemPromptTools.length > 0) {
+      const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
+      return buildPiSystemPrompt({
+        forceSystemPrompt: [
+          override,
+          this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      })
+    }
+    return await this.buildDefaultSystemPrompt()
+  }
+
+  /** 生成当前智能体内置的完整默认系统提示词（供「系统提示词」组件反向拉取同步）。 */
+  public async previewDefaultSystemPrompt(): Promise<string> {
+    this.builtTools = await this.buildTools()
+    const prev = this.systemPromptTools.splice(0, this.systemPromptTools.length)
+    try {
+      return await this.buildSystemPrompt()
+    } finally {
+      this.systemPromptTools.push(...prev)
+    }
   }
 
   protected buildUserPrompt(): string {
@@ -2130,18 +2455,27 @@ export class ReactAgentRunner {
           content: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }>
         }>
       } {
+    const memoryBlock = this.buildMemoryContextBlock().trim()
     const imgs = this.ctx.userImages?.filter((i) => i.image.trim()) ?? []
-    if (imgs.length > 0) {
+    const userContent: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> =
+      imgs.length > 0
+        ? [
+            { type: 'text', text: this.buildUserPrompt() },
+            ...imgs.map((img) => ({ type: 'image' as const, image: img.image })),
+          ]
+        : this.buildUserPrompt()
+
+    if (memoryBlock) {
       return {
         messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: this.buildUserPrompt() },
-              ...imgs.map((img) => ({ type: 'image' as const, image: img.image })),
-            ],
-          },
+          { role: 'user', content: memoryBlock },
+          { role: 'user', content: userContent },
         ],
+      }
+    }
+    if (imgs.length > 0) {
+      return {
+        messages: [{ role: 'user', content: userContent }],
       }
     }
     return { prompt: this.buildUserPrompt() }
@@ -2182,27 +2516,41 @@ export class ReactAgentRunner {
     }
   }
 
+  protected getSessionOptions(): {
+    sessionId?: string
+    sessionTitle?: string
+    summary?: string
+    resetHistory?: boolean
+  } {
+    return {}
+  }
+
   public async execute(): Promise<ReactSubStepResult> {
     this.isFinished = false
     this.stepLog.length = 0
     const tools = await this.buildTools()
+    this.builtTools = tools
     const system = await this.buildSystemPrompt()
     const input = this.buildGenerateInput()
+    const sessionOpts = this.getSessionOptions()
 
     this.pushLog(`[启动] ${this.startStatusText}`)
 
-    const reactRes = await generateText({
-      model: this.ctx.model,
+    const reactRes = await piRunAgent({
+      bundle: this.ctx.model,
       system,
       ...input,
       tools,
+      maxSteps: this.ctx.maxSteps,
       temperature: this.temperature,
-      maxOutputTokens: 4096,
-      ...(this.ctx.abortSignal ? { abortSignal: this.ctx.abortSignal } : {}),
-      stopWhen: [stepCountIs(this.ctx.maxSteps), () => this.isFinished],
+      maxTokens: 4096,
+      signal: this.ctx.abortSignal,
+      shouldStop: () => this.isFinished,
+      nodeId: this.ctx.step.id,
+      ...sessionOpts,
     })
 
-    return this.buildResult(reactRes.steps.length, reactRes.text)
+    return this.buildResult(reactRes.steps, reactRes.text)
   }
 }
 
@@ -2224,6 +2572,9 @@ export interface ChatAttachmentInput {
 }
 
 export interface ChatAgentOptions {
+  sessionId?: string
+  sessionTitle?: string
+  resetSessionHistory?: boolean
   history: ChatTurnMessage[]
   summary?: string
   attachments?: ChatAttachmentInput[]
@@ -2285,6 +2636,15 @@ export class ChatAgentRunner extends ReactAgentRunner {
 
   public getQuestionCard(): AgentQuestionCard | null {
     return this.questionCard
+  }
+
+  protected override getSessionOptions() {
+    return {
+      sessionId: this.chatOpts.sessionId,
+      sessionTitle: this.chatOpts.sessionTitle,
+      summary: this.chatOpts.summary,
+      resetHistory: this.chatOpts.resetSessionHistory,
+    }
   }
 
   protected override get startStatusText(): string {
@@ -2358,7 +2718,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
           ok: true,
           shownToUser: true,
           questionCount: normalized.length,
-          instruction: '选项卡片已展示给用户，请立即调用 finish({ result }) 输出简短引导语并等待用户选择。',
+          instruction: '选项卡片已展示给用户，请直接输出简短引导语并等待用户选择。',
         }
       },
     })
@@ -2540,32 +2900,26 @@ export class ChatAgentRunner extends ReactAgentRunner {
   }
 
   protected override async buildSystemPrompt(): Promise<string> {
-    const base = await super.buildSystemPrompt()
     const summaryBlock = this.chatOpts.summary?.trim()
-      ? `\n【历史对话压缩摘要】\n${this.chatOpts.summary.trim()}`
+      ? `<summary>\n${this.chatOpts.summary.trim()}\n</summary>`
       : ''
+    if (this.systemPromptTools.length > 0) {
+      const override = await super.buildSystemPrompt()
+      return [override, summaryBlock].filter(Boolean).join('\n\n')
+    }
+    const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
     const sbBlock = sb
-      ? [
-          '\n【分镜智能体模式】',
-          `你当前挂载在「分镜」节点中，负责通过对话协助用户拆解、编辑、润色分镜表（当前共 ${this.workingRows.length} 个分镜）。`,
-          '你可以直接调用 get_shots / set_shots / update_shot / delete_shot 读写分镜表，若已注入生图或语音工具还可调用 generate_shot_image / generate_shot_audio 实时生成分镜画面与配音。所有修改会立即同步到界面分镜表。',
-          sb.prompt?.trim() ? `\n【已连入的分镜提示词】\n${sb.prompt.trim()}` : '',
-          sb.script?.trim() ? `\n【已连入的原始文案】\n${sb.script.trim()}` : '',
+      ? `<storyboard>\n${[
+          `- 当前挂载在「分镜」节点中，负责通过对话协助拆解、编辑、润色分镜表（当前共 **${this.workingRows.length}** 个分镜）。`,
+          '- 可调用 `get_shots` / `set_shots` / `update_shot` / `delete_shot` 读写分镜表；若已注入生图或语音工具，可调用 `generate_shot_image` / `generate_shot_audio` 实时生成画面与配音，修改会同步到界面。',
+          sb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${sb.prompt.trim()}` : '',
+          sb.script?.trim() ? `### 已连入的原始文案\n\n${sb.script.trim()}` : '',
         ]
           .filter(Boolean)
-          .join('\n')
+          .join('\n\n')}\n</storyboard>`
       : ''
-    return [
-      base,
-      '\n【多轮对话模式】',
-      '你正在与用户进行多轮交互对话。请结合上下文历史自然回复；需要查资料、读写记忆、执行 Python、操作分镜表或操控浏览器时主动调用已连入的工具，完成后调用 finish({ result }) 输出给用户的回复。',
-      '当你需要向用户提供多个选项、确认风格/方案/细节或引导下一步方向时，请优先调用 ask_user_options 工具生成可点击的交互式选项卡片（可设单选/多选与推荐项），然后通过 finish 输出一句简洁引导语等待用户点击选择。',
-      sbBlock,
-      summaryBlock,
-    ]
-      .filter(Boolean)
-      .join('\n')
+    return [base, sbBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {
@@ -2579,6 +2933,16 @@ export class ChatAgentRunner extends ReactAgentRunner {
     const cleanHistory = this.chatOpts.history
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
       .map((m) => ({ role: m.role, content: m.content }))
+
+    // 若前端会话列表尚未预注入记忆消息，则作为首条 user 消息注入（绝不塞进 system prompt）
+    const memoryBlock = this.buildMemoryContextBlock().trim()
+    const hasMemoryInHistory = cleanHistory.some(
+      (m) => m.role === 'user' && (m.content.includes('## 已注入的记忆') || m.content.includes('[记忆 · ')),
+    )
+    const effectiveHistory =
+      memoryBlock && !hasMemoryInHistory
+        ? [{ role: 'user' as const, content: memoryBlock }, ...cleanHistory]
+        : cleanHistory
 
     const atts = this.chatOpts.attachments ?? []
     const textAttachments = atts
@@ -2595,7 +2959,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
     if (imageAttachments.length > 0 || wiredImages.length > 0) {
       return {
         messages: [
-          ...cleanHistory,
+          ...effectiveHistory,
           {
             role: 'user',
             content: [
@@ -2615,7 +2979,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
     }
 
     return {
-      messages: [...cleanHistory, { role: 'user', content: combinedText }],
+      messages: [...effectiveHistory, { role: 'user', content: combinedText }],
     }
   }
 
@@ -2629,6 +2993,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
     abortSignal?: AbortSignal,
   ): Promise<{ reply: string }> {
     const tools = await this.buildTools()
+    this.builtTools = tools
     const systemPrompt = await this.buildSystemPrompt()
 
     // 序列化每个工具的名称、说明和 JSON Schema
@@ -2799,10 +3164,19 @@ export async function compactChatHistory(opts: {
     return { summary: opts.previousSummary?.trim() ?? '', keptMessages: [], compressedCount: 0 }
   }
 
-  // Keep latest 4 messages (2 turns) verbatim when there are > 4 messages; otherwise compress all.
-  const keepCount = valid.length > 4 ? 4 : 0
-  const toCompress = keepCount > 0 ? valid.slice(0, valid.length - keepCount) : valid
-  const keptMessages = keepCount > 0 ? valid.slice(valid.length - keepCount) : []
+  // Match Pi's default `keepRecentTokens = 20000`: walk backwards from the end and keep recent messages up to 20k tokens.
+  const keepRecentTokens = 20_000
+  let accTokens = 0
+  let cutIndex = valid.length
+  for (let i = valid.length - 1; i >= 0; i--) {
+    const est = Math.ceil(valid[i].content.length / 4)
+    if (accTokens + est > keepRecentTokens) break
+    accTokens += est
+    cutIndex = i
+  }
+  // When user manually compacts a short conversation (everything fits in keepRecentTokens), summarize all.
+  const toCompress = cutIndex > 0 ? valid.slice(0, cutIndex) : valid
+  const keptMessages = cutIndex > 0 ? valid.slice(cutIndex) : []
 
   const transcript = toCompress
     .map((m) => `${m.role === 'user' ? '用户' : '智能体'}：${m.content}`)
@@ -2814,12 +3188,12 @@ export async function compactChatHistory(opts: {
     '请将以上对话压缩为一份精炼、结构化的中文 Markdown 摘要（保留关键目标、已达成的结论、重要参数/文件路径、未完成事项与用户偏好，去除寒暄与冗余过程，控制在 600 字以内）。',
   ].filter(Boolean)
 
-  const res = await generateText({
-    model: opts.model,
+  const res = await piCompleteText({
+    bundle: opts.model,
     system: '你是专业的对话上下文压缩助手，擅长提炼关键信息并保持准确无遗漏。',
     prompt: promptParts.join('\n\n'),
     temperature: 0.2,
-    maxOutputTokens: 1200,
+    maxTokens: 1200,
   })
 
   return {

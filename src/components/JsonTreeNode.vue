@@ -1,14 +1,25 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronRight, ExternalLink, FileText, Image as ImageIcon } from '@lucide/vue'
+import { ChevronRight, ExternalLink, FileText, Image as ImageIcon, Maximize2, Video as VideoIcon, Volume2 } from '@lucide/vue'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
+  isAudioUrl,
   isHttpUrl,
   isImageUrl,
+  isVideoUrl,
   looksLikeMarkdown,
 } from '@/utils/jsonPreviewHelper'
 import { renderMarkdown } from '@/utils/markdown'
 
 defineOptions({ name: 'JsonTreeNode' })
+
+const settings = useSettingsStore()
+
+function resolveMediaSrc(raw: string): string {
+  const s = raw.trim()
+  if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
+  return s
+}
 
 const props = withDefaults(
   defineProps<{
@@ -26,6 +37,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'preview-image', url: string): void
+  (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio'; url: string }): void
 }>()
 
 const isArray = computed(() => Array.isArray(props.value))
@@ -66,10 +78,15 @@ const comma = computed(() => (props.isLast ? '' : ','))
 
 const keyHint = computed(() => (typeof props.name === 'string' ? props.name : undefined))
 const strValue = computed(() => (typeof props.value === 'string' ? props.value : ''))
-const isImg = computed(() => typeof props.value === 'string' && isImageUrl(props.value, keyHint.value))
-const isLink = computed(() => !isImg.value && typeof props.value === 'string' && isHttpUrl(props.value))
+const mediaSrc = computed(() => resolveMediaSrc(strValue.value))
+const isVid = computed(() => typeof props.value === 'string' && isVideoUrl(props.value, keyHint.value))
+const isAud = computed(() => !isVid.value && typeof props.value === 'string' && isAudioUrl(props.value, keyHint.value))
+const isImg = computed(() => !isVid.value && !isAud.value && typeof props.value === 'string' && isImageUrl(props.value, keyHint.value))
+const isLink = computed(() => !isVid.value && !isAud.value && !isImg.value && typeof props.value === 'string' && isHttpUrl(props.value))
 const isMd = computed(
   () =>
+    !isVid.value &&
+    !isAud.value &&
     !isImg.value &&
     !isLink.value &&
     typeof props.value === 'string' &&
@@ -107,7 +124,7 @@ const primitiveText = computed(() => {
           <button
             v-if="isImg"
             type="button"
-            class="ml-1 inline-flex items-center gap-0.5 rounded border border-line bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-sky-300 transition hover:border-accent/60 hover:text-accent-hi"
+            class="ml-1 inline-flex items-center justify-center gap-0.5 rounded bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-sky-300 transition hover:bg-ui-800 hover:text-accent-hi"
             :title="showInlinePreview ? '收起图片预览' : '预览图片'"
             @click.stop="showInlinePreview = !showInlinePreview"
           >
@@ -115,9 +132,29 @@ const primitiveText = computed(() => {
             <span>{{ showInlinePreview ? '收起' : '预览' }}</span>
           </button>
           <button
+            v-else-if="isVid"
+            type="button"
+            class="ml-1 inline-flex items-center justify-center gap-0.5 rounded bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-amber-300 transition hover:bg-ui-800 hover:text-accent-hi"
+            :title="showInlinePreview ? '收起视频预览' : '预览视频'"
+            @click.stop="showInlinePreview = !showInlinePreview"
+          >
+            <VideoIcon :size="8.5" />
+            <span>{{ showInlinePreview ? '收起' : '视频' }}</span>
+          </button>
+          <button
+            v-else-if="isAud"
+            type="button"
+            class="ml-1 inline-flex items-center justify-center gap-0.5 rounded bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-emerald-300 transition hover:bg-ui-800 hover:text-accent-hi"
+            :title="showInlinePreview ? '收起音频预览' : '预览音频'"
+            @click.stop="showInlinePreview = !showInlinePreview"
+          >
+            <Volume2 :size="8.5" />
+            <span>{{ showInlinePreview ? '收起' : '音频' }}</span>
+          </button>
+          <button
             v-else-if="isMd"
             type="button"
-            class="ml-1 inline-flex items-center gap-0.5 rounded border border-line bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-violet-300 transition hover:border-accent/60 hover:text-accent-hi"
+            class="ml-1 inline-flex items-center justify-center gap-0.5 rounded bg-ui-850/90 px-1 py-[1px] align-middle font-sans text-[8.5px] text-violet-300 transition hover:bg-ui-800 hover:text-accent-hi"
             :title="showInlinePreview ? '收起 Markdown 渲染' : 'Markdown 渲染预览'"
             @click.stop="showInlinePreview = !showInlinePreview"
           >
@@ -141,11 +178,42 @@ const primitiveText = computed(() => {
       <!-- Inline image preview -->
       <div v-if="showInlinePreview && isImg" class="my-1 ml-[24px]">
         <img
-          :src="strValue.trim()"
+          :src="mediaSrc"
           referrerpolicy="no-referrer"
           alt="图片预览"
-          class="max-h-[120px] max-w-full cursor-zoom-in rounded-md border border-line bg-ui-900 object-contain transition hover:border-accent/60"
-          @click.stop="emit('preview-image', strValue.trim())"
+          class="max-h-[120px] max-w-full cursor-zoom-in rounded-md bg-ui-900 object-contain transition hover:opacity-95"
+          @click.stop="emit('preview-media', { kind: 'image', url: mediaSrc }); emit('preview-image', mediaSrc)"
+        />
+      </div>
+
+      <!-- Inline video preview -->
+      <div v-else-if="showInlinePreview && isVid" class="relative my-1 ml-[24px] inline-block max-w-[260px]">
+        <video
+          :src="mediaSrc"
+          controls
+          preload="metadata"
+          playsinline
+          class="max-h-[150px] w-full rounded-md bg-black object-contain"
+          @mousedown.stop
+        />
+        <button
+          type="button"
+          class="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded bg-black/65 text-white/90 transition hover:bg-black/85"
+          title="放大播放"
+          @click.stop="emit('preview-media', { kind: 'video', url: mediaSrc })"
+        >
+          <Maximize2 :size="10" />
+        </button>
+      </div>
+
+      <!-- Inline audio preview -->
+      <div v-else-if="showInlinePreview && isAud" class="my-1 ml-[24px] max-w-[260px]">
+        <audio
+          :src="mediaSrc"
+          controls
+          preload="metadata"
+          class="h-7 w-full"
+          @mousedown.stop
         />
       </div>
 
@@ -193,6 +261,7 @@ const primitiveText = computed(() => {
           :is-last="idx === entries.length - 1"
           :expand-signal="expandSignal"
           @preview-image="emit('preview-image', $event)"
+          @preview-media="emit('preview-media', $event)"
         />
       </div>
       <div v-if="open" class="pl-[14px] text-ui-400">

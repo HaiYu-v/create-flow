@@ -25,13 +25,18 @@ import {
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard, { type AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
-import { extractBoundToolsForNode, extractUpstreamInputsForNode } from '@/mappers/workflowMapper'
+import {
+  extractBoundToolsForNode,
+  extractUpstreamInputsForNode,
+  type UpstreamInputPayload,
+} from '@/mappers/workflowMapper'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
+import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 
 export interface ChatAttachmentItem {
   id: string
@@ -54,6 +59,8 @@ export interface ChatMessageItem {
   id: string
   role: 'user' | 'assistant'
   content: string
+  source?: 'upstream' | 'memory'
+  upstreamSignature?: string
   steps?: string[]
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
@@ -76,7 +83,7 @@ const props = withDefaults(
     nodeTitle: string
     data: GraphNodeData
     model: string
-    maxSteps: number
+    maxSteps?: number
     compact?: boolean
     placeholder?: string
     emptyTitle?: string
@@ -100,30 +107,111 @@ const toast = useToastStore()
 function applyLivePatches(patches: Array<{ nodeId: string; key: string; value: string }>) {
   for (const p of patches) {
     if (!p?.nodeId || !p.key) continue
+    const target = graph.nodes.find((n) => n.id === p.nodeId)
+    if (!target) continue
     if (p.key === '__PREVIEW_TEXT__') {
-      const target = graph.nodes.find((n) => n.id === p.nodeId)
-      if (target) {
-        target.data.previewText = p.value
-        target.data.outputs = {
-          ...(target.data.outputs ?? {}),
-          JSON: p.value,
-          OUT: p.value,
-          TEXT: p.value,
-        }
-        target.data.state = 'done'
-        graph.dirty = true
+      target.data.previewText = p.value
+      target.data.outputs = {
+        ...(target.data.outputs ?? {}),
+        JSON: p.value,
+        OUT: p.value,
+        TEXT: p.value,
       }
+      target.data.state = 'done'
+      graph.dirty = true
+      continue
+    }
+    if (target.data.locked === true) continue
+    if (p.key === 'visualConfig') {
+      if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
+      syncConnectedVisualConfig(graph, p.nodeId, p.value)
       continue
     }
     graph.updateWidget(p.nodeId, p.key, p.value)
   }
 }
 
+const upstreamInputs = computed<UpstreamInputPayload[]>(() =>
+  extractUpstreamInputsForNode(graph.nodes, graph.edges, props.nodeId),
+)
+
+const connectedMemoryBlocks = computed(() => {
+  const blocks: Array<{ name: string; items: Array<{ id: string; content: string; locked: boolean }> }> = []
+  for (const edge of graph.edges) {
+    if (edge.target !== props.nodeId || edge.targetHandle !== 'tools') continue
+    const src = graph.nodes.find((n) => n.id === edge.source)
+    if (!src || src.data.kind !== 'agent-memory') continue
+    let items: Array<{ id: string; content: string; locked: boolean }> = []
+    const raw = src.data.widgets?.items
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) {
+          items = parsed
+            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            .map((x, idx) => ({
+              id: String(x.id ?? `mem-${idx + 1}`),
+              content: String(x.content ?? x.title ?? '').trim(),
+              locked: x.locked === true,
+            }))
+            .filter((x) => Boolean(x.content))
+        }
+      } catch {
+        items = []
+      }
+    }
+    if (items.length > 0) {
+      blocks.push({ name: src.data.title.trim() || '记忆', items })
+    }
+  }
+  return blocks
+})
+
+function buildMemorySeedMessage(
+  blocks: Array<{ name: string; items: Array<{ id: string; content: string; locked: boolean }> }>,
+): ChatMessageItem | null {
+  if (blocks.length === 0) return null
+  const text = blocks
+    .map((b) => {
+      const body = b.items.map((it) => it.content).join('\n\n')
+      return `[记忆 · ${b.name}]\n${body}`
+    })
+    .join('\n\n')
+  if (!text.trim()) return null
+  return {
+    id: `msg-memory-${Date.now()}`,
+    role: 'user',
+    source: 'memory',
+    upstreamSignature: JSON.stringify(blocks),
+    content: text,
+    createdAt: Date.now(),
+  }
+}
+
+function buildUpstreamSeedMessage(inputs: UpstreamInputPayload[]): ChatMessageItem | null {
+  const values = inputs.map((i) => i.value.trim()).filter(Boolean)
+  if (values.length === 0) return null
+
+  return {
+    id: `msg-upstream-${Date.now()}`,
+    role: 'user',
+    source: 'upstream',
+    upstreamSignature: JSON.stringify(inputs),
+    content: values.join('\n\n'),
+    createdAt: Date.now(),
+  }
+}
+
 function createDefaultSession(index = 1): ChatSessionItem {
+  const seeds: ChatMessageItem[] = []
+  const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
+  if (memSeed) seeds.push(memSeed)
+  const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
+  if (upSeed) seeds.push(upSeed)
   return {
     id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: `会话 ${index}`,
-    messages: [],
+    messages: seeds,
     createdAt: Date.now(),
   }
 }
@@ -243,6 +331,9 @@ async function deleteActiveSession() {
   })
   if (!ok) return
   delete draftsBySession.value[cur.id]
+  void fetch(`${settings.normalizedUrl}/api/agent/sessions/${encodeURIComponent(cur.id)}`, {
+    method: 'DELETE',
+  }).catch(() => {})
   const remaining = sessions.value.filter((s) => s.id !== cur.id)
   persistSessions(remaining)
   activeSessionId.value = remaining[0]?.id ?? ''
@@ -259,7 +350,15 @@ async function clearActiveSession() {
     danger: true,
   })
   if (!ok) return
-  updateActiveSession((s) => ({ ...s, messages: [], summary: undefined }))
+  void fetch(`${settings.normalizedUrl}/api/agent/sessions/${encodeURIComponent(cur.id)}/reset`, {
+    method: 'POST',
+  }).catch(() => {})
+  const seeds: ChatMessageItem[] = []
+  const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
+  if (memSeed) seeds.push(memSeed)
+  const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
+  if (upSeed) seeds.push(upSeed)
+  updateActiveSession((s) => ({ ...s, messages: seeds, summary: undefined }))
   summaryExpanded.value = false
   toast.push('info', '已清空当前会话记录')
 }
@@ -342,6 +441,52 @@ function enrichBoundTools(
 // 对话、流式中断、智能滚底状态
 const sending = ref(false)
 const compacting = ref(false)
+
+// 将连入的「记忆」与「多元输入」上游内容直接作为用户消息同步注入到当前会话开头
+watch(
+  [connectedMemoryBlocks, upstreamInputs, activeSessionId],
+  ([memBlocks, inputs, curId]) => {
+    if (!curId || sending.value) return
+    const cur = sessions.value.find((s) => s.id === curId)
+    if (!cur) return
+
+    const existingMem = cur.messages.find((m) => m.source === 'memory')
+    const existingUp = cur.messages.find((m) => m.source === 'upstream')
+    const nextMemSig = memBlocks.length > 0 ? JSON.stringify(memBlocks) : ''
+    const nextUpSig = inputs.length > 0 ? JSON.stringify(inputs) : ''
+
+    const memSame =
+      (!nextMemSig && !existingMem) ||
+      (Boolean(nextMemSig) && existingMem?.upstreamSignature === nextMemSig)
+    const upSame =
+      (!nextUpSig && !existingUp) ||
+      (Boolean(nextUpSig) && existingUp?.upstreamSignature === nextUpSig)
+    if (memSame && upSame) return
+
+    updateActiveSession((s) => {
+      const rest = s.messages.filter((m) => m.source !== 'memory' && m.source !== 'upstream')
+      const head: ChatMessageItem[] = []
+      const memSeed = buildMemorySeedMessage(memBlocks)
+      if (memSeed) {
+        head.push(
+          existingMem
+            ? { ...memSeed, id: existingMem.id, createdAt: existingMem.createdAt }
+            : memSeed,
+        )
+      }
+      const upSeed = buildUpstreamSeedMessage(inputs)
+      if (upSeed) {
+        head.push(
+          existingUp
+            ? { ...upSeed, id: existingUp.id, createdAt: existingUp.createdAt }
+            : upSeed,
+        )
+      }
+      return { ...s, messages: [...head, ...rest] }
+    })
+  },
+  { immediate: true },
+)
 const liveLog = ref('')
 const summaryExpanded = ref(false)
 const expandedSteps = ref<Record<string, boolean>>({})
@@ -551,6 +696,7 @@ async function compactActiveSession() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        sessionId: cur.id,
         previousSummary: cur.summary,
         messages: cur.messages.map((m) => ({ role: m.role, content: m.content })),
         modelConfig: buildModelConfigPayload(chosenModel),
@@ -592,6 +738,7 @@ async function runAgentStreamTurn(opts: {
   summary?: string
   attachments?: ChatAttachmentItem[]
   replaceAssistantId?: string
+  resetSessionHistory?: boolean
 }) {
   const chosenModel = props.model.trim()
   if (!chosenModel) {
@@ -609,7 +756,10 @@ async function runAgentStreamTurn(opts: {
     const boundTools = enrichBoundTools(
       extractBoundToolsForNode(graph.nodes, graph.edges, props.nodeId),
     )
-    const upstreamInputs = extractUpstreamInputsForNode(graph.nodes, graph.edges, props.nodeId)
+    const curUpstream = upstreamInputs.value
+    const upstreamInjectedInHistory = Boolean(
+      activeSession.value?.messages.some((m) => m.source === 'upstream'),
+    )
     const extra = props.extraPayload ? props.extraPayload() : {}
     const resp = await fetch(`${settings.normalizedUrl}/api/agent/chat`, {
       method: 'POST',
@@ -618,12 +768,15 @@ async function runAgentStreamTurn(opts: {
       body: JSON.stringify({
         nodeId: props.nodeId,
         nodeTitle: props.nodeTitle,
+        sessionId: activeSession.value?.id,
+        sessionTitle: activeSession.value?.title,
+        ...(opts.resetSessionHistory ? { resetSessionHistory: true } : {}),
         message: opts.message,
         history: opts.history,
         summary: opts.summary,
-        maxSteps: props.maxSteps,
+        ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
         boundTools,
-        ...(upstreamInputs.length > 0 ? { upstreamInputs } : {}),
+        ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),
         attachments: opts.attachments?.map((a) => ({
           name: a.name,
           kind: a.kind,
@@ -904,6 +1057,7 @@ async function regenerateAssistant(msgIndex: number) {
     history: historyBeforeUser,
     summary: cur.summary,
     replaceAssistantId: targetMsg.id,
+    resetSessionHistory: true,
   })
 }
 
@@ -961,6 +1115,7 @@ async function submitEditMessage(msgIndex: number) {
     message: nextText,
     history: historyBefore,
     summary: summarySnapshot,
+    resetSessionHistory: true,
   })
 }
 
@@ -1190,11 +1345,29 @@ function onInputKeydown(e: KeyboardEvent) {
             v-else
             class="relative max-w-[92%] select-text rounded-xl px-2.5 py-1.5 text-[10.5px] leading-relaxed"
             :class="
-              msg.role === 'user'
-                ? 'bg-accent/18 text-ui-100'
-                : 'bg-ui-900/90 text-ui-200'
+              msg.source === 'memory'
+                ? 'bg-amber-500/12 text-ui-100'
+                : msg.source === 'upstream'
+                  ? 'bg-sky-500/12 text-ui-100'
+                  : msg.role === 'user'
+                    ? 'bg-accent/18 text-ui-100'
+                    : 'bg-ui-900/90 text-ui-200'
             "
           >
+            <!-- 上游 / 记忆自动注入标识 -->
+            <div
+              v-if="msg.source === 'memory'"
+              class="mb-1 inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium text-amber-300"
+            >
+              <span>记忆</span>
+            </div>
+            <div
+              v-else-if="msg.source === 'upstream'"
+              class="mb-1 inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-medium text-sky-300"
+            >
+              <span>上游输入</span>
+            </div>
+
             <!-- 消息附带的附件预览 -->
             <div v-if="msg.attachments?.length" class="mb-1.5 flex flex-wrap gap-1.5">
               <div

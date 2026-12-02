@@ -14,13 +14,19 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Lock,
+  Maximize2,
   SlidersHorizontal,
+  Unlock,
 } from '@lucide/vue'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import {
   collectFieldPaths,
   discoverDataSources,
+  extractAudioUrls,
   extractImageUrls,
+  extractVideoUrls,
   getByPath,
   inferFieldRenderKind,
   pickDefaultFields,
@@ -47,17 +53,28 @@ interface VisualConfig {
   alignX?: AlignX
   alignY?: AlignY
   sorts?: SortRule[]
+  locked?: boolean
 }
 
 const props = defineProps<{
   data: unknown
   configJson?: string
+  externalLocked?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:configJson', value: string): void
   (e: 'preview-image', url: string): void
+  (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio'; url: string }): void
 }>()
+
+const settings = useSettingsStore()
+
+function resolveMediaSrc(raw: string): string {
+  const s = raw.trim()
+  if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
+  return s
+}
 
 
 const FIELD_MODE_CYCLE: FieldRenderKind[] = [
@@ -98,6 +115,8 @@ function parseConfig(raw?: string): VisualConfig {
 const config = ref<VisualConfig>(parseConfig(props.configJson))
 const showFieldPicker = ref(false)
 const brokenImages = ref<Record<string, boolean>>({})
+const brokenVideos = ref<Record<string, boolean>>({})
+const brokenAudios = ref<Record<string, boolean>>({})
 
 // Hover 400px image preview popover
 const hoverPreview = ref<{ url: string; style: Record<string, string> } | null>(null)
@@ -136,8 +155,25 @@ watch(
   },
 )
 
+const configLocked = computed(() => config.value.locked === true)
+const fieldsLocked = computed(() => props.externalLocked === true || configLocked.value)
+
 function saveConfig(patch: Partial<VisualConfig>) {
+  if (fieldsLocked.value) return
   const merged: VisualConfig = { ...config.value, ...patch }
+  config.value = merged
+  emit('update:configJson', JSON.stringify(merged))
+}
+
+function toggleConfigLock() {
+  if (props.externalLocked) return
+  const nextLocked = !configLocked.value
+  const merged: VisualConfig = { ...config.value }
+  if (nextLocked) {
+    merged.locked = true
+  } else {
+    delete merged.locked
+  }
   config.value = merged
   emit('update:configJson', JSON.stringify(merged))
 }
@@ -301,7 +337,7 @@ function defaultColWidth(field: string): number {
   const kind = resolveKind(field, sampleVal)
   if (kind === 'image') return 92
   if (kind === 'markdown') return 220
-  if (kind === 'video' || kind === 'audio') return 170
+  if (kind === 'video' || kind === 'audio') return 210
   if (kind === 'link') return 150
   if (kind === 'tags') return 140
   return 128
@@ -333,6 +369,7 @@ watch(
     destroyColSortable()
     if (!el) return
     colSortable = Sortable.create(el, {
+      disabled: fieldsLocked.value,
       animation: 220,
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       direction: 'horizontal',
@@ -396,6 +433,11 @@ watch(
   { flush: 'post' },
 )
 
+watch(fieldsLocked, (locked) => {
+  colSortable?.option('disabled', locked)
+  if (locked) editingColField.value = null
+})
+
 onBeforeUnmount(() => {
   destroyColSortable()
 })
@@ -406,6 +448,7 @@ const editingColDraft = ref('')
 const colInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
 function startEditCol(field: string) {
+  if (fieldsLocked.value) return
   editingColField.value = field
   editingColDraft.value = fieldLabelOf(field) || displayColumnTitle(field)
   nextTick(() => {
@@ -667,11 +710,13 @@ const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
     width: colWidthOf(field),
     minWidth: 56,
     maxWidth: 640,
-    resizable: true,
+    resizable: !fieldsLocked.value,
     align: alignX.value,
     customHeaderCell: () => ({
       'data-col-field': field,
-      class: 'nodrag nopan cursor-grab select-none active:cursor-grabbing',
+      class: fieldsLocked.value
+        ? 'nodrag nopan select-none'
+        : 'nodrag nopan cursor-grab select-none active:cursor-grabbing',
     }),
     customCell: (record: TableRowRecord) =>
       record.__spacer
@@ -683,6 +728,7 @@ const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
 })
 
 function handleAntResizeColumn(w: number, col: { key?: string | number }) {
+  if (fieldsLocked.value) return
   const field = String(col.key ?? '')
   if (!field || field === '__index') return
   const clamped = Math.max(56, Math.min(640, Math.round(w)))
@@ -774,12 +820,13 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
             v-for="src in sources"
             :key="src.path"
             type="button"
-            class="mono shrink-0 rounded px-1.5 py-0.5 text-[9px] transition"
+            class="mono shrink-0 rounded px-1.5 py-0.5 text-[9px] transition disabled:cursor-not-allowed disabled:opacity-50"
             :class="
               activeSource?.path === src.path
                 ? 'bg-accent/18 font-medium text-accent-hi'
                 : 'text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
             "
+            :disabled="fieldsLocked"
             @click.stop="saveConfig({ sourcePath: src.path })"
           >
             {{ src.path || '列表' }}
@@ -787,15 +834,39 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
         </template>
       </div>
 
+      <!-- 右侧：锁定表格配置 + 字段选择 -->
       <div class="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          class="inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[9px] transition disabled:cursor-not-allowed"
+          :class="
+            fieldsLocked
+              ? 'bg-warn/15 text-warn hover:bg-warn/25'
+              : 'bg-ui-900/70 text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+          "
+          :disabled="externalLocked"
+          :title="
+            externalLocked
+              ? '节点已锁定，表格字段不可修改'
+              : configLocked
+                ? '表格字段已锁定（点击解锁）'
+                : '锁定表格字段（锁定后无法修改字段与配置，智能体也不可修改）'
+          "
+          @click.stop="toggleConfigLock"
+        >
+          <Lock v-if="fieldsLocked" :size="9" />
+          <Unlock v-else :size="9" />
+          <span>{{ fieldsLocked ? '已锁定' : '锁定' }}</span>
+        </button>
+
         <button
           v-if="allFields.length > 0"
           type="button"
-          class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] transition"
+          class="inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[9px] transition"
           :class="
             showFieldPicker
-              ? 'border-accent/50 bg-accent/15 text-accent-hi'
-              : 'border-line bg-ui-900/70 text-ui-300 hover:border-line-strong hover:text-ui-100'
+              ? 'bg-accent/15 text-accent-hi'
+              : 'bg-ui-900/70 text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
           "
           title="选择要显示的表格列、自定义列名与渲染方式"
           @click.stop="showFieldPicker = !showFieldPicker"
@@ -806,24 +877,28 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
       </div>
     </div>
 
-    <!-- Field picker panel (checkbox + JSON path + custom column label + render mode) -->
+    <!-- 字段选择面板（勾选列 + 自定义列名 + 渲染方式） -->
     <div
       v-if="showFieldPicker && allFields.length > 0"
       class="shrink-0 border-b border-line bg-ui-900/85 px-2 py-1.5"
     >
       <div class="mb-1 flex items-center justify-between text-[9px] text-ui-500">
-        <span>勾选列 · 可自定义列名称 · 点击标签切换预览类型</span>
+        <span :class="fieldsLocked ? 'text-warn' : ''">
+          {{ fieldsLocked ? '表格配置已锁定，解锁后可修改字段' : '勾选列 · 可自定义列名称 · 点击标签切换预览类型' }}
+        </span>
         <div class="flex items-center gap-1.5">
           <button
             type="button"
-            class="text-ui-400 hover:text-accent-hi"
+            class="text-ui-400 hover:text-accent-hi disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="fieldsLocked"
             @click.stop="resetSmartFields"
           >
             智能推荐
           </button>
           <button
             type="button"
-            class="text-ui-400 hover:text-accent-hi"
+            class="text-ui-400 hover:text-accent-hi disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="fieldsLocked"
             @click.stop="selectAllFields"
           >
             全选
@@ -835,14 +910,16 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
           v-for="field in allFields"
           :key="field"
           class="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--overlay-hover)]"
+          :class="fieldsLocked ? 'opacity-70' : ''"
         >
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            class="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-not-allowed"
+            :disabled="fieldsLocked"
             @click.stop="toggleField(field)"
           >
             <span
-              class="grid size-3 shrink-0 place-items-center rounded border transition"
+              class="flex size-3 shrink-0 items-center justify-center rounded border transition"
               :class="
                 isFieldSelected(field)
                   ? 'border-accent bg-accent text-white'
@@ -858,7 +935,8 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
 
           <input
             :value="fieldLabelOf(field)"
-            class="nodrag nopan field h-[19px] w-[72px] shrink-0 px-1 text-[9px]"
+            :disabled="fieldsLocked"
+            class="nodrag nopan field h-[19px] w-[72px] shrink-0 px-1 text-[9px] disabled:cursor-not-allowed disabled:opacity-60"
             placeholder="自定义列名"
             spellcheck="false"
             @mousedown.stop
@@ -867,8 +945,9 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
 
           <button
             type="button"
-            class="w-[34px] shrink-0 rounded border py-[1px] text-center text-[8.5px] transition hover:brightness-110"
+            class="w-[34px] shrink-0 rounded border py-[1px] text-center text-[8.5px] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
             :class="modeBadgeClass(fieldModeOf(field))"
+            :disabled="fieldsLocked"
             title="点击切换该列的预览方式（自动/图片/MD/文本/链接/视频/音频/标签）"
             @click.stop="cycleFieldMode(field)"
           >
@@ -903,7 +982,11 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
           <div
             v-else
             class="flex items-center justify-between gap-1"
-            :title="`${displayColumnTitle(String(column.key))} (${String(column.key)}) · 双击重命名`"
+            :title="
+              fieldsLocked
+                ? `${displayColumnTitle(String(column.key))} (${String(column.key)}) · 已锁定`
+                : `${displayColumnTitle(String(column.key))} (${String(column.key)}) · 双击重命名`
+            "
           >
             <input
               v-if="editingColField === String(column.key)"
@@ -1001,18 +1084,18 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                 >
                   <img
                     v-if="!brokenImages[imgUrl]"
-                    :src="imgUrl"
+                    :src="resolveMediaSrc(imgUrl)"
                     referrerpolicy="no-referrer"
                     alt="图片预览"
-                    class="block h-auto w-full cursor-zoom-in rounded border border-line bg-ui-950 transition hover:border-accent/70"
-                    @mouseenter="showHoverPreview(imgUrl, $event)"
+                    class="block h-auto w-full cursor-zoom-in rounded bg-ui-950 transition hover:opacity-95"
+                    @mouseenter="showHoverPreview(resolveMediaSrc(imgUrl), $event)"
                     @mouseleave="hideHoverPreview"
-                    @click.stop="hideHoverPreview(); emit('preview-image', imgUrl)"
+                    @click.stop="hideHoverPreview(); emit('preview-media', { kind: 'image', url: resolveMediaSrc(imgUrl) }); emit('preview-image', resolveMediaSrc(imgUrl))"
                     @error="brokenImages[imgUrl] = true"
                   />
                   <a
                     v-else
-                    :href="imgUrl"
+                    :href="resolveMediaSrc(imgUrl)"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
@@ -1032,23 +1115,102 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               </div>
             </template>
 
-            <!-- Video -->
-            <video
+            <!-- Video / video array -->
+            <template
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'video'"
-              :src="String(getByPath(record.__raw, String(column.key))).trim()"
-              controls
-              class="inline-block max-h-[96px] w-full rounded border border-line bg-black object-contain"
-              @mousedown.stop
-            />
+            >
+              <div
+                v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                class="flex w-full flex-col gap-1.5"
+              >
+                <template
+                  v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  :key="vIdx"
+                >
+                  <div v-if="!brokenVideos[vidUrl]" class="group/vid relative w-full">
+                    <video
+                      :src="resolveMediaSrc(vidUrl)"
+                      controls
+                      preload="metadata"
+                      playsinline
+                      class="block h-auto w-full rounded bg-black"
+                      @mousedown.stop
+                      @error="brokenVideos[vidUrl] = true"
+                    />
+                    <button
+                      type="button"
+                      class="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
+                      title="放大播放"
+                      @mousedown.stop
+                      @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
+                    >
+                      <Maximize2 :size="10" />
+                    </button>
+                  </div>
+                  <a
+                    v-else
+                    :href="resolveMediaSrc(vidUrl)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
+                  >
+                    视频加载失败（打开链接）
+                  </a>
+                </template>
+                <span
+                  v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
+                >
+                  +{{ extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 个视频
+                </span>
+              </div>
+              <div v-else class="break-all text-[10px] text-ui-300">
+                {{ formatPlainValue(getByPath(record.__raw, String(column.key))) }}
+              </div>
+            </template>
 
-            <!-- Audio -->
-            <audio
+            <!-- Audio / audio array -->
+            <template
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'audio'"
-              :src="String(getByPath(record.__raw, String(column.key))).trim()"
-              controls
-              class="inline-block h-7 w-full"
-              @mousedown.stop
-            />
+            >
+              <div
+                v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                class="flex w-full flex-col gap-1.5"
+              >
+                <template
+                  v-for="(audUrl, aIdx) in extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  :key="aIdx"
+                >
+                  <audio
+                    v-if="!brokenAudios[audUrl]"
+                    :src="resolveMediaSrc(audUrl)"
+                    controls
+                    preload="metadata"
+                    class="block h-7 w-full"
+                    @mousedown.stop
+                    @error="brokenAudios[audUrl] = true"
+                  />
+                  <a
+                    v-else
+                    :href="resolveMediaSrc(audUrl)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
+                  >
+                    音频加载失败（打开链接）
+                  </a>
+                </template>
+                <span
+                  v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
+                >
+                  +{{ extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 个音频
+                </span>
+              </div>
+              <div v-else class="break-all text-[10px] text-ui-300">
+                {{ formatPlainValue(getByPath(record.__raw, String(column.key))) }}
+              </div>
+            </template>
 
             <!-- Markdown -->
             <div

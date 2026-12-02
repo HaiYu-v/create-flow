@@ -8,12 +8,14 @@ const props = withDefaults(
   defineProps<{
     text: string
     visualConfig?: string
+    locked?: boolean
     fillHeight?: boolean
     defaultHeightClass?: string
     emptyText?: string
   }>(),
   {
     visualConfig: '',
+    locked: false,
     fillHeight: false,
     defaultHeightClass: 'h-[260px]',
     emptyText: '等待上游 JSON 数据输入…',
@@ -40,7 +42,7 @@ const expandSignal = ref<{ mode: 'expand' | 'collapse'; seq: number }>({
   seq: 0,
 })
 const copied = ref(false)
-const lightboxUrl = ref<string | null>(null)
+const lightboxMedia = ref<{ kind: 'image' | 'video' | 'audio'; url: string } | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
 function triggerExpandAll(mode: 'expand' | 'collapse') {
@@ -48,11 +50,15 @@ function triggerExpandAll(mode: 'expand' | 'collapse') {
 }
 
 function openLightbox(url: string) {
-  lightboxUrl.value = url
+  lightboxMedia.value = { kind: 'image', url }
+}
+
+function openMediaLightbox(payload: { kind: 'image' | 'video' | 'audio'; url: string }) {
+  lightboxMedia.value = payload
 }
 
 function closeLightbox() {
-  lightboxUrl.value = null
+  lightboxMedia.value = null
 }
 
 async function copyText() {
@@ -188,9 +194,11 @@ defineExpose({
       v-else-if="parsedJson.ok && viewMode === 'visual'"
       :data="parsedJson.value"
       :config-json="visualConfig"
+      :external-locked="locked"
       class="min-h-0 flex-1"
       @update:config-json="emit('update:visualConfig', $event)"
       @preview-image="openLightbox"
+      @preview-media="openMediaLightbox"
     />
 
     <!-- JSON 树形 / 源码视图 -->
@@ -200,6 +208,7 @@ defineExpose({
         :value="parsedJson.value"
         :expand-signal="expandSignal"
         @preview-image="openLightbox"
+        @preview-media="openMediaLightbox"
       />
       <pre
         v-else
@@ -208,24 +217,30 @@ defineExpose({
     </div>
   </div>
 
-  <!-- 图片大图灯箱预览 -->
+  <!-- 媒体灯箱预览（图片 / 视频 / 音频） -->
   <Teleport to="body">
     <div
-      v-if="lightboxUrl"
+      v-if="lightboxMedia"
       class="fixed inset-0 z-[10000] flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-sm"
       @mousedown.stop
       @click.self="closeLightbox"
     >
       <div class="mb-3 flex items-center gap-2">
         <a
-          :href="lightboxUrl"
+          :href="lightboxMedia.url"
           target="_blank"
           rel="noopener noreferrer"
           class="btn h-7 px-2.5 text-[11px]"
           @click.stop
         >
           <ExternalLink :size="12" />
-          原图链接
+          {{
+            lightboxMedia.kind === 'video'
+              ? '原视频链接'
+              : lightboxMedia.kind === 'audio'
+                ? '原音频链接'
+                : '原图链接'
+          }}
         </a>
         <button
           type="button"
@@ -237,11 +252,31 @@ defineExpose({
         </button>
       </div>
       <img
-        :src="lightboxUrl"
+        v-if="lightboxMedia.kind === 'image'"
+        :src="lightboxMedia.url"
         referrerpolicy="no-referrer"
         alt="大图预览"
-        class="max-h-[82vh] max-w-[88vw] rounded-xl border border-line-strong bg-ui-950 object-contain shadow-float"
+        class="max-h-[82vh] max-w-[88vw] rounded-xl bg-ui-950 object-contain shadow-float"
       />
+      <video
+        v-else-if="lightboxMedia.kind === 'video'"
+        :src="lightboxMedia.url"
+        controls
+        autoplay
+        playsinline
+        class="max-h-[82vh] max-w-[88vw] rounded-xl bg-black object-contain shadow-float"
+      />
+      <div
+        v-else
+        class="flex w-[440px] max-w-[88vw] items-center justify-center rounded-xl bg-ui-900/95 p-5 shadow-float"
+      >
+        <audio
+          :src="lightboxMedia.url"
+          controls
+          autoplay
+          class="w-full"
+        />
+      </div>
     </div>
   </Teleport>
 </template>

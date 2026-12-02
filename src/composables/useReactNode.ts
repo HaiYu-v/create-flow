@@ -77,11 +77,23 @@ export function useReactNode(
       if (edge.target !== id || !edge.targetHandle || !toolHandles.has(edge.targetHandle)) continue
       const src = graph.nodes.find((n) => n.id === edge.source)
       if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
+      let isLocked = src.data.locked === true
+      if (!isLocked && src.data.kind === 'json-preview') {
+        const rawCfg = String(src.data.widgets?.visualConfig ?? '')
+        if (rawCfg.trim()) {
+          try {
+            const parsed = JSON.parse(rawCfg) as { locked?: unknown }
+            if (parsed?.locked === true) isLocked = true
+          } catch {
+            /* ignore */
+          }
+        }
+      }
       list.push({
         id: src.id,
         name: src.data.title.trim() || src.id,
         kind: src.data.kind,
-        locked: src.data.locked === true,
+        locked: isLocked,
       })
     }
     return list

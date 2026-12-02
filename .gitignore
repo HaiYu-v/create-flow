@@ -4,3 +4,6 @@ docs/**
 dist/**
 resources/
 python-scripts/**
+.cache_shots/**
+video-shots/**
+

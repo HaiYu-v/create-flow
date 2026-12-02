@@ -19,7 +19,6 @@ const graph = useGraphStore()
 const {
   textModelGroups,
   model,
-  maxSteps,
   connectedTools,
   statusLabel,
   toolBadgeClass,
@@ -28,7 +27,7 @@ const {
 } = useReactNode(
   () => props.id,
   () => props.data,
-  { toolHandles: ['tools'], defaultMaxSteps: 99, preferOnlineModel: true },
+  { toolHandles: ['tools'], preferOnlineModel: true },
 )
 
 const requiresJsonOutput = computed(() =>
@@ -100,39 +99,24 @@ async function copyLog() {
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 执行模型 + 最大步数 -->
-        <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_54px] gap-1.5">
-          <div>
-            <div class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
-              <Bot :size="9" />
-              <span>执行模型</span>
-            </div>
-            <select
-              v-model="model"
-              class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px]"
-              @mousedown.stop
-            >
-              <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
-              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                <option v-for="m in group.models" :key="m.id" :value="m.id">
-                  {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
+        <!-- 执行模型 -->
+        <div class="shrink-0">
+          <div class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
+            <Bot :size="9" />
+            <span>执行模型</span>
           </div>
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">最大步数</div>
-            <input
-              type="number"
-              min="2"
-              max="99"
-              step="1"
-              :value="maxSteps"
-              class="nodrag nopan field mono h-[24px] w-full px-1 text-center text-[10px]"
-              @mousedown.stop
-              @change="maxSteps = Number(($event.target as HTMLInputElement).value)"
-            />
-          </div>
+          <select
+            v-model="model"
+            class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px]"
+            @mousedown.stop
+          >
+            <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
+            <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+              <option v-for="m in group.models" :key="m.id" :value="m.id">
+                {{ m.name || m.id }}
+              </option>
+            </optgroup>
+          </select>
         </div>
 
         <!-- 已连入的多元输入标签（文本 / 图片 / 视频 / 音频 / 文件） -->
