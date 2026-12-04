@@ -7,8 +7,10 @@ import {
   Grid2x2,
   KeyRound,
   Palette,
+  Terminal,
   Zap,
 } from '@lucide/vue'
+import CliToolSettings from './settings/CliToolSettings.vue'
 import CredentialSettings from './settings/CredentialSettings.vue'
 import ModelSettings from './settings/ModelSettings.vue'
 import SiteSessionSettings from './settings/SiteSessionSettings.vue'
@@ -25,7 +27,7 @@ const open = defineModel<boolean>('open', { default: false })
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-type SectionId = 'appearance' | 'canvas' | 'models' | 'credentials' | 'site-sessions' | 'execution'
+type SectionId = 'appearance' | 'canvas' | 'models' | 'credentials' | 'site-sessions' | 'cli-tools' | 'execution'
 
 const section = ref<SectionId>('appearance')
 
@@ -35,6 +37,7 @@ const SECTIONS: Array<{ id: SectionId; label: string; icon: typeof Palette }> = 
   { id: 'models', label: '模型', icon: Cpu },
   { id: 'credentials', label: '密钥', icon: KeyRound },
   { id: 'site-sessions', label: '网站会话', icon: Globe },
+  { id: 'cli-tools', label: '工具 CLI', icon: Terminal },
   { id: 'execution', label: '工作区', icon: Zap },
 ]
 
@@ -85,7 +88,7 @@ watch(open, (isOpen) => {
     <div
       class="grid grid-cols-[168px_minmax(0,1fr)] gap-4 pt-1"
       :class="
-        section === 'models' || section === 'site-sessions' || section === 'credentials'
+        section === 'models' || section === 'site-sessions' || section === 'credentials' || section === 'cli-tools'
           ? 'h-[min(660px,calc(100vh-140px))]'
           : 'h-[min(420px,calc(100vh-140px))]'
       "
@@ -161,6 +164,9 @@ watch(open, (isOpen) => {
 
         <!-- 网站会话 -->
         <SiteSessionSettings v-else-if="section === 'site-sessions'" />
+
+        <!-- 工具 CLI（抖音开放 CLI 安装与扫码登录） -->
+        <CliToolSettings v-else-if="section === 'cli-tools'" />
 
         <!-- 执行 -->
         <template v-else>

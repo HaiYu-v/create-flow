@@ -66,6 +66,7 @@ import PublishNode from '@/nodes/PublishNode.vue'
 import PythonScriptsNode from '@/nodes/PythonScriptsNode.vue'
 import SaveFileNode from '@/nodes/SaveFileNode.vue'
 import GitRepoNode from '@/nodes/GitRepoNode.vue'
+import DouyinCliNode from '@/nodes/DouyinCliNode.vue'
 import SearchWorkNode from '@/nodes/SearchWorkNode.vue'
 import SkillRefNode from '@/nodes/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/SmartAgentNode.vue'
@@ -161,6 +162,7 @@ const nodeTypes = {
   'agent-memory': markRaw(MemoryNode),
   'python-scripts': markRaw(PythonScriptsNode),
   'git-repo': markRaw(GitRepoNode),
+  'douyin-cli': markRaw(DouyinCliNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject

@@ -13,6 +13,7 @@ import {
   FolderPlus,
   GitBranch,
   Globe,
+  Music2,
   Group,
   Image as ImageIcon,
   ImagePlus,
@@ -895,6 +896,24 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     widgets: [
       { key: 'repoDir', label: '仓库目录', kind: 'text', default: '', placeholder: '留空自动创建本地 Git 仓库' },
       { key: 'branch', label: '分支', kind: 'text', default: 'main' },
+    ],
+  },
+
+  'douyin-cli': {
+    kind: 'douyin-cli',
+    title: '抖音开放 CLI',
+    typeName: 'DouyinCli',
+    category: 'input',
+    icon: Music2,
+    description:
+      '抖音开放 CLI 工具组件：连入 ReAct / 智能体的「工具」端口后，即可查询自己的作品列表、解析作品文本、查询收藏作品（需先在「设置 → 工具 CLI」安装并扫码登录）。',
+    width: 268,
+    inputs: [],
+    outputs: [
+      { id: 'DOUYIN', label: '抖音工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：补充查询偏好或使用约束…' },
     ],
   },
 

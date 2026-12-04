@@ -12,6 +12,7 @@ import { compileMotionCanvasScene } from './motionCanvasRunner'
 import { generateSynthSfx } from './audioSynthRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from './gitRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
+import { getDouyinStatus, runDouyinReadCommand } from './douyinCliRunner'
 import {
   deletePythonScriptInDir,
   listPythonScriptsInDir,
@@ -111,7 +112,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -254,6 +255,7 @@ export class ReactAgentRunner {
     { nodeId: string; name: string; locked: boolean; usageNote?: string; scriptsDir: string; scripts: PyScriptItem[] }
   >()
   protected readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }> = []
+  protected readonly douyinTools: Array<{ nodeId: string; name: string; usageNote?: string; note: string }> = []
   protected readonly jsonPreviewTools: Array<{
     nodeId: string
     name: string
@@ -432,6 +434,13 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           scriptsDir: String(t.scriptsDir ?? '').trim(),
           scripts: list,
+        })
+      } else if (t.toolKind === 'douyin-cli') {
+        this.douyinTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'ego-skill') {
         const sec =
@@ -966,6 +975,38 @@ export class ReactAgentRunner {
           )
           this.updateLastLog(`[Python] 运行「${found.name}」(${pyRes.ok ? '成功' : '失败'})`)
           return pyRes
+        },
+      })
+    }
+
+    // 2.4 Douyin Open CLI tool (read-only)
+    if (this.douyinTools.length > 0) {
+      tools.douyin_cli = tool({
+        description:
+          '调用本机已登录的抖音开放 CLI（只读查询）。command 可选：video list（查询自己的作品）、video text / video parse（获取作品文本，需 --video-id）、user favorites（查询收藏作品）、help。args 为额外命令行参数，如 ["--count","10"]、["--video-id","123"]、["--max-time","1800000000000"]；data 为完整 JSON 参数（与快捷参数互斥）。不支持登录/退出/写入。',
+        inputSchema: z.object({
+          command: z
+            .enum(['video list', 'video text', 'video parse', 'user favorites', 'help'])
+            .describe('要执行的只读命令'),
+          args: z.array(z.string()).optional().describe('额外命令行参数数组'),
+          data: z.record(z.string(), z.unknown()).optional().describe('--data 完整 JSON 参数（可选）'),
+        }),
+        execute: async ({ command, args, data }) => {
+          const st = await getDouyinStatus()
+          if (!st.installed) {
+            return { ok: false, error: '尚未安装抖音开放 CLI，请先到「设置 → 工具 CLI」一键安装' }
+          }
+          if (!st.loggedIn && command !== 'help') {
+            return { ok: false, error: '尚未登录抖音，请先到「设置 → 工具 CLI」扫码登录' }
+          }
+          this.pushLog(`[抖音 CLI] ${command} ${(args ?? []).join(' ')}`.trim())
+          const res = await runDouyinReadCommand({ command, data, extraArgs: args })
+          this.updateLastLog(`[抖音 CLI] ${command} ${res.ok ? '完成' : '失败'}`)
+          return {
+            ok: res.ok && res.json?.ok !== false,
+            result: res.json ?? res.stdout.trim().slice(0, 8000),
+            ...(res.stderr.trim() ? { stderr: res.stderr.trim().slice(0, 1000) } : {}),
+          }
         },
       })
     }
@@ -2213,6 +2254,16 @@ export class ReactAgentRunner {
           parts.push(`  - \`${s.name}\`${desc}${usagePart}`)
         }
       }
+      lines.push(parts.join('\n'))
+    }
+    for (const d of this.douyinTools) {
+      const parts = [
+        `### 抖音开放 CLI · ${d.name}`,
+        '- **调用**：`douyin_cli({ command, args?, data? })`，只读查询本人抖音账号数据（需已在「设置 → 工具 CLI」登录）。',
+        '- **命令**：`video list`（自己的作品，args: ["--count","10"]）、`video text`（作品文本，args: ["--video-id","作品ID"]）、`user favorites`（收藏作品，args: ["--count","10"]）。',
+      ]
+      if (d.usageNote) parts.push(`- **使用备注**：${d.usageNote}`)
+      if (d.note) parts.push(`- **补充说明**：${d.note}`)
       lines.push(parts.join('\n'))
     }
     for (const e of this.egoSkills) {

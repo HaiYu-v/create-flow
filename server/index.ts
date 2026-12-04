@@ -46,6 +46,13 @@ import {
   type CanvasGitPayload,
 } from './gitRunner'
 import {
+  douyinLoginBegin,
+  douyinLoginComplete,
+  douyinLogout,
+  getDouyinStatus,
+  installDouyinCli,
+} from './douyinCliRunner'
+import {
   deletePiSession,
   getPiSessionRecord,
   resetPiSession,
@@ -1165,6 +1172,42 @@ const server = createServer(async (req, res) => {
           durationSec: body?.durationSec,
         })
         sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Tool CLI: 抖音开放 CLI（安装 / 状态 / 扫码登录 / 退出） ---
+    if (pathname.startsWith('/api/douyin/') && req.method === 'POST') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as { force?: boolean }
+        if (pathname === '/api/douyin/install') {
+          const out = await installDouyinCli(body?.force === true)
+          sendJson(res, out.ok ? 200 : 500, { ...out, status: await getDouyinStatus() })
+          return
+        }
+        if (pathname === '/api/douyin/login/begin') {
+          sendJson(res, 200, await douyinLoginBegin(body?.force === true))
+          return
+        }
+        if (pathname === '/api/douyin/login/complete') {
+          sendJson(res, 200, await douyinLoginComplete())
+          return
+        }
+        if (pathname === '/api/douyin/logout') {
+          const out = await douyinLogout()
+          sendJson(res, 200, { ...out, status: await getDouyinStatus() })
+          return
+        }
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+        return
+      }
+    }
+    if (pathname === '/api/douyin/status' && req.method === 'GET') {
+      try {
+        sendJson(res, 200, await getDouyinStatus())
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       }

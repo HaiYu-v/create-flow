@@ -57,6 +57,7 @@ export type NodeKind =
   | 'system-prompt'
   | 'python-scripts'
   | 'git-repo'
+  | 'douyin-cli'
   | 'vector-kb'
   | 'prompt-template'
   | 'preview'

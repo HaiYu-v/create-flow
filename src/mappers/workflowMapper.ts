@@ -547,7 +547,7 @@ function extractStoryboardLoops(
 }
 
 interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -729,6 +729,19 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
           locked: src.data.locked === true,
           scriptsDir: String(src.data.widgets?.scriptsDir ?? ''),
           scripts: String(src.data.widgets?.scripts ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'douyin-cli') {
+        entries.push({
+          toolKind: 'douyin-cli',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          note: String(src.data.widgets?.note ?? ''),
           forwardedInputs: {},
         })
         continue
