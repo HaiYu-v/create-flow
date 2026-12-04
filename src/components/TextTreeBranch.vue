@@ -53,6 +53,15 @@ function hasAnyLocked(item: TextTreeItem): boolean {
   return item.children.some((child) => hasAnyLocked(child))
 }
 
+function countSubtreeChars(item: TextTreeItem): number {
+  let count = (item.content ?? '').replace(/\s+/g, '').length
+  for (const child of item.children) {
+    count += countSubtreeChars(child)
+  }
+  return count
+}
+
+const subtreeChars = computed(() => countSubtreeChars(props.node))
 const allLocked = computed(() => isSubtreeAllLocked(props.node))
 const partialLocked = computed(() => !allLocked.value && hasAnyLocked(props.node))
 const isEditing = computed(() => props.editingId === props.node.id && !props.node.locked)
@@ -178,6 +187,15 @@ const lockTitle = computed(() => {
           @mousedown.stop
           @input="emit('update-title', node.id, ($event.target as HTMLInputElement).value)"
         />
+
+        <!-- 本节点（含子节点）字数 -->
+        <span
+          v-if="subtreeChars > 0"
+          class="mono shrink-0 px-1 text-[9px] text-ui-500"
+          :title="node.children.length > 0 ? '本节点及子节点正文总字数' : '本节点正文字数'"
+        >
+          {{ subtreeChars }}字
+        </span>
 
         <!-- 操作按钮区 -->
         <div class="flex shrink-0 items-center gap-0.5">

@@ -64,10 +64,13 @@ import PreviewNode from '@/nodes/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/PromptTemplateNode.vue'
 import PublishNode from '@/nodes/PublishNode.vue'
 import PythonScriptsNode from '@/nodes/PythonScriptsNode.vue'
+import SaveFileNode from '@/nodes/SaveFileNode.vue'
+import GitRepoNode from '@/nodes/GitRepoNode.vue'
 import SearchWorkNode from '@/nodes/SearchWorkNode.vue'
 import SkillRefNode from '@/nodes/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/SmartAgentNode.vue'
 import StoryboardNode from '@/nodes/StoryboardNode.vue'
+import CanvasStoryboardNode from '@/nodes/CanvasStoryboardNode.vue'
 import TaskListNode from '@/nodes/TaskListNode.vue'
 import TextInputNode from '@/nodes/TextInputNode.vue'
 import TextTreeNode from '@/nodes/TextTreeNode.vue'
@@ -130,6 +133,7 @@ const nodeTypes = {
   'text-to-audio': markRaw(TextToAudioNode),
   'image-to-text': markRaw(BaseNode),
   storyboard: markRaw(StoryboardNode),
+  'canvas-storyboard': markRaw(CanvasStoryboardNode),
   'video-editor': markRaw(VideoEditorNode),
   'video-download': markRaw(VideoDownloadNode),
   'video-read': markRaw(VideoReadNode),
@@ -148,7 +152,7 @@ const nodeTypes = {
   'prompt-template': markRaw(PromptTemplateNode),
   preview: markRaw(PreviewNode),
   'json-preview': markRaw(JsonPreviewNode),
-  'save-file': markRaw(BaseNode),
+  'save-file': markRaw(SaveFileNode),
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
   'ego-skill': markRaw(EgoSkillNode),
@@ -156,6 +160,7 @@ const nodeTypes = {
   'chat-agent': markRaw(SmartAgentNode),
   'agent-memory': markRaw(MemoryNode),
   'python-scripts': markRaw(PythonScriptsNode),
+  'git-repo': markRaw(GitRepoNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject
@@ -274,12 +279,13 @@ const menuItems = computed<MenuItem[]>(() => {
       'video-read',
       'subtitle-asr',
       'python-scripts',
+      'git-repo',
       'ego-skill',
     ]
     const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
     const previewKinds: NodeKind[] = ['preview', 'json-preview']
     const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
-    const specialKinds = new Set<NodeKind>(['storyboard', 'video-editor', 'video-download'])
+    const specialKinds = new Set<NodeKind>(['storyboard', 'canvas-storyboard', 'video-editor', 'video-download'])
     const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
     const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
     const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))

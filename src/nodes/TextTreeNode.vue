@@ -85,17 +85,20 @@ function cloneTree(list: TextTreeItem[]): TextTreeItem[] {
   }))
 }
 
-function countStats(list: TextTreeItem[]): { total: number; locked: number } {
+function countStats(list: TextTreeItem[]): { total: number; locked: number; chars: number } {
   let total = 0
   let locked = 0
+  let chars = 0
   for (const item of list) {
     total += 1
     if (item.locked) locked += 1
+    chars += (item.content ?? '').replace(/\s+/g, '').length
     const sub = countStats(item.children)
     total += sub.total
     locked += sub.locked
+    chars += sub.chars
   }
-  return { total, locked }
+  return { total, locked, chars }
 }
 
 const stats = computed(() => countStats(tree.value))
@@ -433,7 +436,7 @@ async function regenerateNode(targetId: string) {
           </select>
 
           <span class="mono shrink-0 text-[9.5px] text-ui-500">
-            {{ stats.total }} 节点
+            {{ stats.total }} 节点 · {{ stats.chars }} 字
           </span>
 
           <button

@@ -9,6 +9,11 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
+import {
+  renderHtmlVideoToMp4,
+  resolveShotDurationSec,
+  type CanvasShotItem,
+} from '@/utils/motionCanvasRuntime'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 
 export type TaskStatus = 'idle' | 'running' | 'success' | 'error'
@@ -35,6 +40,7 @@ export const useTaskStore = defineStore('task', () => {
   let runToken = 0
   let logSeq = 0
   let unsubscribe: (() => void) | null = null
+  let preRunAbort: AbortController | null = null
   let currentRunLabel: string | null = null
 
   const elapsed = computed(() => {
@@ -61,6 +67,10 @@ export const useTaskStore = defineStore('task', () => {
   })
 
   function closeStream() {
+    if (preRunAbort) {
+      preRunAbort.abort()
+      preRunAbort = null
+    }
     if (unsubscribe) {
       unsubscribe()
       unsubscribe = null
@@ -217,6 +227,132 @@ export const useTaskStore = defineStore('task', () => {
     }
   }
 
+  /**
+   * For any unlocked / non-cached `canvas-storyboard` step in the plan that needs a video output,
+   * render a fresh MP4 in the browser before submitting the plan so downstream preview/publish
+   * nodes always receive the latest video instead of stale cached `videoUrl`.
+   */
+  async function renderCanvasVideosForPlan(token: number, plan: ExecutionPlan): Promise<void> {
+    const graph = useGraphStore()
+    const settings = useSettingsStore()
+
+    const canvasSteps = plan.steps.filter((s) => s.type === 'canvas-storyboard' && s.locked !== true)
+    if (canvasSteps.length === 0) return
+
+    preRunAbort = new AbortController()
+    try {
+      for (const step of canvasSteps) {
+        if (token !== runToken) return
+        const node = graph.nodes.find((n) => n.id === step.id)
+        const outEdges = graph.edges.filter((e) => e.source === step.id)
+        const needsVideo =
+          outEdges.length === 0 || outEdges.some((e) => e.sourceHandle === 'VIDEO')
+        if (!needsVideo) continue
+
+        const rawItems = String(step.params?.items ?? node?.data.widgets?.items ?? '').trim()
+        if (!rawItems) continue
+        let parsedItems: CanvasShotItem[] = []
+        try {
+          const arr = JSON.parse(rawItems) as unknown
+          if (Array.isArray(arr)) {
+            parsedItems = arr.filter(
+              (x): x is CanvasShotItem => Boolean(x && typeof x === 'object' && String((x as CanvasShotItem).code ?? '').trim()),
+            )
+          }
+        } catch {
+          parsedItems = []
+        }
+        if (parsedItems.length === 0) continue
+
+        const resStr = String(step.params?.resolution ?? node?.data.widgets?.resolution ?? '1920x1080')
+        const [wRaw, hRaw] = resStr.split('x').map(Number)
+        const width = Number.isFinite(wRaw) && wRaw >= 320 ? wRaw : 1920
+        const height = Number.isFinite(hRaw) && hRaw >= 240 ? hRaw : 1080
+        const fpsRaw = Number(step.params?.fps ?? node?.data.widgets?.fps ?? 30)
+        const fps = Number.isFinite(fpsRaw) && fpsRaw >= 10 && fpsRaw <= 60 ? Math.round(fpsRaw) : 30
+        const gapRaw = Number(step.params?.subtitleGapMs ?? node?.data.widgets?.subtitleGapMs ?? 200)
+        const subtitleGapMs = Number.isFinite(gapRaw) && gapRaw >= 0 ? gapRaw : 200
+        const subtitleGapSec = subtitleGapMs / 1000
+        const bgmUrl = String(step.params?.bgmUrl ?? node?.data.widgets?.bgmUrl ?? '').trim() || undefined
+        const bgmVolRaw = step.params?.bgmVolume ?? node?.data.widgets?.bgmVolume
+        const bgmVolume =
+          bgmVolRaw !== '' && bgmVolRaw !== null && bgmVolRaw !== undefined && Number.isFinite(Number(bgmVolRaw))
+            ? Math.max(0, Math.min(1, Number(bgmVolRaw)))
+            : 0.22
+        const sfxVolRaw = step.params?.sfxVolume ?? node?.data.widgets?.sfxVolume
+        const sfxVolume =
+          sfxVolRaw !== '' && sfxVolRaw !== null && sfxVolRaw !== undefined && Number.isFinite(Number(sfxVolRaw))
+            ? Math.max(0, Math.min(1, Number(sfxVolRaw)))
+            : 0.6
+
+        activeNodeId.value = step.id
+        if (node) {
+          node.data.state = 'running'
+          node.data.progress = 2
+        }
+        const existingHtml = String(node?.data.widgets?.htmlUrl ?? '').trim()
+        log(
+          'run',
+          existingHtml
+            ? `复用「${step.title}」已打包的 HTML 视频进行显卡渲染 MP4…`
+            : `正在先打包「${step.title}」HTML 视频再通过显卡渲染 MP4（${parsedItems.length} 个分镜）…`,
+        )
+
+        const res = await renderHtmlVideoToMp4({
+          apiBaseUrl: settings.normalizedUrl,
+          title: node?.data.title || step.title || 'Motion Canvas 分镜视频',
+          existingHtmlUrl: existingHtml || undefined,
+          scenes: parsedItems.map((s) => ({
+            id: s.id,
+            name: s.name,
+            subtitle: s.subtitle,
+            cues: s.cues,
+            triggers: s.triggers,
+            code: s.code,
+            animated: s.animated,
+            durationSec: resolveShotDurationSec(s, subtitleGapSec),
+            audio: s.audio,
+            lineAudios: s.lineAudios,
+            sfx: s.sfx,
+            sfxVolume: s.sfxVolume,
+          })),
+          width,
+          height,
+          fps,
+          subtitleGapMs,
+          bgmUrl,
+          bgmVolume,
+          sfxVolume,
+          signal: preRunAbort.signal,
+          onHtmlBundled: (htmlUrl) => {
+            if (token !== runToken) return
+            step.params = { ...(step.params ?? {}), prebuiltHtmlUrl: htmlUrl }
+            if (!existingHtml) {
+              graph.updateWidget(step.id, 'htmlUrl', htmlUrl)
+            }
+            log('ok', `「${step.title}」HTML 视频打包完成，开始显卡渲染 MP4…`)
+          },
+          onProgress: (pct, msg) => {
+            if (token !== runToken) return
+            if (node) node.data.progress = Math.max(2, Math.min(95, pct))
+            progress.value = Math.max(2, Math.min(75, Math.round(pct * 0.75)))
+            if (pct === 6 || pct === 95) log('info', `「${step.title}」${msg}`)
+          },
+        })
+
+        if (token !== runToken) return
+        step.params = { ...(step.params ?? {}), prebuiltHtmlUrl: res.htmlUrl, videoUrl: res.url }
+        if (!existingHtml) {
+          graph.updateWidget(step.id, 'htmlUrl', res.htmlUrl)
+        }
+        graph.updateWidget(step.id, 'videoUrl', res.url)
+        log('ok', `「${step.title}」视频渲染完成（${res.durationSec}s · ${res.frameCount} 帧）`)
+      }
+    } finally {
+      preRunAbort = null
+    }
+  }
+
   async function run() {
     const graph = useGraphStore()
     const settings = useSettingsStore()
@@ -252,7 +388,14 @@ export const useTaskStore = defineStore('task', () => {
     log('info', `提交到 ${settings.normalizedUrl}`)
 
     try {
-      const result = await submitPlan(settings.normalizedUrl, graph.plan)
+      const planToRun: ExecutionPlan = {
+        ...graph.plan,
+        steps: graph.plan.steps.map((s) => ({ ...s, params: { ...(s.params ?? {}) } })),
+      }
+      await renderCanvasVideosForPlan(token, planToRun)
+      if (token !== runToken) return
+
+      const result = await submitPlan(settings.normalizedUrl, planToRun)
       if (token !== runToken) return
       taskId.value = result.taskId
       settings.serverOnline = true
@@ -439,6 +582,9 @@ export const useTaskStore = defineStore('task', () => {
     log('info', `重新生成「${targetStep.title}」`)
 
     try {
+      await renderCanvasVideosForPlan(token, subPlan)
+      if (token !== runToken) return
+
       const result = await submitPlan(settings.normalizedUrl, subPlan)
       if (token !== runToken) return
       taskId.value = result.taskId

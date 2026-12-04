@@ -55,6 +55,8 @@ export interface PingResult {
   dbPath?: string
   resourcesDir?: string
   defaultResourcesDir?: string
+  saveFileDir?: string
+  defaultSaveFileDir?: string
   pythonScriptsDir?: string
   defaultPythonScriptsDir?: string
   skillsDir?: string

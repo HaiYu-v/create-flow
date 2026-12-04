@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,16 +7,41 @@ import { join } from 'node:path'
 let cachedSkillGuide: string | null = null
 
 export function resolveEgoBrowserExe(): string {
-  const localDefault = join(
-    homedir(),
-    '.local',
-    'share',
-    'ego',
-    'active_version_dir',
-    process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser',
-  )
-  if (existsSync(localDefault)) return localDefault
-  return process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser'
+  const binName = process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser'
+  const candidates: string[] = [
+    join(homedir(), '.local', 'share', 'ego', 'active_version_dir', binName),
+  ]
+
+  if (process.platform === 'win32') {
+    const appRoots = [
+      process.env.ProgramFiles && join(process.env.ProgramFiles, 'Citro Labs', 'ego lite', 'Application'),
+      process.env['ProgramFiles(x86)'] &&
+        join(process.env['ProgramFiles(x86)'], 'Citro Labs', 'ego lite', 'Application'),
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Citro Labs', 'ego lite', 'Application'),
+    ].filter((p): p is string => Boolean(p))
+
+    for (const root of appRoots) {
+      candidates.push(join(root, 'Current', binName))
+      if (existsSync(root)) {
+        try {
+          const versions = readdirSync(root, { withFileTypes: true })
+            .filter((d) => d.isDirectory() && /^\d+\.\d+/.test(d.name))
+            .map((d) => d.name)
+            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+          for (const v of versions) {
+            candidates.push(join(root, v, binName))
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  for (const p of candidates) {
+    if (existsSync(p)) return p
+  }
+  return binName
 }
 
 export async function getEgoSkillGuide(forceRefresh = false): Promise<string> {

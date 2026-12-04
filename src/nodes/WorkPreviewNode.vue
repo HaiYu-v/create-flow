@@ -113,7 +113,9 @@ function readUpstreamMedia(): string[] {
     const src = graph.nodes.find((n) => n.id === edge.source)
     if (!src) continue
     const val = (
-      src.data.outputs?.VIDEO ??
+      (src.data.kind === 'canvas-storyboard'
+        ? String(src.data.widgets?.videoUrl ?? '').trim() || src.data.outputs?.VIDEO
+        : src.data.outputs?.VIDEO) ??
       src.data.outputs?.IMAGE ??
       src.data.outputs?.OUT ??
       src.data.preview ??

@@ -48,6 +48,7 @@ interface Persisted {
   panelCollapsed: boolean
   nodeFontSize: number
   resourcesDir: string
+  saveFileDir: string
   pythonScriptsDir: string
   skillsDir: string
   ttsProviders: TtsProviderConfig[]
@@ -208,6 +209,7 @@ function load(): Persisted {
     panelCollapsed: false,
     nodeFontSize: 14,
     resourcesDir: '',
+    saveFileDir: '',
     pythonScriptsDir: '',
     skillsDir: '',
     ttsProviders: defaultList,
@@ -239,6 +241,7 @@ function load(): Persisted {
       panelCollapsed: parsed.panelCollapsed === true,
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
+      saveFileDir: typeof parsed.saveFileDir === 'string' ? parsed.saveFileDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
       skillsDir: typeof parsed.skillsDir === 'string' ? parsed.skillsDir.trim() : '',
       ttsProviders,
@@ -265,6 +268,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const resourcesDir = ref(initial.resourcesDir)
   const resolvedResourcesDir = ref('')
   const defaultResourcesDir = ref('')
+  const saveFileDir = ref(initial.saveFileDir)
+  const resolvedSaveFileDir = ref('')
+  const defaultSaveFileDir = ref('')
   const pythonScriptsDir = ref(initial.pythonScriptsDir)
   const resolvedPythonScriptsDir = ref('')
   const defaultPythonScriptsDir = ref('')
@@ -331,6 +337,7 @@ export const useSettingsStore = defineStore('settings', () => {
       panelCollapsed: panelCollapsed.value,
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
       resourcesDir: resourcesDir.value.trim(),
+      saveFileDir: saveFileDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
       skillsDir: skillsDir.value.trim(),
       ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
@@ -360,6 +367,9 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       if (typeof saved.resourcesDir === 'string') {
         resourcesDir.value = saved.resourcesDir.trim()
+      }
+      if (typeof saved.saveFileDir === 'string') {
+        saveFileDir.value = saved.saveFileDir.trim()
       }
       if (typeof saved.pythonScriptsDir === 'string') {
         pythonScriptsDir.value = saved.pythonScriptsDir.trim()
@@ -478,6 +488,7 @@ export const useSettingsStore = defineStore('settings', () => {
       panelCollapsed,
       nodeFontSize,
       resourcesDir,
+      saveFileDir,
       pythonScriptsDir,
       skillsDir,
       ttsProviders,
@@ -517,6 +528,9 @@ export const useSettingsStore = defineStore('settings', () => {
     resourcesDir,
     resolvedResourcesDir,
     defaultResourcesDir,
+    saveFileDir,
+    resolvedSaveFileDir,
+    defaultSaveFileDir,
     pythonScriptsDir,
     resolvedPythonScriptsDir,
     defaultPythonScriptsDir,

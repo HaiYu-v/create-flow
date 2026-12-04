@@ -17,6 +17,7 @@ import {
   Lock,
   Maximize2,
   SlidersHorizontal,
+  Trash2,
   Unlock,
 } from '@lucide/vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -60,12 +61,14 @@ const props = defineProps<{
   data: unknown
   configJson?: string
   externalLocked?: boolean
+  deletable?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:configJson', value: string): void
   (e: 'preview-image', url: string): void
   (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio'; url: string }): void
+  (e: 'delete-row', payload: { sourcePath: string; origIndex: number }): void
 }>()
 
 const settings = useSettingsStore()
@@ -529,14 +532,15 @@ function compareCellValues(a: unknown, b: unknown): number {
   return aStr.localeCompare(bStr, 'zh-CN', { numeric: true, sensitivity: 'base' })
 }
 
-const sortedItems = computed<Record<string, unknown>[]>(() => {
+const sortedEntries = computed<Array<{ item: Record<string, unknown>; origIndex: number }>>(() => {
   const items = activeSource.value?.items ?? []
+  const indexed = items.map((item, origIndex) => ({ item, origIndex }))
   const rules = activeSorts.value
-  if (rules.length === 0) return items
-  return [...items].sort((rowA, rowB) => {
+  if (rules.length === 0) return indexed
+  return [...indexed].sort((a, b) => {
     for (const rule of rules) {
-      const aVal = getByPath(rowA, rule.field)
-      const bVal = getByPath(rowB, rule.field)
+      const aVal = getByPath(a.item, rule.field)
+      const bVal = getByPath(b.item, rule.field)
       const aEmpty = aVal === undefined || aVal === null || aVal === ''
       const bEmpty = bVal === undefined || bVal === null || bVal === ''
       if (aEmpty && bEmpty) continue
@@ -549,12 +553,15 @@ const sortedItems = computed<Record<string, unknown>[]>(() => {
   })
 })
 
+const sortedItems = computed<Record<string, unknown>[]>(() => sortedEntries.value.map((e) => e.item))
+
 /* ── Ant Table + Virtual Scroll ────────────────────────── */
 interface TableRowRecord {
   __key: string | number
   __spacer?: 'top' | 'bottom'
   __height?: number
   __rowIdx: number
+  __origIdx: number
   __raw: Record<string, unknown>
 }
 
@@ -639,14 +646,15 @@ const hasMediaColumn = computed(() => {
 const estimatedRowHeight = computed(() => (hasMediaColumn.value ? 104 : 38))
 
 const virtualDataSource = computed<TableRowRecord[]>(() => {
-  const list = sortedItems.value
+  const list = sortedEntries.value
   const total = list.length
   if (total === 0) return []
   if (total <= VIRTUAL_THRESHOLD) {
-    return list.map((item, idx) => ({
-      __key: idx,
+    return list.map((entry, idx) => ({
+      __key: entry.origIndex,
       __rowIdx: idx,
-      __raw: item,
+      __origIdx: entry.origIndex,
+      __raw: entry.item,
     }))
   }
 
@@ -664,14 +672,16 @@ const virtualDataSource = computed<TableRowRecord[]>(() => {
       __spacer: 'top',
       __height: topPad,
       __rowIdx: -1,
+      __origIdx: -1,
       __raw: {},
     })
   }
   for (let i = start; i < end; i += 1) {
     rows.push({
-      __key: i,
+      __key: list[i].origIndex,
       __rowIdx: i,
-      __raw: list[i],
+      __origIdx: list[i].origIndex,
+      __raw: list[i].item,
     })
   }
   const bottomPad = Math.max(0, (total - end) * rowH)
@@ -681,6 +691,7 @@ const virtualDataSource = computed<TableRowRecord[]>(() => {
       __spacer: 'bottom',
       __height: bottomPad,
       __rowIdx: -2,
+      __origIdx: -2,
       __raw: {},
     })
   }
@@ -688,9 +699,21 @@ const virtualDataSource = computed<TableRowRecord[]>(() => {
 })
 
 const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
-  const totalCols = selectedFields.value.length + 1
+  const showDelete = Boolean(props.deletable)
+  const totalCols = selectedFields.value.length + 1 + (showDelete ? 1 : 0)
   const vAlign =
     alignY.value === 'middle' ? 'middle' : alignY.value === 'bottom' ? 'bottom' : 'top'
+
+  const deleteCol = {
+    title: '',
+    key: '__delete',
+    width: 30,
+    align: 'center' as const,
+    customCell: (record: TableRowRecord) =>
+      record.__spacer
+        ? { colSpan: totalCols, class: 'cf-vspacer-cell' }
+        : { style: { verticalAlign: vAlign } },
+  }
 
   const indexCol = {
     title: '#',
@@ -699,7 +722,9 @@ const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
     align: 'center' as const,
     customCell: (record: TableRowRecord) =>
       record.__spacer
-        ? { colSpan: totalCols, class: 'cf-vspacer-cell' }
+        ? showDelete
+          ? { colSpan: 0 }
+          : { colSpan: totalCols, class: 'cf-vspacer-cell' }
         : { style: { verticalAlign: vAlign } },
   }
 
@@ -724,7 +749,7 @@ const antColumns = computed<TableColumnsType<TableRowRecord>>(() => {
         : { style: { verticalAlign: vAlign } },
   }))
 
-  return [indexCol, ...fieldCols]
+  return showDelete ? [deleteCol, indexCol, ...fieldCols] : [indexCol, ...fieldCols]
 })
 
 function handleAntResizeColumn(w: number, col: { key?: string | number }) {
@@ -978,7 +1003,8 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
         @resize-column="handleAntResizeColumn"
       >
         <template #headerCell="{ column }">
-          <span v-if="column.key === '__index'" class="mono text-[9.5px] text-ui-500">#</span>
+          <span v-if="column.key === '__delete'" />
+          <span v-else-if="column.key === '__index'" class="mono text-[9.5px] text-ui-500">#</span>
           <div
             v-else
             class="flex items-center justify-between gap-1"
@@ -1052,8 +1078,26 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
 
         <template #bodyCell="{ column, record }">
           <template v-if="record.__spacer">
-            <div v-if="column.key === '__index'" :style="{ height: `${record.__height}px` }" />
+            <div
+              v-if="deletable ? column.key === '__delete' : column.key === '__index'"
+              :style="{ height: `${record.__height}px` }"
+            />
           </template>
+
+          <div v-else-if="column.key === '__delete'" class="flex items-center justify-center">
+            <button
+              type="button"
+              class="nodrag nopan flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger"
+              title="删除该行"
+              @mousedown.stop
+              @click.stop="
+                activeSource &&
+                  emit('delete-row', { sourcePath: activeSource.path, origIndex: record.__origIdx })
+              "
+            >
+              <Trash2 :size="10.5" />
+            </button>
+          </div>
 
           <span v-else-if="column.key === '__index'" class="mono text-[9.5px] text-ui-500">
             {{ record.__rowIdx + 1 }}

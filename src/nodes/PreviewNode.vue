@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Code2, Eye, FileCode2, FileText, Film, Globe, Maximize2, Music, Paperclip } from '@lucide/vue'
+import { Code2, Download, Eye, FileCode2, FileText, Film, Globe, Maximize2, Music, Paperclip } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import HtmlFrame from '@/components/HtmlFrame.vue'
 import ResultPreviewModal from '@/components/ResultPreviewModal.vue'
@@ -26,7 +26,15 @@ const hasImage = computed(() => Boolean(props.data.preview || props.data.outputs
 const imageSrc = computed(() => props.data.preview || props.data.outputs?.IMAGE || '')
 const audioSrc = computed(() => props.data.outputs?.AUDIO || '')
 const videoSrc = computed(() => props.data.outputs?.VIDEO || '')
-const htmlOutputUrl = computed(() => props.data.outputs?.HTML || '')
+const htmlOutputUrl = computed(() => {
+  const direct = String(props.data.outputs?.HTML || '').trim()
+  if (direct) return direct
+  const fallback = String(props.data.previewText ?? props.data.outputs?.TEXT ?? props.data.outputs?.OUT ?? '').trim()
+  if (/^(?:https?:\/\/[^\s]+)?\/api\/media\/htm-[A-Za-z0-9_-]+$/i.test(fallback)) {
+    return fallback
+  }
+  return ''
+})
 const textContent = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
 const hasText = computed(() => Boolean(textContent.value))
 const parsedText = computed(() => parseFetchResult(textContent.value, settings.normalizedUrl))
@@ -43,6 +51,33 @@ const renderedHtml = computed(() =>
 function openModal(assetSource?: string | null) {
   modalAssetSource.value = assetSource ?? null
   modalOpen.value = true
+}
+
+async function downloadHtmlFile() {
+  const src = htmlOutputUrl.value || htmlFile.value?.previewUrl || ''
+  const filename = `${(props.data.title || 'canvas-video').replace(/[\\/:*?"<>|]/g, '_')}.html`
+  try {
+    let blob: Blob
+    if (src) {
+      const full = src.startsWith('/api/') ? `${settings.normalizedUrl}${src}` : src
+      const resp = await fetch(full)
+      blob = await resp.blob()
+    } else if (rawHtml.value) {
+      blob = new Blob([rawHtml.value], { type: 'text/html; charset=utf-8' })
+    } else {
+      return
+    }
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    /* ignore */
+  }
 }
 
 watch(
@@ -78,6 +113,7 @@ watch(
 
         <div v-else-if="videoSrc" class="relative min-h-[48px] flex-1 bg-black">
           <video
+            :key="videoSrc"
             :src="videoSrc"
             controls
             class="nodrag nopan block size-full object-contain"
@@ -102,6 +138,14 @@ watch(
           <div class="absolute right-1.5 top-1.5 z-10 flex items-center gap-1">
             <button
               class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-black/70 px-1.5 text-[9.5px] text-white/90 backdrop-blur-sm transition hover:bg-black/90"
+              title="下载 HTML 文件"
+              @click.stop="downloadHtmlFile"
+            >
+              <span class="flex items-center justify-center"><Download :size="10" /></span>
+              <span>下载</span>
+            </button>
+            <button
+              class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-black/70 px-1.5 text-[9.5px] text-white/90 backdrop-blur-sm transition hover:bg-black/90"
               title="切换查看源码 / 文本"
               @click.stop="showHtmlSource = true"
             >
@@ -117,6 +161,7 @@ watch(
             </button>
           </div>
           <HtmlFrame
+            :key="htmlOutputUrl || htmlFile?.previewUrl || 'srcdoc'"
             :src="htmlOutputUrl || htmlFile?.previewUrl"
             :srcdoc="rawHtml ?? undefined"
             :title="htmlFile?.name || data.title || 'HTML 预览'"

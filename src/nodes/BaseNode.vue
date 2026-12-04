@@ -219,7 +219,7 @@ const summary = computed(() => {
     case 'prompt-template':
       return String(widgets.template ?? '')
     case 'save-file':
-      return `${widgets.directory} / ${widgets.naming}`
+      return `${String(widgets.directory || '').trim() || '全局保存目录'} / ${widgets.naming}`
     default:
       return ''
   }

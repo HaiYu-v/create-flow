@@ -120,16 +120,89 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     const val = out.VIDEO || out.IMAGE || out.AUDIO || out.JSON || out.TEXT
     if (val) out.OUT = val
   }
-  if (node.data.kind === 'text-input' && !out.TEXT) {
-    out.TEXT = String(node.data.widgets?.text ?? '')
+  // 对于可直接编辑的输入/数据节点，始终以当前 widget 最新编辑内容为准，覆盖历史运行缓存
+  if (node.data.kind === 'text-input') {
+    const rawItems = String(node.data.widgets?.items ?? '').trim()
+    let fromItems = ''
+    if (rawItems) {
+      try {
+        const parsed = JSON.parse(rawItems) as unknown
+        if (Array.isArray(parsed)) {
+          fromItems = parsed
+            .map((x) =>
+              typeof x === 'string'
+                ? x.trim()
+                : x && typeof x === 'object'
+                  ? String((x as { text?: unknown; content?: unknown }).text ?? (x as { content?: unknown }).content ?? '').trim()
+                  : '',
+            )
+            .filter(Boolean)
+            .join('\n\n')
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    const liveText = String(node.data.widgets?.text ?? '').trim() || fromItems
+    if (liveText) out.TEXT = liveText
   }
-  if (node.data.kind === 'image-input' && !out.IMAGE) {
-    const file = String(node.data.widgets?.file ?? '')
+  if (node.data.kind === 'subtitle-asr') {
+    const srt = String(node.data.widgets?.srtText ?? '').trim()
+    if (srt) {
+      out.SRT = srt
+      out.TEXT = srt
+    }
+  }
+  if (node.data.kind === 'text-tree') {
+    const rawJson = String(node.data.widgets?.treeJson ?? '').trim()
+    if (rawJson) {
+      try {
+        interface TreeItem {
+          title?: string
+          content?: string
+          children?: TreeItem[]
+        }
+        const parsed = JSON.parse(rawJson) as unknown
+        const renderMd = (list: TreeItem[], depth = 1): string[] => {
+          const lines: string[] = []
+          for (const item of list) {
+            if (!item || typeof item !== 'object') continue
+            const hashes = '#'.repeat(Math.min(6, depth))
+            if (item.title?.trim()) lines.push(`${hashes} ${item.title.trim()}`)
+            if (item.content?.trim()) lines.push(item.content.trim())
+            if (Array.isArray(item.children) && item.children.length > 0) {
+              lines.push(...renderMd(item.children, depth + 1))
+            }
+          }
+          return lines
+        }
+        if (Array.isArray(parsed)) {
+          const md = renderMd(parsed as TreeItem[]).join('\n\n').trim()
+          if (md) {
+            out.TEXT = md
+            out.OUT = md
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (node.data.kind === 'image-input') {
+    const file = String(node.data.widgets?.file ?? '').trim()
     if (file) out.IMAGE = file
   }
-  if (node.data.kind === 'storyboard' && !out.ITEMS_JSON) {
-    const items = String(node.data.widgets?.items ?? '')
+  if (node.data.kind === 'storyboard') {
+    const items = String(node.data.widgets?.items ?? '').trim()
     if (items) out.ITEMS_JSON = items
+  }
+  if (node.data.kind === 'canvas-storyboard') {
+    const liveHtml = String(node.data.widgets?.htmlUrl ?? '').trim()
+    const liveVideo = String(node.data.widgets?.videoUrl ?? '').trim()
+    if (liveHtml) out.HTML = liveHtml
+    else delete out.HTML
+    if (liveVideo) out.VIDEO = liveVideo
+    else delete out.VIDEO
   }
   if (node.data.kind === 'material-list') {
     try {
@@ -154,14 +227,14 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       items.forEach((it, idx) => {
         const k = it.key.trim() || `${base}_${idx + 1}`
         kvMap[k] = it.value
-        if (!out[k]) out[k] = it.value
+        out[k] = it.value
       })
-      if (node.data.kind === 'text-input' && !out.TEXT) {
+      if (node.data.kind === 'text-input') {
         out.TEXT = JSON.stringify(kvMap, null, 2)
       } else if (node.data.kind === 'image-input') {
         const firstImg = items.find((it) => it.value.trim())?.value ?? ''
-        if (!out.IMAGE && firstImg) out.IMAGE = firstImg
-        if (!out.IMAGES_JSON) out.IMAGES_JSON = JSON.stringify(kvMap)
+        if (firstImg) out.IMAGE = firstImg
+        out.IMAGES_JSON = JSON.stringify(kvMap)
       }
     }
   }
@@ -474,7 +547,7 @@ function extractStoryboardLoops(
 }
 
 interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -523,6 +596,7 @@ const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
   'chat-agent': new Set(['tools']),
   'api-filter': new Set(['apiTool', 'tools', 'data']),
   storyboard: new Set(['tools']),
+  'canvas-storyboard': new Set(['tools']),
 }
 
 function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
@@ -627,6 +701,21 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
           content: String(src.data.widgets?.content ?? ''),
           forwardedInputs: {},
         })
+        continue
+      }
+
+      if (src.data.kind === 'git-repo') {
+        entries.push({
+          toolKind: 'git-repo',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          scriptsDir: String(src.data.widgets?.repoDir ?? ''),
+          forwardedInputs: {},
+          branch: String(src.data.widgets?.branch ?? 'main'),
+        } as AgentToolEntry)
         continue
       }
 
@@ -881,6 +970,82 @@ export interface UpstreamInputPayload {
 }
 
 /** 提取连入指定节点 `prompt` 多元输入端口的所有上游节点当前可用值（用于智能体交互对话）。 */
+/**
+ * Live-render a `prompt-template` node by substituting all `{{varName}}` placeholders
+ * from its connected upstream nodes (supports multi-item text-input, subtitle-asr, chained templates, etc.).
+ */
+export function renderPromptTemplateLive(
+  tplNode: FlowNode,
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  visited = new Set<string>(),
+): string {
+  const rawTemplate = String(tplNode.data.widgets?.template ?? '').trim()
+  const cachedOut = String(tplNode.data.outputs?.TEXT ?? tplNode.data.previewText ?? '').trim()
+  if (!rawTemplate) return cachedOut
+  if (visited.has(tplNode.id)) return cachedOut || rawTemplate
+  visited.add(tplNode.id)
+
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const varMap = new Map<string, string>()
+
+  for (const edge of edges) {
+    if (edge.target !== tplNode.id) continue
+    const src = byId.get(edge.source)
+    if (!src) continue
+
+    if (src.data.kind === 'text-input') {
+      const items = parseMultiInputItems(src.data.widgets?.items)
+      if (items.length >= 2) {
+        items.forEach((it, idx) => {
+          const k = it.key.trim() || `${src.data.title.trim() || src.id}_${idx + 1}`
+          if (k) varMap.set(k, it.value.trim())
+        })
+        continue
+      }
+    }
+
+    let val = ''
+    if (src.data.kind === 'prompt-template') {
+      val = renderPromptTemplateLive(src, nodes, edges, new Set(visited))
+    } else {
+      const cached = collectCachedOutputs(src)
+      const outPortId = outputPortId(src, edge.sourceHandle)
+      const candidates = [
+        cached[outPortId],
+        cached.TEXT,
+        cached.SRT,
+        cached.OUT,
+        src.data.previewText,
+        src.data.widgets?.text,
+      ]
+      val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
+    }
+
+    const keys = exposedInputKeysOfNode(src)
+    for (const k of keys) {
+      if (k && val) varMap.set(k, val)
+    }
+    const titleKey = src.data.title.trim()
+    if (titleKey && val && !varMap.has(titleKey)) {
+      varMap.set(titleKey, val)
+    }
+  }
+
+  let hasUnresolved = false
+  const rendered = rawTemplate.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (full, rawKey: string) => {
+    const key = rawKey.trim()
+    if (varMap.has(key)) return varMap.get(key)!
+    hasUnresolved = true
+    return full
+  })
+
+  if (hasUnresolved && cachedOut && !/\{\{[^{}]+\}\}/.test(cachedOut)) {
+    return cachedOut
+  }
+  return rendered
+}
+
 export function extractUpstreamInputsForNode(
   nodes: FlowNode[],
   edges: FlowEdge[],
@@ -889,7 +1054,7 @@ export function extractUpstreamInputsForNode(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const result: UpstreamInputPayload[] = []
   for (const edge of edges) {
-    if (edge.target !== nodeId || edge.targetHandle !== 'prompt') continue
+    if (edge.target !== nodeId || (edge.targetHandle !== 'prompt' && edge.targetHandle !== 'script')) continue
     const src = byId.get(edge.source)
     if (!src) continue
     const def = NODE_DEFS[src.data.kind]
@@ -897,11 +1062,12 @@ export function extractUpstreamInputsForNode(
     const outPortDef = def?.outputs.find((o) => o.id === outPortId) ?? def?.outputs[0]
     const portType = outPortDef?.type ?? 'ANY'
     const cached = collectCachedOutputs(src)
-    let val = String(cached[outPortId] ?? '').trim()
-    if (!val) {
-      if (src.data.kind === 'prompt-template') {
-        val = String(src.data.widgets?.template ?? cached.TEXT ?? '').trim()
-      } else {
+    let val = ''
+    if (src.data.kind === 'prompt-template') {
+      val = renderPromptTemplateLive(src, nodes, edges)
+    } else {
+      val = String(cached[outPortId] ?? '').trim()
+      if (!val) {
         val = String(
           cached.VIDEO ??
             cached.IMAGE ??
@@ -1006,6 +1172,7 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       node.data.kind === 'chat-agent' ||
       node.data.kind === 'api-filter' ||
       node.data.kind === 'storyboard' ||
+      node.data.kind === 'canvas-storyboard' ||
       node.data.kind === 'video-download'
     ) {
       const tools = toolsByAgent.get(node.id)
@@ -1091,6 +1258,7 @@ export function validateGraph(nodes: FlowNode[], edges: FlowEdge[]): ValidationI
 
     for (const widget of def.widgets) {
       if (widget.kind !== 'textarea' && widget.kind !== 'text' && widget.kind !== 'file') continue
+      if (node.data.kind === 'save-file' && widget.key === 'directory') continue
       const value = String(node.data.widgets?.[widget.key] ?? '').trim()
       if (!value) {
         issues.push({
@@ -1103,7 +1271,10 @@ export function validateGraph(nodes: FlowNode[], edges: FlowEdge[]): ValidationI
   }
 
   const hasOutput = execNodes.some(
-    (node) => NODE_DEFS[node.data.kind]?.category === 'output' || node.data.kind === 'storyboard',
+    (node) =>
+      NODE_DEFS[node.data.kind]?.category === 'output' ||
+      node.data.kind === 'storyboard' ||
+      node.data.kind === 'canvas-storyboard',
   )
   if (!hasOutput) {
     issues.push({ severity: 'warning', message: '没有预览或保存节点，结果不会落地。' })

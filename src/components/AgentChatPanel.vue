@@ -203,15 +203,10 @@ function buildUpstreamSeedMessage(inputs: UpstreamInputPayload[]): ChatMessageIt
 }
 
 function createDefaultSession(index = 1): ChatSessionItem {
-  const seeds: ChatMessageItem[] = []
-  const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
-  if (memSeed) seeds.push(memSeed)
-  const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
-  if (upSeed) seeds.push(upSeed)
   return {
     id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: `会话 ${index}`,
-    messages: seeds,
+    messages: [],
     createdAt: Date.now(),
   }
 }
@@ -353,12 +348,7 @@ async function clearActiveSession() {
   void fetch(`${settings.normalizedUrl}/api/agent/sessions/${encodeURIComponent(cur.id)}/reset`, {
     method: 'POST',
   }).catch(() => {})
-  const seeds: ChatMessageItem[] = []
-  const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
-  if (memSeed) seeds.push(memSeed)
-  const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
-  if (upSeed) seeds.push(upSeed)
-  updateActiveSession((s) => ({ ...s, messages: seeds, summary: undefined }))
+  updateActiveSession((s) => ({ ...s, messages: [], summary: undefined }))
   summaryExpanded.value = false
   toast.push('info', '已清空当前会话记录')
 }
@@ -441,52 +431,6 @@ function enrichBoundTools(
 // 对话、流式中断、智能滚底状态
 const sending = ref(false)
 const compacting = ref(false)
-
-// 将连入的「记忆」与「多元输入」上游内容直接作为用户消息同步注入到当前会话开头
-watch(
-  [connectedMemoryBlocks, upstreamInputs, activeSessionId],
-  ([memBlocks, inputs, curId]) => {
-    if (!curId || sending.value) return
-    const cur = sessions.value.find((s) => s.id === curId)
-    if (!cur) return
-
-    const existingMem = cur.messages.find((m) => m.source === 'memory')
-    const existingUp = cur.messages.find((m) => m.source === 'upstream')
-    const nextMemSig = memBlocks.length > 0 ? JSON.stringify(memBlocks) : ''
-    const nextUpSig = inputs.length > 0 ? JSON.stringify(inputs) : ''
-
-    const memSame =
-      (!nextMemSig && !existingMem) ||
-      (Boolean(nextMemSig) && existingMem?.upstreamSignature === nextMemSig)
-    const upSame =
-      (!nextUpSig && !existingUp) ||
-      (Boolean(nextUpSig) && existingUp?.upstreamSignature === nextUpSig)
-    if (memSame && upSame) return
-
-    updateActiveSession((s) => {
-      const rest = s.messages.filter((m) => m.source !== 'memory' && m.source !== 'upstream')
-      const head: ChatMessageItem[] = []
-      const memSeed = buildMemorySeedMessage(memBlocks)
-      if (memSeed) {
-        head.push(
-          existingMem
-            ? { ...memSeed, id: existingMem.id, createdAt: existingMem.createdAt }
-            : memSeed,
-        )
-      }
-      const upSeed = buildUpstreamSeedMessage(inputs)
-      if (upSeed) {
-        head.push(
-          existingUp
-            ? { ...upSeed, id: existingUp.id, createdAt: existingUp.createdAt }
-            : upSeed,
-        )
-      }
-      return { ...s, messages: [...head, ...rest] }
-    })
-  },
-  { immediate: true },
-)
 const liveLog = ref('')
 const summaryExpanded = ref(false)
 const expandedSteps = ref<Record<string, boolean>>({})
@@ -992,7 +936,28 @@ async function sendMessage() {
   const cur = activeSession.value
   if (!cur) return
 
-  const historySnapshot = cur.messages.map((m) => ({ role: m.role, content: m.content }))
+  // 每次发送时都刷新「记忆」与「上游输入（含已渲染的提示词模板）」为当前最新版本
+  const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
+  const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
+  const refreshedExisting = cur.messages.map((m) => {
+    if (m.source === 'memory' && memSeed) {
+      return { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
+    }
+    if (m.source === 'upstream' && upSeed) {
+      return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+    }
+    return m
+  })
+  const seedHead: ChatMessageItem[] = []
+  if (memSeed && !refreshedExisting.some((m) => m.source === 'memory')) {
+    seedHead.push(memSeed)
+  }
+  if (upSeed && !refreshedExisting.some((m) => m.source === 'upstream')) {
+    seedHead.push(upSeed)
+  }
+
+  const baseMessages = [...seedHead, ...refreshedExisting]
+  const historySnapshot = baseMessages.map((m) => ({ role: m.role, content: m.content }))
   const summarySnapshot = cur.summary
   const msgText = text || `（发送了 ${atts.length} 个附件）`
   const attPreviews = atts.map((a) => ({
@@ -1021,7 +986,19 @@ async function sendMessage() {
   updateActiveSession((s) => ({
     ...s,
     title: shouldAutoTitle ? autoTitle : s.title,
-    messages: [...s.messages, userMsg],
+    messages: [
+      ...seedHead,
+      ...s.messages.map((m) => {
+        if (m.source === 'memory' && memSeed) {
+          return { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
+        }
+        if (m.source === 'upstream' && upSeed) {
+          return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+        }
+        return m
+      }),
+      userMsg,
+    ],
   }))
 
   inputText.value = ''
@@ -1230,11 +1207,14 @@ function onInputKeydown(e: KeyboardEvent) {
     </div>
 
     <!-- 中部：对话消息流 + 回到底部悬浮按钮 -->
-    <div class="relative min-h-0 flex-1">
+    <!-- 聊天记录区（自适应占满剩余高度，消息增多时内部滚动不撑高外层） -->
+    <div
+      class="relative min-h-0 flex-1"
+      :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'h-[260px]'"
+    >
       <div
         ref="chatBodyRef"
-        class="nodrag nopan flex flex-col gap-2 overflow-y-auto rounded-lg bg-ui-950/90 p-2"
-        :class="compact ? 'h-[168px]' : data.height ? 'h-full min-h-[160px]' : 'h-[260px]'"
+        class="nodrag nopan absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-lg bg-ui-950/90 p-2"
         @mousedown.stop
         @wheel.stop
         @scroll="onChatScroll"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Braces, Check, Code2, Copy, ExternalLink, LayoutList, X } from '@lucide/vue'
+import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList, X } from '@lucide/vue'
 import JsonTreeNode from '@/components/JsonTreeNode.vue'
 import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
 
@@ -12,6 +12,8 @@ const props = withDefaults(
     fillHeight?: boolean
     defaultHeightClass?: string
     emptyText?: string
+    clearable?: boolean
+    deletable?: boolean
   }>(),
   {
     visualConfig: '',
@@ -19,11 +21,15 @@ const props = withDefaults(
     fillHeight: false,
     defaultHeightClass: 'h-[260px]',
     emptyText: '等待上游 JSON 数据输入…',
+    clearable: false,
+    deletable: false,
   },
 )
 
 const emit = defineEmits<{
   'update:visualConfig': [value: string]
+  clear: []
+  'delete-row': [payload: { sourcePath: string; origIndex: number }]
 }>()
 
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
@@ -174,12 +180,21 @@ defineExpose({
         <button
           v-if="text"
           type="button"
-          class="grid size-4 place-items-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          class="flex size-4 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
           :title="copied ? '已复制' : '复制内容'"
           @click.stop="copyText"
         >
           <Check v-if="copied" :size="9.5" class="text-emerald-400" />
           <Copy v-else :size="9.5" />
+        </button>
+        <button
+          v-if="clearable && text"
+          type="button"
+          class="flex size-4 items-center justify-center rounded transition hover:bg-danger/15 hover:text-danger"
+          title="清空数据"
+          @click.stop="emit('clear')"
+        >
+          <Eraser :size="9.5" />
         </button>
       </div>
     </div>
@@ -195,8 +210,10 @@ defineExpose({
       :data="parsedJson.value"
       :config-json="visualConfig"
       :external-locked="locked"
+      :deletable="deletable"
       class="min-h-0 flex-1"
       @update:config-json="emit('update:visualConfig', $event)"
+      @delete-row="emit('delete-row', $event)"
       @preview-image="openLightbox"
       @preview-media="openMediaLightbox"
     />

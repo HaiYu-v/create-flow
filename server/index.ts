@@ -18,6 +18,11 @@ import {
 } from './credentials'
 import { Database, type ProjectsPayload } from './db'
 import { discoverModels, type DiscoverInput } from './discovery'
+import {
+  defaultSaveFileDir,
+  resolveSaveFileDir,
+  setCustomSaveFileDir,
+} from './executors'
 import { WorkflowEngine } from './engine'
 import {
   generateApiRequestConfig,
@@ -32,11 +37,30 @@ import {
   type JsonVisualConfigRequest,
 } from './executors'
 import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
+import { generateSynthSfx } from './audioSynthRunner'
+import {
+  gitCommitCanvas,
+  gitDiffRepo,
+  gitLogRepo,
+  gitRestoreCanvas,
+  type CanvasGitPayload,
+} from './gitRunner'
 import {
   deletePiSession,
   getPiSessionRecord,
   resetPiSession,
 } from './piSessionStore'
+import {
+  abortMotionCanvasVideoSession,
+  appendMotionCanvasVideoFrames,
+  appendMotionCanvasVideoFramesBinary,
+  bundleMotionCanvasHtml,
+  compileMotionCanvasScene,
+  finishMotionCanvasVideoSession,
+  muxH264AnnexBToMp4,
+  startMotionCanvasVideoSession,
+  type MotionCanvasSceneInput,
+} from './motionCanvasRunner'
 import {
   cacheMediaBuffer,
   defaultResourcesDir,
@@ -136,11 +160,15 @@ function emitWorkspace(ev: WorkspaceEvent) {
 
 const initialSettings = db.loadSettings() as {
   resourcesDir?: string
+  saveFileDir?: string
   pythonScriptsDir?: string
   skillsDir?: string
 } | null
 if (initialSettings?.resourcesDir) {
   setCustomResourcesDir(initialSettings.resourcesDir)
+}
+if (initialSettings?.saveFileDir) {
+  setCustomSaveFileDir(initialSettings.saveFileDir)
 }
 if (initialSettings?.pythonScriptsDir) {
   setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
@@ -156,7 +184,7 @@ setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
 function setCors(res: ServerResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, X-File-Name')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, X-File-Name, X-Mc-Meta, X-Mc-Body-Meta')
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
@@ -272,6 +300,8 @@ const server = createServer(async (req, res) => {
         dbPath: db.path,
         resourcesDir: resolveMediaDir(),
         defaultResourcesDir: defaultResourcesDir(),
+        saveFileDir: resolveSaveFileDir(),
+        defaultSaveFileDir: defaultSaveFileDir(),
         pythonScriptsDir: resolvePythonScriptsDir(),
         defaultPythonScriptsDir: defaultPythonScriptsDir(),
         skillsDir: resolveSkillsDir(),
@@ -301,15 +331,17 @@ const server = createServer(async (req, res) => {
       }
       if (req.method === 'PUT') {
         const body = (await readJsonBody(req)) as
-          | { resourcesDir?: string; pythonScriptsDir?: string; skillsDir?: string }
+          | { resourcesDir?: string; saveFileDir?: string; pythonScriptsDir?: string; skillsDir?: string }
           | undefined
         db.saveSettings(body)
         setCustomResourcesDir(body?.resourcesDir)
+        setCustomSaveFileDir(body?.saveFileDir)
         setCustomPythonScriptsDir(body?.pythonScriptsDir)
         setCustomSkillsDir(body?.skillsDir ?? '')
         sendJson(res, 200, {
           ok: true,
           resourcesDir: resolveMediaDir(),
+          saveFileDir: resolveSaveFileDir(),
           pythonScriptsDir: resolvePythonScriptsDir(),
           skillsDir: resolveSkillsDir(),
         })
@@ -511,20 +543,8 @@ const server = createServer(async (req, res) => {
         } catch {
           fileName = basename(rawName || 'file') || 'file'
         }
-        const rawMime = String(req.headers['content-type'] ?? 'application/octet-stream')
-          .split(';')[0]
-          .trim()
-          .toLowerCase()
-        const ext = extname(fileName).toLowerCase()
-
-        const inferKind = (): 'image' | 'video' | 'audio' | 'html' => {
-          if (rawMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(ext)) return 'image'
-          if (rawMime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(ext)) return 'video'
-          if (rawMime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(ext)) return 'audio'
-          if (rawMime === 'text/html' || /\.(html|htm)$/.test(ext)) return 'html'
-          return 'image'
-        }
-        const kind = inferKind()
+        const fullContentType = String(req.headers['content-type'] ?? 'application/octet-stream')
+        let rawMime = fullContentType.split(';')[0].trim().toLowerCase()
 
         const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
         const chunks: Buffer[] = []
@@ -542,14 +562,76 @@ const server = createServer(async (req, res) => {
           req.on('end', () => resolveRead())
           req.on('error', (err) => rejectRead(err))
         })
-        const buffer = Buffer.concat(chunks)
+        let buffer: Buffer = Buffer.concat(chunks)
         if (buffer.byteLength === 0) {
           sendJson(res, 400, { error: '上传文件为空' })
           return
         }
 
+        // 兼容 multipart/form-data 上传：解包提取真实文件二进制与文件名/MIME，避免把边界头存成坏图
+        if (rawMime === 'multipart/form-data') {
+          const bMatch = fullContentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)
+          const boundary = (bMatch?.[1] || bMatch?.[2] || '').trim()
+          if (boundary) {
+            const delim = Buffer.from(`--${boundary}`)
+            const sep = Buffer.from('\r\n\r\n')
+            let pos = buffer.indexOf(delim)
+            while (pos >= 0) {
+              const partStart = pos + delim.length
+              if (buffer.subarray(partStart, partStart + 2).toString('utf8') === '--') break
+              const nextPos = buffer.indexOf(delim, partStart)
+              if (nextPos < 0) break
+              const hdrEnd = buffer.indexOf(sep, partStart)
+              if (hdrEnd > partStart && hdrEnd < nextPos) {
+                const hdrText = buffer.subarray(partStart, hdrEnd).toString('utf8')
+                const bodyStart = hdrEnd + 4
+                let bodyEnd = nextPos
+                if (bodyEnd >= 2 && buffer[bodyEnd - 2] === 13 && buffer[bodyEnd - 1] === 10) {
+                  bodyEnd -= 2
+                }
+                const fnMatch = hdrText.match(/filename="([^"]+)"/i)
+                const ctMatch = hdrText.match(/content-type:\s*([^\r\n;]+)/i)
+                if (fnMatch?.[1] || ctMatch?.[1]) {
+                  if (fnMatch?.[1] && fileName === 'file') {
+                    fileName = basename(fnMatch[1]) || fileName
+                  }
+                  rawMime = (ctMatch?.[1] ?? 'application/octet-stream').trim().toLowerCase()
+                  buffer = buffer.subarray(bodyStart, bodyEnd)
+                  break
+                }
+              }
+              pos = nextPos
+            }
+          }
+        }
+
+        const ext = extname(fileName).toLowerCase()
+        // 按文件魔数兜底识别真实图片 MIME
+        if (!rawMime || rawMime === 'application/octet-stream' || rawMime === 'multipart/form-data') {
+          if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+            rawMime = 'image/png'
+          } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+            rawMime = 'image/jpeg'
+          } else if (buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'GIF8') {
+            rawMime = 'image/gif'
+          } else if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+            rawMime = 'image/webp'
+          } else if (/^\s*(?:<\?xml[\s\S]*?)?<svg[\s>]/i.test(buffer.subarray(0, 256).toString('utf8'))) {
+            rawMime = 'image/svg+xml'
+          }
+        }
+
+        const inferKind = (): 'image' | 'video' | 'audio' | 'html' => {
+          if (rawMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(ext)) return 'image'
+          if (rawMime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(ext)) return 'video'
+          if (rawMime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(ext)) return 'audio'
+          if (rawMime === 'text/html' || /\.(html|htm)$/.test(ext)) return 'html'
+          return 'image'
+        }
+        const kind = inferKind()
+
         const effectiveMime =
-          rawMime && rawMime !== 'application/octet-stream'
+          rawMime && rawMime !== 'application/octet-stream' && rawMime !== 'multipart/form-data'
             ? rawMime
             : kind === 'video'
               ? 'video/mp4'
@@ -640,7 +722,7 @@ const server = createServer(async (req, res) => {
             'Content-Range': `bytes ${start}-${end}/${total}`,
             'Accept-Ranges': 'bytes',
             'Content-Length': String(end - start + 1),
-            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Cache-Control': 'no-cache',
           })
           res.end(hit.data.subarray(start, end + 1))
           return
@@ -649,7 +731,7 @@ const server = createServer(async (req, res) => {
           'Content-Type': hit.record.mime,
           'Content-Length': String(total),
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': 'no-cache',
         })
         res.end(hit.data)
         return
@@ -906,6 +988,257 @@ const server = createServer(async (req, res) => {
       try {
         const result = await runApiNodeReactAgent(input)
         sendJson(res, 200, result)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Motion Canvas Storyboard Compile / Standalone HTML Bundle / MP4 Render ---
+    if (req.method === 'POST' && pathname === '/api/motion-canvas/compile') {
+      try {
+        const body = (await readJsonBody(req)) as { code?: string }
+        const resData = await compileMotionCanvasScene(String(body?.code ?? ''))
+        sendJson(res, 200, resData)
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/motion-canvas/bundle-html') {
+      try {
+        const body = (await readJsonBody(req)) as {
+          title?: string
+          width?: number
+          height?: number
+          fps?: number
+          subtitleGapMs?: number
+          background?: string
+          bgmUrl?: string
+          bgmVolume?: number
+          sfxVolume?: number
+          scenes?: MotionCanvasSceneInput[]
+        }
+        const resData = await bundleMotionCanvasHtml({
+          title: body?.title,
+          width: body?.width,
+          height: body?.height,
+          fps: body?.fps,
+          subtitleGapMs: body?.subtitleGapMs,
+          background: body?.background,
+          bgmUrl: body?.bgmUrl,
+          bgmVolume: body?.bgmVolume,
+          sfxVolume: body?.sfxVolume,
+          scenes: Array.isArray(body?.scenes) ? body.scenes : [],
+        })
+        sendJson(res, 200, resData)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/motion-canvas/mux-h264') {
+      try {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        }
+        const rawBody = Buffer.concat(chunks)
+        let meta: {
+          fps?: number
+          frameCount?: number
+          title?: string
+          audioTracks?: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }>
+        } = {}
+        let h264Buffer = rawBody
+
+        // 新协议：body 前 4 字节为 uint32LE metaJsonLen，随后为 UTF-8 JSON，剩余为 Annex-B H.264 裸流（不受 HTTP Header 16KB 限制）
+        if (req.headers['x-mc-body-meta'] === '1' && rawBody.byteLength >= 4) {
+          const metaLen = rawBody.readUInt32LE(0)
+          if (metaLen > 0 && 4 + metaLen <= rawBody.byteLength) {
+            meta = JSON.parse(rawBody.subarray(4, 4 + metaLen).toString('utf-8')) as typeof meta
+            h264Buffer = rawBody.subarray(4 + metaLen)
+          }
+        } else {
+          const metaHeader = String(req.headers['x-mc-meta'] ?? '').trim()
+          if (metaHeader) {
+            meta = JSON.parse(Buffer.from(metaHeader, 'base64').toString('utf-8')) as typeof meta
+          }
+        }
+
+        const out = await muxH264AnnexBToMp4({
+          h264Buffer,
+          fps: Number(meta.fps ?? 30) || 30,
+          frameCount: Number(meta.frameCount ?? 1) || 1,
+          title: meta.title,
+          audioTracks: Array.isArray(meta.audioTracks) ? meta.audioTracks : undefined,
+        })
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/motion-canvas/video-session/start') {
+      try {
+        const body = (await readJsonBody(req)) as { fps?: number; title?: string }
+        const started = await startMotionCanvasVideoSession({ fps: body?.fps, title: body?.title })
+        sendJson(res, 200, started)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    const mcFramesBinMatch = pathname.match(/^\/api\/motion-canvas\/video-session\/([^/]+)\/frames-bin$/)
+    if (mcFramesBinMatch && req.method === 'POST') {
+      try {
+        const sid = decodeURIComponent(mcFramesBinMatch[1])
+        const chunks: Buffer[] = []
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        }
+        const rawBuf = Buffer.concat(chunks)
+        const out = await appendMotionCanvasVideoFramesBinary(sid, rawBuf)
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    const mcFramesMatch = pathname.match(/^\/api\/motion-canvas\/video-session\/([^/]+)\/frames$/)
+    if (mcFramesMatch && req.method === 'POST') {
+      try {
+        const sid = decodeURIComponent(mcFramesMatch[1])
+        const body = (await readJsonBody(req)) as {
+          frames?: Array<{ index: number; dataUrl: string }>
+        }
+        const out = await appendMotionCanvasVideoFrames(
+          sid,
+          Array.isArray(body?.frames) ? body.frames : [],
+        )
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    const mcFinishMatch = pathname.match(/^\/api\/motion-canvas\/video-session\/([^/]+)\/finish$/)
+    if (mcFinishMatch && req.method === 'POST') {
+      try {
+        const sid = decodeURIComponent(mcFinishMatch[1])
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          audioTracks?: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }>
+        }
+        const resData = await finishMotionCanvasVideoSession(
+          sid,
+          Array.isArray(body?.audioTracks) ? body.audioTracks : undefined,
+        )
+        sendJson(res, 200, resData)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    const mcAbortMatch = pathname.match(/^\/api\/motion-canvas\/video-session\/([^/]+)\/abort$/)
+    if (mcAbortMatch && req.method === 'POST') {
+      const sid = decodeURIComponent(mcAbortMatch[1])
+      abortMotionCanvasVideoSession(sid)
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/motion-canvas/synth-sfx') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          preset?: string
+          durationSec?: number
+        }
+        const out = await generateSynthSfx({
+          preset: body?.preset,
+          durationSec: body?.durationSec,
+        })
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    // --- Git Version Control for Canvas Storyboard ---
+    if (req.method === 'POST' && pathname === '/api/git/log') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          repoDir?: string
+          branch?: string
+          fallbackName?: string
+          limit?: number
+        }
+        const out = await gitLogRepo(body ?? {})
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/git/commit-canvas') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          repoDir?: string
+          branch?: string
+          fallbackName?: string
+          message?: string
+          payload?: CanvasGitPayload
+        }
+        const out = await gitCommitCanvas({
+          repoDir: body?.repoDir,
+          branch: body?.branch,
+          fallbackName: body?.fallbackName,
+          message: body?.message ?? '',
+          payload: body?.payload ?? { items: [] },
+        })
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/git/restore-canvas') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          repoDir?: string
+          fallbackName?: string
+          commitHash?: string
+        }
+        const out = await gitRestoreCanvas({
+          repoDir: body?.repoDir,
+          fallbackName: body?.fallbackName,
+          commitHash: body?.commitHash ?? '',
+        })
+        sendJson(res, 200, out)
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+      }
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/git/diff') {
+      try {
+        const body = (await readJsonBody(req).catch(() => ({}))) as {
+          repoDir?: string
+          fallbackName?: string
+          commitHash?: string
+        }
+        const out = await gitDiffRepo(body ?? {})
+        sendJson(res, 200, out)
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
       }

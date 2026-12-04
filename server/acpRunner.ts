@@ -243,7 +243,7 @@ async function spawnAcpProcess(acp: AcpConfig): Promise<{ child: ChildProcess; c
 interface PendingRpc {
   resolve: (value: unknown) => void
   reject: (err: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 class AcpStdioClient {
@@ -307,7 +307,7 @@ class AcpStdioClient {
   private failAll(err: Error) {
     if (!this.closeError) this.closeError = err
     for (const [id, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer)
+      if (entry.timer) clearTimeout(entry.timer)
       entry.reject(err)
       this.pending.delete(id)
     }
@@ -326,20 +326,23 @@ class AcpStdioClient {
     }
     const id = this.nextId++
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        const stderrTail = this.stderrChunks.join('').trim().slice(-400)
-        reject(
-          new Error(
-            `ACP 请求 ${method} 超时（${Math.round(timeoutMs / 1000)}s）${stderrTail ? `：${stderrTail}` : ''}`,
-          ),
-        )
-      }, timeoutMs)
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              this.pending.delete(id)
+              const stderrTail = this.stderrChunks.join('').trim().slice(-400)
+              reject(
+                new Error(
+                  `ACP 请求 ${method} 超时（${Math.round(timeoutMs / 1000)}s）${stderrTail ? `：${stderrTail}` : ''}`,
+                ),
+              )
+            }, timeoutMs)
+          : null
       this.pending.set(id, { resolve, reject, timer })
       try {
         this.writeJson({ jsonrpc: '2.0', id, method, params })
       } catch (err) {
-        clearTimeout(timer)
+        if (timer) clearTimeout(timer)
         this.pending.delete(id)
         reject(err instanceof Error ? err : new Error(String(err)))
       }
@@ -351,7 +354,7 @@ class AcpStdioClient {
     if (typeof msg.id === 'number' && !msg.method && this.pending.has(msg.id)) {
       const entry = this.pending.get(msg.id)!
       this.pending.delete(msg.id)
-      clearTimeout(entry.timer)
+      if (entry.timer) clearTimeout(entry.timer)
       if (msg.error && typeof msg.error === 'object') {
         const e = msg.error as { message?: string; code?: number; data?: unknown }
         const extra = e.data ? ` (${typeof e.data === 'string' ? e.data : JSON.stringify(e.data)})` : ''
@@ -441,7 +444,7 @@ class AcpStdioClient {
   dispose() {
     this.closed = true
     for (const [id, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer)
+      if (entry.timer) clearTimeout(entry.timer)
       this.pending.delete(id)
     }
     try {
@@ -533,7 +536,8 @@ export async function runAcpPrompt(opts: {
   timeoutMs?: number
 }): Promise<AcpRunResult> {
   const { acp, prompt, onStreamText } = opts
-  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 180_000
+  // session/prompt 默认不设超时（避免长任务/写多分镜被 180s 误杀），仅在显式传入 timeoutMs > 0 时启用
+  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 0
 
   let client: AcpStdioClient | null = null
   let fullText = ''

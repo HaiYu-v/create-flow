@@ -49,6 +49,8 @@ async function syncServerInfo() {
   settings.serverDetail = result.detail
   if (result.resourcesDir) settings.resolvedResourcesDir = result.resourcesDir
   if (result.defaultResourcesDir) settings.defaultResourcesDir = result.defaultResourcesDir
+  if (result.saveFileDir) settings.resolvedSaveFileDir = result.saveFileDir
+  if (result.defaultSaveFileDir) settings.defaultSaveFileDir = result.defaultSaveFileDir
   if (result.pythonScriptsDir) settings.resolvedPythonScriptsDir = result.pythonScriptsDir
   if (result.defaultPythonScriptsDir) settings.defaultPythonScriptsDir = result.defaultPythonScriptsDir
   if (result.skillsDir) settings.resolvedSkillsDir = result.skillsDir
@@ -211,6 +213,39 @@ watch(open, (isOpen) => {
                 :title="settings.resolvedResourcesDir"
               >
                 当前生效：{{ settings.resolvedResourcesDir }}
+              </span>
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            title="全局保存目录"
+            desc="「保存文件」组件的默认输出目录（留空则默认保存到 ~/CreateFlow；节点内单独填写目录时会优先使用节点目录）。"
+          >
+            <div class="flex flex-col items-end gap-1.5">
+              <div class="flex items-center gap-1.5">
+                <DirectoryInput
+                  v-model="settings.saveFileDir"
+                  class="w-[240px]"
+                  dialog-title="选择全局保存目录"
+                  :initial-dir="settings.resolvedSaveFileDir || settings.defaultSaveFileDir"
+                  :placeholder="settings.defaultSaveFileDir || '~/CreateFlow'"
+                  @change="syncServerInfo"
+                />
+                <a-button
+                  v-if="settings.saveFileDir"
+                  size="small"
+                  title="恢复默认保存目录"
+                  @click="settings.saveFileDir = ''; syncServerInfo()"
+                >
+                  默认
+                </a-button>
+              </div>
+              <span
+                v-if="settings.resolvedSaveFileDir"
+                class="mono max-w-[300px] truncate text-[9.5px] text-ui-500"
+                :title="settings.resolvedSaveFileDir"
+              >
+                当前生效：{{ settings.resolvedSaveFileDir }}
               </span>
             </div>
           </SettingRow>

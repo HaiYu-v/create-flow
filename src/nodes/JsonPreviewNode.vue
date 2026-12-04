@@ -4,6 +4,7 @@ import { LoaderCircle, Sparkles, X } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
+import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -20,6 +21,7 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
+const graph = useGraphStore()
 const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
@@ -72,6 +74,58 @@ const AI_PREVIEW_EXAMPLES = [
   '只保留封面图、标题和链接列，方便快速筛选素材',
   '把所有长文本字段设为 Markdown 渲染，标签数组设为标签样式',
 ]
+
+function updateNodeJsonData(nextText: string) {
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (!node) return
+  if (!nextText) {
+    node.data = {
+      ...node.data,
+      previewText: '',
+      outputs: undefined,
+      state: 'idle',
+      progress: 0,
+    }
+    return
+  }
+  const prevOut = node.data.outputs ?? {}
+  node.data = {
+    ...node.data,
+    previewText: nextText,
+    outputs: {
+      ...prevOut,
+      JSON: nextText,
+      OUT: nextText,
+      ...(prevOut.TEXT !== undefined ? { TEXT: nextText } : {}),
+    },
+  }
+}
+
+function handleClearData() {
+  updateNodeJsonData('')
+  toast.push('info', '已清空 JSON 预览数据')
+}
+
+function handleDeleteRow(payload: { sourcePath: string; origIndex: number }) {
+  if (!parsedJson.value.ok) return
+  const cloned = JSON.parse(JSON.stringify(parsedJson.value.value)) as unknown
+  let targetArr: unknown = cloned
+  if (payload.sourcePath) {
+    for (const seg of payload.sourcePath.split('.')) {
+      if (targetArr && typeof targetArr === 'object' && seg in (targetArr as Record<string, unknown>)) {
+        targetArr = (targetArr as Record<string, unknown>)[seg]
+      } else {
+        targetArr = null
+        break
+      }
+    }
+  }
+  if (!Array.isArray(targetArr) || payload.origIndex < 0 || payload.origIndex >= targetArr.length) {
+    return
+  }
+  targetArr.splice(payload.origIndex, 1)
+  updateNodeJsonData(JSON.stringify(cloned, null, 2))
+}
 
 function openAiModal() {
   if (aiLoading.value || isVisualConfigLocked.value) return
@@ -210,7 +264,11 @@ async function submitAiPreviewConfig() {
           :fill-height="Boolean(data.height)"
           default-height-class="h-[280px]"
           empty-text="连入任意 JSON 输出（如 API 请求、筛选 API 数据、ReAct）后运行即可预览"
+          clearable
+          deletable
           @update:visual-config="visualConfig = $event"
+          @clear="handleClearData"
+          @delete-row="handleDeleteRow"
         />
       </div>
 

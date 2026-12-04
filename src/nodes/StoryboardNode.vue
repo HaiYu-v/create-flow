@@ -18,6 +18,7 @@ import {
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
+import InlineMarkdownCell from '@/components/InlineMarkdownCell.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import StoryboardSubtitleModal, {
   DEFAULT_SUBTITLE_STYLE,
@@ -26,6 +27,7 @@ import StoryboardSubtitleModal, {
 import { useReactNode } from '@/composables/useReactNode'
 import { PORT_COLORS } from '@/data/nodeDefs'
 import type { ImageLoopConfig } from '@/mappers/workflowMapper'
+import { collectCachedOutputs, renderPromptTemplateLive } from '@/mappers/workflowMapper'
 import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -210,8 +212,12 @@ function resolveHandleText(handleId: string): string {
   if (!edge) return ''
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return ''
+  if (src.data.kind === 'prompt-template') {
+    return renderPromptTemplateLive(src, graph.nodes, graph.edges)
+  }
+  const cached = collectCachedOutputs(src)
   return String(
-    src.data.outputs?.TEXT ?? src.data.previewText ?? src.data.widgets.text ?? src.data.widgets.template ?? '',
+    cached.TEXT ?? cached.SRT ?? src.data.previewText ?? src.data.widgets.text ?? src.data.widgets.template ?? '',
   ).trim()
 }
 
@@ -1394,18 +1400,16 @@ async function generateShotAudio(index: number) {
                   </div>
                 </div>
 
-                <textarea
-                  :value="row.desc"
-                  class="nodrag nopan h-full min-h-[60px] w-full self-stretch resize-none rounded border border-line bg-ui-900/80 px-1.5 py-1 text-[11px] leading-relaxed text-ui-200 placeholder:text-ui-600 focus:border-accent/60 focus:outline-none"
-                  :class="row.lockText && 'opacity-70'"
+                <!-- 列 2：分镜描述（MD 预览，双击编辑、失焦保存） -->
+                <InlineMarkdownCell
+                  :model-value="row.desc"
+                  :readonly="row.lockText"
                   :placeholder="
                     shotPromptMap[row.id]
                       ? `已接入「${shotPromptMap[row.id]}」`
-                      : '中文分镜描述（兼作生图提示词）'
+                      : '双击输入中文分镜描述（兼作生图提示词）'
                   "
-                  spellcheck="false"
-                  @mousedown.stop
-                  @input="updateRow(idx, { desc: ($event.target as HTMLTextAreaElement).value })"
+                  @save="updateRow(idx, { desc: $event })"
                 />
 
                 <!-- 列 3：图片 -->

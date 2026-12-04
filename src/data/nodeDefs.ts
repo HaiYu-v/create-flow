@@ -11,6 +11,7 @@ import {
   Filter,
   FolderOpen,
   FolderPlus,
+  GitBranch,
   Globe,
   Group,
   Image as ImageIcon,
@@ -393,6 +394,41 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
           },
         ]),
       },
+    ],
+  },
+
+  'canvas-storyboard': {
+    kind: 'canvas-storyboard',
+    title: '分镜-canvas',
+    typeName: 'CanvasStoryboard',
+    category: 'generate',
+    icon: Film,
+    description:
+      '基于 Motion Canvas 的代码动效分镜工作台：将视频拆解为多个独立 Motion Canvas 2D 分镜，支持单分镜预览/编辑、AI 对话编写与修改动效，最终统一合成独立 HTML 或 MP4 视频。',
+    width: 860,
+    inputs: [
+      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'script', label: '文案', type: 'TEXT', optional: true },
+      { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'HTML', label: 'HTML', type: 'TEXT' },
+      { id: 'VIDEO', label: '视频', type: 'VIDEO' },
+    ],
+    widgets: [
+      { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+      { key: 'textModel', label: '分镜模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'resolution', label: '分辨率', kind: 'text', default: '1920x1080' },
+      { key: 'fps', label: '帧率', kind: 'number', default: 30, min: 10, max: 60, step: 1 },
+      { key: 'subtitleGapMs', label: '字幕间隔(ms)', kind: 'number', default: 200, min: 0, max: 5000, step: 50 },
+      { key: 'items', label: '分镜列表', kind: 'textarea', rows: 4, default: '' },
+      { key: 'bgmUrl', label: '背景音乐', kind: 'text', default: '' },
+      { key: 'bgmVolume', label: 'BGM 音量', kind: 'number', default: 0.22, min: 0, max: 1, step: 0.05 },
+      { key: 'sfxVolume', label: '音效音量', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
+      { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },
+      { key: 'videoUrl', label: '视频缓存', kind: 'text', default: '' },
+      { key: 'toolNotes', label: '工具备注', kind: 'textarea', rows: 2, default: '{}' },
     ],
   },
 
@@ -844,6 +880,24 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
   },
 
+  'git-repo': {
+    kind: 'git-repo',
+    title: 'Git 版本管理',
+    typeName: 'GitRepo',
+    category: 'transform',
+    icon: GitBranch,
+    description: '连入「分镜-canvas」顶部工具口后，可将所有分镜 TSX 代码与字幕配置同步到本地 Git 仓库，支持一键提交版本、查看变更与任意历史回滚。',
+    width: 300,
+    inputs: [],
+    outputs: [
+      { id: 'GIT', label: 'Git 工具', type: 'ANY', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'repoDir', label: '仓库目录', kind: 'text', default: '', placeholder: '留空自动创建本地 Git 仓库' },
+      { key: 'branch', label: '分支', kind: 'text', default: 'main' },
+    ],
+  },
+
   'vector-kb': {
     kind: 'vector-kb',
     title: '向量知识库',
@@ -933,17 +987,14 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     typeName: 'SaveFile',
     category: 'output',
     icon: Save,
-    description: '把结果保存到本地目录。',
-    width: 252,
+    description: '支持同时连入多种、多类型文件（视频/HTML/图片/音频/文本等），批量保存到全局或指定目录。',
+    width: 260,
     inputs: [
-      { id: 'image', label: '图片', type: 'IMAGE', optional: true },
-      { id: 'video', label: '视频', type: 'VIDEO', optional: true },
-      { id: 'audio', label: '语音', type: 'AUDIO', optional: true },
-      { id: 'text', label: '文本', type: 'TEXT', optional: true },
+      { id: 'files', label: '多媒体 / 文件', type: 'ANY', optional: true, multiple: true },
     ],
     outputs: [],
     widgets: [
-      { key: 'directory', label: '目录', kind: 'text', default: '~/CreateFlow', placeholder: '~/CreateFlow' },
+      { key: 'directory', label: '保存目录', kind: 'text', default: '', placeholder: '留空使用全局保存目录' },
       {
         key: 'naming',
         label: '命名规则',

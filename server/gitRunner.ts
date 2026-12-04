@@ -1,0 +1,342 @@
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { resolveMediaDir } from './mediaCache'
+
+export interface GitCommitInfo {
+  hash: string
+  shortHash: string
+  date: string
+  message: string
+}
+
+export interface CanvasGitPayload {
+  title?: string
+  resolution?: string
+  fps?: number
+  subtitleGapMs?: number
+  bgmUrl?: string
+  bgmVolume?: number
+  sfxVolume?: number
+  items: Array<Record<string, unknown>>
+}
+
+function sanitizeSegment(raw: string, fallback = 'default'): string {
+  const cleaned = raw.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, '-')
+  return cleaned.slice(0, 48) || fallback
+}
+
+export function resolveGitRepoDir(rawDir?: string, fallbackName = 'canvas-storyboard'): string {
+  const trimmed = (rawDir ?? '').trim()
+  if (trimmed) return resolve(trimmed)
+  return join(resolveMediaDir(), 'git-repos', sanitizeSegment(fallbackName, 'canvas-storyboard'))
+}
+
+function runGit(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      'git',
+      args,
+      {
+        cwd,
+        encoding: 'utf8',
+        windowsHide: true,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const msg = (stderr || err.message || '').trim()
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+            rejectPromise(new Error('未检测到本机 git 命令，请先安装 Git 并加入 PATH'))
+            return
+          }
+          rejectPromise(new Error(msg || `git ${args[0]} 执行失败`))
+          return
+        }
+        resolvePromise((stdout ?? '').trim())
+      },
+    )
+  })
+}
+
+export async function ensureGitRepo(
+  rawDir?: string,
+  branch = 'main',
+  fallbackName?: string,
+): Promise<{ repoDir: string; branch: string }> {
+  const repoDir = resolveGitRepoDir(rawDir, fallbackName)
+  mkdirSync(repoDir, { recursive: true })
+  const targetBranch = (branch || 'main').trim() || 'main'
+
+  if (!existsSync(join(repoDir, '.git'))) {
+    try {
+      await runGit(repoDir, ['init', '-b', targetBranch])
+    } catch {
+      await runGit(repoDir, ['init'])
+    }
+    // 兜底设置本地提交者，避免新环境 git commit 报 user.name / user.email 未配置
+    await runGit(repoDir, ['config', 'user.name', 'CreateFlow']).catch(() => {})
+    await runGit(repoDir, ['config', 'user.email', 'createflow@local']).catch(() => {})
+    await runGit(repoDir, ['config', 'core.quotepath', 'false']).catch(() => {})
+  }
+
+  let currentBranch = targetBranch
+  try {
+    const b = await runGit(repoDir, ['symbolic-ref', '--short', 'HEAD'])
+    if (b) currentBranch = b
+  } catch {
+    /* ignore */
+  }
+  return { repoDir, branch: currentBranch }
+}
+
+function syncCanvasFilesToRepo(repoDir: string, payload: CanvasGitPayload): void {
+  const shotsDir = join(repoDir, 'shots')
+  mkdirSync(shotsDir, { recursive: true })
+
+  const keepFiles = new Set<string>()
+  const manifestShots: Array<{ index: number; id: string; name: string; fileBase: string }> = []
+
+  const items = Array.isArray(payload.items) ? payload.items : []
+  items.forEach((item, idx) => {
+    const num = String(idx + 1).padStart(2, '0')
+    const id = String(item.id ?? `mc-${idx + 1}`)
+    const name = String(item.name ?? `分镜 ${idx + 1}`)
+    const fileBase = `${num}-${sanitizeSegment(id, `shot-${num}`)}`
+    const tsxName = `${fileBase}.tsx`
+    const metaName = `${fileBase}.meta.json`
+    keepFiles.add(tsxName)
+    keepFiles.add(metaName)
+
+    const code = String(item.code ?? '')
+    const meta = { ...item }
+    delete meta.code
+
+    writeFileSync(join(shotsDir, tsxName), code, 'utf8')
+    writeFileSync(join(shotsDir, metaName), JSON.stringify(meta, null, 2), 'utf8')
+    manifestShots.push({ index: idx + 1, id, name, fileBase })
+  })
+
+  // 清理已删除分镜残留的旧文件
+  for (const fname of readdirSync(shotsDir)) {
+    if (!keepFiles.has(fname)) {
+      rmSync(join(shotsDir, fname), { force: true })
+    }
+  }
+
+  const manifest = {
+    version: 1,
+    title: payload.title ?? '分镜-canvas',
+    resolution: payload.resolution ?? '1920x1080',
+    fps: payload.fps ?? 30,
+    subtitleGapMs: payload.subtitleGapMs ?? 200,
+    bgmUrl: payload.bgmUrl ?? '',
+    bgmVolume: payload.bgmVolume ?? 0.22,
+    sfxVolume: payload.sfxVolume ?? 0.6,
+    shotCount: manifestShots.length,
+    shots: manifestShots,
+  }
+  writeFileSync(join(repoDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
+}
+
+export async function gitCommitCanvas(opts: {
+  repoDir?: string
+  branch?: string
+  fallbackName?: string
+  message: string
+  payload: CanvasGitPayload
+}): Promise<{
+  committed: boolean
+  repoDir: string
+  branch: string
+  hash?: string
+  shortHash?: string
+  message: string
+  summary?: string
+}> {
+  const { repoDir, branch } = await ensureGitRepo(opts.repoDir, opts.branch, opts.fallbackName)
+  syncCanvasFilesToRepo(repoDir, opts.payload)
+  await runGit(repoDir, ['add', '-A'])
+
+  const status = await runGit(repoDir, ['status', '--porcelain'])
+  if (!status) {
+    return {
+      committed: false,
+      repoDir,
+      branch,
+      message: '工作区无改动，无需重复提交',
+    }
+  }
+
+  const commitMsg = opts.message.trim() || `更新分镜 (${opts.payload.items.length} 镜)`
+  await runGit(repoDir, ['commit', '-m', commitMsg])
+  const hash = await runGit(repoDir, ['rev-parse', 'HEAD'])
+  const shortHash = hash.slice(0, 7)
+  const summary = await runGit(repoDir, ['show', '--stat', '--format=', 'HEAD']).catch(() => '')
+
+  return {
+    committed: true,
+    repoDir,
+    branch,
+    hash,
+    shortHash,
+    message: commitMsg,
+    summary,
+  }
+}
+
+export async function gitLogRepo(opts: {
+  repoDir?: string
+  branch?: string
+  fallbackName?: string
+  limit?: number
+}): Promise<{
+  repoDir: string
+  branch: string
+  initialized: boolean
+  dirtyCount: number
+  commits: GitCommitInfo[]
+}> {
+  const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
+  if (!existsSync(join(repoDir, '.git'))) {
+    return {
+      repoDir,
+      branch: (opts.branch || 'main').trim() || 'main',
+      initialized: false,
+      dirtyCount: 0,
+      commits: [],
+    }
+  }
+
+  let branch = (opts.branch || 'main').trim() || 'main'
+  try {
+    const b = await runGit(repoDir, ['symbolic-ref', '--short', 'HEAD'])
+    if (b) branch = b
+  } catch {
+    /* ignore */
+  }
+
+  const statusOut = await runGit(repoDir, ['status', '--porcelain']).catch(() => '')
+  const dirtyCount = statusOut ? statusOut.split(/\r?\n/).filter(Boolean).length : 0
+
+  const lim = Math.max(1, Math.min(100, Math.round(opts.limit ?? 20)))
+  const rawLog = await runGit(repoDir, [
+    'log',
+    `-n`,
+    String(lim),
+    '--pretty=format:%H%x1f%h%x1f%ad%x1f%s',
+    '--date=format:%m-%d %H:%M',
+  ]).catch(() => '')
+
+  const commits: GitCommitInfo[] = rawLog
+    ? rawLog
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const [hash, shortHash, date, message] = line.split('\x1f')
+          return {
+            hash: hash ?? '',
+            shortHash: shortHash ?? '',
+            date: date ?? '',
+            message: message ?? '',
+          }
+        })
+        .filter((c) => Boolean(c.hash))
+    : []
+
+  return { repoDir, branch, initialized: true, dirtyCount, commits }
+}
+
+export async function gitDiffRepo(opts: {
+  repoDir?: string
+  fallbackName?: string
+  commitHash?: string
+}): Promise<{ repoDir: string; diff: string }> {
+  const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
+  if (!existsSync(join(repoDir, '.git'))) {
+    return { repoDir, diff: '仓库尚未初始化' }
+  }
+  const hash = (opts.commitHash ?? '').trim()
+  if (hash) {
+    const out = await runGit(repoDir, ['show', '--stat', '--patch', '--no-color', hash])
+    return { repoDir, diff: out }
+  }
+  const out = await runGit(repoDir, ['diff', '--stat', '--no-color'])
+  return { repoDir, diff: out || '工作区干净，暂无未提交改动' }
+}
+
+export async function gitRestoreCanvas(opts: {
+  repoDir?: string
+  fallbackName?: string
+  commitHash: string
+}): Promise<{
+  repoDir: string
+  commitHash: string
+  items: Array<Record<string, unknown>>
+  settings: {
+    resolution?: string
+    fps?: number
+    subtitleGapMs?: number
+    bgmUrl?: string
+    bgmVolume?: number
+    sfxVolume?: number
+  }
+}> {
+  const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
+  if (!existsSync(join(repoDir, '.git'))) {
+    throw new Error('Git 仓库尚未初始化，请先提交至少一个版本')
+  }
+  const hash = opts.commitHash.trim()
+  if (!hash) throw new Error('请指定要回滚的提交版本号（commitHash）')
+
+  // 先清理当前 shots 目录再从目标提交检出，确保多余分镜不会残留
+  const shotsDir = join(repoDir, 'shots')
+  if (existsSync(shotsDir)) {
+    rmSync(shotsDir, { recursive: true, force: true })
+  }
+  await runGit(repoDir, ['checkout', hash, '--', 'manifest.json', 'shots'])
+
+  const manifestPath = join(repoDir, 'manifest.json')
+  if (!existsSync(manifestPath)) {
+    throw new Error(`提交 ${hash} 中缺少 manifest.json`)
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    resolution?: string
+    fps?: number
+    subtitleGapMs?: number
+    bgmUrl?: string
+    bgmVolume?: number
+    sfxVolume?: number
+    shots?: Array<{ id: string; name: string; fileBase: string }>
+  }
+
+  const restoredItems: Array<Record<string, unknown>> = []
+  for (const s of manifest.shots ?? []) {
+    const tsxPath = join(shotsDir, `${s.fileBase}.tsx`)
+    const metaPath = join(shotsDir, `${s.fileBase}.meta.json`)
+    const code = existsSync(tsxPath) ? readFileSync(tsxPath, 'utf8') : ''
+    let meta: Record<string, unknown> = { id: s.id, name: s.name }
+    if (existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(readFileSync(metaPath, 'utf8')) as Record<string, unknown>
+      } catch {
+        /* fallback */
+      }
+    }
+    restoredItems.push({ ...meta, code })
+  }
+
+  return {
+    repoDir,
+    commitHash: hash,
+    items: restoredItems,
+    settings: {
+      resolution: manifest.resolution,
+      fps: manifest.fps,
+      subtitleGapMs: manifest.subtitleGapMs,
+      bgmUrl: manifest.bgmUrl,
+      bgmVolume: manifest.bgmVolume,
+      sfxVolume: manifest.sfxVolume,
+    },
+  }
+}

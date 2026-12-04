@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import {
@@ -51,6 +51,7 @@ import {
   type VideoReadQuality,
 } from './videoReadRunner'
 import { runLocalWhisperGpu } from './whisperRunner'
+import { bundleMotionCanvasHtml, type MotionCanvasSceneInput } from './motionCanvasRunner'
 import {
   ApiFilterReactAgent,
   ChatAgentRunner,
@@ -65,6 +66,7 @@ import {
   VideoDownloadReactAgent,
   type AgentQuestionCard,
   type AgentToolRecord,
+  type CanvasStoryboardShotRecord,
   type ChatAttachmentInput,
   type ChatTurnMessage,
   type StoryboardShotRecord,
@@ -86,6 +88,23 @@ function paramStr(step: PlanStep, key: string, fallback = ''): string {
   return str || fallback
 }
 
+let customSaveFileDir = ''
+
+export function defaultSaveFileDir(): string {
+  return join(homedir(), 'CreateFlow')
+}
+
+export function setCustomSaveFileDir(dir?: string) {
+  customSaveFileDir = typeof dir === 'string' ? dir.trim() : ''
+}
+
+export function resolveSaveFileDir(nodeDir?: string): string {
+  const fromNode = typeof nodeDir === 'string' ? nodeDir.trim() : ''
+  if (fromNode) return expandHome(fromNode)
+  if (customSaveFileDir) return expandHome(customSaveFileDir)
+  return defaultSaveFileDir()
+}
+
 function expandHome(inputPath: string): string {
   const trimmed = inputPath.trim() || '~/CreateFlow'
   if (trimmed === '~') return homedir()
@@ -95,7 +114,7 @@ function expandHome(inputPath: string): string {
   return resolve(trimmed)
 }
 
-function formatFileName(naming: string, ext: string): string {
+function formatFileName(naming: string, ext: string, seqIndex?: number): string {
   const now = new Date()
   const date = [
     now.getFullYear(),
@@ -107,12 +126,44 @@ function formatFileName(naming: string, ext: string): string {
     String(now.getMinutes()).padStart(2, '0'),
     String(now.getSeconds()).padStart(2, '0'),
   ].join('')
-  const base = (naming.trim() || '{date}-{index}')
+  const idxStr =
+    typeof seqIndex === 'number' && seqIndex > 0
+      ? String(seqIndex).padStart(2, '0')
+      : String(Math.floor(Math.random() * 900 + 100))
+  const rawNaming = naming.trim() || '{date}-{index}'
+  let base = rawNaming
     .replaceAll('{date}', date)
     .replaceAll('{time}', time)
-    .replaceAll('{index}', String(Math.floor(Math.random() * 900 + 100)))
-    .replace(/[<>:"/\\|?*]+/g, '_')
-  return base.endsWith(`.${ext}`) ? base : `${base}.${ext}`
+    .replaceAll('{index}', idxStr)
+  if (typeof seqIndex === 'number' && seqIndex > 0 && !rawNaming.includes('{index}')) {
+    base = `${base}-${idxStr}`
+  }
+  base = base.replace(/[<>:"/\\|?*]+/g, '_')
+  const cleanExt = ext.replace(/^\.+/, '')
+  return base.endsWith(`.${cleanExt}`) ? base : `${base}.${cleanExt}`
+}
+
+function inferExtFromMime(mime: string, fallback = 'bin'): string {
+  const lower = mime.toLowerCase().split(';')[0].trim()
+  if (lower === 'video/mp4') return 'mp4'
+  if (lower === 'video/webm') return 'webm'
+  if (lower === 'video/quicktime') return 'mov'
+  if (lower === 'audio/mpeg' || lower === 'audio/mp3') return 'mp3'
+  if (lower === 'audio/wav' || lower === 'audio/x-wav') return 'wav'
+  if (lower === 'audio/ogg') return 'ogg'
+  if (lower === 'audio/mp4' || lower === 'audio/m4a') return 'm4a'
+  if (lower === 'audio/flac') return 'flac'
+  if (lower === 'image/png') return 'png'
+  if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpg'
+  if (lower === 'image/webp') return 'webp'
+  if (lower === 'image/gif') return 'gif'
+  if (lower === 'image/svg+xml') return 'svg'
+  if (lower === 'text/html') return 'html'
+  if (lower === 'application/json') return 'json'
+  if (lower === 'text/markdown') return 'md'
+  if (lower === 'text/plain') return 'txt'
+  if (lower === 'application/pdf') return 'pdf'
+  return fallback
 }
 
 function getApiConfig(step: PlanStep): { baseUrl: string; apiKey: string; protocol: string } | null {
@@ -1152,10 +1203,11 @@ export async function runAutoExecutor(
       let image = resolvedInputs.image
       let video = resolvedInputs.video
       let audio = resolvedInputs.audio
+      let html = resolvedInputs.html
       let text = resolvedInputs.text
       const unified = resolvedInputs.in
 
-      if (unified && !image && !video && !audio && !text) {
+      if (unified && !image && !video && !audio && !html && !text) {
         const lower = unified.trim().toLowerCase()
         const cleanUrl = lower.split(/[?#]/)[0]
         if (
@@ -1171,6 +1223,12 @@ export async function runAutoExecutor(
         ) {
           audio = unified
         } else if (
+          lower.startsWith('data:text/html') ||
+          /\/api\/media\/htm-/i.test(lower) ||
+          /\.html?$/.test(cleanUrl)
+        ) {
+          html = unified
+        } else if (
           lower.startsWith('data:image/') ||
           /\/api\/media\/ima-/i.test(lower) ||
           /\/api\/media\/img-/i.test(lower) ||
@@ -1182,7 +1240,7 @@ export async function runAutoExecutor(
         }
       }
 
-      const passthrough = video || image || audio || text || unified || ''
+      const passthrough = video || html || image || audio || text || unified || ''
       return {
         handled: true,
         outputs: {
@@ -1190,6 +1248,7 @@ export async function runAutoExecutor(
           ...(image ? { IMAGE: image } : {}),
           ...(video ? { VIDEO: video } : {}),
           ...(audio ? { AUDIO: audio } : {}),
+          ...(html ? { HTML: html } : {}),
           ...(text ? { TEXT: text } : {}),
         },
         previewUrl: image || undefined,
@@ -2092,92 +2151,143 @@ export async function runAutoExecutor(
     }
 
     case 'save-file': {
-      const dir = expandHome(String(step.params?.directory ?? '~/CreateFlow'))
+      const nodeDir = String(step.params?.directory ?? '').trim()
+      const dir = resolveSaveFileDir(nodeDir)
       const naming = String(step.params?.naming ?? '{date}-{index}')
       await mkdir(dir, { recursive: true })
 
-      const image = resolvedInputs.image
-      const video = resolvedInputs.video
-      const audio = resolvedInputs.audio
-      const text = resolvedInputs.text
+      // 收集所有连入的多媒体 / 文件（支持多连接 files#... 端口，同时兼容旧版 image/video/audio/html/text 端口）
+      const incomingItems: Array<{ slot: string; value: string }> = []
+      const seenValues = new Set<string>()
+      const addCandidate = (slot: string, raw?: string) => {
+        const val = (raw ?? '').trim()
+        if (!val || seenValues.has(val)) return
+        seenValues.add(val)
+        incomingItems.push({ slot, value: val })
+      }
 
-      if (video) {
-        if (video.startsWith('data:video/')) {
-          const match = video.match(/^data:video\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
-          if (match) {
-            const ext = match[1] === 'quicktime' ? 'mov' : match[1]
-            const filePath = join(dir, formatFileName(naming, ext))
-            await writeFile(filePath, Buffer.from(match[2], 'base64'))
-            return {
-              handled: true,
-              outputs: { FILE: filePath },
-              logMessage: `已保存视频到 ${filePath}`,
-            }
+      for (const [k, v] of Object.entries(resolvedInputs)) {
+        if (k.startsWith('files#') || k === 'files') {
+          addCandidate(k, v)
+        }
+      }
+      for (const legacyKey of ['video', 'html', 'audio', 'image', 'text', 'in']) {
+        if (resolvedInputs[legacyKey]) {
+          addCandidate(legacyKey, resolvedInputs[legacyKey])
+        }
+      }
+
+      if (incomingItems.length === 0) {
+        throw new Error('「保存文件」未收到任何可保存的输入内容')
+      }
+
+      const savedPaths: string[] = []
+      const usedPaths = new Set<string>()
+      const allocPath = (ext: string, idx: number): string => {
+        let candidate = join(dir, formatFileName(naming, ext, incomingItems.length > 1 ? idx : undefined))
+        let dup = 2
+        while (usedPaths.has(candidate)) {
+          candidate = join(dir, formatFileName(`${naming}-${dup}`, ext, incomingItems.length > 1 ? idx : undefined))
+          dup += 1
+        }
+        usedPaths.add(candidate)
+        return candidate
+      }
+
+      for (let i = 0; i < incomingItems.length; i += 1) {
+        const val = incomingItems[i].value
+        const seq = i + 1
+
+        // 1. 本地缓存媒体 URL（/api/media/...）直接从磁盘读取保存，保留真实扩展名（mp4 / html / png / mp3 等）
+        const localCached = resolveCachedMediaLocalPath(val)
+        if (localCached && existsSync(localCached)) {
+          const extMatch = localCached.match(/\.([a-zA-Z0-9]{1,8})$/)
+          const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
+          const filePath = allocPath(ext, seq)
+          await writeFile(filePath, await readFile(localCached))
+          savedPaths.push(filePath)
+          continue
+        }
+
+        // 2. Data URL（支持视频 / 音频 / 图片 / HTML / 任意二进制）
+        if (val.startsWith('data:')) {
+          const b64Match = val.match(/^data:([^;]+);base64,(.+)$/s)
+          if (b64Match) {
+            const ext = inferExtFromMime(b64Match[1], 'bin')
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, Buffer.from(b64Match[2], 'base64'))
+            savedPaths.push(filePath)
+            continue
           }
-        } else if (/^https?:\/\//i.test(video)) {
-          const resp = await fetch(video)
+          const rawMatch = val.match(/^data:([^,;]+),(.*)$/s)
+          if (rawMatch) {
+            const ext = inferExtFromMime(rawMatch[1], 'txt')
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, decodeURIComponent(rawMatch[2]), 'utf-8')
+            savedPaths.push(filePath)
+            continue
+          }
+        }
+
+        // 3. 远程 HTTP(S) URL
+        if (/^https?:\/\/\S+$/i.test(val)) {
+          const resp = await fetch(val)
           if (resp.ok) {
+            const ct = resp.headers.get('content-type') || ''
+            const cleanUrl = val.split(/[?#]/)[0]
+            const urlExtMatch = cleanUrl.match(/\.([a-zA-Z0-9]{1,6})$/)
+            const ext = inferExtFromMime(ct, urlExtMatch ? urlExtMatch[1].toLowerCase() : 'bin')
             const arr = await resp.arrayBuffer()
-            const filePath = join(dir, formatFileName(naming, 'mp4'))
+            const filePath = allocPath(ext, seq)
             await writeFile(filePath, Buffer.from(arr))
-            return {
-              handled: true,
-              outputs: { FILE: filePath },
-              logMessage: `已保存视频到 ${filePath}`,
-            }
+            savedPaths.push(filePath)
+            continue
           }
         }
-      }
 
-      if (audio) {
-        if (audio.startsWith('data:audio/')) {
-          const match = audio.match(/^data:audio\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
-          if (match) {
-            const ext = match[1] === 'mpeg' ? 'mp3' : match[1]
-            const filePath = join(dir, formatFileName(naming, ext))
-            await writeFile(filePath, Buffer.from(match[2], 'base64'))
-            return {
-              handled: true,
-              outputs: { FILE: filePath },
-              logMessage: `已保存语音到 ${filePath}`,
-            }
-          }
-        } else if (/^https?:\/\//i.test(audio)) {
-          const resp = await fetch(audio)
-          if (resp.ok) {
-            const arr = await resp.arrayBuffer()
-            const filePath = join(dir, formatFileName(naming, 'mp3'))
-            await writeFile(filePath, Buffer.from(arr))
-            return {
-              handled: true,
-              outputs: { FILE: filePath },
-              logMessage: `已保存语音到 ${filePath}`,
-            }
+        // 4. 本机已有文件路径直接复制
+        if (!val.includes('\n') && val.length < 320 && existsSync(val)) {
+          try {
+            const buf = await readFile(val)
+            const extMatch = val.match(/\.([a-zA-Z0-9]{1,8})$/)
+            const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, buf)
+            savedPaths.push(filePath)
+            continue
+          } catch {
+            /* fall through to text save */
           }
         }
-      }
 
-      if (image && image.startsWith('data:image/')) {
-        const match = image.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/)
-        if (match) {
-          const ext = match[1] === 'jpeg' ? 'jpg' : match[1]
-          const filePath = join(dir, formatFileName(naming, ext))
-          await writeFile(filePath, Buffer.from(match[2], 'base64'))
-          return {
-            handled: true,
-            outputs: { FILE: filePath },
-            logMessage: `已保存图片到 ${filePath}`,
+        // 5. 原始 HTML / JSON / 文本内容
+        let ext = 'txt'
+        if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(val)) {
+          ext = 'html'
+        } else if ((val.startsWith('{') && val.endsWith('}')) || (val.startsWith('[') && val.endsWith(']'))) {
+          try {
+            JSON.parse(val)
+            ext = 'json'
+          } catch {
+            ext = 'txt'
           }
         }
+        const filePath = allocPath(ext, seq)
+        await writeFile(filePath, val, 'utf-8')
+        savedPaths.push(filePath)
       }
 
-      const content = text ?? image ?? ''
-      const filePath = join(dir, formatFileName(naming, 'txt'))
-      await writeFile(filePath, content, 'utf-8')
       return {
         handled: true,
-        outputs: { FILE: filePath },
-        logMessage: `已保存文件到 ${filePath}`,
+        outputs: {
+          FILE: savedPaths[0],
+          FILES: JSON.stringify(savedPaths),
+        },
+        previewText: savedPaths.join('\n'),
+        logMessage:
+          savedPaths.length === 1
+            ? `已保存文件到 ${savedPaths[0]}`
+            : `已保存 ${savedPaths.length} 个文件到 ${dir}`,
       }
     }
 
@@ -2720,6 +2830,106 @@ export async function runAutoExecutor(
         { sourceUrl, quality },
       )
       return await dlAgent.execute()
+    }
+
+    case 'canvas-storyboard': {
+      const rawItems = paramStr(step, 'items')
+      let scenes: MotionCanvasSceneInput[] = []
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed)) {
+            scenes = parsed
+              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+              .map((x, i) => ({
+                id: String(x.id ?? `mc-${i + 1}`),
+                name: String(x.name ?? `第 ${i + 1} 帧`),
+                subtitle: String(x.subtitle ?? '').trim() || undefined,
+                audio: typeof x.audio === 'string' && x.audio.trim() ? x.audio.trim() : undefined,
+                lineAudios: Array.isArray(x.lineAudios)
+                  ? (x.lineAudios as MotionCanvasSceneInput['lineAudios'])
+                  : undefined,
+                sfx: typeof x.sfx === 'string' && x.sfx.trim() ? x.sfx.trim() : undefined,
+                sfxVolume:
+                  typeof x.sfxVolume === 'number' && Number.isFinite(x.sfxVolume)
+                    ? Math.max(0, Math.min(1, x.sfxVolume))
+                    : undefined,
+                cues: Array.isArray(x.cues) ? (x.cues as MotionCanvasSceneInput['cues']) : undefined,
+                triggers: Array.isArray(x.triggers) ? (x.triggers as MotionCanvasSceneInput['triggers']) : undefined,
+                code: String(x.code ?? ''),
+                animated: x.animated === false ? false : true,
+                durationSec:
+                  typeof x.durationSec === 'number' && Number.isFinite(x.durationSec) && x.durationSec > 0
+                    ? x.durationSec
+                    : undefined,
+              }))
+              .filter((x) => x.code.trim().length > 0)
+          }
+        } catch {
+          scenes = []
+        }
+      }
+      if (scenes.length === 0) {
+        throw new Error('「分镜-canvas」暂无可合成的分镜场景')
+      }
+      const resStr = paramStr(step, 'resolution', '1920x1080')
+      const [wRaw, hRaw] = resStr.split('x').map(Number)
+      const width = Number.isFinite(wRaw) && wRaw >= 320 ? wRaw : 1920
+      const height = Number.isFinite(hRaw) && hRaw >= 240 ? hRaw : 1080
+      const fps = Number(step.params?.fps ?? 30) || 30
+      const subtitleGapMs = Number(step.params?.subtitleGapMs ?? 200)
+      const background = paramStr(step, 'background') || undefined
+      const bgmUrl = paramStr(step, 'bgmUrl') || undefined
+      const bgmVolRaw = step.params?.bgmVolume
+      const bgmVolume =
+        bgmVolRaw !== '' && bgmVolRaw !== null && bgmVolRaw !== undefined && Number.isFinite(Number(bgmVolRaw))
+          ? Math.max(0, Math.min(1, Number(bgmVolRaw)))
+          : 0.22
+      const sfxVolRaw = step.params?.sfxVolume
+      const sfxVolume =
+        sfxVolRaw !== '' && sfxVolRaw !== null && sfxVolRaw !== undefined && Number.isFinite(Number(sfxVolRaw))
+          ? Math.max(0, Math.min(1, Number(sfxVolRaw)))
+          : 0.6
+
+      // 若前端已提前打包了最新 HTML 视频（例如「先打包 HTML 再渲染视频」流程），直接复用，避免重复打包
+      const prebuiltHtml = paramStr(step, 'prebuiltHtmlUrl')
+      let bundledUrl = prebuiltHtml
+      let bundledCount = scenes.length
+      if (!bundledUrl) {
+        onStreamText?.(`正在打包 ${scenes.length} 个 Motion Canvas 分镜为独立 HTML 视频…`)
+        const bundled = await bundleMotionCanvasHtml({
+          title: step.title || 'Motion Canvas 分镜视频',
+          width,
+          height,
+          fps,
+          subtitleGapMs: Number.isFinite(subtitleGapMs) && subtitleGapMs >= 0 ? subtitleGapMs : 200,
+          background,
+          bgmUrl,
+          bgmVolume,
+          sfxVolume,
+          scenes,
+        })
+        bundledUrl = bundled.url
+        bundledCount = bundled.sceneCount
+      }
+      const existingVideo = paramStr(step, 'videoUrl')
+      onStepOutputs?.({
+        HTML: bundledUrl,
+        ...(existingVideo ? { VIDEO: existingVideo } : {}),
+        __SYNC_WIDGETS__: JSON.stringify([
+          { nodeId: step.id, key: 'htmlUrl', value: bundledUrl },
+          ...(existingVideo ? [{ nodeId: step.id, key: 'videoUrl', value: existingVideo }] : []),
+        ]),
+      })
+      return {
+        handled: true,
+        outputs: {
+          HTML: bundledUrl,
+          ...(existingVideo ? { VIDEO: existingVideo } : {}),
+        },
+        previewUrl: bundledUrl,
+        logMessage: `分镜-canvas 已生成独立 HTML 视频（${bundledCount} 个分镜）`,
+      }
     }
 
     case 'subtitle-asr': {
@@ -4361,6 +4571,15 @@ export interface ChatAgentTurnRequest {
     script?: string
     prompt?: string
   }
+  canvasStoryboard?: {
+    items: CanvasStoryboardShotRecord[]
+    width: number
+    height: number
+    fps: number
+    background?: string
+    script?: string
+    prompt?: string
+  }
   modelConfig: {
     model: string
     modelProvider?: string
@@ -4883,6 +5102,7 @@ export async function runChatAgentTurn(
         summary: req.summary,
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
+        canvasStoryboard: req.canvasStoryboard,
       },
     )
 
@@ -5028,6 +5248,7 @@ export async function runChatAgentTurn(
         summary: sum,
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
+        canvasStoryboard: req.canvasStoryboard,
       },
     )
     const res = await runner.execute()
