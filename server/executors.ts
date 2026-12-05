@@ -448,23 +448,45 @@ async function callAiText(
   }
 }
 
-async function sourceToImageBlob(src: string): Promise<{ blob: Blob; filename: string } | null> {
+async function sourceToImageBlob(src: string): Promise<{ blob: Blob; filename: string; dataUrl: string } | null> {
   if (!src) return null
+  const localPath = resolveCachedMediaLocalPath(src) ?? (existsSync(src) ? src : null)
+  if (localPath && existsSync(localPath)) {
+    const buf = readFileSync(localPath)
+    const ext = extname(localPath).replace(/^\./, '').toLowerCase() || 'png'
+    const mime =
+      ext === 'jpg' || ext === 'jpeg'
+        ? 'image/jpeg'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'gif'
+            ? 'image/gif'
+            : 'image/png'
+    return {
+      blob: new Blob([buf], { type: mime }),
+      filename: `ref.${ext}`,
+      dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+    }
+  }
   if (src.startsWith('data:')) {
     const match = src.match(/^data:([^;]+);base64,(.+)$/)
     if (!match) return null
     const mime = match[1]
     const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png'
     const buf = Buffer.from(match[2], 'base64')
-    return { blob: new Blob([buf], { type: mime }), filename: `ref.${ext}` }
+    return { blob: new Blob([buf], { type: mime }), filename: `ref.${ext}`, dataUrl: src }
   }
   if (src.startsWith('http://') || src.startsWith('https://')) {
     const resp = await fetch(src)
     if (!resp.ok) return null
     const mime = resp.headers.get('content-type')?.split(';')[0].trim() || 'image/png'
     const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png'
-    const arr = await resp.arrayBuffer()
-    return { blob: new Blob([arr], { type: mime }), filename: `ref.${ext}` }
+    const buf = Buffer.from(await resp.arrayBuffer())
+    return {
+      blob: new Blob([buf], { type: mime }),
+      filename: `ref.${ext}`,
+      dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+    }
   }
   return null
 }
@@ -486,6 +508,8 @@ async function callAiImage(
   const model = paramStr(step, 'model', process.env.CREATEFLOW_IMAGE_MODEL || 'dall-e-3')
   const ratio = paramStr(step, 'aspectRatio', '1:1')
   const clarity = paramStr(step, 'clarity', '1K')
+  const count = Math.max(1, Math.min(20, Math.round(Number(step.params?.count ?? 1) || 1)))
+  const concurrency = Math.max(1, Math.min(20, Math.round(Number(step.params?.concurrency ?? 5) || 5)))
   const size =
     ratio === '16:9' || ratio === '3:2' || ratio === '4:3'
       ? '1536x1024'
@@ -493,16 +517,23 @@ async function callAiImage(
         ? '1024x1536'
         : '1024x1024'
 
-  const fetcher = makeProviderFetch(cfg.baseUrl, runId, `${runId}-${step.id}`)
   const uniqueRefs = Array.from(new Set(refImages.map((s) => s.trim()).filter(Boolean)))
+  const loadedRefBlobs =
+    uniqueRefs.length > 0
+      ? (await Promise.all(uniqueRefs.map((src) => sourceToImageBlob(src)))).filter(
+          (b): b is NonNullable<typeof b> => b !== null,
+        )
+      : []
 
-  let resp: Response | null = null
-
-  if (uniqueRefs.length > 0) {
-    const blobs = (await Promise.all(uniqueRefs.map((src) => sourceToImageBlob(src)))).filter(
-      (b): b is NonNullable<typeof b> => b !== null,
+  const generateOne = async (index: number): Promise<string> => {
+    const fetcher = makeProviderFetch(
+      cfg.baseUrl,
+      runId,
+      count > 1 ? `${runId}-${step.id}-${index + 1}` : `${runId}-${step.id}`,
     )
-    if (blobs.length > 0) {
+    let resp: Response | null = null
+
+    if (loadedRefBlobs.length > 0) {
       const form = new FormData()
       form.append('model', model)
       form.append('prompt', prompt)
@@ -514,8 +545,8 @@ async function callAiImage(
       if (step.params?.transparent === true) {
         form.append('background', 'transparent')
       }
-      const fieldName = blobs.length > 1 ? 'image[]' : 'image'
-      blobs.forEach((b, idx) => {
+      const fieldName = loadedRefBlobs.length > 1 ? 'image[]' : 'image'
+      loadedRefBlobs.forEach((b, idx) => {
         form.append(fieldName, b.blob, `ref-${idx + 1}-${b.filename}`)
       })
 
@@ -530,65 +561,108 @@ async function callAiImage(
         resp = editResp
       }
     }
-  }
 
-  if (!resp) {
-    const payload: Record<string, unknown> = {
-      model,
+    if (!resp) {
+      const payload: Record<string, unknown> = {
+        model,
+        prompt,
+        size,
+        n: 1,
+      }
+      if (clarity === '2K' || clarity === '4K') {
+        payload.quality = 'high'
+      }
+      if (step.params?.transparent === true) {
+        payload.background = 'transparent'
+      }
+      if (uniqueRefs.length > 0) {
+        // 远程 /images/generations 无法访问本机 127.0.0.1，优先传内联 dataUrl 让远端也能拿到参考图
+        payload.image_urls =
+          loadedRefBlobs.length > 0 ? loadedRefBlobs.map((b) => b.dataUrl) : uniqueRefs
+      }
+
+      resp = await fetcher(`${cfg.baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      })
+    }
+
+    if (!resp.ok) {
+      const body = await resp.text()
+      throw new Error(`生图 API 返回错误 (${resp.status}): ${body.slice(0, 200)}`)
+    }
+
+    const data = (await resp.json()) as {
+      data?: Array<{ url?: string; b64_json?: string }>
+    }
+    const first = data.data?.[0]
+    const rawImageUrl = first?.url || (first?.b64_json ? `data:image/png;base64,${first.b64_json}` : '')
+    if (!rawImageUrl) {
+      throw new Error('生图 API 未返回图片地址或 base64 数据')
+    }
+
+    return cacheGeneratedMedia({
+      kind: 'image',
+      source: rawImageUrl,
       prompt,
-      size,
-      n: 1,
-    }
-    if (clarity === '2K' || clarity === '4K') {
-      payload.quality = 'high'
-    }
-    if (step.params?.transparent === true) {
-      payload.background = 'transparent'
-    }
-    if (uniqueRefs.length > 0) {
-      payload.image_urls = uniqueRefs
-    }
-
-    resp = await fetcher(`${cfg.baseUrl}/images/generations`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.apiKey}`,
-      },
-      body: JSON.stringify(payload),
+      model,
+      nodeTitle: step.title,
     })
   }
 
-  if (!resp.ok) {
-    const body = await resp.text()
-    throw new Error(`生图 API 返回错误 (${resp.status}): ${body.slice(0, 200)}`)
+  if (count === 1) {
+    const imageUrl = await generateOne(0)
+    return {
+      handled: true,
+      outputs: { IMAGE: imageUrl },
+      previewUrl: imageUrl,
+      logMessage:
+        uniqueRefs.length > 0
+          ? `API (${model}) 参考 ${uniqueRefs.length} 张图生图完成`
+          : `API (${model}) 生图完成`,
+    }
   }
 
-  const data = (await resp.json()) as {
-    data?: Array<{ url?: string; b64_json?: string }>
-  }
-  const first = data.data?.[0]
-  const rawImageUrl = first?.url || (first?.b64_json ? `data:image/png;base64,${first.b64_json}` : '')
-  if (!rawImageUrl) {
-    throw new Error('生图 API 未返回图片地址或 base64 数据')
-  }
+  // 多张并发生成（受 concurrency 限制，默认 5 并发）
+  const workerCount = Math.min(concurrency, count)
+  const results: Array<{ url?: string; error?: Error }> = new Array(count)
+  let nextIdx = 0
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx++
+        if (idx >= count) break
+        try {
+          const url = await generateOne(idx)
+          results[idx] = { url }
+        } catch (err) {
+          results[idx] = { error: err instanceof Error ? err : new Error(String(err)) }
+        }
+      }
+    }),
+  )
 
-  const imageUrl = await cacheGeneratedMedia({
-    kind: 'image',
-    source: rawImageUrl,
-    prompt,
-    model,
-    nodeTitle: step.title,
-  })
+  const urls = results.map((r) => r?.url).filter((u): u is string => Boolean(u))
+  if (urls.length === 0) {
+    const firstErr = results.find((r) => r?.error)?.error
+    throw firstErr ?? new Error('并发生图全部失败')
+  }
 
   return {
     handled: true,
-    outputs: { IMAGE: imageUrl },
-    previewUrl: imageUrl,
+    outputs: {
+      IMAGE: urls[0],
+      IMAGES: JSON.stringify(urls),
+    },
+    previewUrl: urls[0],
     logMessage:
       uniqueRefs.length > 0
-        ? `API (${model}) 参考 ${uniqueRefs.length} 张图生图完成`
-        : `API (${model}) 生图完成`,
+        ? `API (${model}) 参考 ${uniqueRefs.length} 张图并发生图完成 ${urls.length}/${count} 张（并发 ${workerCount}）`
+        : `API (${model}) 并发生图完成 ${urls.length}/${count} 张（并发 ${workerCount}）`,
   }
 }
 
@@ -1201,65 +1275,88 @@ export async function runAutoExecutor(
 
     case 'preview': {
       let image = resolvedInputs.image
+      let images: string[] = []
       let video = resolvedInputs.video
       let audio = resolvedInputs.audio
       let html = resolvedInputs.html
       let text = resolvedInputs.text
       const unified = resolvedInputs.in
 
+      const isSingleImageToken = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          low.startsWith('data:image/') ||
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(clean) ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(clean)
+        )
+      }
+
       if (unified && !image && !video && !audio && !html && !text) {
-        const lower = unified.trim().toLowerCase()
+        const trimmed = unified.trim()
+        const lines = trimmed
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+        const isSingleToken = Boolean(trimmed) && !/\s/.test(trimmed)
+        const lower = trimmed.toLowerCase()
         const cleanUrl = lower.split(/[?#]/)[0]
-        if (
-          lower.startsWith('data:video/') ||
-          /\/api\/media\/vid-/i.test(lower) ||
-          /\.(mp4|webm|mov|m4v)$/.test(cleanUrl)
-        ) {
-          video = unified
+        if (lines.length > 1 && lines.every((l) => isSingleImageToken(l))) {
+          images = lines
+          image = lines[0]
         } else if (
-          lower.startsWith('data:audio/') ||
-          /\/api\/media\/aud-/i.test(lower) ||
-          /\.(mp3|wav|ogg|m4a|flac)$/.test(cleanUrl)
+          isSingleToken &&
+          (lower.startsWith('data:video/') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/vid-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.(mp4|webm|mov|m4v)$/.test(cleanUrl))
         ) {
-          audio = unified
+          video = trimmed
         } else if (
-          lower.startsWith('data:text/html') ||
-          /\/api\/media\/htm-/i.test(lower) ||
-          /\.html?$/.test(cleanUrl)
+          isSingleToken &&
+          (lower.startsWith('data:audio/') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/aud-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.(mp3|wav|ogg|m4a|flac)$/.test(cleanUrl))
         ) {
-          html = unified
+          audio = trimmed
         } else if (
-          lower.startsWith('data:image/') ||
-          /\/api\/media\/ima-/i.test(lower) ||
-          /\/api\/media\/img-/i.test(lower) ||
-          /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(cleanUrl)
+          isSingleToken &&
+          (lower.startsWith('data:text/html') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/htm-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.html?$/.test(cleanUrl))
         ) {
-          image = unified
+          html = trimmed
+        } else if (isSingleImageToken(trimmed)) {
+          image = trimmed
         } else {
           text = unified
         }
       }
 
-      const passthrough = video || html || image || audio || text || unified || ''
+      const passthrough = video || html || (images.length > 1 ? images.join('\n') : image) || audio || text || unified || ''
       return {
         handled: true,
         outputs: {
           ...(passthrough ? { OUT: passthrough } : {}),
           ...(image ? { IMAGE: image } : {}),
+          ...(images.length > 1 ? { IMAGES: JSON.stringify(images) } : {}),
           ...(video ? { VIDEO: video } : {}),
           ...(audio ? { AUDIO: audio } : {}),
           ...(html ? { HTML: html } : {}),
           ...(text ? { TEXT: text } : {}),
         },
-        previewUrl: image || undefined,
-        previewText: text || undefined,
+        previewUrl: image || '',
+        previewText: text || '',
         logMessage: video
           ? '已更新视频预览'
-          : image
-            ? '已更新图片预览'
-            : audio
-              ? '已更新语音预览'
-              : '已更新文本预览',
+          : images.length > 1
+            ? `已更新图片预览（${images.length} 张）`
+            : image
+              ? '已更新图片预览'
+              : audio
+                ? '已更新语音预览'
+                : '已更新文本预览',
       }
     }
 
@@ -2161,7 +2258,30 @@ export async function runAutoExecutor(
       const seenValues = new Set<string>()
       const addCandidate = (slot: string, raw?: string) => {
         const val = (raw ?? '').trim()
-        if (!val || seenValues.has(val)) return
+        if (!val) return
+        // 支持多行纯媒体地址列表（例如 ReAct「结果」端口输出多张图片 URL）
+        const lines = val
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+        if (
+          lines.length > 1 &&
+          lines.every(
+            (l) =>
+              !/\s/.test(l) &&
+              (/^(?:https?:\/\/|\/api\/media\/|data:(?:image|video|audio|text\/html))/i.test(l) ||
+                /^[a-zA-Z]:[\\/]/.test(l)),
+          )
+        ) {
+          lines.forEach((line, idx) => {
+            if (!seenValues.has(line)) {
+              seenValues.add(line)
+              incomingItems.push({ slot: `${slot}#${idx + 1}`, value: line })
+            }
+          })
+          return
+        }
+        if (seenValues.has(val)) return
         seenValues.add(val)
         incomingItems.push({ slot, value: val })
       }
@@ -2753,9 +2873,11 @@ export async function runAutoExecutor(
 
     case 'text-to-image': {
       const refImages: string[] = []
-      for (const [k, v] of Object.entries(resolvedInputs)) {
-        if ((k === 'images' || k.startsWith('images#')) && v.trim()) {
-          refImages.push(v.trim())
+      for (const [k, v] of Object.entries(resolvedInputs ?? {})) {
+        if ((k === 'images' || k.startsWith('images#')) && typeof v === 'string' && v.trim()) {
+          for (const part of v.split(/\r?\n/)) {
+            if (part.trim()) refImages.push(part.trim())
+          }
         }
       }
       const staticRefs = paramStr(step, 'refImages')
@@ -5058,29 +5180,21 @@ export async function runChatAgentTurn(
         modelProtocol: 'acp',
       },
     }
+    const acpRunId = `acp-chat-${Date.now().toString(36)}`
     const runner = new ChatAgentRunner(
       {
-        taskId: `acp-chat-${Date.now().toString(36)}`,
+        runId: acpRunId,
         step: acpStep,
+        resolvedInputs: {},
         model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
         userPrompt: effectiveUserPrompt,
         ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
         maxSteps: maxStepsAcp,
-        requireJsonOutput: false,
         abortSignal: callbacks.abortSignal,
-        executeChildStep: async (childStep, childInputs) =>
-          executeAutoStep(
-            `acp-chat-${Date.now().toString(36)}`,
-            childStep,
-            childInputs,
-            {},
-            () => {},
-          ),
-        onProgress: (ev) => {
-          if (ev.logText) callbacks.onProgress?.(ev.logText)
-        },
+        runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+        onStreamText: callbacks.onProgress,
         onStepOutputs: (outputs) => {
           const raw = outputs.__SYNC_WIDGETS__
           if (raw && callbacks.onWidgetSync) {

@@ -241,6 +241,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
         options: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
       },
       { key: 'count', label: '张数', kind: 'slider', default: 1, min: 1, max: 4, step: 1 },
+      { key: 'concurrency', label: '并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
       {
         key: 'animated',
         label: '动图',

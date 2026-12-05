@@ -463,13 +463,17 @@ export class WorkflowEngine {
     this.persistRun(run)
 
     try {
-      const downstreamPreviews = Array.from(run.steps.values()).filter(
-        (candidate) =>
-          (candidate.step.type === 'preview' || candidate.step.type === 'json-preview') &&
-          !candidate.step.locked &&
-          (candidate.step.inputs.in?.[0] === runtime.step.id ||
-            candidate.step.inputs.text?.[0] === runtime.step.id),
-      )
+      // 仅纯文本生成节点（text-to-text）向「预览」流式透传正文；ReAct 等智能体节点的流式文本是执行日志，不同步到下游预览节点
+      const downstreamPreviews =
+        runtime.step.type === 'text-to-text'
+          ? Array.from(run.steps.values()).filter(
+              (candidate) =>
+                (candidate.step.type === 'preview' || candidate.step.type === 'json-preview') &&
+                !candidate.step.locked &&
+                (candidate.step.inputs.in?.[0] === runtime.step.id ||
+                  candidate.step.inputs.text?.[0] === runtime.step.id),
+            )
+          : []
 
       const result = await runAutoExecutor(
         runtime.step,

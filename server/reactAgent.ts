@@ -12,6 +12,7 @@ import { compileMotionCanvasScene } from './motionCanvasRunner'
 import { generateSynthSfx } from './audioSynthRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from './gitRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from './egoBrowserRunner'
+import { resolveMediaDir } from './mediaCache'
 import { getDouyinStatus, runDouyinReadCommand } from './douyinCliRunner'
 import {
   deletePythonScriptInDir,
@@ -262,6 +263,7 @@ export class ReactAgentRunner {
     locked: boolean
     usageNote?: string
     visualConfig: string
+    content: string
   }> = []
   protected readonly materialListTools: Array<{
     nodeId: string
@@ -332,6 +334,7 @@ export class ReactAgentRunner {
   }> = []
   protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
   protected readonly stepLog: string[] = []
+  protected readonly generatedImageUrls: string[] = []
   protected finishedResult = ''
   protected isFinished = false
   protected egoSkillGuideBlock = ''
@@ -471,6 +474,7 @@ export class ReactAgentRunner {
           locked: t.locked === true || cfgLocked,
           usageNote: t.usageNote?.trim() || undefined,
           visualConfig: rawCfg,
+          content: String(t.content ?? '').trim(),
         })
       } else if (t.toolKind === 'vector-kb') {
         this.kbTools.push({
@@ -537,7 +541,10 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           step: t.step,
         })
-      } else if (t.toolKind === 'node' && t.step) {
+      } else if (
+        (t.toolKind === 'node' || t.toolKind === 'image-gen' || t.toolKind === 'audio-tts') &&
+        t.step
+      ) {
         this.nodeTools.push({
           nodeId: t.nodeId,
           name: t.name,
@@ -567,7 +574,7 @@ export class ReactAgentRunner {
   protected getForwardedInputs(nodeId: string): Record<string, string> {
     const out: Record<string, string> = {}
     const prefixes = [`__agentTool__${nodeId}__`, `__apiTool__${nodeId}__`]
-    for (const [k, v] of Object.entries(this.ctx.resolvedInputs)) {
+    for (const [k, v] of Object.entries(this.ctx.resolvedInputs ?? {})) {
       for (const prefix of prefixes) {
         if (k.startsWith(prefix)) {
           out[k.slice(prefix.length)] = v
@@ -1016,11 +1023,13 @@ export class ReactAgentRunner {
       const egoTimeoutMs = Math.max(...this.egoSkills.map((e) => e.timeoutMs))
       const egoNotes = this.egoSkills.map((e) => e.note).filter(Boolean).join('\n')
       const skillGuide = await getEgoSkillGuide()
+      const mediaDir = resolveMediaDir()
       this.egoSkillGuideBlock = [
         '\n【Ego 浏览器操控规则】',
         '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本（支持 top-level await 和中文，直接复用本机已登录的 Ego 浏览器）。',
         '2. 整个任务尽量复用同一个 TaskSpace（记录首次返回的 spaceId，后续用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`）。',
         '3. 优先用 `page.evaluate(...)` 一次性提取数据，并用 `console.log(...)` 输出结果；遇到登录/验证码拦截立即停止并说明。',
+        `4. 所有通过 Ego 抓取/下载/截图的图片、视频、音频素材，必须统一保存到素材存储目录：\`${mediaDir}\`（已自动设为脚本工作目录 \`process.cwd()\` 及环境变量 \`process.env.CREATEFLOW_MEDIA_DIR\`），严禁保存到 \`.cache\` 或临时目录。`,
         egoNotes ? `\n【用户补充的 Ego 浏览器说明】\n${egoNotes}` : '',
         '\n=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
         skillGuide,
@@ -1030,8 +1039,7 @@ export class ReactAgentRunner {
 
       let egoCount = 0
       tools.run_ego_script = tool({
-        description:
-          '在 `ego-browser nodejs` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。返回 stdout / stderr。',
+        description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），抓取/下载的素材请直接保存到该目录，不要建 .cache 目录。返回 stdout / stderr。`,
         inputSchema: z.object({
           summary: z.string().optional().describe('本步浏览器操作的简短中文说明'),
           code: z
@@ -1137,6 +1145,7 @@ export class ReactAgentRunner {
               error: 'data 必须是严格合法的 JSON 字符串（数组 [...] 或对象 {...}），请修正后重试',
             }
           }
+          target.content = parsed.formatted
           this.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', parsed.formatted)
 
           let configUpdated = false
@@ -1202,6 +1211,259 @@ export class ReactAgentRunner {
             previewName: target.name,
             visualConfig: merged,
           }
+        },
+      })
+
+      // Helper: 定位 JSON 预览中的目标数组（支持根数组 [...] 或 visualConfig.sourcePath 指定的嵌套数组）
+      const getArrayContainer = (target: { content: string; visualConfig: string }) => {
+        let sourcePath = ''
+        if (target.visualConfig.trim()) {
+          try {
+            const cfg = JSON.parse(target.visualConfig) as { sourcePath?: unknown }
+            if (typeof cfg.sourcePath === 'string') sourcePath = cfg.sourcePath.trim()
+          } catch {
+            /* ignore */
+          }
+        }
+        let root: unknown = []
+        if (target.content.trim()) {
+          try {
+            root = JSON.parse(target.content)
+          } catch {
+            root = []
+          }
+        }
+        if (Array.isArray(root)) {
+          return {
+            root,
+            list: root as unknown[],
+            setList: (next: unknown[]) => next as unknown,
+          }
+        }
+        if (root && typeof root === 'object') {
+          const obj = root as Record<string, unknown>
+          if (sourcePath) {
+            const segs = sourcePath.split('.').filter(Boolean)
+            let cur: Record<string, unknown> = obj
+            for (let i = 0; i < segs.length - 1; i += 1) {
+              const s = segs[i]
+              if (!cur[s] || typeof cur[s] !== 'object' || Array.isArray(cur[s])) {
+                cur[s] = {}
+              }
+              cur = cur[s] as Record<string, unknown>
+            }
+            const last = segs[segs.length - 1]
+            const existing = Array.isArray(cur[last]) ? (cur[last] as unknown[]) : []
+            return {
+              root: obj,
+              list: existing,
+              setList: (next: unknown[]) => {
+                cur[last] = next
+                return obj
+              },
+            }
+          }
+          for (const [k, v] of Object.entries(obj)) {
+            if (Array.isArray(v)) {
+              return {
+                root: obj,
+                list: v as unknown[],
+                setList: (next: unknown[]) => {
+                  obj[k] = next
+                  return obj
+                },
+              }
+            }
+          }
+        }
+        return {
+          root: [] as unknown[],
+          list: [] as unknown[],
+          setList: (next: unknown[]) => next as unknown,
+        }
+      }
+
+      const saveJsonContainer = (
+        target: { nodeId: string; name: string; content: string },
+        nextRoot: unknown,
+      ): string => {
+        const formatted = JSON.stringify(nextRoot, null, 2)
+        target.content = formatted
+        this.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', formatted)
+        return formatted
+      }
+
+      tools.get_json_preview = tool({
+        description:
+          '查看「JSON 预览」节点当前的记录列表（支持按 1-based 序号范围分页查询），用于修改或删除前核对现有数据。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          startIndex: z.number().int().min(1).optional().describe('起始序号（1-based，默认 1）'),
+          endIndex: z.number().int().min(1).optional().describe('结束序号（1-based，含）'),
+        }),
+        execute: async ({ previewName, startIndex, endIndex }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          const { list } = getArrayContainer(target)
+          const start = Math.max(1, startIndex ?? 1)
+          const end = Math.min(list.length, endIndex ?? list.length)
+          const slice = list.slice(start - 1, end).map((item, i) => ({ index: start + i, item }))
+          return {
+            ok: true,
+            previewName: target.name,
+            total: list.length,
+            startIndex: start,
+            endIndex: end,
+            items: slice,
+          }
+        },
+      })
+
+      tools.add_json_preview_items = tool({
+        description:
+          '向「JSON 预览」节点的现有列表中增量新增 1 条或多条记录（保留原有数据，不清空）。支持追加到末尾或指定 1-based 插入位置。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          items: z
+            .union([z.array(z.unknown()), z.string()])
+            .describe('要新增的记录数组（推荐对象数组 [...]，也支持 JSON 字符串）'),
+          insertAt: z.number().int().min(1).optional().describe('可选：1-based 插入位置；省略则追加到末尾'),
+        }),
+        execute: async ({ previewName, items, insertAt }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          let toAdd: unknown[] = []
+          if (typeof items === 'string') {
+            const parsed = extractStrictJson(items)
+            if (!parsed.ok) return { ok: false, error: 'items JSON 格式无效' }
+            toAdd = Array.isArray(parsed.value) ? parsed.value : [parsed.value]
+          } else {
+            toAdd = items
+          }
+          if (toAdd.length === 0) return { ok: false, error: 'items 不能为空' }
+
+          const { list, setList } = getArrayContainer(target)
+          const next = [...list]
+          if (insertAt !== undefined) {
+            const pos = Math.max(0, Math.min(next.length, insertAt - 1))
+            next.splice(pos, 0, ...toAdd)
+          } else {
+            next.push(...toAdd)
+          }
+          saveJsonContainer(target, setList(next))
+          this.pushLog(`[JSON预览] 向「${target.name}」新增 ${toAdd.length} 条记录（共 ${next.length} 条）`)
+          return { ok: true, previewName: target.name, added: toAdd.length, total: next.length }
+        },
+      })
+
+      tools.update_json_preview_item = tool({
+        description:
+          '修改「JSON 预览」节点中的指定记录（保留其余数据）。可按 1-based 序号 `index` 定位，或按字段匹配 `matchField` + `matchValue` 定位。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          index: z.number().int().min(1).optional().describe('要修改的记录序号（1-based）'),
+          matchField: z.string().optional().describe('按字段名匹配定位（如 "id"、"title"）'),
+          matchValue: z.string().optional().describe('匹配字段值（字符串比较）'),
+          patch: z
+            .union([z.record(z.string(), z.unknown()), z.string()])
+            .describe('要合并更新的字段键值对对象（或 JSON 字符串）'),
+          replace: z.boolean().optional().describe('为 true 时整条替换，默认 false（仅合并 patch 中的字段）'),
+        }),
+        execute: async ({ previewName, index, matchField, matchValue, patch, replace }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          let patchObj: unknown = patch
+          if (typeof patch === 'string') {
+            const parsed = extractStrictJson(patch)
+            if (!parsed.ok) return { ok: false, error: 'patch JSON 格式无效' }
+            patchObj = parsed.value
+          }
+          const { list, setList } = getArrayContainer(target)
+          let hitIdx = -1
+          if (index !== undefined) {
+            hitIdx = index - 1
+          } else if (matchField && matchValue !== undefined) {
+            hitIdx = list.findIndex(
+              (row) => row && typeof row === 'object' && String((row as Record<string, unknown>)[matchField] ?? '') === matchValue,
+            )
+          }
+          if (hitIdx < 0 || hitIdx >= list.length) {
+            return { ok: false, error: `未找到目标记录（当前共 ${list.length} 条）` }
+          }
+          const next = [...list]
+          const prev = next[hitIdx]
+          if (
+            !replace &&
+            prev &&
+            typeof prev === 'object' &&
+            !Array.isArray(prev) &&
+            patchObj &&
+            typeof patchObj === 'object' &&
+            !Array.isArray(patchObj)
+          ) {
+            next[hitIdx] = { ...(prev as Record<string, unknown>), ...(patchObj as Record<string, unknown>) }
+          } else {
+            next[hitIdx] = patchObj
+          }
+          saveJsonContainer(target, setList(next))
+          this.pushLog(`[JSON预览] 已修改「${target.name}」第 #${hitIdx + 1} 条记录`)
+          return { ok: true, previewName: target.name, index: hitIdx + 1, item: next[hitIdx], total: next.length }
+        },
+      })
+
+      tools.delete_json_preview_items = tool({
+        description:
+          '删除「JSON 预览」节点中的指定记录（保留其余数据）。可按 1-based 序号数组 `indices` 删除，或按 `matchField` + `matchValue` 匹配删除。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          indices: z.array(z.number().int().min(1)).optional().describe('要删除的 1-based 序号列表，如 [2, 5]'),
+          matchField: z.string().optional().describe('按字段名匹配删除（如 "id"、"title"）'),
+          matchValue: z.string().optional().describe('匹配字段值（字符串比较）'),
+        }),
+        execute: async ({ previewName, indices, matchField, matchValue }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          const { list, setList } = getArrayContainer(target)
+          const idxSet = new Set((indices ?? []).map((n) => n - 1))
+          let deleted = 0
+          const next = list.filter((row, i) => {
+            if (idxSet.has(i)) {
+              deleted += 1
+              return false
+            }
+            if (
+              matchField &&
+              matchValue !== undefined &&
+              row &&
+              typeof row === 'object' &&
+              String((row as Record<string, unknown>)[matchField] ?? '') === matchValue
+            ) {
+              deleted += 1
+              return false
+            }
+            return true
+          })
+          if (deleted === 0) {
+            return { ok: false, error: `未匹配到要删除的记录（当前共 ${list.length} 条）` }
+          }
+          saveJsonContainer(target, setList(next))
+          this.pushLog(`[JSON预览] 已从「${target.name}」删除 ${deleted} 条记录（剩余 ${next.length} 条）`)
+          return { ok: true, previewName: target.name, deleted, total: next.length }
+        },
+      })
+
+      tools.clear_json_preview = tool({
+        description: '清空「JSON 预览」节点中的全部数据记录（重置为空数组 []）。仅在用户明确要求清空或重做时调用。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+        }),
+        execute: async ({ previewName }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          const { setList } = getArrayContainer(target)
+          saveJsonContainer(target, setList([]))
+          this.pushLog(`[JSON预览] 已清空「${target.name}」数据`)
+          return { ok: true, previewName: target.name, total: 0 }
         },
       })
     }
@@ -2065,7 +2327,10 @@ export class ReactAgentRunner {
             const forwarded = { ...this.getForwardedInputs(target.nodeId) }
             const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
             if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
-              extraParams.basePrompt = forwarded.prompt.trim()
+              const existingBase = String(target.step.params?.basePrompt ?? '').trim()
+              const fwd = forwarded.prompt.trim()
+              extraParams.basePrompt =
+                existingBase && !existingBase.includes(fwd) ? `${existingBase}\n${fwd}` : existingBase || fwd
               delete forwarded.prompt
             }
             const callStep: PlanStep = {
@@ -2078,13 +2343,197 @@ export class ReactAgentRunner {
               `${this.ctx.runId}-tool`,
             )
             const txt = (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '').trim()
+            const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
+            const audioUrl = res.outputs?.AUDIO || undefined
+            const imageUrls: string[] = []
+            if (res.outputs?.IMAGES) {
+              try {
+                const parsed = JSON.parse(res.outputs.IMAGES) as unknown
+                if (Array.isArray(parsed)) {
+                  for (const u of parsed) {
+                    if (typeof u === 'string' && u.trim() && !imageUrls.includes(u.trim())) {
+                      imageUrls.push(u.trim())
+                    }
+                  }
+                }
+              } catch {
+                /* ignore */
+              }
+            }
+            if (imageUrl && !imageUrls.includes(imageUrl)) {
+              imageUrls.unshift(imageUrl)
+            }
+            for (const u of imageUrls) {
+              if (!this.generatedImageUrls.includes(u)) {
+                this.generatedImageUrls.push(u)
+              }
+            }
             this.updateLastLog(`[工具] 执行「${target.name}」(完成)`)
-            return { ok: true, outputs: res.outputs, text: txt.slice(0, 16_000) }
+            return {
+              ok: true,
+              outputs: res.outputs,
+              ...(imageUrl ? { imageUrl, previewHint: `请在回复中使用 ![生成图片](${imageUrl}) 直接展示给用户预览` } : {}),
+              ...(imageUrls.length > 1 ? { imageUrls } : {}),
+              ...(audioUrl ? { audioUrl } : {}),
+              text: txt.slice(0, 16_000),
+            }
           } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) }
           }
         },
       })
+
+      // 4b. Concurrent batch image generation tool when a `text-to-image` node is connected
+      const imageNodeTools = this.nodeTools.filter((t) => t.nodeKind === 'text-to-image')
+      if (imageNodeTools.length > 0) {
+        tools.batch_generate_images = tool({
+          description:
+            '批量并发生图：一次提交多张图片的生成任务，按设定的并发数（默认 5 并发，可按节点配置或参数覆盖）同时生成。需要生成 2 张及以上图片时，优先使用本工具替代逐张串行调用。',
+          inputSchema: z.object({
+            toolName: z.string().optional().describe('可选：指定要使用的生图节点名称；不填默认使用第一个生图节点'),
+            concurrency: z
+              .number()
+              .int()
+              .min(1)
+              .max(20)
+              .optional()
+              .describe('可选：最大并发数（1~20），不填则使用生图节点配置的并发数（默认 5）'),
+            tasks: z
+              .array(
+                z.object({
+                  label: z.string().optional().describe('可选：该张图片的标签/说明（如「封面」「分镜1」）'),
+                  prompt: z.string().describe('该张图片的画面提示词（会自动与节点连入的基础提示词合并）'),
+                  aspectRatio: z.string().optional().describe('可选：覆盖单张图片比例（如 16:9 / 9:16 / 1:1）'),
+                  clarity: z.string().optional().describe('可选：覆盖单张图片清晰度（如 1K / 2K / 4K）'),
+                  images: z.array(z.string()).optional().describe('可选：为该张图片补充的参考图 URL 列表'),
+                }),
+              )
+              .min(1)
+              .max(50)
+              .describe('待并发生成的图片任务列表'),
+          }),
+          execute: async ({ toolName, concurrency: requestedConcurrency, tasks }) => {
+            const target =
+              (toolName ? imageNodeTools.find((t) => t.name === toolName) : undefined) ?? imageNodeTools[0]
+            if (!target) return { ok: false, error: `未找到生图工具「${toolName ?? ''}」` }
+
+            const nodeDefaultConc = Math.max(
+              1,
+              Math.min(20, Math.round(Number(target.step.params?.concurrency ?? 5) || 5)),
+            )
+            const maxConcurrency = Math.max(
+              1,
+              Math.min(20, Math.round(Number(requestedConcurrency ?? nodeDefaultConc) || nodeDefaultConc)),
+            )
+            const workerCount = Math.min(maxConcurrency, tasks.length)
+
+            const baseForwarded = { ...this.getForwardedInputs(target.nodeId) }
+            const baseExtraParams: Record<string, string | number | boolean> = {}
+            if (baseForwarded.prompt?.trim()) {
+              const existingBase = String(target.step.params?.basePrompt ?? '').trim()
+              const fwd = baseForwarded.prompt.trim()
+              baseExtraParams.basePrompt =
+                existingBase && !existingBase.includes(fwd) ? `${existingBase}\n${fwd}` : existingBase || fwd
+              delete baseForwarded.prompt
+            }
+
+            this.pushLog(`[并发生图] 启动 ${tasks.length} 张（并发 ${workerCount}）…`)
+
+            type BatchItemResult = {
+              index: number
+              label?: string
+              ok: boolean
+              imageUrl?: string
+              error?: string
+            }
+            const results: BatchItemResult[] = new Array(tasks.length)
+            let nextIdx = 0
+            let completed = 0
+
+            await Promise.all(
+              Array.from({ length: workerCount }, async () => {
+                while (true) {
+                  const idx = nextIdx++
+                  if (idx >= tasks.length) break
+                  const task = tasks[idx]
+                  try {
+                    const itemParams: Record<string, string | number | boolean> = {
+                      ...target.step.params,
+                      ...baseExtraParams,
+                      count: 1,
+                    }
+                    if (task.aspectRatio?.trim()) itemParams.aspectRatio = task.aspectRatio.trim()
+                    if (task.clarity?.trim()) itemParams.clarity = task.clarity.trim()
+
+                    const itemInputs: Record<string, string> = {
+                      ...baseForwarded,
+                      prompt: task.prompt,
+                    }
+                    if (task.images && task.images.length > 0) {
+                      const prevImages = itemInputs.images?.trim()
+                      const extra = task.images.map((s) => s.trim()).filter(Boolean)
+                      itemInputs.images = prevImages
+                        ? `${prevImages}\n${extra.join('\n')}`
+                        : extra.join('\n')
+                    }
+
+                    const callStep: PlanStep = {
+                      ...target.step,
+                      params: itemParams,
+                    }
+                    const res = await this.ctx.runSubStep(
+                      callStep,
+                      itemInputs,
+                      `${this.ctx.runId}-img-${idx + 1}`,
+                    )
+                    const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
+                    if (imageUrl && !this.generatedImageUrls.includes(imageUrl)) {
+                      this.generatedImageUrls.push(imageUrl)
+                    }
+                    results[idx] = {
+                      index: idx,
+                      ...(task.label ? { label: task.label } : {}),
+                      ok: Boolean(imageUrl),
+                      ...(imageUrl ? { imageUrl } : { error: '未返回图片地址' }),
+                    }
+                  } catch (err) {
+                    results[idx] = {
+                      index: idx,
+                      ...(task.label ? { label: task.label } : {}),
+                      ok: false,
+                      error: err instanceof Error ? err.message : String(err),
+                    }
+                  } finally {
+                    completed += 1
+                    this.updateLastLog(
+                      `[并发生图] 进度 ${completed}/${tasks.length}（并发 ${workerCount}）…`,
+                    )
+                  }
+                }
+              }),
+            )
+
+            const succeeded = results.filter((r) => r?.ok).length
+            const failed = tasks.length - succeeded
+            this.updateLastLog(
+              `[并发生图] 完成 ${succeeded}/${tasks.length} 张（并发 ${workerCount}${failed > 0 ? `，失败 ${failed}` : ''}）`,
+            )
+
+            return {
+              ok: succeeded > 0,
+              total: tasks.length,
+              succeeded,
+              failed,
+              concurrency: workerCount,
+              results,
+              previewHint:
+                succeeded > 0
+                  ? '请在回复中使用 Markdown 图片语法 ![标题](imageUrl) 展示所有成功生成的图片'
+                  : undefined,
+            }
+          },
+        })
+      }
     }
 
     return tools
@@ -2189,13 +2638,33 @@ export class ReactAgentRunner {
     locked: boolean
     usageNote?: string
     visualConfig: string
+    content: string
   }): string {
+    let curCount: number | null = null
+    if (j.content.trim()) {
+      try {
+        const parsed = JSON.parse(j.content) as unknown
+        if (Array.isArray(parsed)) curCount = parsed.length
+        else if (parsed && typeof parsed === 'object') {
+          const firstArr = Object.values(parsed as Record<string, unknown>).find((v) => Array.isArray(v))
+          if (Array.isArray(firstArr)) curCount = firstArr.length
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     const details = [
       `### JSON 预览 · ${j.name}`,
-      `- **状态**：${j.locked ? '已锁定表格配置 · 仅可推送 JSON 数据，不可修改表格字段' : '未锁定 · 可推送 JSON 数据，也可修改表格配置'}`,
+      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；${j.locked ? '已锁定表格配置（仅可维护数据，不可修改列配置）' : '未锁定（可维护数据与表格列配置）'}`,
+      `- **增量操作工具（优先使用，避免每次全量覆盖旧数据）**：`,
+      `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+      `  - 新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
+      `  - 修改单条：\`update_json_preview_item({ previewName: "${j.name}", index? | matchField+matchValue, patch: {...}, replace? })\``,
+      `  - 删除记录：\`delete_json_preview_items({ previewName: "${j.name}", indices? | matchField+matchValue })\``,
+      `  - 清空全部：\`clear_json_preview({ previewName: "${j.name}" })\`（仅在需要清空重来时使用）`,
       j.locked
-        ? `- **调用**：\`show_json_preview({ previewName: "${j.name}", data })\` 将 JSON 数据推送到该节点展示。`
-        : `- **调用**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` 推送 JSON 数据 / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\` 修改表格列配置。`,
+        ? `- **全量覆盖**：\`show_json_preview({ previewName: "${j.name}", data })\`（仅首次写入或需要整体替换时使用）。`
+        : `- **全量覆盖 / 列配置**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\`。`,
     ]
     if (j.usageNote) details.push(`- **使用备注**：${j.usageNote}`)
     if (j.visualConfig) {
@@ -2411,13 +2880,41 @@ export class ReactAgentRunner {
       const keyParams = Object.entries(nt.step.params)
         .filter(([k, v]) => {
           if (v === '' || v === undefined || v === null) return false
-          if (/apiKey|secret|token|cookie|password|cliConfig|sessionsJson|visualConfig/i.test(k)) return false
+          if (/apiKey|secret|token|cookie|password|cliConfig|sessionsJson|visualConfig|basePrompt|refImages/i.test(k)) return false
           return String(v).length <= 120
         })
         .slice(0, 8)
         .map(([k, v]) => `\`${k}=${JSON.stringify(v)}\``)
       if (keyParams.length > 0) {
         details.push(`- **当前参数**：${keyParams.join('、')}`)
+      }
+      if (nt.nodeKind === 'text-to-image') {
+        const conc = Math.max(1, Math.min(20, Math.round(Number(nt.step.params?.concurrency ?? 5) || 5)))
+        details.push(
+          `- **并发生图**：支持批量并发生图（当前配置默认 **${conc} 并发**）。生成 **2 张及以上**图片时，请优先使用 \`batch_generate_images({ toolName: "${nt.name}", tasks: [{ label?, prompt, aspectRatio?, clarity?, images? }, ...], concurrency? })\` 一次性并发生成，不要逐张串行调用。`,
+        )
+        const bp = String(nt.step.params?.basePrompt ?? '').trim()
+        if (bp) {
+          details.push(
+            `- **已连入生图的基础提示词/风格规范**（调用该生图工具时会自动合并，你传入的 \`inputs.prompt\` 必须严格遵循此规范，不得写出与之冲突的画风或背景色）：\n${bp
+              .split('\n')
+              .map((line) => `  > ${line}`)
+              .join('\n')}`,
+          )
+        }
+        const rawRefs = String(nt.step.params?.refImages ?? '').trim()
+        if (rawRefs) {
+          try {
+            const parsedRefs = JSON.parse(rawRefs) as unknown
+            if (Array.isArray(parsedRefs) && parsedRefs.length > 0) {
+              details.push(
+                `- **已连入生图的参考图片（${parsedRefs.length} 张）**：${parsedRefs.join('、')}（调用该生图工具时会自动作为参考图传入，如需额外参考图可通过 \`inputs.images\` 补充）`,
+              )
+            }
+          } catch {
+            /* ignore */
+          }
+        }
       }
       details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
       lines.push(details.join('\n'))
@@ -2543,6 +3040,14 @@ export class ReactAgentRunner {
     return Array.from(this.pendingWidgetPatches.values())
   }
 
+  protected appendMissingGeneratedImages(text: string): string {
+    if (this.generatedImageUrls.length === 0 || this.requireJsonOutput) return text
+    const missing = this.generatedImageUrls.filter((u) => !text.includes(u))
+    if (missing.length === 0) return text
+    const imgsMd = missing.map((u, i) => `![生成图片${missing.length > 1 ? ` ${i + 1}` : ''}](${u})`).join('\n\n')
+    return text.trim() ? `${text.trim()}\n\n${imgsMd}` : imgsMd
+  }
+
   protected buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {
     let finalOut = (this.finishedResult || fallbackText || '').trim() || '智能体已完成任务'
     if (this.requireJsonOutput) {
@@ -2553,13 +3058,24 @@ export class ReactAgentRunner {
         )
       }
       finalOut = parsed.formatted
+    } else {
+      finalOut = this.appendMissingGeneratedImages(finalOut)
     }
+    // OUT（「结果」）输出纯粹的交付产物：若本轮生成了图片（且非强制 JSON），直接只输出图片地址（多张按行分隔）；TEXT（「输出」）保持完整图文回复
+    const cleanOut =
+      !this.requireJsonOutput && this.generatedImageUrls.length > 0
+        ? this.generatedImageUrls.join('\n')
+        : finalOut
     return {
       handled: true,
       outputs: {
         TEXT: finalOut,
         ...(this.requireJsonOutput ? { JSON: finalOut } : {}),
-        OUT: finalOut,
+        OUT: cleanOut,
+        ...(this.generatedImageUrls.length > 0 ? { IMAGE: this.generatedImageUrls[0] } : {}),
+        ...(this.generatedImageUrls.length > 1
+          ? { IMAGES: JSON.stringify(this.generatedImageUrls) }
+          : {}),
         ...this.getSyncOutputs(),
       },
       previewText: [
@@ -3705,7 +4221,7 @@ export default makeScene2D(function* (view) {
       // 没有工具调用：直接作为最终回复返回
       if (calls.length === 0) {
         this.pushLog(`[ACP (${res.commandLabel})] 完成响应（${lastText.length} 字）`)
-        return { reply: lastText }
+        return { reply: this.appendMissingGeneratedImages(lastText) }
       }
 
       const roundResults: string[] = []
@@ -3745,7 +4261,7 @@ export default makeScene2D(function* (view) {
       }
 
       if (finishedReply !== null) {
-        return { reply: finishedReply || '（已完成）' }
+        return { reply: this.appendMissingGeneratedImages(finishedReply || '（已完成）') }
       }
 
       // 若本轮只调用了 ask_user_options，无需再多跑一轮 ACP，直接返回引导语 + 选项卡片
@@ -3759,7 +4275,7 @@ export default makeScene2D(function* (view) {
 
     // 达到最大轮次，移除残留 tool-call 块返回
     const cleaned = lastText.replace(/```tool-call[\s\S]*?```/gi, '').trim()
-    return { reply: cleaned || '（已完成工具执行）' }
+    return { reply: this.appendMissingGeneratedImages(cleaned || '（已完成工具执行）') }
   }
 }
 

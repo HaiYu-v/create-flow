@@ -25,15 +25,26 @@ export function isHttpUrl(val: unknown): val is string {
   return /^https?:\/\/\S+$/i.test(s)
 }
 
+export function isLocalFilePath(val: unknown): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s || /\r|\n/.test(s)) return false
+  if (/^file:\/\/\//i.test(s)) return true
+  if (/^[a-zA-Z]:[\\/]/.test(s)) return true
+  if (/^\/(?!api\/)[^\s]+\.[a-z0-9]{2,5}$/i.test(s)) return true
+  return false
+}
+
 export function isMediaUrlLike(val: unknown): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
   return (
     /^https?:\/\/\S+$/i.test(s) ||
-    /^\/api\/media\/\S+$/i.test(s) ||
+    /^\/api\/(?:media|local-file)\b\S*$/i.test(s) ||
     /^blob:\S+$/i.test(s) ||
-    /^data:(image|video|audio)\//i.test(s)
+    /^data:(image|video|audio)\//i.test(s) ||
+    isLocalFilePath(s)
   )
 }
 

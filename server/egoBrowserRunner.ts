@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { resolveMediaDir } from './mediaCache'
 
 let cachedSkillGuide: string | null = null
 
@@ -103,6 +104,8 @@ export async function runEgoNodeScript(
   timeoutMs = 60_000,
 ): Promise<EgoScriptResult> {
   const exe = resolveEgoBrowserExe()
+  const mediaDir = resolveMediaDir()
+  await mkdir(mediaDir, { recursive: true })
   const dir = join(tmpdir(), 'createflow-ego-scripts')
   await mkdir(dir, { recursive: true })
   const filename = `ego-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mjs`
@@ -114,6 +117,8 @@ export async function runEgoNodeScript(
   try {
     return await new Promise<EgoScriptResult>((resolve) => {
       const child = spawn(exe, ['nodejs', '-e', `await import('${fileUrl}')`], {
+        cwd: mediaDir,
+        env: { ...process.env, CREATEFLOW_MEDIA_DIR: mediaDir },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })

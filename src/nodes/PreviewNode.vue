@@ -21,9 +21,40 @@ const scrollBox = ref<HTMLElement | null>(null)
 const modalOpen = ref(false)
 const modalAssetSource = ref<string | null>(null)
 
+function isSingleMediaUrl(raw?: string): boolean {
+  const s = (raw ?? '').trim()
+  if (!s || /\s/.test(s)) return false
+  return /^(?:https?:\/\/|\/api\/|data:image\/|blob:)/i.test(s)
+}
+
 const running = computed(() => props.data.state === 'running')
-const hasImage = computed(() => Boolean(props.data.preview || props.data.outputs?.IMAGE))
-const imageSrc = computed(() => props.data.preview || props.data.outputs?.IMAGE || '')
+const rawImageCandidate = computed(() => props.data.preview || props.data.outputs?.IMAGE || '')
+const imageList = computed<string[]>(() => {
+  const resolveUrl = (raw: string) => {
+    const s = raw.trim()
+    return s.startsWith('/api/') ? `${settings.normalizedUrl}${s}` : s
+  }
+  const rawImages = props.data.outputs?.IMAGES
+  if (rawImages) {
+    try {
+      const parsed = JSON.parse(rawImages) as unknown
+      if (Array.isArray(parsed)) {
+        const valid = parsed
+          .filter((u): u is string => typeof u === 'string' && isSingleMediaUrl(u))
+          .map(resolveUrl)
+        if (valid.length > 0) return valid
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (isSingleMediaUrl(rawImageCandidate.value)) {
+    return [resolveUrl(rawImageCandidate.value)]
+  }
+  return []
+})
+const hasImage = computed(() => imageList.value.length > 0)
+const imageSrc = computed(() => imageList.value[0] || '')
 const audioSrc = computed(() => props.data.outputs?.AUDIO || '')
 const videoSrc = computed(() => props.data.outputs?.VIDEO || '')
 const htmlOutputUrl = computed(() => {
@@ -35,7 +66,13 @@ const htmlOutputUrl = computed(() => {
   }
   return ''
 })
-const textContent = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
+const textContent = computed(() => {
+  // 兼容旧数据：若之前误将含图片 Markdown 的整段文本塞进了 preview / IMAGE，回退为文本预览
+  if (!hasImage.value && rawImageCandidate.value.trim()) {
+    return rawImageCandidate.value
+  }
+  return props.data.outputs?.TEXT ?? props.data.outputs?.OUT ?? props.data.previewText ?? ''
+})
 const hasText = computed(() => Boolean(textContent.value))
 const parsedText = computed(() => parseFetchResult(textContent.value, settings.normalizedUrl))
 const rawHtml = computed(() => extractRawHtml(textContent.value))
@@ -45,8 +82,15 @@ const htmlFile = computed(
 const hasInlineHtml = computed(() => Boolean(htmlOutputUrl.value || rawHtml.value || htmlFile.value))
 const showHtmlSource = ref(false)
 const renderedHtml = computed(() =>
-  renderMarkdown(parsedText.value.markdownWithLocalImages || textContent.value),
+  renderMarkdown(parsedText.value.markdownWithLocalImages || textContent.value, settings.normalizedUrl),
 )
+const modalContent = computed(() => {
+  if (textContent.value) return textContent.value
+  if (imageList.value.length > 0) {
+    return imageList.value.map((u, i) => `![图片 ${i + 1}](${u})`).join('\n\n')
+  }
+  return ''
+})
 
 function openModal(assetSource?: string | null) {
   modalAssetSource.value = assetSource ?? null
@@ -97,17 +141,47 @@ watch(
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="relative mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-ui-950">
+        <!-- 图片预览（支持单张与多张画廊） -->
         <div v-if="hasImage" class="relative min-h-[48px] flex-1">
-          <img
-            :src="imageSrc"
-            alt="生成结果预览"
-            class="block size-full object-contain"
-          />
+          <template v-if="imageList.length === 1">
+            <img
+              :src="imageSrc"
+              alt="生成结果预览"
+              class="block size-full cursor-zoom-in object-contain"
+              @click.stop="openModal(imageSrc)"
+            />
+            <div
+              class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-4 text-[9px] text-white/70"
+            >
+              <span class="mono">IMAGE</span>
+              <span v-if="data.elapsedMs" class="mono">{{ formatDuration(data.elapsedMs) }}</span>
+            </div>
+          </template>
           <div
-            class="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-4 text-[9px] text-white/70"
+            v-else
+            class="nodrag nopan grid h-full max-h-[300px] grid-cols-2 gap-1.5 overflow-y-auto p-1.5"
+            @mousedown.stop
+            @wheel.stop
           >
-            <span class="mono">IMAGE</span>
-            <span v-if="data.elapsedMs" class="mono">{{ formatDuration(data.elapsedMs) }}</span>
+            <button
+              v-for="(url, idx) in imageList"
+              :key="`${url}-${idx}`"
+              class="group/img relative aspect-square overflow-hidden rounded-md bg-black/40"
+              :title="`点击查看大图（第 ${idx + 1} 张）`"
+              @click.stop="openModal(url)"
+            >
+              <img
+                :src="url"
+                :alt="`图片 ${idx + 1}`"
+                loading="lazy"
+                class="block size-full object-cover transition group-hover/img:scale-[1.03]"
+              />
+              <span
+                class="mono absolute bottom-1 right-1 rounded bg-black/70 px-1 py-0.5 text-[8.5px] text-white/85"
+              >
+                #{{ idx + 1 }}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -267,7 +341,7 @@ watch(
       <ResultPreviewModal
         :open="modalOpen"
         :title="data.title || '预览结果'"
-        :entries="[{ id, title: data.title || '预览结果', content: textContent }]"
+        :entries="[{ id, title: data.title || '预览结果', content: modalContent }]"
         :initial-entry-id="id"
         :initial-asset-source="modalAssetSource"
         @close="modalOpen = false"

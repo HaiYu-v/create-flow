@@ -181,25 +181,38 @@ export function parseFetchResult(raw: string, apiBaseUrl: string): ParsedFetchRe
     }
 
     const ext = extractExt(target)
+    const cleanTargetUrl = target.split(/[?#]/)[0]
+    const isApiMedia = /^\/api\//i.test(target)
     const remote = isRemoteUrl(target)
-    const local = isLocalPath(target)
-    if (!remote && !local) {
+    const local = !isApiMedia && isLocalPath(target)
+    if (!remote && !local && !isApiMedia) {
       // Also allow relative paths like `downloads/foo.png` when ext is known
       if (!ext || !ALL_KNOWN_EXTS.has(ext) || !/[\\/]/.test(target)) return
     }
 
     let kind = classifyExt(ext)
+    if (!kind) {
+      if (/\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(cleanTargetUrl)) kind = 'image'
+      else if (/\/api\/media\/vid-[a-z0-9_-]+$/i.test(cleanTargetUrl)) kind = 'video'
+      else if (/\/api\/media\/aud-[a-z0-9_-]+$/i.test(cleanTargetUrl)) kind = 'audio'
+      else if (/\/api\/media\/htm-[a-z0-9_-]+$/i.test(cleanTargetUrl)) kind = 'html'
+    }
     if (!kind && forceImage) kind = 'image'
     // Ignore plain web page links like https://example.com/news/123 (no known file extension)
     if (!kind) return
 
     seen.add(key)
-    const isLocalFile = !remote
+    const isLocalFile = !remote && !isApiMedia
+    const previewUrl = isApiMedia
+      ? `${apiBaseUrl.replace(/\/+$/, '')}${target}`
+      : isLocalFile
+        ? buildLocalFileUrl(apiBaseUrl, target)
+        : target
     assets.push({
       id: `a-${assets.length + 1}`,
       name: label?.trim() || fileBasename(target, `文件 ${assets.length + 1}`),
       source: target,
-      previewUrl: isLocalFile ? buildLocalFileUrl(apiBaseUrl, target) : target,
+      previewUrl,
       kind,
       isLocal: isLocalFile,
       ext,

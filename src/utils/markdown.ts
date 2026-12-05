@@ -112,12 +112,28 @@ type ExtraNode = {
   title?: string | null
 }
 
-function renderInlineNodes(nodes?: PhrasingContent[]): string {
-  if (!nodes || nodes.length === 0) return ''
-  return nodes.map((node) => renderNode(node as unknown as ExtraNode)).join('')
+function resolveMediaUrl(url: string, apiBaseUrl?: string): string {
+  const trimmed = url.trim()
+  if (trimmed.startsWith('/api/') && apiBaseUrl) {
+    return `${apiBaseUrl.replace(/\/+$/, '')}${trimmed}`
+  }
+  return trimmed
 }
 
-function renderTable(node: ExtraNode): string {
+function isLikelyImageUrl(url: string): boolean {
+  const clean = url.trim().split(/[?#]/)[0].toLowerCase()
+  return (
+    /\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(clean) ||
+    /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i.test(clean)
+  )
+}
+
+function renderInlineNodes(nodes?: PhrasingContent[], apiBaseUrl?: string): string {
+  if (!nodes || nodes.length === 0) return ''
+  return nodes.map((node) => renderNode(node as unknown as ExtraNode, apiBaseUrl)).join('')
+}
+
+function renderTable(node: ExtraNode, apiBaseUrl?: string): string {
   const rows = (node.children ?? []) as unknown as TableRow[]
   if (rows.length === 0) return ''
   const aligns = node.align ?? []
@@ -127,7 +143,7 @@ function renderTable(node: ExtraNode): string {
       .map((cell, idx) => {
         const align = aligns[idx]
         const style = align ? ` style="text-align:${align}"` : ''
-        return `<${tag}${style}>${renderInlineNodes(cell.children)}</${tag}>`
+        return `<${tag}${style}>${renderInlineNodes(cell.children, apiBaseUrl)}</${tag}>`
       })
       .join('')
 
@@ -141,19 +157,19 @@ function renderTable(node: ExtraNode): string {
   return `<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`
 }
 
-function renderNode(node: ExtraNode): string {
+function renderNode(node: ExtraNode, apiBaseUrl?: string): string {
   switch (node.type) {
     case 'text':
       return escapeHtml(node.value ?? '').replace(/\r?\n/g, '<br />')
 
     case 'strong':
-      return `<strong>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</strong>`
+      return `<strong>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</strong>`
 
     case 'emphasis':
-      return `<em>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</em>`
+      return `<em>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</em>`
 
     case 'delete':
-      return `<del>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</del>`
+      return `<del>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</del>`
 
     case 'inlineCode':
       return `<code class="md-inline-code">${escapeHtml(node.value ?? '')}</code>`
@@ -168,39 +184,47 @@ function renderNode(node: ExtraNode): string {
       return `<div class="md-math-block">${renderMath(node.value ?? '', true)}</div>`
 
     case 'link': {
-      const url = node.url ?? ''
-      const label = renderInlineNodes(node.children as unknown as PhrasingContent[])
-      if (!isSafeUrl(url)) return label
+      const rawUrl = node.url ?? ''
+      const label = renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)
+      if (!isSafeUrl(rawUrl)) return label
+      const resolved = resolveMediaUrl(rawUrl, apiBaseUrl)
+      if (isLikelyImageUrl(resolved)) {
+        const plainLabel = label.replace(/<[^>]+>/g, '').trim()
+        if (!plainLabel || plainLabel === rawUrl || plainLabel === resolved) {
+          return `<img src="${escapeHtml(resolved)}" alt="图片预览" loading="lazy" class="md-img cursor-zoom-in" />`
+        }
+      }
       const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ''
-      return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${label}</a>`
+      return `<a href="${escapeHtml(resolved)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${label}</a>`
     }
 
     case 'image': {
-      const url = node.url ?? ''
-      if (!isSafeUrl(url, true)) return ''
+      const rawUrl = node.url ?? ''
+      if (!isSafeUrl(rawUrl, true)) return ''
+      const resolved = resolveMediaUrl(rawUrl, apiBaseUrl)
       const alt = escapeHtml(node.alt ?? '')
       const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ''
-      return `<img src="${escapeHtml(url)}" alt="${alt}"${titleAttr} loading="lazy" class="md-img" />`
+      return `<img src="${escapeHtml(resolved)}" alt="${alt}"${titleAttr} loading="lazy" class="md-img cursor-zoom-in" />`
     }
 
     case 'paragraph':
-      return `<p>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</p>`
+      return `<p>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</p>`
 
     case 'heading': {
       const depth = Math.min(6, Math.max(1, node.depth ?? 2))
-      return `<h${depth}>${renderInlineNodes(node.children as unknown as PhrasingContent[])}</h${depth}>`
+      return `<h${depth}>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</h${depth}>`
     }
 
     case 'thematicBreak':
       return '<hr />'
 
     case 'blockquote':
-      return `<blockquote>${(node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')}</blockquote>`
+      return `<blockquote>${(node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode, apiBaseUrl)).join('')}</blockquote>`
 
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul'
       const startAttr = node.ordered && node.start && node.start !== 1 ? ` start="${node.start}"` : ''
-      const items = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')
+      const items = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode, apiBaseUrl)).join('')
       return `<${tag}${startAttr}>${items}</${tag}>`
     }
 
@@ -209,12 +233,12 @@ function renderNode(node: ExtraNode): string {
         typeof node.checked === 'boolean'
           ? `<input type="checkbox" disabled ${node.checked ? 'checked' : ''} class="md-task-cb" />`
           : ''
-      const inner = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode)).join('')
+      const inner = (node.children ?? []).map((c) => renderNode(c as unknown as ExtraNode, apiBaseUrl)).join('')
       return `<li${typeof node.checked === 'boolean' ? ' class="md-task-item"' : ''}>${checkbox}${inner}</li>`
     }
 
     case 'table':
-      return renderTable(node)
+      return renderTable(node, apiBaseUrl)
 
     case 'code': {
       const rawCode = node.value ?? ''
@@ -245,7 +269,7 @@ function renderNode(node: ExtraNode): string {
  * Full mdast + GFM + KaTeX + PrismJS Markdown renderer (ported from deepseek-ai/chat-demo stack).
  * Drop-in compatible across all nodes, previews, and chat panels.
  */
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string, apiBaseUrl?: string): string {
   if (!source) return ''
   try {
     const normalized = source.replaceAll('\r\n', '\n')
@@ -253,7 +277,7 @@ export function renderMarkdown(source: string): string {
       extensions: [gfm(), math()],
       mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
     })
-    return tree.children.map((child) => renderNode(child as unknown as ExtraNode)).join('')
+    return tree.children.map((child) => renderNode(child as unknown as ExtraNode, apiBaseUrl)).join('')
   } catch {
     return `<p>${escapeHtml(source).replace(/\r?\n/g, '<br />')}</p>`
   }

@@ -75,7 +75,15 @@ const settings = useSettingsStore()
 
 function resolveMediaSrc(raw: string): string {
   const s = raw.trim()
+  if (!s) return s
   if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
+  if (/^file:\/\/\//i.test(s)) {
+    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ''))
+    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(localPath)}`
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(s) || /^\/(?!api\/)[^\s]+\.[a-z0-9]{2,5}$/i.test(s)) {
+    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(s)}`
+  }
   return s
 }
 

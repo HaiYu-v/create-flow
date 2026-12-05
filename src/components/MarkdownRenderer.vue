@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { renderMarkdown } from '@/utils/markdown'
 
 const props = withDefaults(
@@ -12,13 +13,15 @@ const props = withDefaults(
   },
 )
 
+const settings = useSettingsStore()
 const containerRef = ref<HTMLElement | null>(null)
 const renderedHtml = ref('')
+const previewImgUrl = ref<string | null>(null)
 let throttleTimer: ReturnType<typeof setTimeout> | null = null
 let mermaidSeq = 0
 
 function updateHtmlNow() {
-  renderedHtml.value = renderMarkdown(props.source)
+  renderedHtml.value = renderMarkdown(props.source, settings.normalizedUrl)
   if (!props.streaming) {
     void nextTick(renderMermaidBlocks)
   }
@@ -79,6 +82,12 @@ async function renderMermaidBlocks() {
 
 async function onContainerClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
+  const img = target?.closest<HTMLImageElement>('img.md-img')
+  if (img?.src) {
+    e.stopPropagation()
+    previewImgUrl.value = img.src
+    return
+  }
   const btn = target?.closest<HTMLButtonElement>('button[data-md-copy]')
   if (!btn) return
   e.stopPropagation()
@@ -122,10 +131,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- Markdown 渲染主体 -->
   <div
     ref="containerRef"
     class="md-prose break-words"
     @click="onContainerClick"
     v-html="renderedHtml"
   />
+  <!-- 点击图片放大预览 -->
+  <a-modal
+    :open="Boolean(previewImgUrl)"
+    :footer="null"
+    :width="760"
+    centered
+    title="图片预览"
+    @cancel="previewImgUrl = null"
+  >
+    <div v-if="previewImgUrl" class="flex justify-center">
+      <img :src="previewImgUrl" alt="图片预览" class="max-h-[75vh] max-w-full rounded-lg object-contain" />
+    </div>
+  </a-modal>
 </template>

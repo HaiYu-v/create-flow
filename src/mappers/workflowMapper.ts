@@ -188,6 +188,13 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       }
     }
   }
+  if (node.data.kind === 'system-prompt') {
+    const content = String(node.data.widgets?.content ?? '').trim()
+    if (content) {
+      out.TEXT = content
+      out.OUT = content
+    }
+  }
   if (node.data.kind === 'image-input') {
     const file = String(node.data.widgets?.file ?? '').trim()
     if (file) out.IMAGE = file
@@ -773,6 +780,9 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
             /* ignore */
           }
         }
+        const curJsonContent = String(
+          src.data.previewText ?? src.data.outputs?.JSON ?? src.data.outputs?.TEXT ?? src.data.outputs?.OUT ?? '',
+        ).trim()
         entries.push({
           toolKind: 'json-preview',
           nodeId: src.id,
@@ -781,6 +791,7 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true || configLocked,
           visualConfig: rawVisualConfig,
+          content: curJsonContent,
           forwardedInputs: {},
         })
         continue
@@ -898,8 +909,18 @@ function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolE
             const cached = collectCachedOutputs(refNode)
             const txt =
               refNode.data.kind === 'prompt-template'
-                ? String(refNode.data.widgets?.template ?? cached.TEXT ?? '').trim()
-                : String(cached.TEXT ?? refNode.data.widgets?.text ?? refNode.data.previewText ?? '').trim()
+                ? renderPromptTemplateLive(refNode, Array.from(byId.values()), edges).trim() ||
+                  String(refNode.data.widgets?.template ?? cached.TEXT ?? '').trim()
+                : refNode.data.kind === 'system-prompt'
+                  ? String(refNode.data.widgets?.content ?? cached.TEXT ?? '').trim()
+                  : String(
+                      cached.TEXT ??
+                        cached.OUT ??
+                        refNode.data.widgets?.text ??
+                        refNode.data.widgets?.content ??
+                        refNode.data.previewText ??
+                        '',
+                    ).trim()
             if (txt) basePrompts.push(txt)
           }
         }

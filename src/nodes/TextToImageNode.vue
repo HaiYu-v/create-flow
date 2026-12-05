@@ -40,6 +40,7 @@ const model = bind('model')
 const clarity = bind('clarity')
 const aspectRatio = bind('aspectRatio')
 const count = bind('count', true)
+const concurrency = bind('concurrency', true)
 const animated = bindBool('animated')
 const transparent = bindBool('transparent')
 
@@ -121,24 +122,48 @@ const refImageCount = computed(
           </select>
         </div>
 
-        <div class="flex items-center justify-between gap-1.5">
-          <span class="text-[9.5px] text-ui-500">张数</span>
-          <div class="flex items-center gap-0.5">
-            <button
-              class="nodrag grid size-[18px] place-items-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
-              :disabled="Number(count) <= 1"
-              @click="count = Math.max(1, Number(count) - 1)"
-            >
-              <Minus :size="9" />
-            </button>
-            <span class="mono w-4 text-center text-[10px] text-ui-200">{{ count }}</span>
-            <button
-              class="nodrag grid size-[18px] place-items-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
-              :disabled="Number(count) >= 4"
-              @click="count = Math.min(4, Number(count) + 1)"
-            >
-              <Plus :size="9" />
-            </button>
+        <!-- 张数与并发配置 -->
+        <div class="grid grid-cols-2 gap-2">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[9.5px] text-ui-500">张数</span>
+            <div class="flex items-center gap-0.5">
+              <button
+                class="nodrag flex size-[18px] items-center justify-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
+                :disabled="Number(count) <= 1"
+                @click="count = Math.max(1, Number(count) - 1)"
+              >
+                <Minus :size="9" />
+              </button>
+              <span class="mono w-4 text-center text-[10px] text-ui-200">{{ count }}</span>
+              <button
+                class="nodrag flex size-[18px] items-center justify-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
+                :disabled="Number(count) >= 4"
+                @click="count = Math.min(4, Number(count) + 1)"
+              >
+                <Plus :size="9" />
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-1" title="批量生图时的最大并发数（默认 5）">
+            <span class="text-[9.5px] text-ui-500">并发</span>
+            <div class="flex items-center gap-0.5">
+              <button
+                class="nodrag flex size-[18px] items-center justify-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
+                :disabled="Number(concurrency) <= 1"
+                @click="concurrency = Math.max(1, Number(concurrency) - 1)"
+              >
+                <Minus :size="9" />
+              </button>
+              <span class="mono w-5 text-center text-[10px] text-ui-200">{{ concurrency }}</span>
+              <button
+                class="nodrag flex size-[18px] items-center justify-center rounded border border-line bg-ui-850 text-ui-400 transition hover:text-ui-100 disabled:opacity-40"
+                :disabled="Number(concurrency) >= 20"
+                @click="concurrency = Math.min(20, Number(concurrency) + 1)"
+              >
+                <Plus :size="9" />
+              </button>
+            </div>
           </div>
         </div>
 
