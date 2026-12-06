@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "server": "tsx watch server/index.ts",
+    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
     "build:sidecar": "bun build server/index.ts --compile --outfile src-tauri/binaries/createflow-engine-x86_64-pc-windows-msvc.exe",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",

@@ -1,0 +1,157 @@
+import { discoverModels, type DiscoverInput } from '../discovery'
+import {
+  generateApiRequestConfig,
+  generateJsonVisualConfig,
+  previewAgentSystemPrompt,
+  runApiNodeReactAgent,
+  runChatAgentTurn,
+  runCompactChatHistory,
+  type ApiNodeAgentRequest,
+  type ApiRequestConfigAiRequest,
+  type JsonVisualConfigRequest,
+} from '../executors'
+import { deletePiSession, getPiSessionRecord, resetPiSession } from '../piSessionStore'
+import { readJsonBody, sendJson, type RouteContext } from './router'
+
+export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, pathname } = ctx
+
+  // --- Model Discovery ---
+  if (req.method === 'POST' && pathname === '/api/models/discover') {
+    const input = (await readJsonBody(req)) as DiscoverInput
+    try {
+      const result = await discoverModels(input)
+      sendJson(res, 200, result)
+    } catch (err) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI JSON Visual Table Config ---
+  if (req.method === 'POST' && pathname === '/api/ai/json-visual-config') {
+    const input = (await readJsonBody(req)) as JsonVisualConfigRequest
+    try {
+      const config = await generateJsonVisualConfig(input)
+      sendJson(res, 200, { config })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI API Request Config ---
+  if (req.method === 'POST' && pathname === '/api/ai/api-request-config') {
+    const input = (await readJsonBody(req)) as ApiRequestConfigAiRequest
+    try {
+      const config = await generateApiRequestConfig(input)
+      sendJson(res, 200, { config })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI API Node ReAct Agent ---
+  if (req.method === 'POST' && pathname === '/api/ai/api-node-agent') {
+    const input = (await readJsonBody(req)) as ApiNodeAgentRequest
+    try {
+      const result = await runApiNodeReactAgent(input)
+      sendJson(res, 200, result)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Smart Agent Multi-Turn ReAct Chat (SSE) & History Compaction ---
+  if (req.method === 'POST' && pathname === '/api/agent/chat') {
+    const body = (await readJsonBody(req)) as Parameters<typeof runChatAgentTurn>[0]
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+    })
+    const abortController = new AbortController()
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort()
+      }
+    })
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`)
+      }
+    }
+    try {
+      const result = await runChatAgentTurn(body, {
+        onProgress: (logText) => sendEvent({ type: 'progress', logText }),
+        onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
+        abortSignal: abortController.signal,
+      })
+      sendEvent({ type: 'done', ...result })
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
+      }
+    } finally {
+      if (!res.writableEnded) res.end()
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/agent/system-prompt-preview') {
+    try {
+      const body = (await readJsonBody(req)) as Parameters<typeof previewAgentSystemPrompt>[0]
+      const resData = await previewAgentSystemPrompt(body ?? {})
+      sendJson(res, 200, resData)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/agent/compact') {
+    const body = (await readJsonBody(req)) as Parameters<typeof runCompactChatHistory>[0]
+    try {
+      const result = await runCompactChatHistory(body)
+      sendJson(res, 200, result)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Pi-Managed Stateful Agent Session APIs ---
+  const piSessionResetMatch = pathname.match(/^\/api\/agent\/sessions\/([^/]+)\/reset$/)
+  if (piSessionResetMatch && req.method === 'POST') {
+    const sid = decodeURIComponent(piSessionResetMatch[1])
+    resetPiSession(sid)
+    sendJson(res, 200, { ok: true, sessionId: sid })
+    return true
+  }
+
+  const piSessionMatch = pathname.match(/^\/api\/agent\/sessions\/([^/]+)$/)
+  if (piSessionMatch) {
+    const sid = decodeURIComponent(piSessionMatch[1])
+    if (req.method === 'GET') {
+      const rec = getPiSessionRecord(sid)
+      sendJson(res, 200, {
+        sessionId: sid,
+        exists: Boolean(rec),
+        summary: rec?.summary ?? '',
+        messagesCount: rec?.messages.length ?? 0,
+        messages: rec?.messages ?? [],
+      })
+      return true
+    }
+    if (req.method === 'DELETE') {
+      deletePiSession(sid)
+      sendJson(res, 200, { ok: true, sessionId: sid })
+      return true
+    }
+  }
+
+  return false
+}

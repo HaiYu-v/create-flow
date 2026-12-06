@@ -1,0 +1,379 @@
+import { createReadStream, existsSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadMaterialWorkbenchSnapshot } from '../materialWorkbench'
+import {
+  cacheMediaBuffer,
+  deleteCachedMedia,
+  mediaUrlFor,
+  readCachedMedia,
+  resolveCachedMediaLocalPath,
+  resolveMediaDir,
+  syncResourcesHtmlCache,
+} from '../mediaCache'
+import { renderVideoEditorProject } from '../videoEditorRenderer'
+import {
+  readJsonBody,
+  readRawBody,
+  revealInFileManager,
+  sendJson,
+  setCors,
+  type RouteContext,
+} from './router'
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.flac': 'audio/flac',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.markdown': 'text/markdown; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+}
+
+function guessMimeType(filePath: string): string {
+  const ext = extname(filePath).toLowerCase()
+  return MIME_BY_EXT[ext] ?? 'application/octet-stream'
+}
+
+function resolveLocalFilePath(raw: string): string | null {
+  let trimmed = raw.trim().replace(/^["'`]+|["'`]+$/g, '')
+  if (!trimmed) return null
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      trimmed = fileURLToPath(trimmed)
+    } catch {
+      return null
+    }
+  }
+  if (isAbsolute(trimmed)) {
+    const full = resolve(trimmed)
+    return existsSync(full) ? full : null
+  }
+  const inResources = resolve(resolveMediaDir(), trimmed)
+  if (existsSync(inResources)) return inResources
+  const inCwd = resolve(process.cwd(), trimmed)
+  return existsSync(inCwd) ? inCwd : null
+}
+
+export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, url, pathname, db } = ctx
+
+  // --- Material Workbench (Local Asset Library) ---
+  if (req.method === 'GET' && pathname === '/api/materials/workbench') {
+    const snap = loadMaterialWorkbenchSnapshot()
+    sendJson(res, snap.ok ? 200 : 404, snap)
+    return true
+  }
+
+  // --- Local Media Cache ---
+  if (req.method === 'POST' && pathname === '/api/media/upload') {
+    try {
+      const rawNameHeader = req.headers['x-file-name']
+      const rawName =
+        url.searchParams.get('name') ??
+        (Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? ''))
+      let fileName = 'file'
+      try {
+        fileName = basename(decodeURIComponent(rawName || 'file')) || 'file'
+      } catch {
+        fileName = basename(rawName || 'file') || 'file'
+      }
+      const fullContentType = String(req.headers['content-type'] ?? 'application/octet-stream')
+      let rawMime = fullContentType.split(';')[0].trim().toLowerCase()
+
+      const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+      let buffer: Buffer = await readRawBody(req, MAX_UPLOAD_BYTES)
+      if (buffer.byteLength === 0) {
+        sendJson(res, 400, { error: '上传文件为空' })
+        return true
+      }
+
+      // 兼容 multipart/form-data 上传：解包提取真实文件二进制与文件名/MIME，避免把边界头存成坏图
+      if (rawMime === 'multipart/form-data') {
+        const bMatch = fullContentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)
+        const boundary = (bMatch?.[1] || bMatch?.[2] || '').trim()
+        if (boundary) {
+          const delim = Buffer.from(`--${boundary}`)
+          const sep = Buffer.from('\r\n\r\n')
+          let pos = buffer.indexOf(delim)
+          while (pos >= 0) {
+            const partStart = pos + delim.length
+            if (buffer.subarray(partStart, partStart + 2).toString('utf8') === '--') break
+            const nextPos = buffer.indexOf(delim, partStart)
+            if (nextPos < 0) break
+            const hdrEnd = buffer.indexOf(sep, partStart)
+            if (hdrEnd > partStart && hdrEnd < nextPos) {
+              const hdrText = buffer.subarray(partStart, hdrEnd).toString('utf8')
+              const bodyStart = hdrEnd + 4
+              let bodyEnd = nextPos
+              if (bodyEnd >= 2 && buffer[bodyEnd - 2] === 13 && buffer[bodyEnd - 1] === 10) {
+                bodyEnd -= 2
+              }
+              const fnMatch = hdrText.match(/filename="([^"]+)"/i)
+              const ctMatch = hdrText.match(/content-type:\s*([^\r\n;]+)/i)
+              if (fnMatch?.[1] || ctMatch?.[1]) {
+                if (fnMatch?.[1] && fileName === 'file') {
+                  fileName = basename(fnMatch[1]) || fileName
+                }
+                rawMime = (ctMatch?.[1] ?? 'application/octet-stream').trim().toLowerCase()
+                buffer = buffer.subarray(bodyStart, bodyEnd)
+                break
+              }
+            }
+            pos = nextPos
+          }
+        }
+      }
+
+      const ext = extname(fileName).toLowerCase()
+      // 按文件魔数兜底识别真实图片 MIME
+      if (!rawMime || rawMime === 'application/octet-stream' || rawMime === 'multipart/form-data') {
+        if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+          rawMime = 'image/png'
+        } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+          rawMime = 'image/jpeg'
+        } else if (buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'GIF8') {
+          rawMime = 'image/gif'
+        } else if (
+          buffer.length >= 12 &&
+          buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+        ) {
+          rawMime = 'image/webp'
+        } else if (/^\s*(?:<\?xml[\s\S]*?)?<svg[\s>]/i.test(buffer.subarray(0, 256).toString('utf8'))) {
+          rawMime = 'image/svg+xml'
+        }
+      }
+
+      const inferKind = (): 'image' | 'video' | 'audio' | 'html' => {
+        if (rawMime.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/.test(ext)) return 'image'
+        if (rawMime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(ext)) return 'video'
+        if (rawMime.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(ext)) return 'audio'
+        if (rawMime === 'text/html' || /\.(html|htm)$/.test(ext)) return 'html'
+        return 'image'
+      }
+      const kind = inferKind()
+
+      const effectiveMime =
+        rawMime && rawMime !== 'application/octet-stream' && rawMime !== 'multipart/form-data'
+          ? rawMime
+          : kind === 'video'
+            ? 'video/mp4'
+            : kind === 'audio'
+              ? 'audio/mpeg'
+              : kind === 'html'
+                ? 'text/html'
+                : 'image/png'
+
+      const mediaUrl = await cacheMediaBuffer({
+        kind,
+        buffer,
+        mime: effectiveMime,
+        prompt: fileName,
+        model: 'local-upload',
+        nodeTitle: fileName,
+      })
+      sendJson(res, 200, { ok: true, kind, filename: fileName, mime: effectiveMime, size: buffer.byteLength, url: mediaUrl })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  if (req.method === 'GET' && pathname === '/api/media') {
+    syncResourcesHtmlCache(db)
+    const items = db.listMedia(300).map((item) => ({
+      ...item,
+      url: mediaUrlFor(item.id),
+    }))
+    sendJson(res, 200, { items })
+    return true
+  }
+
+  const mediaRevealMatch = pathname.match(/^\/api\/media\/([^/]+)\/reveal$/)
+  if (mediaRevealMatch && req.method === 'POST') {
+    const mediaId = decodeURIComponent(mediaRevealMatch[1])
+    const filePath = resolveCachedMediaLocalPath(mediaUrlFor(mediaId))
+    if (!filePath) {
+      sendJson(res, 404, { error: `找不到缓存文件 ${mediaId}` })
+      return true
+    }
+    const targetDir = existsSync(filePath) ? dirname(filePath) : resolveMediaDir()
+    try {
+      const openedPath = revealInFileManager(filePath, targetDir)
+      sendJson(res, 200, { ok: true, path: openedPath })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  const mediaMatch = pathname.match(/^\/api\/media\/([^/]+)$/)
+  if (mediaMatch) {
+    const mediaId = decodeURIComponent(mediaMatch[1])
+    if (req.method === 'GET') {
+      const hit = await readCachedMedia(db, mediaId)
+      if (!hit) {
+        sendJson(res, 404, { error: `找不到缓存文件 ${mediaId}` })
+        return true
+      }
+      setCors(res)
+      const total = hit.data.byteLength
+      const range = req.headers.range
+      if (range) {
+        const match = range.match(/bytes=(\d*)-(\d*)/)
+        const start = match?.[1] ? Number(match[1]) : 0
+        const end = match?.[2] ? Math.min(Number(match[2]), total - 1) : total - 1
+        if (start >= total || start > end) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+          res.end()
+          return true
+        }
+        res.writeHead(206, {
+          'Content-Type': hit.record.mime,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(end - start + 1),
+          'Cache-Control': 'no-cache',
+        })
+        res.end(hit.data.subarray(start, end + 1))
+        return true
+      }
+      res.writeHead(200, {
+        'Content-Type': hit.record.mime,
+        'Content-Length': String(total),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+      })
+      res.end(hit.data)
+      return true
+    }
+    if (req.method === 'DELETE') {
+      const ok = await deleteCachedMedia(db, mediaId)
+      sendJson(res, ok ? 200 : 404, { ok })
+      return true
+    }
+  }
+
+  // --- Local File Preview ---
+  if (req.method === 'GET' && pathname === '/api/local-file/text') {
+    const rawPath = url.searchParams.get('path') ?? ''
+    const fullPath = resolveLocalFilePath(rawPath)
+    if (!fullPath) {
+      sendJson(res, 404, { error: `找不到本地文件：${rawPath}` })
+      return true
+    }
+    const info = await stat(fullPath).catch(() => null)
+    if (!info || !info.isFile()) {
+      sendJson(res, 400, { error: '目标不是普通文件' })
+      return true
+    }
+    const MAX_BYTES = 512 * 1024
+    const buf = await readFile(fullPath)
+    const truncated = buf.byteLength > MAX_BYTES
+    const content = (truncated ? buf.subarray(0, MAX_BYTES) : buf).toString('utf-8')
+    sendJson(res, 200, {
+      ok: true,
+      name: basename(fullPath),
+      path: fullPath,
+      size: info.size,
+      ext: extname(fullPath).toLowerCase(),
+      content,
+      truncated,
+    })
+    return true
+  }
+
+  if (req.method === 'GET' && pathname === '/api/local-file') {
+    const rawPath = url.searchParams.get('path') ?? ''
+    const fullPath = resolveLocalFilePath(rawPath)
+    if (!fullPath) {
+      sendJson(res, 404, { error: `找不到本地文件：${rawPath}` })
+      return true
+    }
+    const info = await stat(fullPath).catch(() => null)
+    if (!info || !info.isFile()) {
+      sendJson(res, 400, { error: '目标不是普通文件' })
+      return true
+    }
+    const mime = guessMimeType(fullPath)
+    const range = req.headers.range
+    setCors(res)
+    if (range) {
+      const match = range.match(/bytes=(\d*)-(\d*)/)
+      const start = match?.[1] ? Number(match[1]) : 0
+      const end = match?.[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1
+      if (start >= info.size || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${info.size}` })
+        res.end()
+        return true
+      }
+      res.writeHead(206, {
+        'Content-Type': mime,
+        'Content-Range': `bytes ${start}-${end}/${info.size}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(end - start + 1),
+        'Cache-Control': 'no-cache',
+      })
+      createReadStream(fullPath, { start, end }).pipe(res)
+      return true
+    }
+    res.writeHead(200, {
+      'Content-Type': mime,
+      'Content-Length': String(info.size),
+      'Accept-Ranges': 'bytes',
+      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(fullPath))}`,
+      'Cache-Control': 'no-cache',
+    })
+    createReadStream(fullPath).pipe(res)
+    return true
+  }
+
+  // --- Video Editor FFmpeg Render ---
+  if (req.method === 'POST' && pathname === '/api/video-editor/render') {
+    const body = (await readJsonBody(req)) as
+      | { project?: Parameters<typeof renderVideoEditorProject>[0]['project']; nodeTitle?: string }
+      | undefined
+    if (!body?.project) {
+      sendJson(res, 400, { error: '缺少剪辑工程数据 project' })
+      return true
+    }
+    try {
+      const result = await renderVideoEditorProject({
+        project: body.project,
+        nodeTitle: body.nodeTitle,
+      })
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  return false
+}
