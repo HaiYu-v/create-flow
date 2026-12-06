@@ -1298,7 +1298,7 @@ async function handleRenderVideo() {
             <div class="flex flex-col gap-1">
               <div class="flex items-center justify-between text-[9px] text-ui-500">
                 <span>背景音乐 (BGM)</span>
-                <span v-if="bgmUrl" class="mono text-[8.5px] text-ui-400">{{ Math.round(bgmVolume * 100) }}%</span>
+                <span class="mono text-[8.5px] text-ui-400">{{ Math.round(bgmVolume * 100) }}%</span>
               </div>
               <input
                 ref="bgmFileInputRef"
@@ -1336,24 +1336,23 @@ async function handleRenderVideo() {
                   <X :size="10" />
                 </button>
               </div>
-              <template v-if="bgmUrl">
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.02"
-                  :value="bgmVolume"
-                  class="w-full cursor-pointer accent-sky-400"
-                  title="调节背景音乐音量"
-                  @input="bgmVolume = Number(($event.target as HTMLInputElement).value)"
-                />
-                <audio
-                  :src="resolveMediaHref(bgmUrl)"
-                  controls
-                  class="nodrag nopan h-6 w-full"
-                  @mousedown.stop
-                />
-              </template>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.02"
+                :value="bgmVolume"
+                class="w-full cursor-pointer accent-sky-400"
+                title="调节背景音乐音量"
+                @input="bgmVolume = Number(($event.target as HTMLInputElement).value)"
+              />
+              <audio
+                v-if="bgmUrl"
+                :src="resolveMediaHref(bgmUrl)"
+                controls
+                class="nodrag nopan h-6 w-full"
+                @mousedown.stop
+              />
             </div>
 
             <!-- 音效音量 -->
