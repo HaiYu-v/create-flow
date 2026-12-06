@@ -1,0 +1,479 @@
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import { resolveCachedMediaLocalPath } from '../../mediaCache'
+import { extractStrictJson } from '../../reactAgent'
+import { getSkillDetail } from '../../skillStore'
+import { listTasks } from '../../taskStore'
+import {
+  formatFileName,
+  inferExtFromMime,
+  paramStr,
+  resolveSaveFileDir,
+  type AutoExecuteResult,
+  type ExecutorContext,
+  type NodeExecutor,
+} from '../llmClient'
+
+async function execTextInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const rawItems = paramStr(step, 'items')
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed) && parsed.length >= 2) {
+            const kvMap: Record<string, string> = {}
+            parsed.forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return
+              const obj = entry as Record<string, unknown>
+              const k = String(obj.key ?? '').trim() || `${step.title.trim() || step.id}_${idx + 1}`
+              kvMap[k] = String(obj.value ?? '')
+            })
+            const jsonText = JSON.stringify(kvMap, null, 2)
+            return {
+              handled: true,
+              outputs: { TEXT: jsonText, ...kvMap },
+              previewText: jsonText,
+            }
+          }
+        } catch {
+          /* fall back to single text */
+        }
+      }
+      const text = String(step.params?.text ?? '')
+      return { handled: true, outputs: { TEXT: text }, previewText: text }
+}
+
+async function execImageInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const rawItems = paramStr(step, 'items')
+      if (rawItems) {
+        try {
+          const parsed = JSON.parse(rawItems) as unknown
+          if (Array.isArray(parsed) && parsed.length >= 2) {
+            const kvMap: Record<string, string> = {}
+            let firstImg = ''
+            parsed.forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return
+              const obj = entry as Record<string, unknown>
+              const k = String(obj.key ?? '').trim() || `${step.title.trim() || step.id}_${idx + 1}`
+              const v = String(obj.value ?? '')
+              kvMap[k] = v
+              if (!firstImg && v.trim()) firstImg = v.trim()
+            })
+            return {
+              handled: true,
+              outputs: { IMAGE: firstImg, IMAGES_JSON: JSON.stringify(kvMap), ...kvMap },
+              previewUrl: firstImg || undefined,
+            }
+          }
+        } catch {
+          /* fall back to single file */
+        }
+      }
+      const file = String(step.params?.file ?? '')
+      return { handled: true, outputs: { IMAGE: file }, previewUrl: file || undefined }
+}
+
+async function execPromptTemplate(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const template = String(step.params?.template ?? '')
+      const defaultInput = resolvedInputs.text ?? Object.values(resolvedInputs)[0] ?? ''
+      let hasPlaceholder = false
+      const rendered = template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, rawKey: string) => {
+        const key = rawKey.trim()
+        if (key === '输入') {
+          if (Object.keys(resolvedInputs).length === 0) return match
+          hasPlaceholder = true
+          return defaultInput
+        }
+        if (Object.prototype.hasOwnProperty.call(resolvedInputs, key)) {
+          hasPlaceholder = true
+          return resolvedInputs[key] ?? ''
+        }
+        return match
+      })
+
+      const finalText = hasPlaceholder
+        ? rendered
+        : defaultInput
+          ? `${template}\n${defaultInput}`
+          : template
+      return { handled: true, outputs: { TEXT: finalText }, previewText: finalText }
+}
+
+async function execPreview(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      let image = resolvedInputs.image
+      let images: string[] = []
+      let video = resolvedInputs.video
+      let audio = resolvedInputs.audio
+      let html = resolvedInputs.html
+      let text = resolvedInputs.text
+      const unified = resolvedInputs.in
+
+      const isSingleImageToken = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          low.startsWith('data:image/') ||
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(clean) ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(clean)
+        )
+      }
+
+      if (unified && !image && !video && !audio && !html && !text) {
+        const trimmed = unified.trim()
+        const lines = trimmed
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+        const isSingleToken = Boolean(trimmed) && !/\s/.test(trimmed)
+        const lower = trimmed.toLowerCase()
+        const cleanUrl = lower.split(/[?#]/)[0]
+        if (lines.length > 1 && lines.every((l) => isSingleImageToken(l))) {
+          images = lines
+          image = lines[0]
+        } else if (
+          isSingleToken &&
+          (lower.startsWith('data:video/') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/vid-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.(mp4|webm|mov|m4v)$/.test(cleanUrl))
+        ) {
+          video = trimmed
+        } else if (
+          isSingleToken &&
+          (lower.startsWith('data:audio/') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/aud-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.(mp3|wav|ogg|m4a|flac)$/.test(cleanUrl))
+        ) {
+          audio = trimmed
+        } else if (
+          isSingleToken &&
+          (lower.startsWith('data:text/html') ||
+            /^(?:https?:\/\/[^\s]+)?\/api\/media\/htm-[a-z0-9_-]+$/i.test(cleanUrl) ||
+            /\.html?$/.test(cleanUrl))
+        ) {
+          html = trimmed
+        } else if (isSingleImageToken(trimmed)) {
+          image = trimmed
+        } else {
+          text = unified
+        }
+      }
+
+      const passthrough = video || html || (images.length > 1 ? images.join('\n') : image) || audio || text || unified || ''
+      return {
+        handled: true,
+        outputs: {
+          ...(passthrough ? { OUT: passthrough } : {}),
+          ...(image ? { IMAGE: image } : {}),
+          ...(images.length > 1 ? { IMAGES: JSON.stringify(images) } : {}),
+          ...(video ? { VIDEO: video } : {}),
+          ...(audio ? { AUDIO: audio } : {}),
+          ...(html ? { HTML: html } : {}),
+          ...(text ? { TEXT: text } : {}),
+        },
+        previewUrl: image || '',
+        previewText: text || '',
+        logMessage: video
+          ? '已更新视频预览'
+          : images.length > 1
+            ? `已更新图片预览（${images.length} 张）`
+            : image
+              ? '已更新图片预览'
+              : audio
+                ? '已更新语音预览'
+                : '已更新文本预览',
+      }
+}
+
+async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const raw = (resolvedInputs.in ?? resolvedInputs.text ?? '').trim()
+      const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
+      const extracted = extractStrictJson(raw)
+      const formatted = extracted.ok ? extracted.formatted : raw
+      const isJson = extracted.ok
+      return {
+        handled: true,
+        outputs: {
+          ...(formatted ? { OUT: formatted, JSON: formatted, TEXT: formatted } : {}),
+          ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
+        },
+        previewText: formatted || undefined,
+        logMessage: isJson ? '已更新 JSON 预览' : '已更新文本预览',
+      }
+}
+
+async function execSaveFile(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const nodeDir = String(step.params?.directory ?? '').trim()
+      const dir = resolveSaveFileDir(nodeDir)
+      const naming = String(step.params?.naming ?? '{date}-{index}')
+      await mkdir(dir, { recursive: true })
+
+      // 收集所有连入的多媒体 / 文件（支持多连接 files#... 端口，同时兼容旧版 image/video/audio/html/text 端口）
+      const incomingItems: Array<{ slot: string; value: string }> = []
+      const seenValues = new Set<string>()
+      const addCandidate = (slot: string, raw?: string) => {
+        const val = (raw ?? '').trim()
+        if (!val) return
+        // 支持多行纯媒体地址列表（例如 ReAct「结果」端口输出多张图片 URL）
+        const lines = val
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+        if (
+          lines.length > 1 &&
+          lines.every(
+            (l) =>
+              !/\s/.test(l) &&
+              (/^(?:https?:\/\/|\/api\/media\/|data:(?:image|video|audio|text\/html))/i.test(l) ||
+                /^[a-zA-Z]:[\\/]/.test(l)),
+          )
+        ) {
+          lines.forEach((line, idx) => {
+            if (!seenValues.has(line)) {
+              seenValues.add(line)
+              incomingItems.push({ slot: `${slot}#${idx + 1}`, value: line })
+            }
+          })
+          return
+        }
+        if (seenValues.has(val)) return
+        seenValues.add(val)
+        incomingItems.push({ slot, value: val })
+      }
+
+      for (const [k, v] of Object.entries(resolvedInputs)) {
+        if (k.startsWith('files#') || k === 'files') {
+          addCandidate(k, v)
+        }
+      }
+      for (const legacyKey of ['video', 'html', 'audio', 'image', 'text', 'in']) {
+        if (resolvedInputs[legacyKey]) {
+          addCandidate(legacyKey, resolvedInputs[legacyKey])
+        }
+      }
+
+      if (incomingItems.length === 0) {
+        throw new Error('「保存文件」未收到任何可保存的输入内容')
+      }
+
+      const savedPaths: string[] = []
+      const usedPaths = new Set<string>()
+      const allocPath = (ext: string, idx: number): string => {
+        let candidate = join(dir, formatFileName(naming, ext, incomingItems.length > 1 ? idx : undefined))
+        let dup = 2
+        while (usedPaths.has(candidate)) {
+          candidate = join(dir, formatFileName(`${naming}-${dup}`, ext, incomingItems.length > 1 ? idx : undefined))
+          dup += 1
+        }
+        usedPaths.add(candidate)
+        return candidate
+      }
+
+      for (let i = 0; i < incomingItems.length; i += 1) {
+        const val = incomingItems[i].value
+        const seq = i + 1
+
+        // 1. 本地缓存媒体 URL（/api/media/...）直接从磁盘读取保存，保留真实扩展名（mp4 / html / png / mp3 等）
+        const localCached = resolveCachedMediaLocalPath(val)
+        if (localCached && existsSync(localCached)) {
+          const extMatch = localCached.match(/\.([a-zA-Z0-9]{1,8})$/)
+          const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
+          const filePath = allocPath(ext, seq)
+          await writeFile(filePath, await readFile(localCached))
+          savedPaths.push(filePath)
+          continue
+        }
+
+        // 2. Data URL（支持视频 / 音频 / 图片 / HTML / 任意二进制）
+        if (val.startsWith('data:')) {
+          const b64Match = val.match(/^data:([^;]+);base64,(.+)$/s)
+          if (b64Match) {
+            const ext = inferExtFromMime(b64Match[1], 'bin')
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, Buffer.from(b64Match[2], 'base64'))
+            savedPaths.push(filePath)
+            continue
+          }
+          const rawMatch = val.match(/^data:([^,;]+),(.*)$/s)
+          if (rawMatch) {
+            const ext = inferExtFromMime(rawMatch[1], 'txt')
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, decodeURIComponent(rawMatch[2]), 'utf-8')
+            savedPaths.push(filePath)
+            continue
+          }
+        }
+
+        // 3. 远程 HTTP(S) URL
+        if (/^https?:\/\/\S+$/i.test(val)) {
+          const resp = await fetch(val)
+          if (resp.ok) {
+            const ct = resp.headers.get('content-type') || ''
+            const cleanUrl = val.split(/[?#]/)[0]
+            const urlExtMatch = cleanUrl.match(/\.([a-zA-Z0-9]{1,6})$/)
+            const ext = inferExtFromMime(ct, urlExtMatch ? urlExtMatch[1].toLowerCase() : 'bin')
+            const arr = await resp.arrayBuffer()
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, Buffer.from(arr))
+            savedPaths.push(filePath)
+            continue
+          }
+        }
+
+        // 4. 本机已有文件路径直接复制
+        if (!val.includes('\n') && val.length < 320 && existsSync(val)) {
+          try {
+            const buf = await readFile(val)
+            const extMatch = val.match(/\.([a-zA-Z0-9]{1,8})$/)
+            const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
+            const filePath = allocPath(ext, seq)
+            await writeFile(filePath, buf)
+            savedPaths.push(filePath)
+            continue
+          } catch {
+            /* fall through to text save */
+          }
+        }
+
+        // 5. 原始 HTML / JSON / 文本内容
+        let ext = 'txt'
+        if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(val)) {
+          ext = 'html'
+        } else if ((val.startsWith('{') && val.endsWith('}')) || (val.startsWith('[') && val.endsWith(']'))) {
+          try {
+            JSON.parse(val)
+            ext = 'json'
+          } catch {
+            ext = 'txt'
+          }
+        }
+        const filePath = allocPath(ext, seq)
+        await writeFile(filePath, val, 'utf-8')
+        savedPaths.push(filePath)
+      }
+
+      return {
+        handled: true,
+        outputs: {
+          FILE: savedPaths[0],
+          FILES: JSON.stringify(savedPaths),
+        },
+        previewText: savedPaths.join('\n'),
+        logMessage:
+          savedPaths.length === 1
+            ? `已保存文件到 ${savedPaths[0]}`
+            : `已保存 ${savedPaths.length} 个文件到 ${dir}`,
+      }
+}
+
+async function execSkillRef(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const dir = paramStr(step, 'skillsDir') || undefined
+      let ids: string[] = []
+      try {
+        const parsed = JSON.parse(paramStr(step, 'selectedSkillIds', '[]')) as unknown
+        if (Array.isArray(parsed)) ids = parsed.map(String).filter(Boolean)
+      } catch {
+        ids = []
+      }
+      const blocks: string[] = []
+      for (const sid of ids) {
+        try {
+          const d = getSkillDetail(sid, dir)
+          blocks.push(`# Skill: ${d.meta.name}\n\n${d.skillMd}`)
+        } catch {
+          /* skip missing */
+        }
+      }
+      const text = blocks.join('\n\n---\n\n')
+      return {
+        handled: true,
+        outputs: { TEXT: text, OUT: text },
+        previewText: text,
+        logMessage: `已加载 ${blocks.length} 个 Skill 技能`,
+      }
+}
+
+async function execTextTree(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      interface TreeNode {
+        id: string
+        title: string
+        content: string
+        locked?: boolean
+        children?: TreeNode[]
+      }
+      const rawJson = paramStr(step, 'treeJson', '[]')
+      let nodes: TreeNode[] = []
+      try {
+        const parsed = JSON.parse(rawJson) as unknown
+        if (Array.isArray(parsed)) nodes = parsed as TreeNode[]
+      } catch {
+        nodes = []
+      }
+      const renderMd = (list: TreeNode[], depth = 1): string[] => {
+        const out: string[] = []
+        for (const item of list) {
+          const hashes = '#'.repeat(Math.min(6, depth))
+          if (item.title?.trim()) out.push(`${hashes} ${item.title.trim()}`)
+          if (item.content?.trim()) out.push(item.content.trim())
+          if (Array.isArray(item.children) && item.children.length > 0) {
+            out.push(...renderMd(item.children, depth + 1))
+          }
+        }
+        return out
+      }
+      const markdown = renderMd(nodes).join('\n\n')
+      const jsonOut = JSON.stringify(nodes, null, 2)
+      return {
+        handled: true,
+        outputs: { TEXT: markdown, JSON: jsonOut, OUT: markdown },
+        previewText: markdown || jsonOut,
+        logMessage: `文本树已输出（${markdown.length} 字）`,
+      }
+}
+
+async function execTaskList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const tableName = paramStr(step, 'tableName') || step.title || '任务列表'
+      const stateFilter = paramStr(step, 'stateFilter')
+      const items = listTasks({
+        tableName,
+        state: stateFilter && stateFilter !== 'all' ? stateFilter : undefined,
+      })
+      const jsonStr = JSON.stringify(items, null, 2)
+      return {
+        handled: true,
+        outputs: { JSON: jsonStr, TEXT: jsonStr, OUT: jsonStr },
+        previewText: jsonStr,
+        logMessage: `任务列表「${tableName}」共 ${items.length} 条任务`,
+      }
+}
+
+export const basicExecutors: Record<string, NodeExecutor> = {
+  'text-input': execTextInput,
+  'image-input': execImageInput,
+  'prompt-template': execPromptTemplate,
+  preview: execPreview,
+  'json-preview': execJsonPreview,
+  'save-file': execSaveFile,
+  'skill-ref': execSkillRef,
+  'text-tree': execTextTree,
+  'task-list': execTaskList,
+}

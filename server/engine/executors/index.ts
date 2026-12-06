@@ -1,0 +1,46 @@
+import type { PlanStep } from '../../../src/types/plan'
+import type { AutoExecuteResult, ExecutorContext, NodeExecutor } from '../llmClient'
+import { agentExecutors } from './agent'
+import { apiExecutors } from './api'
+import { basicExecutors } from './basic'
+import { llmExecutors } from './llm'
+import { mediaExecutors } from './media'
+import { executeFallbackNode } from './publish'
+import { storyboardExecutors } from './storyboard'
+
+const EXECUTOR_REGISTRY = new Map<string, NodeExecutor>(
+  Object.entries({
+    ...basicExecutors,
+    ...llmExecutors,
+    ...apiExecutors,
+    ...agentExecutors,
+    ...storyboardExecutors,
+    ...mediaExecutors,
+  }),
+)
+
+export function registerNodeExecutor(kind: string, executor: NodeExecutor) {
+  EXECUTOR_REGISTRY.set(kind, executor)
+}
+
+export async function runAutoExecutor(
+  step: PlanStep,
+  resolvedInputs: Record<string, string>,
+  runId = 'run-default',
+  onStreamText?: (fullText: string) => void,
+  onStepOutputs?: (outputs: Record<string, string>) => void,
+): Promise<AutoExecuteResult> {
+  const ctx: ExecutorContext = {
+    step,
+    resolvedInputs,
+    runId,
+    onStreamText,
+    onStepOutputs,
+    runSubStep: runAutoExecutor,
+  }
+  const handler = EXECUTOR_REGISTRY.get(step.type)
+  if (handler) {
+    return handler(ctx)
+  }
+  return executeFallbackNode(ctx)
+}

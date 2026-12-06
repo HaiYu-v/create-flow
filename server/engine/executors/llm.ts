@@ -1,0 +1,118 @@
+import { resolveCredential } from '../../credentials'
+import { cacheGeneratedMedia } from '../../mediaCache'
+import { synthesizeEdgeTts, synthesizeOpenAiTts } from '../../ttsRunner'
+import {
+  callAiImage,
+  callAiText,
+  paramStr,
+  type AutoExecuteResult,
+  type ExecutorContext,
+  type NodeExecutor,
+} from '../llmClient'
+
+async function execTextToText(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      return callAiText(resolvedInputs.prompt ?? '', undefined, step, runId, onStreamText)
+
+}
+
+async function execTextToAudio(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const text = (resolvedInputs.text ?? Object.values(resolvedInputs)[0] ?? '').trim()
+      if (!text) {
+        throw new Error(`节点「${step.title}」缺少要合成的文本输入`)
+      }
+      const protocol = paramStr(step, 'ttsProtocol', 'edge')
+      const voice = paramStr(step, 'ttsVoice', paramStr(step, 'voice', 'zh-CN-XiaoxiaoNeural'))
+      const rate = paramStr(step, 'ttsRate', paramStr(step, 'rate', '+0%'))
+      const pitch = paramStr(step, 'ttsPitch', paramStr(step, 'pitch', '+0Hz'))
+      const providerName = paramStr(step, 'ttsProviderName', protocol === 'edge' ? 'Edge TTS' : 'TTS')
+
+      let buf: Buffer
+      if (protocol === 'openai-tts') {
+        const baseURL = paramStr(step, 'ttsBaseURL')
+        const apiKeyEnv = paramStr(step, 'ttsApiKeyEnv')
+        const apiKey = apiKeyEnv ? resolveCredential(apiKeyEnv) ?? '' : ''
+        const model = paramStr(step, 'ttsModel', 'tts-1')
+        buf = await synthesizeOpenAiTts({ text, baseURL, apiKey, model, voice })
+      } else {
+        buf = await synthesizeEdgeTts({ text, voice, rate, pitch })
+      }
+
+      const audioUrl = await cacheGeneratedMedia({
+        kind: 'audio',
+        source: `data:audio/mpeg;base64,${buf.toString('base64')}`,
+        prompt: text,
+        model: `${providerName}:${voice}`,
+        nodeTitle: step.title,
+      })
+
+      return {
+        handled: true,
+        outputs: { AUDIO: audioUrl },
+        logMessage: `${providerName}（${voice}）语音合成完成（${Math.round(buf.byteLength / 1024)} KB）`,
+      }
+}
+
+async function execImageToText(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      return callAiText(
+        paramStr(step, 'question', '描述这张图片的内容'),
+        resolvedInputs.image || undefined,
+        step,
+        runId,
+        onStreamText,
+      )
+
+}
+
+async function execTextToImage(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
+  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const refImages: string[] = []
+      for (const [k, v] of Object.entries(resolvedInputs ?? {})) {
+        if ((k === 'images' || k.startsWith('images#')) && typeof v === 'string' && v.trim()) {
+          for (const part of v.split(/\r?\n/)) {
+            if (part.trim()) refImages.push(part.trim())
+          }
+        }
+      }
+      const staticRefs = paramStr(step, 'refImages')
+      if (staticRefs) {
+        try {
+          const parsed = JSON.parse(staticRefs) as string[]
+          if (Array.isArray(parsed)) {
+            for (const u of parsed) {
+              if (typeof u === 'string' && u.trim()) refImages.push(u.trim())
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      const basePrompt = paramStr(step, 'basePrompt').trim()
+      const dynPrompt = (resolvedInputs.prompt ?? '').trim()
+      let finalPrompt = dynPrompt
+      if (basePrompt) {
+        if (!dynPrompt) {
+          finalPrompt = basePrompt
+        } else if (/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/i.test(basePrompt)) {
+          finalPrompt = basePrompt.replace(/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/gi, dynPrompt)
+        } else if (dynPrompt.includes(basePrompt)) {
+          finalPrompt = dynPrompt
+        } else {
+          finalPrompt = `${basePrompt}\n${dynPrompt}`
+        }
+      }
+      return callAiImage(finalPrompt, step, runId, refImages)
+}
+
+export const llmExecutors: Record<string, NodeExecutor> = {
+  'text-to-text': execTextToText,
+  'text-to-audio': execTextToAudio,
+  'image-to-text': execImageToText,
+  'text-to-image': execTextToImage,
+}
