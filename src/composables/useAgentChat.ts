@@ -74,6 +74,30 @@ export function useAgentChat(props: UseAgentChatProps) {
   const confirm = useConfirmStore()
   const toast = useToastStore()
 
+  const activeSubNodeIds = new Set<string>()
+
+  function setSelfNodeState(next: GraphNodeData['state'], error?: string) {
+    const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+    if (!selfNode) return
+    selfNode.data.state = next
+    selfNode.data.error = error
+  }
+
+  function finishRunningStates(selfTarget: GraphNodeData['state'] = 'idle', selfError?: string) {
+    const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+    if (selfNode && (selfNode.data.state === 'running' || selfTarget === 'done' || selfTarget === 'error')) {
+      selfNode.data.state = selfTarget
+      selfNode.data.error = selfTarget === 'error' ? selfError : undefined
+    }
+    for (const subId of activeSubNodeIds) {
+      const sub = graph.nodes.find((n) => n.id === subId)
+      if (sub && sub.data.state === 'running') {
+        sub.data.state = 'idle'
+      }
+    }
+    activeSubNodeIds.clear()
+  }
+
   function applyLivePatches(patches: Array<{ nodeId: string; key: string; value: string }>) {
     for (const p of patches) {
       if (!p?.nodeId || !p.key) continue
@@ -83,7 +107,15 @@ export function useAgentChat(props: UseAgentChatProps) {
         const st = p.value as GraphNodeData['state']
         if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
           target.data.state = st
-          if (st === 'running' || st === 'done') target.data.error = undefined
+          if (st === 'running') {
+            target.data.error = undefined
+            activeSubNodeIds.add(target.id)
+          } else if (st === 'done') {
+            target.data.error = undefined
+            activeSubNodeIds.delete(target.id)
+          } else {
+            activeSubNodeIds.delete(target.id)
+          }
         }
         continue
       }
@@ -623,6 +655,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       activeAbortController.abort()
       activeAbortController = null
     }
+    sending.value = false
+    liveLog.value = ''
+    finishRunningStates('idle')
   }
 
   onBeforeUnmount(() => {
@@ -686,6 +721,7 @@ export function useAgentChat(props: UseAgentChatProps) {
 
     sending.value = true
     liveLog.value = '[启动] 智能体思考中…'
+    setSelfNodeState('running')
     const controller = new AbortController()
     activeAbortController = controller
     scrollToBottom(true)
@@ -808,6 +844,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         }
         return { ...s, summary: nextSummary, messages: nextMessages }
       })
+      finishRunningStates('done')
       scrollToBottom(false)
     } catch (err) {
       const isAbort =
@@ -834,11 +871,13 @@ export function useAgentChat(props: UseAgentChatProps) {
             ],
           }))
         }
+        finishRunningStates('idle')
         toast.push('info', '已停止生成')
         return
       }
 
       const msg = err instanceof Error ? err.message : String(err)
+      finishRunningStates('error', msg)
       toast.push('error', '智能体对话失败', msg)
       if (!opts.replaceAssistantId) {
         updateActiveSession((s) => ({

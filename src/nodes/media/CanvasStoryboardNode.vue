@@ -40,6 +40,7 @@ import {
   renderPromptTemplateLive,
 } from '@/mappers/workflowMapper'
 import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
+import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -63,6 +64,7 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
+const confirm = useConfirmStore()
 const graph = useGraphStore()
 const models = useModelStore()
 const projects = useProjectStore()
@@ -101,6 +103,69 @@ const gitBranch = ref('main')
 const gitRepoPath = ref('')
 const gitCommits = ref<GitCommitRow[]>([])
 const gitDiffText = ref('')
+const clearingAll = ref(false)
+
+async function handleClearAll() {
+  if (clearingAll.value) return
+  const hasGit = Boolean(connectedGitNode.value && connectedGitNode.value.data.locked !== true)
+  const ok = await confirm.ask({
+    title: '清空当前分镜工作台？',
+    message: `将清空所有分镜（含文案/字幕、分镜代码、语音、音效）、背景音乐 (BGM)、导出缓存${hasGit ? '以及已连入的 Git 提交记录' : ''}，无法恢复。`,
+    confirmLabel: '确认清空',
+    danger: true,
+  })
+  if (!ok) return
+
+  clearingAll.value = true
+  try {
+    // 1. 清空分镜列表（含文案/字幕、代码、语音、音效）、BGM 与导出缓存
+    items.value = []
+    bgmUrl.value = ''
+    graph.updateWidget(props.id, 'htmlUrl', '')
+    graph.updateWidget(props.id, 'videoUrl', '')
+    const curNode = graph.nodes.find((n) => n.id === props.id)
+    if (curNode) {
+      curNode.data.outputs = {}
+      curNode.data.preview = undefined
+      curNode.data.previewText = undefined
+      curNode.data.error = undefined
+      if (curNode.data.state !== 'idle') curNode.data.state = 'idle'
+    }
+
+    // 2. 若上游连入了专供本节点「文案」口的未锁定文本输入节点，一并清空其文案
+    for (const edge of graph.edges) {
+      if (edge.target !== props.id || edge.targetHandle !== 'script') continue
+      const src = graph.nodes.find((n) => n.id === edge.source)
+      if (!src || src.data.kind !== 'text-input' || src.data.locked === true) continue
+      const sharedElsewhere = graph.edges.some((e) => e.source === src.id && e.target !== props.id)
+      if (!sharedElsewhere) {
+        graph.updateWidget(src.id, 'text', '')
+        src.data.outputs = {}
+        src.data.previewText = ''
+      }
+    }
+
+    // 3. 清空已连入的 Git 仓库记录
+    if (hasGit) {
+      const resp = await fetch(`${settings.normalizedUrl}/api/git/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(getGitTargetOpts()),
+      })
+      const data = (await resp.json().catch(() => ({}))) as { error?: string }
+      if (!resp.ok) throw new Error(data.error || `清空 Git 记录失败 (${resp.status})`)
+      gitCommits.value = []
+      gitDiffText.value = ''
+    }
+
+    projects.syncActive(graph.toJSON())
+    toast.push('success', '已清空分镜工作台')
+  } catch (err) {
+    toast.push('error', '清空失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    clearingAll.value = false
+  }
+}
 
 function buildGitCanvasPayload() {
   return {
@@ -1530,6 +1595,19 @@ async function handleRenderVideo() {
               >
                 <GitBranch :size="9.5" />
                 <span>Git</span>
+              </button>
+
+              <button
+                type="button"
+                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-400 transition hover:bg-danger/20 hover:text-danger disabled:opacity-40"
+                :disabled="clearingAll"
+                title="清空文案、分镜代码、语音、音效、BGM 及 Git 记录"
+                @mousedown.stop
+                @click.stop="handleClearAll"
+              >
+                <LoaderCircle v-if="clearingAll" :size="9.5" class="animate-spin" />
+                <Trash2 v-else :size="9.5" />
+                <span>清空</span>
               </button>
 
               <button

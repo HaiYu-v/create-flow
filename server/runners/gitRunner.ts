@@ -340,3 +340,19 @@ export async function gitRestoreCanvas(opts: {
     },
   }
 }
+
+export async function gitClearRepo(opts: {
+  repoDir?: string
+  branch?: string
+  fallbackName?: string
+}): Promise<{ ok: boolean; repoDir: string; branch: string }> {
+  const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
+  for (const target of ['.git', 'shots', 'manifest.json']) {
+    const p = join(repoDir, target)
+    if (existsSync(p)) {
+      rmSync(p, { recursive: true, force: true })
+    }
+  }
+  const { branch } = await ensureGitRepo(opts.repoDir, opts.branch, opts.fallbackName)
+  return { ok: true, repoDir, branch }
+}

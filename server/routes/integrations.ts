@@ -10,6 +10,7 @@ import {
   installDouyinCli,
 } from '../runners/douyinCliRunner'
 import {
+  gitClearRepo,
   gitCommitCanvas,
   gitDiffRepo,
   gitLogRepo,
@@ -245,6 +246,21 @@ export async function handleIntegrationRoutes(ctx: RouteContext): Promise<boolea
         commitHash?: string
       }
       const out = await gitDiffRepo(body ?? {})
+      sendJson(res, 200, out)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/git/clear') {
+    try {
+      const body = (await readJsonBody(req).catch(() => ({}))) as {
+        repoDir?: string
+        branch?: string
+        fallbackName?: string
+      }
+      const out = await gitClearRepo(body ?? {})
       sendJson(res, 200, out)
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
