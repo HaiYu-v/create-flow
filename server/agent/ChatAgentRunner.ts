@@ -275,15 +275,15 @@ export default makeScene2D(function* (view) {
 
       tools.get_canvas_shots = tool({
         description:
-          '查看当前「分镜-canvas」的分镜列表或单个/指定范围分镜详情。不传参数时返回全部分镜的精简摘要（不含 code，防止大列表被截断）；传入 index（1-based）或 startIndex/endIndex 可精准读取指定分镜的完整 TSX 代码、cues、triggers、配音与音效。',
+          '查看当前「分镜-canvas」的分镜列表或单个/指定范围分镜概要（默认不返回完整 code，仅返回 codeLines 行数以节省上下文；查看代码请优先用 grep_canvas_shots / read_canvas_shot_code，仅需整段源码时才传 includeCode: true）。',
         inputSchema: z.object({
-          index: z.number().int().min(1).optional().describe('可选：指定单个分镜序号（1-based），默认返回完整 code 与双轨配置'),
+          index: z.number().int().min(1).optional().describe('可选：指定单个分镜序号（1-based）'),
           startIndex: z.number().int().min(1).optional().describe('可选：分段查询起始序号（1-based，含）'),
           endIndex: z.number().int().min(1).optional().describe('可选：分段查询结束序号（1-based，含）'),
           includeCode: z
             .boolean()
             .optional()
-            .describe('可选：是否包含完整 TSX code（传 index 或范围 ≤ 3 时默认 true，全量查询默认 false）'),
+            .describe('可选：是否包含完整 TSX code（默认 false；请优先用 read_canvas_shot_code 按行读取）'),
         }),
         execute: async ({ index, startIndex, endIndex, includeCode }) => {
           const total = this.workingCanvasShots.length
@@ -301,32 +301,342 @@ export default makeScene2D(function* (view) {
             const s = this.workingCanvasShots[i - 1]
             if (s) slice.push({ shot: s, idx: i })
           }
-          const withCode =
-            includeCode !== undefined ? includeCode : index !== undefined || slice.length <= 3
+          const withCode = includeCode === true
 
           return {
             count: total,
             range: slice.length > 0 ? [slice[0].idx, slice[slice.length - 1].idx] : [],
             includeCode: withCode,
-            shots: slice.map(({ shot: s, idx }) => ({
-              index: idx,
-              id: s.id,
-              name: s.name,
-              subtitle: s.subtitle ?? s.attrs?.['字幕'] ?? s.attrs?.subtitle ?? '',
-              desc: s.desc,
-              animated: s.animated !== false,
-              ...(s.durationSec ? { durationSec: s.durationSec } : {}),
-              ...(s.cues && s.cues.length > 0 ? { cues: s.cues } : {}),
-              ...(s.triggers && s.triggers.length > 0 ? { triggers: s.triggers } : {}),
-              ...(s.lineAudios && s.lineAudios.length > 0 ? { lineAudios: s.lineAudios } : {}),
-              ...(s.audio ? { audio: s.audio } : {}),
-              ...(s.sfx ? { sfx: s.sfx, ...(s.sfxVolume !== undefined ? { sfxVolume: s.sfxVolume } : {}) } : {}),
-              ...(s.attrs && Object.keys(s.attrs).length > 0 ? { attrs: s.attrs } : {}),
-              lockCode: s.lockCode === true,
-              lockAudio: s.lockAudio === true,
-              codeLength: (s.code ?? '').length,
-              ...(withCode ? { code: s.code } : {}),
-            })),
+            shots: slice.map(({ shot: s, idx }) => {
+              const codeStr = s.code ?? ''
+              const codeLines = codeStr ? codeStr.replace(/\r\n/g, '\n').split('\n').length : 0
+              return {
+                index: idx,
+                id: s.id,
+                name: s.name,
+                subtitle: s.subtitle ?? s.attrs?.['字幕'] ?? s.attrs?.subtitle ?? '',
+                desc: s.desc,
+                animated: s.animated !== false,
+                ...(s.durationSec ? { durationSec: s.durationSec } : {}),
+                ...(s.cues && s.cues.length > 0 ? { cues: s.cues } : {}),
+                ...(s.triggers && s.triggers.length > 0 ? { triggers: s.triggers } : {}),
+                ...(s.lineAudios && s.lineAudios.length > 0 ? { lineAudios: s.lineAudios } : {}),
+                ...(s.audio ? { audio: s.audio } : {}),
+                ...(s.sfx ? { sfx: s.sfx, ...(s.sfxVolume !== undefined ? { sfxVolume: s.sfxVolume } : {}) } : {}),
+                ...(s.attrs && Object.keys(s.attrs).length > 0 ? { attrs: s.attrs } : {}),
+                lockCode: s.lockCode === true,
+                lockAudio: s.lockAudio === true,
+                codeLines,
+                codeLength: codeStr.length,
+                ...(withCode ? { code: codeStr } : {}),
+              }
+            }),
+          }
+        },
+      })
+
+      tools.grep_canvas_shots = tool({
+        description:
+          '跨分镜快速检索代码或文案（支持关键词或正则），只返回命中的分镜序号、行号和少量上下文行，大幅节省上下文 token。',
+        inputSchema: z.object({
+          pattern: z.string().min(1).describe('要搜索的关键词或正则表达式'),
+          isRegex: z.boolean().optional().describe('是否按正则表达式匹配，默认 false（字面子串）'),
+          caseSensitive: z.boolean().optional().describe('是否区分大小写，默认 false'),
+          field: z
+            .enum(['code', 'subtitle', 'name', 'desc', 'all'])
+            .optional()
+            .describe('搜索字段，默认 code'),
+          indices: z
+            .array(z.number().int().min(1))
+            .optional()
+            .describe('可选：仅在指定分镜序号（1-based）中搜索'),
+          contextLines: z
+            .number()
+            .int()
+            .min(0)
+            .max(3)
+            .optional()
+            .describe('命中行前后额外显示的上下文行数，默认 1'),
+          maxMatches: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe('最多返回命中条数，默认 40'),
+        }),
+        execute: async ({
+          pattern,
+          isRegex,
+          caseSensitive,
+          field = 'code',
+          indices,
+          contextLines = 1,
+          maxMatches = 40,
+        }) => {
+          let re: RegExp
+          try {
+            const flags = caseSensitive ? '' : 'i'
+            const src = isRegex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            re = new RegExp(src, flags)
+          } catch (err) {
+            return { ok: false, error: `无效正则表达式：${err instanceof Error ? err.message : String(err)}` }
+          }
+
+          const indexSet = indices && indices.length > 0 ? new Set(indices) : null
+          const fieldsToScan: Array<'code' | 'subtitle' | 'name' | 'desc'> =
+            field === 'all' ? ['code', 'subtitle', 'name', 'desc'] : [field]
+
+          const matches: Array<{
+            index: number
+            name: string
+            field: string
+            line: number
+            snippet: string
+          }> = []
+          let truncated = false
+
+          for (let i = 0; i < this.workingCanvasShots.length; i += 1) {
+            const shotIdx = i + 1
+            if (indexSet && !indexSet.has(shotIdx)) continue
+            const s = this.workingCanvasShots[i]
+            for (const f of fieldsToScan) {
+              const raw =
+                f === 'code'
+                  ? s.code ?? ''
+                  : f === 'subtitle'
+                    ? s.subtitle ?? ''
+                    : f === 'name'
+                      ? s.name ?? ''
+                      : s.desc ?? ''
+              if (!raw) continue
+              const lines = raw.replace(/\r\n/g, '\n').split('\n')
+              for (let li = 0; li < lines.length; li += 1) {
+                if (!re.test(lines[li])) continue
+                if (matches.length >= maxMatches) {
+                  truncated = true
+                  break
+                }
+                const from = Math.max(0, li - contextLines)
+                const to = Math.min(lines.length - 1, li + contextLines)
+                const snippet = lines
+                  .slice(from, to + 1)
+                  .map((text, offset) => `${from + offset + 1}: ${text}`)
+                  .join('\n')
+                matches.push({
+                  index: shotIdx,
+                  name: s.name,
+                  field: f,
+                  line: li + 1,
+                  snippet,
+                })
+              }
+              if (truncated) break
+            }
+            if (truncated) break
+          }
+
+          return {
+            ok: true,
+            totalShots: this.workingCanvasShots.length,
+            matchCount: matches.length,
+            truncated,
+            matches,
+          }
+        },
+      })
+
+      tools.read_canvas_shot_code = tool({
+        description:
+          '按行号范围读取单个分镜的 TSX 画面代码（返回带行号的片段与总行数），用于查看和定位待局部修改的代码区间。',
+        inputSchema: z.object({
+          index: z.number().int().min(1).describe('分镜序号（1-based）'),
+          startLine: z.number().int().min(1).optional().describe('起始行号（1-based，含，默认 1）'),
+          endLine: z.number().int().min(1).optional().describe('结束行号（1-based，含，默认最多读取 120 行）'),
+        }),
+        execute: async ({ index, startLine, endLine }) => {
+          const target = this.workingCanvasShots[index - 1]
+          if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
+          const lines = (target.code ?? '').replace(/\r\n/g, '\n').split('\n')
+          const totalLines = lines.length
+          const from = Math.max(1, Math.min(totalLines, startLine ?? 1))
+          const to = Math.max(from, Math.min(totalLines, endLine ?? Math.min(totalLines, from + 119)))
+          const numbered = lines
+            .slice(from - 1, to)
+            .map((line, offset) => `${from + offset}: ${line}`)
+            .join('\n')
+          return {
+            ok: true,
+            index,
+            id: target.id,
+            name: target.name,
+            lockCode: target.lockCode === true,
+            totalLines,
+            startLine: from,
+            endLine: to,
+            hasMore: to < totalLines,
+            code: numbered,
+          }
+        },
+      })
+
+      tools.patch_canvas_shot_code = tool({
+        description:
+          '对单个分镜的 TSX 画面代码做局部精准替换（省去全量重写），支持「原文匹配替换（target + replacement）」或「按行号范围替换（startLine + endLine + replacement）」，一次可提交多处修改并自动过 TSX 编译校验。',
+        inputSchema: z.object({
+          index: z.number().int().min(1).describe('分镜序号（1-based）'),
+          edits: z
+            .array(
+              z.object({
+                target: z.string().optional().describe('原文匹配模式：要替换的精确旧代码片段'),
+                replaceAll: z.boolean().optional().describe('原文匹配时是否替换全部出现处，默认 false（仅替换唯一或首处）'),
+                startLine: z.number().int().min(1).optional().describe('行号模式：起始行号（1-based，含）'),
+                endLine: z.number().int().min(1).optional().describe('行号模式：结束行号（1-based，含）'),
+                replacement: z.string().describe('替换后的新代码（传空字符串表示删除）'),
+              }),
+            )
+            .min(1)
+            .max(30)
+            .describe('按顺序执行的局部修改列表'),
+        }),
+        execute: async ({ index, edits }) => {
+          const target = this.workingCanvasShots[index - 1]
+          if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
+          if (target.lockCode) return { ok: false, error: `第 #${index} 帧代码已锁定，不可修改` }
+
+          let nextCode = (target.code ?? '').replace(/\r\n/g, '\n')
+          let applied = 0
+
+          for (let ei = 0; ei < edits.length; ei += 1) {
+            const ed = edits[ei]
+            if (ed.startLine !== undefined || ed.endLine !== undefined) {
+              const lines = nextCode.split('\n')
+              const from = Math.max(1, ed.startLine ?? 1)
+              const to = Math.min(lines.length, ed.endLine ?? from)
+              if (from > lines.length || from > to) {
+                return {
+                  ok: false,
+                  error: `第 ${ei + 1} 处修改行号范围无效（${from}~${to}，当前共 ${lines.length} 行）`,
+                }
+              }
+              const repLines = ed.replacement === '' ? [] : ed.replacement.replace(/\r\n/g, '\n').split('\n')
+              lines.splice(from - 1, to - from + 1, ...repLines)
+              nextCode = lines.join('\n')
+              applied += 1
+            } else if (typeof ed.target === 'string' && ed.target.length > 0) {
+              const needle = ed.target.replace(/\r\n/g, '\n')
+              if (!nextCode.includes(needle)) {
+                return {
+                  ok: false,
+                  error: `第 ${ei + 1} 处修改未找到匹配片段（请用 read_canvas_shot_code 核对原文或改用 startLine/endLine 行号替换）`,
+                }
+              }
+              if (ed.replaceAll) {
+                nextCode = nextCode.split(needle).join(ed.replacement.replace(/\r\n/g, '\n'))
+              } else {
+                const pos = nextCode.indexOf(needle)
+                nextCode =
+                  nextCode.slice(0, pos) +
+                  ed.replacement.replace(/\r\n/g, '\n') +
+                  nextCode.slice(pos + needle.length)
+              }
+              applied += 1
+            } else {
+              return {
+                ok: false,
+                error: `第 ${ei + 1} 处修改必须提供 target 或 startLine/endLine`,
+              }
+            }
+          }
+
+          try {
+            await compileMotionCanvasScene(nextCode)
+          } catch (err) {
+            return {
+              ok: false,
+              error: `第 #${index} 帧局部修改后 TSX 编译失败（已回滚）：${err instanceof Error ? err.message : String(err)}`,
+            }
+          }
+
+          target.code = nextCode
+          this.syncCanvasShots()
+          this.pushLog(`[分镜-canvas] 已局部修改第 #${index} 帧「${target.name}」（${applied} 处）`)
+          return {
+            ok: true,
+            index,
+            id: target.id,
+            name: target.name,
+            appliedEdits: applied,
+            totalLines: nextCode.split('\n').length,
+          }
+        },
+      })
+
+      tools.batch_patch_canvas_shots = tool({
+        description:
+          '跨多个分镜一键批量局部替换代码（如统一修改主题色、字体、背景色、公共样式等），自动跳过已锁定分镜并逐帧做 TSX 编译校验。',
+        inputSchema: z.object({
+          target: z.string().min(1).describe('要替换的旧代码片段或正则表达式'),
+          replacement: z.string().describe('替换后的新内容'),
+          isRegex: z.boolean().optional().describe('是否按正则表达式全局替换，默认 false'),
+          indices: z
+            .array(z.number().int().min(1))
+            .optional()
+            .describe('可选：仅作用于指定分镜序号（1-based）；不填则作用于所有未锁定分镜'),
+        }),
+        execute: async ({ target: pattern, replacement, isRegex, indices }) => {
+          let re: RegExp | null = null
+          if (isRegex) {
+            try {
+              re = new RegExp(pattern, 'g')
+            } catch (err) {
+              return { ok: false, error: `无效正则表达式：${err instanceof Error ? err.message : String(err)}` }
+            }
+          }
+
+          const indexSet = indices && indices.length > 0 ? new Set(indices) : null
+          const updated: number[] = []
+          const skippedLocked: number[] = []
+          const failed: Array<{ index: number; error: string }> = []
+          const normTarget = pattern.replace(/\r\n/g, '\n')
+          const normRep = replacement.replace(/\r\n/g, '\n')
+
+          for (let i = 0; i < this.workingCanvasShots.length; i += 1) {
+            const shotIdx = i + 1
+            if (indexSet && !indexSet.has(shotIdx)) continue
+            const shot = this.workingCanvasShots[i]
+            const prevCode = (shot.code ?? '').replace(/\r\n/g, '\n')
+            const nextCode = re
+              ? prevCode.replace(re, normRep)
+              : prevCode.split(normTarget).join(normRep)
+            if (nextCode === prevCode) continue
+            if (shot.lockCode) {
+              skippedLocked.push(shotIdx)
+              continue
+            }
+            try {
+              await compileMotionCanvasScene(nextCode)
+              shot.code = nextCode
+              updated.push(shotIdx)
+            } catch (err) {
+              failed.push({
+                index: shotIdx,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            }
+          }
+
+          if (updated.length > 0) {
+            this.syncCanvasShots()
+            this.pushLog(`[分镜-canvas] 已批量局部修改 ${updated.length} 帧`)
+          }
+
+          return {
+            ok: updated.length > 0 || failed.length === 0,
+            updatedCount: updated.length,
+            updatedIndices: updated,
+            ...(skippedLocked.length > 0 ? { skippedLocked } : {}),
+            ...(failed.length > 0 ? { failed } : {}),
           }
         },
       })
@@ -907,7 +1217,7 @@ export default makeScene2D(function* (view) {
           `- 当前挂载在「分镜-canvas」节点（基于 Motion Canvas 2D，画布 ${csb.width}×${csb.height} @ ${csb.fps}fps，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
           '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
           '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
-          '- 可调用 `get_canvas_shots` / `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot` / `delete_canvas_shot` 直接读写与修改每个分镜的 **名称 (`name`)、描述 (`desc`)、字幕 (`subtitle`)、字幕轨 (`cues`)、动画触发轨 (`triggers`)、是否动画 (`animated`)、时长 (`durationSec`)、配音 (`audio` / `lineAudios`)、音效 (`sfx` / `sfxVolume`) 与画面代码 (`code`)**；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚。',
+          '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚。',
           '- 编写规范：每个分镜的画面 `code` 必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d`、`@motion-canvas/core` 与 `@createflow/timeline` 导入，画布中心为 `(0, 0)`；单轴缩放请用 `node().scale.x(...)` / `node().scale.y(...)`（不要用 `scaleX`/`scaleY`）。',
           csb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${csb.prompt.trim()}` : '',
           csb.script?.trim() ? `### 已连入的原始文案\n\n${csb.script.trim()}` : '',
