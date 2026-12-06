@@ -2,8 +2,17 @@ import type { Component } from 'vue'
 import type { ImageCapabilities, ModelKind } from '@/types/model'
 import type { Edge, Node } from '@vue-flow/core'
 
-/** Only four data types travel along edges — the whole graph stays readable. */
-export type PortType = 'TEXT' | 'IMAGE' | 'AUDIO' | 'VIDEO' | 'FILE' | 'SYNC' | 'ANY'
+/** Strict port types: content/media types, MEDIA aggregator, TOOL capability, CONFIG sync. */
+export type PortType =
+  | 'TEXT'
+  | 'IMAGE'
+  | 'AUDIO'
+  | 'VIDEO'
+  | 'HTML'
+  | 'FILE'
+  | 'MEDIA'
+  | 'TOOL'
+  | 'CONFIG'
 
 export type NodeCategory = 'input' | 'generate' | 'transform' | 'output'
 

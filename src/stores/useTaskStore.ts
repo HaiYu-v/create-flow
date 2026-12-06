@@ -102,7 +102,7 @@ export const useTaskStore = defineStore('task', () => {
     if (currentId) {
       void cancelRun(settings.normalizedUrl, currentId)
     }
-    useGraphStore().resetRuntimeState()
+    useGraphStore().stopRunningState()
     status.value = 'idle'
     activeNodeId.value = null
     progress.value = 0
@@ -236,7 +236,16 @@ export const useTaskStore = defineStore('task', () => {
     const graph = useGraphStore()
     const settings = useSettingsStore()
 
-    const canvasSteps = plan.steps.filter((s) => s.type === 'canvas-storyboard' && s.locked !== true)
+    const canvasSteps = plan.steps.filter((s) => {
+      if (s.type !== 'canvas-storyboard') return false
+      if (s.locked !== true) return true
+      // 即使上游分镜节点处于缓存/锁定态，只要下游需要 VIDEO 输出但当前还没有 MP4（例如只有 HTML），也自动触发 HTML→MP4 渲染
+      const node = graph.nodes.find((n) => n.id === s.id)
+      const cachedVideo = String(
+        s.cachedOutputs?.VIDEO ?? node?.data.outputs?.VIDEO ?? node?.data.widgets?.videoUrl ?? '',
+      ).trim()
+      return !cachedVideo
+    })
     if (canvasSteps.length === 0) return
 
     preRunAbort = new AbortController()
@@ -342,6 +351,33 @@ export const useTaskStore = defineStore('task', () => {
 
         if (token !== runToken) return
         step.params = { ...(step.params ?? {}), prebuiltHtmlUrl: res.htmlUrl, videoUrl: res.url }
+        if (step.cachedOutputs) {
+          step.cachedOutputs = {
+            ...step.cachedOutputs,
+            VIDEO: res.url,
+            ...(res.htmlUrl ? { HTML: res.htmlUrl } : {}),
+          }
+        }
+        if (node) {
+          node.data.outputs = {
+            ...(node.data.outputs ?? {}),
+            VIDEO: res.url,
+            ...(res.htmlUrl ? { HTML: res.htmlUrl } : {}),
+          }
+          node.data.state = 'done'
+          node.data.progress = 100
+        }
+        // 若下游预览节点之前缓存了旧数据（如旧 HTML），解除缓存让它用新渲染的 MP4 重新执行
+        for (const downstream of plan.steps) {
+          if (downstream.locked !== true) continue
+          const readsThisVideo = Object.values(downstream.inputs ?? {}).some(
+            ([srcId, srcPort]) => srcId === step.id && srcPort.toUpperCase() === 'VIDEO',
+          )
+          if (readsThisVideo) {
+            downstream.locked = false
+            downstream.cachedOutputs = undefined
+          }
+        }
         if (!existingHtml) {
           graph.updateWidget(step.id, 'htmlUrl', res.htmlUrl)
         }
@@ -455,8 +491,8 @@ export const useTaskStore = defineStore('task', () => {
     // Determine which nodes MUST re-run fresh (never served from cache):
     const forceRerun = new Set<string>([nodeId])
 
-    if (OUTPUT_TYPES.has(targetStep.type)) {
-      // Clicking refresh on a preview/save node means: regenerate its unlocked upstream generator(s).
+    if (targetStep.type === 'preview') {
+      // Clicking refresh on a preview node means: regenerate its unlocked upstream generator(s).
       let foundUnlockedGenerator = false
       const walkToGenerators = (id: string, seen = new Set<string>()) => {
         if (seen.has(id)) return
@@ -556,7 +592,7 @@ export const useTaskStore = defineStore('task', () => {
       steps: subSteps,
     }
 
-    // Reset runtime state only for the non-cached nodes being re-run.
+    // Reset runtime status only for the non-cached nodes being re-run (preserve existing previews until new outputs arrive).
     for (const s of subSteps) {
       if (cachedSteps.has(s.id)) continue
       const node = nodeMap.get(s.id)
@@ -565,9 +601,6 @@ export const useTaskStore = defineStore('task', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
-      node.data.outputs = undefined
-      node.data.preview = undefined
-      node.data.previewText = undefined
     }
 
     closeStream()

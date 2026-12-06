@@ -1,4 +1,5 @@
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
+import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
@@ -54,7 +55,7 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
     return 'TEXT'
   }
   if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
-    return 'ANY'
+    return 'MEDIA'
   }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'TEXT'
@@ -305,7 +306,7 @@ function buildStepForNode(
         promptInputMeta.push({
           inputKey: slotKey,
           label: key,
-          portType: srcPortDef?.type ?? 'ANY',
+          portType: srcPortDef?.type ?? 'MEDIA',
           sourceKind: source.data.kind,
           sourcePort: link[1],
         })
@@ -604,6 +605,7 @@ const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
   'api-filter': new Set(['apiTool', 'tools', 'data']),
   storyboard: new Set(['tools']),
   'canvas-storyboard': new Set(['tools']),
+  ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, new Set(['tools'])])),
 }
 
 function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
@@ -1094,7 +1096,7 @@ export function extractUpstreamInputsForNode(
     const def = NODE_DEFS[src.data.kind]
     const outPortId = outputPortId(src, edge.sourceHandle)
     const outPortDef = def?.outputs.find((o) => o.id === outPortId) ?? def?.outputs[0]
-    const portType = outPortDef?.type ?? 'ANY'
+    const portType = outPortDef?.type ?? 'MEDIA'
     const cached = collectCachedOutputs(src)
     let val = ''
     if (src.data.kind === 'prompt-template') {

@@ -852,3 +852,53 @@ input[type='number']::-webkit-inner-spin-button {
 input[type='number'] {
   appearance: textfield;
 }
+
+/* ---------- running node flowing border glow ---------- */
+@property --cf-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes cf-node-glow-spin {
+  to {
+    --cf-glow-angle: 360deg;
+  }
+}
+
+.node-running-glow {
+  border-color: rgb(86 134 254 / 0.35);
+  box-shadow:
+    0 0 0 1px rgb(86 134 254 / 0.22),
+    0 0 20px -4px rgb(86 134 254 / 0.45),
+    0 0 36px -10px rgb(34 211 238 / 0.3);
+}
+
+.node-running-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  z-index: 2;
+  background: conic-gradient(
+    from var(--cf-glow-angle),
+    transparent 0deg,
+    transparent 210deg,
+    rgb(86 134 254 / 0.35) 250deg,
+    #22d3ee 295deg,
+    #a78bfa 330deg,
+    #ffffff 352deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: cf-node-glow-spin 2.2s linear infinite;
+}

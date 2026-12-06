@@ -45,22 +45,30 @@ export const useProjectStore = defineStore('projects', () => {
   const projects = ref<ProjectRecord[]>([])
   const activeId = ref('')
   const ready = ref(false)
+  const dbHydrated = ref(false)
+  let hydrating = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
 
   const active = computed(() => projects.value.find((item) => item.id === activeId.value) ?? null)
 
+  function writeLocalCache(payload: PersistedProjects) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+      /* storage quota exceeded or unavailable; SQLite remains the source of truth */
+    }
+  }
+
   function persist() {
-    if (!ready.value) return
+    if (!ready.value || hydrating) return
     const payload: PersistedProjects = {
       version: 1,
       activeId: activeId.value,
       projects: projects.value,
     }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
-    } catch {
-      /* storage unavailable */
-    }
+    writeLocalCache(payload)
+    // 必须等后端 SQLite 首屏拉取完成后再写回数据库，防止启动时用陈旧的 localStorage 覆盖掉 SQLite 里已保存的预览结果
+    if (!dbHydrated.value) return
     const settings = useSettingsStore()
     void saveStoredProjects(settings.normalizedUrl, {
       activeId: payload.activeId,
@@ -72,25 +80,42 @@ export const useProjectStore = defineStore('projects', () => {
     const settings = useSettingsStore()
     const saved = await fetchStoredProjects<ProjectRecord>(settings.normalizedUrl)
     if (!saved) return
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
     if (Array.isArray(saved.projects) && saved.projects.length > 0) {
-      projects.value = saved.projects
-      activeId.value = saved.projects.some((item) => item.id === saved.activeId)
-        ? saved.activeId
-        : saved.projects[0].id
-      const current = active.value
-      if (current) {
-        useGraphStore().loadWorkflow(current.workflow)
-        const tabs = useTabsStore()
-        tabs.reset()
-        tabs.open(current.id, current.name)
+      hydrating = true
+      try {
+        projects.value = saved.projects
+        activeId.value = saved.projects.some((item) => item.id === saved.activeId)
+          ? saved.activeId
+          : saved.projects[0].id
+        const current = active.value
+        if (current) {
+          useGraphStore().loadWorkflow(current.workflow)
+          const tabs = useTabsStore()
+          tabs.reset()
+          tabs.open(current.id, current.name)
+        }
+        writeLocalCache({
+          version: 1,
+          activeId: activeId.value,
+          projects: projects.value,
+        })
+      } finally {
+        hydrating = false
+        dbHydrated.value = true
       }
       return
     }
     // First run with an empty SQLite DB: migrate current projects into SQLite.
+    dbHydrated.value = true
     persist()
   }
 
   function schedulePersist() {
+    if (hydrating) return
     if (persistTimer) clearTimeout(persistTimer)
     persistTimer = setTimeout(persist, 350)
   }
@@ -108,26 +133,31 @@ export const useProjectStore = defineStore('projects', () => {
   }
 
   function init() {
-    const saved = read()
-    if (saved) {
-      projects.value = saved.projects
-      activeId.value = saved.projects.some((item) => item.id === saved.activeId)
-        ? saved.activeId
-        : saved.projects[0].id
-    } else {
-      const workflow = createExampleWorkflow()
-      const project = makeProject(workflow.name, workflow)
-      projects.value = [project]
-      activeId.value = project.id
+    hydrating = true
+    try {
+      const saved = read()
+      if (saved) {
+        projects.value = saved.projects
+        activeId.value = saved.projects.some((item) => item.id === saved.activeId)
+          ? saved.activeId
+          : saved.projects[0].id
+      } else {
+        const workflow = createExampleWorkflow()
+        const project = makeProject(workflow.name, workflow)
+        projects.value = [project]
+        activeId.value = project.id
+      }
+      ready.value = true
+      useGraphStore().loadWorkflow(active.value!.workflow)
+      useTabsStore().open(active.value!.id, active.value!.name)
+    } finally {
+      hydrating = false
     }
-    ready.value = true
-    useGraphStore().loadWorkflow(active.value!.workflow)
-    useTabsStore().open(active.value!.id, active.value!.name)
-    persist()
   }
 
   /** Write the canvas back into the active project (called on every change). */
   function syncActive(workflow: SerializedWorkflow) {
+    if (hydrating) return
     const project = active.value
     if (!project) return
     project.workflow = workflow

@@ -237,6 +237,7 @@ const summary = computed(() => {
           ? 'border-warn/40 hover:border-warn/65'
           : 'border-line hover:border-line-strong',
       waiting && 'border-warn/60 shadow-[0_0_0_1px_rgba(247,173,49,0.2)]',
+      running && 'node-running-glow',
       failed && 'border-danger/50',
     ]"
     :style="nodeStyle"
@@ -250,14 +251,14 @@ const summary = computed(() => {
         v-for="port in topInputs"
         :key="`top-in-${port.id}`"
         class="pointer-events-auto relative flex flex-col items-center"
-        :title="port.type === 'SYNC' ? `${port.label}（同步输入）` : `${port.label}（工具接入）`"
+        :title="port.type === 'CONFIG' ? `${port.label}（配置同步）` : `${port.label}（工具接入）`"
       >
         <Handle
           type="target"
           :position="Position.Top"
           :id="port.id"
           :style="{
-            '--handle-color': port.type === 'SYNC' ? PORT_COLORS.SYNC : '#a78bfa',
+            '--handle-color': PORT_COLORS[port.type],
             top: '-4px',
             left: '50%',
             transform: 'translateX(-50%)',
@@ -266,7 +267,7 @@ const summary = computed(() => {
         <span
           class="mt-1 rounded-b-md px-1.5 py-[1px] text-[8.5px] leading-tight"
           :class="
-            port.type === 'SYNC'
+            port.type === 'CONFIG'
               ? 'bg-cyan-400/15 text-cyan-300'
               : 'bg-violet/15 text-violet'
           "
@@ -278,14 +279,14 @@ const summary = computed(() => {
         v-for="port in topOutputs"
         :key="`top-out-${port.id}`"
         class="pointer-events-auto relative flex flex-col items-center"
-        :title="port.type === 'SYNC' ? `${port.label}（双向同步）` : `${port.label}（作为工具连入 ReAct / 智能体）`"
+        :title="port.type === 'CONFIG' ? `${port.label}（双向配置同步）` : `${port.label}（工具：仅可连入 ReAct / 智能体 / 分镜）`"
       >
         <Handle
           type="source"
           :position="Position.Top"
           :id="port.id"
           :style="{
-            '--handle-color': port.type === 'SYNC' ? PORT_COLORS.SYNC : '#a78bfa',
+            '--handle-color': PORT_COLORS[port.type],
             top: '-4px',
             left: '50%',
             transform: 'translateX(-50%)',
@@ -294,7 +295,7 @@ const summary = computed(() => {
         <span
           class="mt-1 rounded-b-md px-1.5 py-[1px] text-[8.5px] leading-tight"
           :class="
-            port.type === 'SYNC'
+            port.type === 'CONFIG'
               ? 'bg-cyan-400/15 text-cyan-300'
               : 'bg-violet/15 text-violet'
           "

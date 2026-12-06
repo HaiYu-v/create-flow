@@ -57,9 +57,41 @@ export const PORT_COLORS: Record<PortType, string> = {
   IMAGE: '#e879f9',
   AUDIO: '#f7ad31',
   VIDEO: '#4ed17e',
-  FILE: '#81858c',
-  SYNC: '#22d3ee',
-  ANY: '#adb2b8',
+  HTML: '#fb923c',
+  FILE: '#94a3b8',
+  MEDIA: '#e2e8f0',
+  TOOL: '#a78bfa',
+  CONFIG: '#22d3ee',
+}
+
+export const PORT_LABELS: Record<PortType, string> = {
+  TEXT: '文本',
+  IMAGE: '图片',
+  AUDIO: '音频',
+  VIDEO: '视频',
+  HTML: 'HTML',
+  FILE: '文件',
+  MEDIA: '多媒体',
+  TOOL: '工具',
+  CONFIG: '配置',
+}
+
+const MEDIA_FAMILY = new Set<PortType>(['TEXT', 'IMAGE', 'AUDIO', 'VIDEO', 'HTML', 'FILE'])
+
+/** 端口连线兼容判定：不同类型禁连，仅 MEDIA（多媒体）可与内容/媒体族互通；TOOL / CONFIG 严格隔离。 */
+export function canConnectPort(source: PortType, target: PortType): boolean {
+  if (source === target) return true
+  if (source === 'MEDIA' && MEDIA_FAMILY.has(target)) return true
+  if (target === 'MEDIA' && MEDIA_FAMILY.has(source)) return true
+  return false
+}
+
+/** 兼容旧画布存储的 ANY / SYNC 端口类型。 */
+export function normalizeLegacyPortType(raw: unknown, fallback: PortType = 'TEXT'): PortType {
+  if (raw === 'SYNC') return 'CONFIG'
+  if (raw === 'ANY') return fallback
+  if (typeof raw === 'string' && raw in PORT_COLORS) return raw as PortType
+  return fallback
 }
 
 const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEntries(
@@ -77,7 +109,8 @@ const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEn
       description: `接收「作品预览」输出的完整作品数据，自动向「${p.platformName}」发布（串行防抢焦点）。`,
       width: 296,
       inputs: [
-        { id: 'work', label: '预览数据', type: 'ANY' as PortType },
+        { id: 'tools', label: '工具', type: 'TOOL' as PortType, optional: true, multiple: true, placement: 'top' as const },
+        { id: 'work', label: '预览数据', type: 'MEDIA' as PortType },
       ],
       outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
       widgets: [
@@ -141,13 +174,13 @@ const PREVIEW_WORK_NODE_DEFS = Object.fromEntries(
       description: `模拟${spec.platformName}真实客户端界面预览待发布作品效果（支持视频/多图封面、标题、正文、话题与作者展示），并透传数据供下游发布节点使用。`,
       width: spec.layout === 'bilibili-video' || spec.layout === 'wechat-article' ? 356 : 316,
       inputs: [
-        { id: 'media', label: '媒体/图文', type: 'ANY' as PortType, optional: true, multiple: true },
+        { id: 'media', label: '媒体/图文', type: 'MEDIA' as PortType, optional: true, multiple: true },
         { id: 'cover', label: '封面', type: 'IMAGE' as PortType, optional: true },
         { id: 'title', label: '标题', type: 'TEXT' as PortType, optional: true },
         { id: 'content', label: '正文/文案', type: 'TEXT' as PortType, optional: true },
         { id: 'tags', label: '话题/标签', type: 'TEXT' as PortType, optional: true },
       ],
-      outputs: [{ id: 'OUT', label: '预览数据', type: 'ANY' as PortType }],
+      outputs: [{ id: 'OUT', label: '预览数据', type: 'MEDIA' as PortType }],
       widgets: [
         { key: 'author', label: '作者昵称', kind: 'text' as const, default: spec.defaultAuthor },
         { key: 'title', label: '标题', kind: 'text' as const, default: '', placeholder: '可由上游连入或手动填写' },
@@ -220,7 +253,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     outputs: [
       { id: 'IMAGE', label: '图片', type: 'IMAGE' },
-      { id: 'IMAGE_TOOL', label: '生图工具', type: 'ANY', placement: 'top' },
+      { id: 'IMAGE_TOOL', label: '生图工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '模型', kind: 'model', modelKind: 'image', default: '' },
@@ -332,7 +365,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     inputs: [{ id: 'text', label: '文本', type: 'TEXT' }],
     outputs: [
       { id: 'AUDIO', label: '语音', type: 'AUDIO' },
-      { id: 'AUDIO_TOOL', label: '语音工具', type: 'ANY', placement: 'top' },
+      { id: 'AUDIO_TOOL', label: '语音工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'ttsProvider', label: 'TTS 服务', kind: 'select', default: '', options: [] },
@@ -351,7 +384,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '基于智能体的分镜工作台，支持对话拆解与编辑分镜，可将「生图」「生成语音」「记忆」「知识库」等作为工具连入顶部工具口，自动生成画面、配音并合成带字幕视频。',
     width: 840,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
@@ -359,9 +392,9 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     widgets: [
       { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 24, min: 2, max: 50, step: 1 },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'textModel', label: '分镜文本模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 24, min: 2, max: 50, step: 1 },
+      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'toolNotes', label: '工具备注', kind: 'textarea', rows: 2, default: '{}' },
       { key: 'imageConcurrency', label: '生图并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
       { key: 'autoGenerateImage', label: '自动生图', kind: 'toggle', default: false },
@@ -409,12 +442,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       '基于 Motion Canvas 的代码动效分镜工作台：将视频拆解为多个独立 Motion Canvas 2D 分镜，支持单分镜预览/编辑、AI 对话编写与修改动效，最终统一合成独立 HTML 或 MP4 视频。',
     width: 860,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'HTML', label: 'HTML', type: 'TEXT' },
+      { id: 'HTML', label: 'HTML', type: 'HTML' },
       { id: 'VIDEO', label: '视频', type: 'VIDEO' },
     ],
     widgets: [
@@ -450,7 +483,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     outputs: [
       { id: 'TEXT', label: '视频理解', type: 'TEXT' },
       { id: 'SHEETS', label: '宫格图集', type: 'TEXT' },
-      { id: 'VIDEO_READ_TOOL', label: '读视频技能', type: 'ANY', placement: 'top' },
+      { id: 'VIDEO_READ_TOOL', label: '读视频技能', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
@@ -475,14 +508,14 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       '使用本机 faster-whisper（CUDA 显卡加速）识别视频或音频字幕，输出 SRT、纯文本与时间轴分段；可作为工具连入智能体或 ReAct。',
     width: 340,
     inputs: [
-      { id: 'media', label: '视频/音频', type: 'ANY', optional: true },
+      { id: 'media', label: '视频/音频', type: 'MEDIA', optional: true },
       { id: 'prompt', label: '提示词', type: 'TEXT', optional: true },
     ],
     outputs: [
       { id: 'SRT', label: 'SRT 字幕', type: 'TEXT' },
       { id: 'TEXT', label: '纯文本', type: 'TEXT' },
       { id: 'SEGMENTS', label: '分段 JSON', type: 'TEXT' },
-      { id: 'SUBTITLE_ASR_TOOL', label: '字幕识别工具', type: 'ANY', placement: 'top' },
+      { id: 'SUBTITLE_ASR_TOOL', label: '字幕识别工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       {
@@ -515,7 +548,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 340,
     inputs: [
       { id: 'url', label: '链接', type: 'TEXT', optional: true },
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
     ],
     outputs: [
       { id: 'VIDEO', label: '视频', type: 'VIDEO' },
@@ -524,7 +557,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     widgets: [
       { key: 'url', label: '视频链接', kind: 'text', default: '', placeholder: '粘贴视频网页链接或直链（连入「链接」端口时优先使用上游）' },
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 12, min: 2, max: 30, step: 1 },
+      { key: 'maxSteps', label: '最大步数', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'quality', label: '画质偏好', kind: 'select', default: 'best', options: ['best', '1080p', '720p'] },
     ],
   },
@@ -538,7 +571,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '专业多轨视频剪辑工作台：WebAV 60fps 实时画布拖拽缩放、音频波形时间轴与本机 FFmpeg 高质量导出。',
     width: 340,
     inputs: [
-      { id: 'media', label: '素材/分镜', type: 'ANY', optional: true, multiple: true },
+      { id: 'media', label: '素材/分镜', type: 'MEDIA', optional: true, multiple: true },
       { id: 'audio', label: '配音/BGM', type: 'AUDIO', optional: true, multiple: true },
     ],
     outputs: [{ id: 'VIDEO', label: '视频', type: 'VIDEO' }],
@@ -567,9 +600,9 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 620,
     inputs: [],
     outputs: [
-      { id: 'OUT', label: '素材', type: 'ANY' },
+      { id: 'OUT', label: '素材', type: 'MEDIA' },
       { id: 'TEXT', label: '素材清单', type: 'TEXT' },
-      { id: 'MATERIAL_TOOL', label: '素材工具', type: 'ANY', placement: 'top' },
+      { id: 'MATERIAL_TOOL', label: '素材工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'selectedAssets', label: '已选素材', kind: 'text', default: '[]' },
@@ -589,7 +622,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     ],
     outputs: [
       { id: 'TEXT', label: '提取结果', type: 'TEXT' },
-      { id: 'MATERIAL_TOOL', label: '提取工具', type: 'ANY', placement: 'top' },
+      { id: 'MATERIAL_TOOL', label: '提取工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
@@ -608,12 +641,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '配置具备 MCP 能力的 AI（如 DSH），根据提示词调用 mcp__material__* 工具将素材超链接与元数据存入素材库，也可作为 ReAct 工具连入智能体。',
     width: 304,
     inputs: [
-      { id: 'media', label: '素材链接/文件', type: 'ANY', optional: true },
+      { id: 'media', label: '素材链接/文件', type: 'MEDIA', optional: true },
       { id: 'content', label: '素材信息/文案', type: 'TEXT', optional: true },
     ],
     outputs: [
       { id: 'TEXT', label: '存入结果', type: 'TEXT' },
-      { id: 'MATERIAL_TOOL', label: '存入工具', type: 'ANY', placement: 'top' },
+      { id: 'MATERIAL_TOOL', label: '存入工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'agentModel', label: '执行 AI（MCP）', kind: 'model', modelKind: 'text', default: '' },
@@ -633,7 +666,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     inputs: [],
     outputs: [
       { id: 'JSON', label: '任务 JSON', type: 'TEXT' },
-      { id: 'TASK_TOOL', label: '任务工具', type: 'ANY', placement: 'top' },
+      { id: 'TASK_TOOL', label: '任务工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'tableName', label: '任务表名', kind: 'text', default: '' },
@@ -657,7 +690,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     outputs: [
       { id: 'TEXT', label: 'Markdown', type: 'TEXT' },
       { id: 'JSON', label: '树 JSON', type: 'TEXT' },
-      { id: 'TEXT_TREE_TOOL', label: '文本树工具', type: 'ANY', placement: 'top' },
+      { id: 'TEXT_TREE_TOOL', label: '文本树工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '生成模型', kind: 'model', modelKind: 'text', default: '' },
@@ -676,7 +709,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     inputs: [],
     outputs: [
       { id: 'TEXT', label: '技能指令', type: 'TEXT' },
-      { id: 'SKILL_TOOL', label: '技能工具', type: 'ANY', placement: 'top' },
+      { id: 'SKILL_TOOL', label: '技能工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'skillsDir', label: '技能目录', kind: 'text', default: '' },
@@ -713,12 +746,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '通用 HTTP API 请求节点：支持自定义方法、请求头、密钥注入、JSON 字段提取以及多条并发池执行。',
     width: 316,
     inputs: [
-      { id: 'data', label: '数据', type: 'ANY', optional: true, multiple: true },
+      { id: 'data', label: '数据', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
       { id: 'JSON', label: '响应 JSON', type: 'TEXT' },
-      { id: 'API_TOOL', label: 'API 工具', type: 'ANY', placement: 'top' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
+      { id: 'API_TOOL', label: 'API 工具', type: 'TOOL', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'CONFIG', placement: 'top' },
     ],
     widgets: [
       { key: 'method', label: '方法', kind: 'select', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
@@ -745,18 +778,18 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: 'ReAct 智能数据筛选节点：把连入的 API 请求组件作为工具自主调用（支持多页翻页），按外部输入的筛选要求保留符合条件的数据。',
     width: 348,
     inputs: [
-      { id: 'apiTool', label: 'API 工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
+      { id: 'apiTool', label: 'API 工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'criteria', label: '筛选要求', type: 'TEXT' },
     ],
     outputs: [
       { id: 'JSON', label: '筛选 JSON', type: 'TEXT' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'CONFIG', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '判断模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'apiDoc', label: 'API 调用说明', kind: 'textarea', rows: 3, default: '', placeholder: '例如：分页参数为 page（从 1 开始）或 cursor（取上一页 data.cursor），当 has_more 为 false 时停止' },
       { key: 'maxKeep', label: '最多保留', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
-      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 15, min: 2, max: 50, step: 1 },
+      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
     ],
   },
@@ -771,7 +804,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 268,
     inputs: [],
     outputs: [
-      { id: 'EGO', label: 'Ego 工具', type: 'ANY', placement: 'top' },
+      { id: 'EGO', label: 'Ego 工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 60, min: 10, max: 300, step: 10 },
@@ -788,12 +821,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '通用 ReAct 循环节点：支持同时连入多个文本、图片、视频、音频或文件作为多元输入，并挂载任意工具/技能自主推理执行。',
     width: 312,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
-      { id: 'prompt', label: '多元输入', type: 'ANY', multiple: true },
+      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
+      { id: 'prompt', label: '多元输入', type: 'MEDIA', multiple: true },
     ],
     outputs: [
       { id: 'TEXT', label: '输出', type: 'TEXT' },
-      { id: 'OUT', label: '结果', type: 'ANY' },
+      { id: 'OUT', label: '结果', type: 'MEDIA' },
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
@@ -809,8 +842,8 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '基于 ReAct 的多轮对话智能体：内置对话框，每次对话触发 ReAct 工具循环，支持多会话切换、清空与 AI 压缩聊天记录；可连入记忆、Python、API、Ego、JSON 预览等工具。',
     width: 440,
     inputs: [
-      { id: 'tools', label: '工具', type: 'ANY', optional: true, multiple: true, placement: 'top' },
-      { id: 'prompt', label: '多元输入', type: 'ANY', optional: true, multiple: true },
+      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
+      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [],
     widgets: [
@@ -830,7 +863,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 328,
     inputs: [],
     outputs: [
-      { id: 'MEMORY', label: '记忆工具', type: 'ANY', placement: 'top' },
+      { id: 'MEMORY', label: '记忆工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'writePrompt', label: '写入提示词', kind: 'textarea', rows: 2, default: '', placeholder: '规定智能体写入/更新记忆时应遵循的格式、重点或禁忌…' },
@@ -850,7 +883,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 312,
     inputs: [],
     outputs: [
-      { id: 'SYSTEM_PROMPT', label: '系统提示词', type: 'ANY', placement: 'top' },
+      { id: 'SYSTEM_PROMPT', label: '系统提示词', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       {
@@ -874,7 +907,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 328,
     inputs: [],
     outputs: [
-      { id: 'SCRIPTS', label: '脚本工具', type: 'ANY', placement: 'top' },
+      { id: 'SCRIPTS', label: '脚本工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'scriptsDir', label: '脚本目录', kind: 'text', default: '', placeholder: '留空使用全局设置目录' },
@@ -892,7 +925,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 300,
     inputs: [],
     outputs: [
-      { id: 'GIT', label: 'Git 工具', type: 'ANY', placement: 'top' },
+      { id: 'GIT', label: 'Git 工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'repoDir', label: '仓库目录', kind: 'text', default: '', placeholder: '留空自动创建本地 Git 仓库' },
@@ -911,7 +944,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     width: 268,
     inputs: [],
     outputs: [
-      { id: 'DOUYIN', label: '抖音工具', type: 'ANY', placement: 'top' },
+      { id: 'DOUYIN', label: '抖音工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：补充查询偏好或使用约束…' },
@@ -930,7 +963,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
       { id: 'query', label: '查询文本', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'KB_TOOL', label: '知识库工具', type: 'ANY', placement: 'top' },
+      { id: 'KB_TOOL', label: '知识库工具', type: 'TOOL', placement: 'top' },
       { id: 'TEXT', label: '检索结果', type: 'TEXT' },
     ],
     widgets: [
@@ -975,8 +1008,8 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     icon: Eye,
     description: '查看并透传任意图片、视频、语音或文本结果，配合锁定可作为工作流缓存节点。',
     width: 320,
-    inputs: [{ id: 'in', label: '输入', type: 'ANY', optional: true }],
-    outputs: [{ id: 'OUT', label: '输出', type: 'ANY' }],
+    inputs: [{ id: 'in', label: '输入', type: 'MEDIA', optional: true }],
+    outputs: [{ id: 'OUT', label: '输出', type: 'MEDIA' }],
     widgets: [],
   },
 
@@ -989,12 +1022,12 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '通用 JSON 可视化预览节点：支持表格视图（图片/Markdown/排序/列宽/AI 配置）、树形折叠与源码视图，支持表格配置双向同步与数据透传。',
     width: 380,
     inputs: [
-      { id: 'in', label: '输入', type: 'ANY', optional: true },
+      { id: 'in', label: '输入', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'OUT', label: '输出', type: 'ANY' },
-      { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'ANY', placement: 'top' },
-      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'SYNC', placement: 'top' },
+      { id: 'OUT', label: '输出', type: 'TEXT' },
+      { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'TOOL', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'CONFIG', placement: 'top' },
     ],
     widgets: [
       { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
@@ -1010,7 +1043,7 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
     description: '支持同时连入多种、多类型文件（视频/HTML/图片/音频/文本等），批量保存到全局或指定目录。',
     width: 260,
     inputs: [
-      { id: 'files', label: '多媒体 / 文件', type: 'ANY', optional: true, multiple: true },
+      { id: 'files', label: '多媒体 / 文件', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [],
     widgets: [

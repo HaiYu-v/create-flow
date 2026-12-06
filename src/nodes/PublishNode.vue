@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { CheckCircle2, Globe, Monitor, ShieldCheck } from '@lucide/vue'
+import { Check, CheckCircle2, Copy, Globe, Monitor, ShieldCheck } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import ReactToolList from '@/components/ReactToolList.vue'
+import { useReactNode } from '@/composables/useReactNode'
 import type { PublishMode } from '@/data/publishPlatforms'
 import {
   BROWSER_SPECS,
@@ -228,11 +230,44 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   }
 })
 
-const receiptText = computed(() => props.data.outputs?.TEXT || props.data.previewText || '')
+const { connectedTools, toolBadgeClass, getToolNote, setToolNote, statusLabel } = useReactNode(
+  () => props.id,
+  () => props.data,
+  { toolHandles: ['tools'], preferOnlineModel: true },
+)
+
+const executionLog = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
+
+const copied = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyLog() {
+  if (!executionLog.value) return
+  try {
+    await navigator.clipboard.writeText(executionLog.value)
+    copied.value = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      copied.value = false
+    }, 1500)
+  } catch {
+    /* ignore */
+  }
+}
 </script>
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 头部右上角：已连接工具浮窗 -->
+    <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+      />
+    </template>
+
     <template #widgets>
       <div class="nodrag nopan mt-2 space-y-2" @mousedown.stop>
         <!-- 上游预览数据状态 -->
@@ -361,13 +396,38 @@ const receiptText = computed(() => props.data.outputs?.TEXT || props.data.previe
           />
         </div>
 
-        <!-- 发布回执 -->
+        <!-- 执行情况（实时同步 ReAct 执行日志） -->
         <div
-          v-if="receiptText"
-          class="max-h-[84px] select-text overflow-y-auto rounded-lg bg-ui-950/90 px-2 py-1.5 text-[10px] leading-relaxed text-ui-300"
+          class="nodrag nopan flex flex-col overflow-hidden rounded-lg bg-ui-950/95"
+          :class="data.height ? 'min-h-[84px] flex-1' : 'h-[120px]'"
+          @mousedown.stop
           @wheel.stop
         >
-          {{ receiptText }}
+          <div class="flex shrink-0 items-center justify-between bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400">
+            <span class="mono">执行情况 · {{ statusLabel }}</span>
+            <button
+              v-if="executionLog"
+              type="button"
+              class="flex size-4 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              :title="copied ? '已复制' : '复制执行日志'"
+              @click.stop="copyLog"
+            >
+              <Check v-if="copied" :size="9.5" class="text-emerald-400" />
+              <Copy v-else :size="9.5" />
+            </button>
+          </div>
+          <div class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
+            <pre
+              v-if="executionLog"
+              class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-200"
+            >{{ executionLog }}</pre>
+            <div v-else-if="data.error" class="text-[9.5px] leading-relaxed text-danger">
+              {{ data.error }}
+            </div>
+            <div v-else class="flex h-full items-center justify-center text-[9.5px] text-ui-600">
+              等待连入作品预览数据并运行…
+            </div>
+          </div>
         </div>
       </div>
     </template>

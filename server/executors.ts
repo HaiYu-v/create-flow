@@ -506,16 +506,59 @@ async function callAiImage(
   }
 
   const model = paramStr(step, 'model', process.env.CREATEFLOW_IMAGE_MODEL || 'dall-e-3')
-  const ratio = paramStr(step, 'aspectRatio', '1:1')
-  const clarity = paramStr(step, 'clarity', '1K')
+  const ratio = paramStr(step, 'aspectRatio', '1:1').trim() || '1:1'
+  const clarity = paramStr(step, 'clarity', '1K').trim().toUpperCase()
   const count = Math.max(1, Math.min(20, Math.round(Number(step.params?.count ?? 1) || 1)))
   const concurrency = Math.max(1, Math.min(20, Math.round(Number(step.params?.concurrency ?? 5) || 5)))
-  const size =
-    ratio === '16:9' || ratio === '3:2' || ratio === '4:3'
-      ? '1536x1024'
-      : ratio === '9:16' || ratio === '2:3' || ratio === '3:4'
-        ? '1024x1536'
-        : '1024x1024'
+
+  const resolveExactImageSize = (r: string, c: string): string => {
+    const table: Record<string, Record<string, string>> = {
+      '1K': {
+        '1:1': '1024x1024',
+        '4:3': '1152x864',
+        '3:4': '864x1152',
+        '16:9': '1280x720',
+        '9:16': '720x1280',
+        '3:2': '1248x832',
+        '2:3': '832x1248',
+      },
+      '2K': {
+        '1:1': '2048x2048',
+        '4:3': '2048x1536',
+        '3:4': '1536x2048',
+        '16:9': '2560x1440',
+        '9:16': '1440x2560',
+        '3:2': '2304x1536',
+        '2:3': '1536x2304',
+      },
+      '4K': {
+        '1:1': '4096x4096',
+        '4:3': '4096x3072',
+        '3:4': '3072x4096',
+        '16:9': '3840x2160',
+        '9:16': '2160x3840',
+        '3:2': '3840x2560',
+        '2:3': '2560x3840',
+      },
+    }
+    const tier = table[c] ?? table['1K']
+    if (tier[r]) return tier[r]
+    // 动态解析任意自定义比例（如 21:9 / 5:4），按 16 像素对齐
+    const m = r.match(/^(\d+(?:\.\d+)?)\s*[:xX]\s*(\d+(?:\.\d+)?)$/)
+    if (m) {
+      const rw = Number(m[1])
+      const rh = Number(m[2])
+      if (rw > 0 && rh > 0) {
+        const baseArea = c === '4K' ? 3840 * 2160 : c === '2K' ? 2048 * 1536 : 1024 * 1024
+        const h = Math.max(256, Math.round(Math.sqrt(baseArea * (rh / rw)) / 16) * 16)
+        const w = Math.max(256, Math.round((h * (rw / rh)) / 16) * 16)
+        return `${w}x${h}`
+      }
+    }
+    return tier['1:1']
+  }
+
+  const size = resolveExactImageSize(ratio, clarity)
 
   const uniqueRefs = Array.from(new Set(refImages.map((s) => s.trim()).filter(Boolean)))
   const loadedRefBlobs =
@@ -531,42 +574,43 @@ async function callAiImage(
       runId,
       count > 1 ? `${runId}-${step.id}-${index + 1}` : `${runId}-${step.id}`,
     )
-    let resp: Response | null = null
 
-    if (loadedRefBlobs.length > 0) {
-      const form = new FormData()
-      form.append('model', model)
-      form.append('prompt', prompt)
-      form.append('size', size)
-      form.append('n', '1')
-      if (clarity === '2K' || clarity === '4K') {
-        form.append('quality', 'high')
-      }
-      if (step.params?.transparent === true) {
-        form.append('background', 'transparent')
-      }
-      const fieldName = loadedRefBlobs.length > 1 ? 'image[]' : 'image'
-      loadedRefBlobs.forEach((b, idx) => {
-        form.append(fieldName, b.blob, `ref-${idx + 1}-${b.filename}`)
-      })
+    const sendRequest = async (reqSize: string): Promise<Response> => {
+      if (loadedRefBlobs.length > 0) {
+        const form = new FormData()
+        form.append('model', model)
+        form.append('prompt', prompt)
+        form.append('size', reqSize)
+        form.append('aspect_ratio', ratio)
+        form.append('n', '1')
+        if (clarity === '2K' || clarity === '4K') {
+          form.append('quality', 'high')
+        }
+        if (step.params?.transparent === true) {
+          form.append('background', 'transparent')
+        }
+        const fieldName = loadedRefBlobs.length > 1 ? 'image[]' : 'image'
+        loadedRefBlobs.forEach((b, idx) => {
+          form.append(fieldName, b.blob, `ref-${idx + 1}-${b.filename}`)
+        })
 
-      const editResp = await fetcher(`${cfg.baseUrl}/images/edits`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.apiKey}`,
-        },
-        body: form,
-      })
-      if (editResp.status !== 404 && editResp.status !== 405) {
-        resp = editResp
+        const editResp = await fetcher(`${cfg.baseUrl}/images/edits`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          body: form,
+        })
+        if (editResp.status !== 404 && editResp.status !== 405) {
+          return editResp
+        }
       }
-    }
 
-    if (!resp) {
       const payload: Record<string, unknown> = {
         model,
         prompt,
-        size,
+        size: reqSize,
+        aspect_ratio: ratio,
         n: 1,
       }
       if (clarity === '2K' || clarity === '4K') {
@@ -581,7 +625,7 @@ async function callAiImage(
           loadedRefBlobs.length > 0 ? loadedRefBlobs.map((b) => b.dataUrl) : uniqueRefs
       }
 
-      resp = await fetcher(`${cfg.baseUrl}/images/generations`, {
+      return fetcher(`${cfg.baseUrl}/images/generations`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -590,6 +634,8 @@ async function callAiImage(
         body: JSON.stringify(payload),
       })
     }
+
+    const resp = await sendRequest(size)
 
     if (!resp.ok) {
       const body = await resp.text()
@@ -1685,7 +1731,7 @@ export async function runAutoExecutor(
       const rawMaxKeep = Number(step.params?.maxKeep)
       const maxKeep = Number.isFinite(rawMaxKeep) && rawMaxKeep > 0 ? Math.min(500, Math.round(rawMaxKeep)) : 0
       const rawMaxSteps = Number(step.params?.maxSteps)
-      const maxSteps = Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 15
+      const maxSteps = Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(500, Math.round(rawMaxSteps)) : 200
 
       // Parse bound ReAct tools (api-request, plus any inherited ReAct tools like memory / python-scripts / ego-skill)
       const boundTools = parseBoundAgentTools(step)
@@ -1962,7 +2008,7 @@ export async function runAutoExecutor(
       }
       const rawSys = paramStr(step, 'systemPrompt')
       const rawPrompt = paramStr(step, 'prompt')
-      const maxSteps = undefined
+      const maxSteps = 200
 
       const namedInputs: Record<string, string> = {}
       for (const [k, v] of Object.entries(resolvedInputs)) {
@@ -2126,12 +2172,39 @@ export async function runAutoExecutor(
         throw new Error(`节点「${step.title}」缺少输入，请连接上游文本、图片、视频或文件到「多元输入」端口`)
       }
 
+      const protocol = paramStr(step, 'modelProtocol')
+      if (protocol === 'acp') {
+        const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
+        if (!acp) {
+          throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
+        }
+        const runner = new ReactAgentRunner({
+          step,
+          resolvedInputs,
+          runId,
+          model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+          maxSteps,
+          userPrompt: finalPrompt,
+          ...(userImages.length > 0 ? { userImages } : {}),
+          ...(userVideos.length > 0 ? { userVideos } : {}),
+          systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
+          boundTools,
+          runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+          onStreamText,
+          onStepOutputs,
+        })
+        return await runner.executeAcpPipeline((prompt) =>
+          runAcpPrompt({
+            acp,
+            prompt,
+            onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+          }),
+        )
+      }
+
       const cfg = getApiConfig(step)
       if (!cfg) {
-        return {
-          handled: false,
-          reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
-        }
+        throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
       }
 
       const model = buildLanguageModel(
@@ -2165,7 +2238,7 @@ export async function runAutoExecutor(
       // Pipeline run mode: if upstream prompt/media inputs are wired, run one ReAct turn in the active session;
       // otherwise pass through the active session's latest assistant reply to downstream nodes.
       const modelId = paramStr(step, 'model')
-      const maxSteps = undefined
+      const maxSteps = 200
 
       interface StoredSession {
         id: string
@@ -2202,12 +2275,38 @@ export async function runAutoExecutor(
       if (!modelId) {
         throw new Error(`节点「${step.title}」未选择执行模型`)
       }
+      const protocol = paramStr(step, 'modelProtocol')
+      if (protocol === 'acp') {
+        const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
+        if (!acp) {
+          throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
+        }
+        const runner = new ReactAgentRunner({
+          step,
+          resolvedInputs,
+          runId,
+          model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+          maxSteps,
+          userPrompt: mm.prompt,
+          ...(mm.userImages.length > 0 ? { userImages: mm.userImages } : {}),
+          ...(mm.userVideos.length > 0 ? { userVideos: mm.userVideos } : {}),
+          boundTools,
+          runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+          onStreamText,
+          onStepOutputs,
+        })
+        return await runner.executeAcpPipeline((prompt) =>
+          runAcpPrompt({
+            acp,
+            prompt,
+            onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+          }),
+        )
+      }
+
       const cfg = getApiConfig(step)
       if (!cfg) {
-        return {
-          handled: false,
-          reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
-        }
+        throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
       }
 
       const model = buildLanguageModel(
@@ -2492,7 +2591,7 @@ export async function runAutoExecutor(
           )
           const rawMaxSteps = Number(step.params?.maxSteps)
           const maxSteps =
-            Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(50, Math.round(rawMaxSteps)) : 24
+            Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(500, Math.round(rawMaxSteps)) : 200
           const sbAgent = new StoryboardReactAgent(
             {
               step,
@@ -2925,7 +3024,7 @@ export async function runAutoExecutor(
         qualityRaw === '1080p' || qualityRaw === '720p' ? qualityRaw : 'best'
       const rawMaxSteps = Number(step.params?.maxSteps)
       const maxSteps =
-        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(30, Math.round(rawMaxSteps)) : 12
+        Number.isFinite(rawMaxSteps) && rawMaxSteps >= 2 ? Math.min(500, Math.round(rawMaxSteps)) : 200
       const cfg = getApiConfig(step)
       if (!cfg) throw new Error('请先为「视频下载」选择已配置 API Key 的文本模型')
       const modelId = paramStr(step, 'model')
@@ -3544,12 +3643,23 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
       if (isPreviewWorkNodeKind(step.type)) {
     const spec = PREVIEW_WORK_PLATFORM_MAP[step.type]
     const mediaList: string[] = []
+    const seenMedia = new Set<string>()
     for (const [k, v] of Object.entries(resolvedInputs)) {
       if ((k === 'media' || k.startsWith('media#')) && v.trim()) {
-        mediaList.push(v.trim())
+        for (const line of v.split(/\r?\n/)) {
+          const t = line.trim()
+          if (t && !seenMedia.has(t)) {
+            seenMedia.add(t)
+            mediaList.push(t)
+          }
+        }
       }
     }
-    const cover = (resolvedInputs.cover ?? '').trim()
+    const coverLines = (resolvedInputs.cover ?? '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const cover = coverLines.join('\n')
     const title = (resolvedInputs.title ?? '').trim() || paramStr(step, 'title')
     const content = (resolvedInputs.content ?? '').trim() || paramStr(step, 'content')
     const rawTags = (resolvedInputs.tags ?? '').trim() || paramStr(step, 'tags')
@@ -3567,7 +3677,7 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
         content,
         tags,
         cover,
-        mediaList: mediaList.length > 0 ? mediaList : cover ? [cover] : [],
+        mediaList: mediaList.length > 0 ? mediaList : coverLines,
       },
       null,
       2,
@@ -3599,22 +3709,47 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
             /* fallback to plain text / legacy ports */
           }
         }
-        const rawMediaList = Array.isArray(previewPayload?.mediaList)
-          ? previewPayload.mediaList.filter((m): m is string => typeof m === 'string' && Boolean(m.trim()))
-          : []
+        const rawMediaList: string[] = []
+        const seenRawMedia = new Set<string>()
+        const pushMediaRaw = (val?: string) => {
+          if (!val) return
+          for (const line of val.split(/\r?\n/)) {
+            const t = line.trim()
+            if (t && !seenRawMedia.has(t)) {
+              seenRawMedia.add(t)
+              rawMediaList.push(t)
+            }
+          }
+        }
+        if (Array.isArray(previewPayload?.mediaList)) {
+          for (const m of previewPayload.mediaList) {
+            if (typeof m === 'string') pushMediaRaw(m)
+          }
+        }
+        if (rawMediaList.length === 0 && resolvedInputs.media) {
+          pushMediaRaw(resolvedInputs.media)
+        }
         const resolvedMediaPaths: string[] = []
         for (const m of rawMediaList) {
           const p = await resolveUploadFilePath(m)
-          if (p) resolvedMediaPaths.push(p)
-        }
-        if (resolvedMediaPaths.length === 0 && resolvedInputs.media) {
-          const p = await resolveUploadFilePath(resolvedInputs.media)
-          if (p) resolvedMediaPaths.push(p)
+          if (p && !resolvedMediaPaths.includes(p)) resolvedMediaPaths.push(p)
         }
         const mediaPath = resolvedMediaPaths.join('\n  ')
-        const coverPath =
-          (await resolveUploadFilePath(previewPayload?.cover)) ||
-          (await resolveUploadFilePath(resolvedInputs.cover))
+
+        const rawCoverCandidates: string[] = []
+        for (const src of [previewPayload?.cover, resolvedInputs.cover]) {
+          if (!src) continue
+          for (const line of src.split(/\r?\n/)) {
+            const t = line.trim()
+            if (t && !rawCoverCandidates.includes(t)) rawCoverCandidates.push(t)
+          }
+        }
+        const resolvedCoverPaths: string[] = []
+        for (const c of rawCoverCandidates) {
+          const p = await resolveUploadFilePath(c)
+          if (p && !resolvedCoverPaths.includes(p)) resolvedCoverPaths.push(p)
+        }
+        const coverPath = resolvedCoverPaths.join('\n  ')
         const contentText = (previewPayload?.content ?? resolvedInputs.content ?? (!previewPayload ? rawWork : '')).trim()
         const title = (previewPayload?.title ?? paramStr(step, 'title')).trim()
         const summary = paramStr(step, 'summary')
@@ -3643,10 +3778,7 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
         const timeoutMs = timeoutSec * 1000
 
         if (!agentModelId) {
-          return {
-            handled: false,
-            reason: `节点「${step.title}」未指定本地执行 CLI，已转为等待外部具 Computer Use 能力的 MCP Agent 认领（平台：${platform.platformName}${siteSessionName ? `，账号：${siteSessionName}` : ''}${mediaPath ? `，素材：${mediaPath}` : ''}）`,
-          }
+          throw new Error(`节点「${step.title}」未选择执行模型，请先在节点中选择在线模型或 ACP Agent`)
         }
 
         const modeInstruction =
@@ -3693,8 +3825,8 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
 
           const agentStep: PlanStep = {
             ...step,
-            type: 'text-to-text',
             params: {
+              ...step.params,
               model: agentModelId,
               length: 8192,
               temperature: 0.2,
@@ -3709,115 +3841,97 @@ ${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
           }
 
           // Legacy fallback only when user explicitly selected a local CLI
-          if (agentProtocol === 'local-cli' || agentProtocol === 'acp') {
-            return callAiText(publishPrompt, undefined, agentStep, runId, onStreamText)
+          if (agentProtocol === 'local-cli') {
+            return callAiText(publishPrompt, undefined, { ...agentStep, type: 'text-to-text' }, runId, onStreamText)
           }
 
-          // Default: Built-in ReAct loop + ego-browser skill (no external CLI needed!)
+          // 合并用户连入的工具，并确保内置 Ego 浏览器工具可用
+          const boundTools = parseBoundAgentTools(step)
+          const perScriptTimeoutSec =
+            timeoutSec > 0 ? Math.min(180, Math.max(30, Math.round(timeoutSec / 2))) : 90
+          if (!boundTools.some((t) => t.toolKind === 'ego-skill')) {
+            boundTools.push({
+              toolKind: 'ego-skill',
+              nodeId: `${step.id}-builtin-ego`,
+              name: 'Ego 浏览器',
+              nodeKind: 'ego-skill',
+              timeoutSec: perScriptTimeoutSec,
+              note: `用于自动操作「${platform.platformName}」创作者后台上传与发布作品`,
+            })
+          }
+
+          const publishSystemExtra = [
+            `你是 CreateFlow 内置的「${platform.platformName}」自动发布 Agent，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器（及已连入的任意工作流工具）完成作品上传与发布。`,
+            '核心要求：',
+            '1. 上传本地视频/封面文件时，使用 ego-browser 的文件选择器（FileChooser）API 传入本机绝对路径，等待上传进度条或预览就绪后再填写标题、简介、话题标签。',
+            '2. 严格遵守【发布策略】：若为「存草稿」绝不可误点正式发布；若遇到登录/验证码拦截立即停止并说明。',
+          ].join('\n')
+
+          if (agentProtocol === 'acp') {
+            const acp = parseAcpConfig(paramStr(agentStep, 'acpConfig'))
+            if (!acp) {
+              throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
+            }
+            const runner = new ReactAgentRunner({
+              step: agentStep,
+              resolvedInputs,
+              runId,
+              model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+              maxSteps: 200,
+              userPrompt: publishPrompt,
+              systemPromptExtra: publishSystemExtra,
+              boundTools,
+              runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+              onStreamText,
+              onStepOutputs,
+            })
+            return await runner.executeAcpPipeline((prompt) =>
+              runAcpPrompt({
+                acp,
+                prompt,
+                onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+              }),
+            )
+          }
+
           const cfg = getApiConfig(agentStep)
           if (!cfg) {
-            return {
-              handled: false,
-              reason: `节点「${step.title}」所选模型未配置 API Key，已转为等待外部 Agent 认领`,
-            }
+            throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
           }
 
-          const skillGuide = await getEgoSkillGuide()
           const model = buildLanguageModel(
             cfg,
             agentModelId,
             paramStr(agentStep, 'modelProvider', 'custom'),
             runId,
-            `${step.id}-publish-ego`,
+            `${step.id}-publish-react`,
           )
 
-          const perScriptTimeoutMs =
-            timeoutMs > 0 ? Math.min(180_000, Math.max(30_000, Math.round(timeoutMs / 2))) : 90_000
-          let scriptCount = 0
-          let finishedResult = ''
-          const stepLog: string[] = []
-
-          const tools = {
-            run_ego_script: tool({
-              description:
-                '在 `ego-browser nodejs` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接复用本机已登录的 Ego 浏览器）。每次调用会返回 stdout / stderr。',
-              inputSchema: z.object({
-                summary: z
-                  .string()
-                  .optional()
-                  .describe('本步操作的简短中文说明（如「打开发布页并上传视频」）'),
-                code: z
-                  .string()
-                  .describe(
-                    '要执行的 ESM JavaScript 脚本（严格遵循 ego-browser 技能包 API，如 taskSpace / page.goto / page.snapshot / page.click / page.fill / FileChooser 等，并用 console.log 输出页面状态）',
-                  ),
-              }),
-              execute: async ({ code, summary }) => {
-                scriptCount++
-                const label = summary?.trim() || `执行发布脚本 #${scriptCount}`
-                stepLog.push(`[${scriptCount}] ${label}`)
-                onStreamText?.(`${stepLog.join('\n')}\n\n正在执行…`)
-
-                const scriptRes = await runEgoNodeScript(code, perScriptTimeoutMs)
-                stepLog[stepLog.length - 1] = `[${scriptCount}] ${label} (${scriptRes.ok ? '成功' : '失败'})`
-                onStreamText?.(stepLog.join('\n'))
-                return scriptRes
-              },
-            }),
-
-            finish: tool({
-              description: '完成发布/存草稿/定时发布后调用此工具结束，并汇报最终回执。',
-              inputSchema: z.object({
-                result: z.string().describe('简洁的发布结果回执（已存草稿 / 已定时 / 已发布 + 链接或异常原因）'),
-              }),
-              execute: async ({ result }) => {
-                finishedResult = result
-                return { done: true }
-              },
-            }),
-          }
-
-          const systemPrompt = [
-            `你是 CreateFlow 内置的「${platform.platformName}」自动发布 Agent，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器完成作品上传与发布。`,
-            '',
-            '核心规则：',
-            '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本；直接写纯 JS 代码（支持 top-level await 和中文）即可，无需处理 shell 转义。',
-            '2. 整个发布任务只使用同一个 TaskSpace（记录首次返回的 spaceId，后续轮次用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`）。',
-            '3. 上传本地视频/封面文件时，使用 ego-browser 文档中的文件选择器（FileChooser）API 传入本机绝对路径，上传完成后等待进度条或预览就绪再填写标题、简介、话题标签。',
-            '4. 严格遵守【发布策略】：若为「存草稿」绝不可误点正式发布；若遇到登录/验证码拦截立即停止并调用 `finish` 说明。',
-            '',
-            '=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
-            skillGuide,
-          ].join('\n')
-
-          onStreamText?.(`正在启动 Ego 浏览器执行「${platform.platformName}」发布…`)
-
-          const reactRes = await piRunAgent({
-            bundle: model,
-            system: systemPrompt,
-            prompt: publishPrompt,
-            tools,
-            temperature: 0.2,
-            maxTokens: 4096,
-            maxSteps: 25,
-            stopOnToolNames: ['finish'],
+          const runner = new ReactAgentRunner({
+            step: agentStep,
+            resolvedInputs,
+            runId,
+            model,
+            maxSteps: 200,
+            userPrompt: publishPrompt,
+            systemPromptExtra: publishSystemExtra,
+            boundTools,
+            runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+            onStreamText,
+            onStepOutputs,
           })
 
-          const receiptText =
-            (finishedResult || reactRes.text || '').trim() || `已完成「${platform.platformName}」发布操作`
-          return {
-            handled: true,
-            outputs: { TEXT: receiptText },
-            previewText: receiptText,
-            logMessage: `${platform.title}（Ego ReAct ${scriptCount} 步）：${receiptText.slice(0, 80)}`,
-          }
+          return await runner.execute()
         })
         if (!res.handled) return res
         const receipt = (res.outputs?.TEXT ?? res.previewText ?? '').trim() || `已完成「${platform.platformName}」发布操作`
         return {
           handled: true,
-          outputs: { TEXT: receipt },
-          previewText: receipt,
+          outputs: {
+            ...(res.outputs ?? {}),
+            TEXT: receipt,
+          },
+          previewText: res.previewText || receipt,
           logMessage: `${platform.title}：${receipt.slice(0, 80)}`,
         }
       }
@@ -5166,8 +5280,8 @@ export async function runChatAgentTurn(
     if (!acp) throw new Error('所选 ACP Agent 缺少配置')
     const maxStepsAcp =
       typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
-        ? Math.min(99, Math.round(req.maxSteps))
-        : 99
+        ? Math.min(500, Math.round(req.maxSteps))
+        : 200
     const acpStep: PlanStep = {
       id: req.nodeId || 'chat-agent',
       type: 'chat-agent',
@@ -5249,8 +5363,8 @@ export async function runChatAgentTurn(
 
   const maxSteps =
     typeof req.maxSteps === 'number' && Number.isFinite(req.maxSteps) && req.maxSteps >= 2
-      ? Math.round(req.maxSteps)
-      : undefined
+      ? Math.min(500, Math.round(req.maxSteps))
+      : 200
 
   const syntheticStep: PlanStep = {
     id: req.nodeId || 'chat-agent',

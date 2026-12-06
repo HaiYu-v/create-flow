@@ -2,7 +2,14 @@ import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Connection } from '@vue-flow/core'
-import { NODE_DEFS, PORT_COLORS, defaultWidgets } from '@/data/nodeDefs'
+import {
+  NODE_DEFS,
+  PORT_COLORS,
+  PORT_LABELS,
+  canConnectPort,
+  defaultWidgets,
+  normalizeLegacyPortType,
+} from '@/data/nodeDefs'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
@@ -35,11 +42,12 @@ function nextNodeId(nodes: FlowNode[]): string {
 }
 
 function edgeStyle(portType: PortType) {
+  const safeType = normalizeLegacyPortType(portType, 'MEDIA')
   return {
-    stroke: PORT_COLORS[portType],
+    stroke: PORT_COLORS[safeType],
     strokeWidth: 1.8,
-    opacity: portType === 'SYNC' ? 0.95 : 0.9,
-    ...(portType === 'SYNC' ? { strokeDasharray: '5 4' } : {}),
+    opacity: safeType === 'CONFIG' ? 0.95 : 0.9,
+    ...(safeType === 'CONFIG' ? { strokeDasharray: '5 4' } : {}),
   }
 }
 
@@ -197,11 +205,15 @@ export const useGraphStore = defineStore('graph', () => {
               : targetNode?.type === 'preview'
                 ? 'in'
                 : edge.targetHandle
-        const portType = sourceNode
+        const portType: PortType = sourceNode
           ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
             ? 'TEXT'
-            : (NODE_DEFS[sourceNode.type]?.outputs.find((port) => port.id === sourceHandle)?.type ??
-              'TEXT')
+            : sourceNode.type === 'material-list' && sourceHandle.startsWith('mat-out-')
+              ? 'MEDIA'
+              : normalizeLegacyPortType(
+                  NODE_DEFS[sourceNode.type]?.outputs.find((port) => port.id === sourceHandle)?.type,
+                  'TEXT',
+                )
           : 'TEXT'
         return makeEdge(edge.id, { ...edge, sourceHandle, targetHandle }, portType)
       })
@@ -1305,7 +1317,7 @@ export const useGraphStore = defineStore('graph', () => {
     }
     const findOutputPort = (node: FlowNode, handle: string | null | undefined) => {
       if (node.data.kind === 'material-list' && typeof handle === 'string' && handle.startsWith('mat-out-')) {
-        return { id: handle, label: '素材', type: 'ANY' as PortType }
+        return { id: handle, label: '素材', type: 'MEDIA' as PortType }
       }
       return NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
     }
@@ -1313,11 +1325,11 @@ export const useGraphStore = defineStore('graph', () => {
     const aIsLoop = nodeA.data.kind === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
     const bIsLoop = nodeB.data.kind === 'storyboard' && isStoryboardLoopHandle(targetHandle)
 
-    // Case 1.5: Bidirectional SYNC port (`VISUAL_CONFIG` ↔ `VISUAL_CONFIG`)
+    // Case 1.5: Bidirectional CONFIG port (`VISUAL_CONFIG` ↔ `VISUAL_CONFIG`)
     if (sourceHandle === 'VISUAL_CONFIG' && targetHandle === 'VISUAL_CONFIG') {
       const aOut = findOutputPort(nodeA, sourceHandle)
       const bOut = findOutputPort(nodeB, targetHandle)
-      if (aOut?.type === 'SYNC' && bOut?.type === 'SYNC') {
+      if (aOut?.type === 'CONFIG' && bOut?.type === 'CONFIG') {
         const exists = edges.value.some(
           (e) =>
             (e.sourceHandle === 'VISUAL_CONFIG' || e.targetHandle === 'VISUAL_CONFIG') &&
@@ -1337,7 +1349,7 @@ export const useGraphStore = defineStore('graph', () => {
               sourceHandle: 'VISUAL_CONFIG',
               targetHandle: 'VISUAL_CONFIG',
             },
-            'SYNC',
+            'CONFIG',
           ),
         ]
         touch()
@@ -1361,8 +1373,8 @@ export const useGraphStore = defineStore('graph', () => {
 
       const otherInput = findInputPort(otherNode, otherHandle)
       if (otherInput) {
-        if (otherInput.type !== 'TEXT' && otherInput.type !== 'ANY') {
-          return { ok: false, reason: `类型不匹配：TEXT → ${otherInput.type}` }
+        if (!canConnectPort('TEXT', otherInput.type)) {
+          return { ok: false, reason: `「文本」不能连接到「${PORT_LABELS[otherInput.type]}」` }
         }
         captureHistorySnapshot()
         edges.value = edges.value.filter(
@@ -1386,10 +1398,10 @@ export const useGraphStore = defineStore('graph', () => {
 
       const otherOutput = findOutputPort(otherNode, otherHandle)
       if (otherOutput) {
-        if (otherOutput.type !== expectedReturnType && otherOutput.type !== 'ANY') {
+        if (!canConnectPort(otherOutput.type, expectedReturnType)) {
           return {
             ok: false,
-            reason: `${loopLabel}回传需要${isAudioLoop ? '语音' : '图片'}输出（当前为 ${otherOutput.type}）`,
+            reason: `${loopLabel}回传需要「${PORT_LABELS[expectedReturnType]}」输出（当前为「${PORT_LABELS[otherOutput.type]}」）`,
           }
         }
         captureHistorySnapshot()
@@ -1438,13 +1450,13 @@ export const useGraphStore = defineStore('graph', () => {
     if (!targetPort) return { ok: false, reason: '目标端口不接受连接' }
 
     const sourceType = resolvePortType(srcNode, srcHandle)
-    if (sourceType !== 'ANY' && targetPort.type !== 'ANY' && sourceType !== targetPort.type) {
+    if (!canConnectPort(sourceType, targetPort.type)) {
       return {
         ok: false,
-        reason: `类型不匹配：${sourceType} → ${targetPort.type}`,
+        reason: `「${PORT_LABELS[sourceType]}」不能连接到「${PORT_LABELS[targetPort.type]}」`,
       }
     }
-    const edgePortType: PortType = sourceType !== 'ANY' ? sourceType : targetPort.type
+    const edgePortType: PortType = sourceType !== 'MEDIA' ? sourceType : targetPort.type
 
     captureHistorySnapshot()
     if (targetPort.multiple) {
@@ -1587,9 +1599,20 @@ export const useGraphStore = defineStore('graph', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
-      node.data.outputs = undefined
-      node.data.preview = undefined
-      node.data.previewText = undefined
+    }
+  }
+
+  /** 取消执行时仅停止正在运行/等待中的节点，绝不清空画布上已有的预览图片、视频、文字和 JSON 预览数据。 */
+  function stopRunningState() {
+    for (const node of nodes.value) {
+      if (node.data.state === 'running' || node.data.state === 'waiting') {
+        const hasResult = Boolean(
+          node.data.outputs || node.data.preview || node.data.previewText,
+        )
+        node.data.state = hasResult ? 'done' : 'idle'
+        node.data.progress = hasResult ? 100 : 0
+        node.data.assignee = undefined
+      }
     }
   }
 
@@ -1651,6 +1674,7 @@ export const useGraphStore = defineStore('graph', () => {
     toJSON,
     markClean,
     resetRuntimeState,
+    stopRunningState,
   }
 })
 

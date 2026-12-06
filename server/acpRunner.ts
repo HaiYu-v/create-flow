@@ -564,7 +564,7 @@ export async function runAcpPrompt(opts: {
           terminal: false,
         },
       },
-      25_000,
+      60_000,
     )
 
     const sessionRes = (await client.request(
@@ -573,7 +573,7 @@ export async function runAcpPrompt(opts: {
         cwd: acp.cwd?.trim() || process.cwd(),
         mcpServers: [],
       },
-      30_000,
+      90_000,
     )) as { sessionId?: string } | null
 
     const sessionId = sessionRes?.sessionId
@@ -586,7 +586,7 @@ export async function runAcpPrompt(opts: {
         await client.request(
           'session/set_model',
           { sessionId, modelId: acp.model.trim() },
-          10_000,
+          20_000,
         )
       } catch {
         /* best-effort; not all ACP agents implement session/set_model */

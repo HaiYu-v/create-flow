@@ -412,7 +412,7 @@ function customRow(record: TableRowItem) {
                       type="source"
                       :position="Position.Right"
                       :id="`mat-out-${record.asset.id}`"
-                      :style="{ '--handle-color': PORT_COLORS.ANY, right: '-10px', top: '50%' }"
+                      :style="{ '--handle-color': PORT_COLORS.MEDIA, right: '-10px', top: '50%' }"
                       :title="`输出素材「${record.asset.name}」`"
                     />
                   </div>

@@ -36,7 +36,7 @@ const toast = useToastStore()
 const { textModelGroups, model, maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
   () => props.id,
   () => props.data,
-  { toolHandles: ['apiTool', 'tools', 'data'], defaultMaxSteps: 15, preferOnlineModel: true },
+  { toolHandles: ['apiTool', 'tools', 'data'], defaultMaxSteps: 200, preferOnlineModel: true },
 )
 
 const { visualConfig } = useVisualConfigSync(

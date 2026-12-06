@@ -1018,28 +1018,61 @@ export class ReactAgentRunner {
       })
     }
 
-    // 2.5 Ego browser skill tool
+    // 2.5 Ego browser skill tool (lazy-loaded guide to avoid bloating system prompt)
     if (this.egoSkills.length > 0) {
       const egoTimeoutMs = Math.max(...this.egoSkills.map((e) => e.timeoutMs))
       const egoNotes = this.egoSkills.map((e) => e.note).filter(Boolean).join('\n')
-      const skillGuide = await getEgoSkillGuide()
       const mediaDir = resolveMediaDir()
       this.egoSkillGuideBlock = [
-        '\n【Ego 浏览器操控规则】',
-        '1. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本（支持 top-level await 和中文，直接复用本机已登录的 Ego 浏览器）。',
-        '2. 整个任务尽量复用同一个 TaskSpace（记录首次返回的 spaceId，后续用 `await taskSpace(spaceId)` 续用）和同一个 Page（如 `p1`）。',
-        '3. 优先用 `page.evaluate(...)` 一次性提取数据，并用 `console.log(...)` 输出结果；遇到登录/验证码拦截立即停止并说明。',
-        `4. 所有通过 Ego 抓取/下载/截图的图片、视频、音频素材，必须统一保存到素材存储目录：\`${mediaDir}\`（已自动设为脚本工作目录 \`process.cwd()\` 及环境变量 \`process.env.CREATEFLOW_MEDIA_DIR\`），严禁保存到 \`.cache\` 或临时目录。`,
+        '\n【Ego 浏览器工具（按需查阅指南）】',
+        '1. 首次需要编写 Ego 浏览器脚本前，先调用 `read_ego_guide` 获取官方 API 速查（不需要操作浏览器时无需调用）。',
+        '2. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本（支持 top-level await，直接复用本机已登录浏览器）；尽量复用同一个 `taskSpace(spaceId)` 和 Page，遇到登录/验证码拦截立即停止并说明。',
+        `3. 抓取/下载/截图的素材必须直接保存到素材存储目录：\`${mediaDir}\`（已设为 \`process.cwd()\` 及 \`process.env.CREATEFLOW_MEDIA_DIR\`），严禁保存到 \`.cache\` 或临时目录。`,
         egoNotes ? `\n【用户补充的 Ego 浏览器说明】\n${egoNotes}` : '',
-        '\n=== 以下为本机实时的 ego-browser 官方技能包使用指南 ===',
-        skillGuide,
       ]
         .filter(Boolean)
         .join('\n')
 
+      const trimEgoGuide = (raw: string, sectionQuery?: string): string => {
+        // 按一级/二级标题切分，剔除无关的命令行拼接教程（我们已通过 run_ego_script 直接运行 .mjs）
+        const parts = raw.split(/(?=^##\s+)/m)
+        const skipped = new Set(['run browser scripts'])
+        const kept = parts.filter((part) => {
+          const m = part.match(/^##\s+(.+)/)
+          if (!m) return true
+          return !skipped.has(m[1].trim().toLowerCase())
+        })
+        if (sectionQuery?.trim()) {
+          const q = sectionQuery.trim().toLowerCase()
+          const matched = kept.filter((part) => part.toLowerCase().includes(q))
+          if (matched.length > 0) return matched.join('\n\n').trim()
+        }
+        return kept.join('\n\n').trim()
+      }
+
+      tools.read_ego_guide = tool({
+        description:
+          '按需读取本机 ego-browser 官方 API 指南（已剔除无关的命令行拼接说明）。首次编写 Ego 浏览器脚本前调用一次即可，支持按章节关键词过滤。',
+        inputSchema: z.object({
+          section: z
+            .string()
+            .optional()
+            .describe('可选：按章节关键词筛选（如 Spaces / Page operations / Files / receipts）；不填返回精简后的完整 API 指南'),
+        }),
+        execute: async ({ section }) => {
+          try {
+            const raw = await getEgoSkillGuide()
+            const guide = trimEgoGuide(raw, section)
+            return { ok: true, chars: guide.length, guide }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          }
+        },
+      })
+
       let egoCount = 0
       tools.run_ego_script = tool({
-        description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），抓取/下载的素材请直接保存到该目录，不要建 .cache 目录。返回 stdout / stderr。`,
+        description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。首次调用前如不确定 API 写法，可先调 \`read_ego_guide\`。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），抓取/下载的素材请直接保存到该目录，不要建 .cache 目录。返回 stdout / stderr。`,
         inputSchema: z.object({
           summary: z.string().optional().describe('本步浏览器操作的简短中文说明'),
           code: z
@@ -3111,7 +3144,7 @@ export class ReactAgentRunner {
       system,
       ...input,
       tools,
-      maxSteps: this.ctx.maxSteps,
+      maxSteps: this.ctx.maxSteps ?? 200,
       temperature: this.temperature,
       maxTokens: 4096,
       signal: this.ctx.abortSignal,
@@ -3121,6 +3154,182 @@ export class ReactAgentRunner {
     })
 
     return this.buildResult(reactRes.steps, reactRes.text)
+  }
+
+  /**
+   * 统一的 ACP Agent 多轮工具调用循环（ReAct 节点与对话智能体共用同一套实现）。
+   */
+  protected async runAcpToolLoop(
+    invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
+    opts?: {
+      abortSignal?: AbortSignal
+      historyLines?: string
+      textAttachments?: string
+      stopOnQuestionCard?: () => boolean
+    },
+  ): Promise<{ text: string; rounds: number }> {
+    const tools = await this.buildTools()
+    this.builtTools = tools
+    const systemPrompt = await this.buildSystemPrompt()
+    const memoryBlock = this.buildMemoryContextBlock().trim()
+
+    // 序列化每个工具的名称、说明和 JSON Schema
+    const toolSchemas: string[] = []
+    for (const [name, t] of Object.entries(tools)) {
+      if (name === 'finish') continue
+      const toolAny = t as unknown as { description?: string; inputSchema?: z.ZodTypeAny }
+      let schemaStr = '{}'
+      try {
+        if (toolAny.inputSchema) {
+          const js = z.toJSONSchema(toolAny.inputSchema) as Record<string, unknown>
+          delete js.$schema
+          schemaStr = JSON.stringify(js)
+        }
+      } catch {
+        schemaStr = '{}'
+      }
+      toolSchemas.push(`- **${name}**：${toolAny.description ?? ''}\n  参数 JSON Schema：${schemaStr}`)
+    }
+
+    const toolProtocolBlock =
+      toolSchemas.length > 0
+        ? [
+            '\n【CreateFlow 工作流工具调用协议（ACP 模式）】',
+            '你可以通过输出 ```tool-call 代码块来调用下方任意 CreateFlow 工作流工具（单轮可输出多个代码块）。',
+            '格式要求（严格输出合法 JSON）：',
+            '```tool-call',
+            '{"name": "工具名", "arguments": { ... }}',
+            '```',
+            '规则：',
+            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、读取 SKILL 文件、运行脚本、调用生图/Ego/JSON预览或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
+            '2. 当不需要调用工具，或已拿到工具结果可以回答用户时，直接输出自然语言回复（不要再包含 ```tool-call 代码块）。',
+            '\n可用工具列表：',
+            ...toolSchemas,
+          ].join('\n')
+        : ''
+
+    const scratchpad: string[] = []
+    const maxRounds = Math.min(Math.max(2, this.ctx.maxSteps || 200), 200)
+    let lastText = ''
+    let executedRounds = 0
+
+    for (let round = 1; round <= maxRounds; round += 1) {
+      if (opts?.abortSignal?.aborted || this.ctx.abortSignal?.aborted) {
+        throw new Error('已取消执行')
+      }
+      executedRounds = round
+
+      const fullPrompt = [
+        systemPrompt,
+        toolProtocolBlock,
+        memoryBlock && !opts?.historyLines?.includes('## 已注入的记忆') ? `\n${memoryBlock}` : '',
+        opts?.historyLines ? `\n【历史对话】\n${opts.historyLines}` : '',
+        opts?.textAttachments ? `\n【本轮附件】\n${opts.textAttachments}` : '',
+        `\n【用户本轮消息】\n${this.buildUserPrompt()}`,
+        scratchpad.length > 0
+          ? `\n【本轮已执行的工具记录与返回结果】\n${scratchpad.join('\n\n')}\n\n请根据以上工具执行结果继续调用下一步工具，或直接向用户输出最终回复。`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      this.pushLog(`[ACP 第 ${round} 轮] 正在思考…`)
+      const res = await invokeAcpPrompt(fullPrompt)
+      lastText = (res.text ?? '').trim()
+
+      const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+      const callRe = /```tool-call\s*([\s\S]*?)```/gi
+      let match: RegExpExecArray | null
+      while ((match = callRe.exec(lastText)) !== null) {
+        const rawBlock = (match[1] ?? '').trim()
+        if (!rawBlock) continue
+        try {
+          const parsed = JSON.parse(rawBlock) as {
+            name?: unknown
+            arguments?: unknown
+            args?: unknown
+          }
+          const name = typeof parsed?.name === 'string' ? parsed.name.trim() : ''
+          const argsObj =
+            parsed?.arguments && typeof parsed.arguments === 'object'
+              ? (parsed.arguments as Record<string, unknown>)
+              : parsed?.args && typeof parsed.args === 'object'
+                ? (parsed.args as Record<string, unknown>)
+                : {}
+          if (name) calls.push({ name, arguments: argsObj })
+        } catch (err) {
+          this.pushLog(`[ACP 工具解析失败] ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+
+      if (calls.length === 0) {
+        this.pushLog(`[ACP (${res.commandLabel})] 完成响应（${lastText.length} 字）`)
+        return { text: lastText, rounds: executedRounds }
+      }
+
+      const roundResults: string[] = []
+      let finishedReply: string | null = null
+      let onlyAskedOptions = true
+
+      for (let ci = 0; ci < calls.length; ci += 1) {
+        const c = calls[ci]
+        if (c.name !== 'ask_user_options') onlyAskedOptions = false
+        if (c.name === 'finish') {
+          finishedReply = String(c.arguments.result ?? c.arguments.text ?? '').trim()
+          break
+        }
+        const targetTool = tools[c.name] as unknown as
+          | { execute?: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> }
+          | undefined
+        if (!targetTool?.execute) {
+          const errMsg = `未找到名为「${c.name}」的工具`
+          this.pushLog(`[ACP 工具] ${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行失败：${errMsg}`)
+          continue
+        }
+        try {
+          this.pushLog(`[ACP 工具] 调用 ${c.name}…`)
+          const out = await targetTool.execute(c.arguments, {
+            toolCallId: `acp-${round}-${ci}`,
+            messages: [],
+          })
+          const outStr = typeof out === 'string' ? out : JSON.stringify(out)
+          this.pushLog(`[ACP 工具] ${c.name} 完成`)
+          roundResults.push(`工具 ${c.name} 返回：\n${outStr}`)
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          this.pushLog(`[ACP 工具] ${c.name} 失败：${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行出错：${errMsg}`)
+        }
+      }
+
+      if (finishedReply !== null) {
+        this.finishedResult = finishedReply
+        return { text: finishedReply || '（已完成）', rounds: executedRounds }
+      }
+
+      if (onlyAskedOptions && opts?.stopOnQuestionCard?.()) {
+        const prose = lastText.replace(callRe, '').trim()
+        return { text: prose || '请从下方选项中选择你的偏好：', rounds: executedRounds }
+      }
+
+      scratchpad.push(`第 ${round} 轮工具调用结果：\n${roundResults.join('\n\n')}`)
+    }
+
+    const cleaned = lastText.replace(/```tool-call[\s\S]*?```/gi, '').trim()
+    return { text: cleaned || '（已完成工具执行）', rounds: executedRounds }
+  }
+
+  /** ReAct 流水线节点复用统一 ACP 循环，并通过 buildResult() 产出 TEXT / OUT / IMAGE / __SYNC_WIDGETS__。 */
+  public async executeAcpPipeline(
+    invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
+    abortSignal?: AbortSignal,
+  ): Promise<ReactSubStepResult> {
+    this.isFinished = false
+    this.finishedResult = ''
+    this.pushLog(`[启动] ${this.startStatusText}`)
+    const { text, rounds } = await this.runAcpToolLoop(invokeAcpPrompt, { abortSignal })
+    return this.buildResult(rounds, text)
   }
 }
 
@@ -4111,53 +4320,12 @@ export default makeScene2D(function* (view) {
   }
 
   /**
-   * 为 ACP Agent（如 Antigravity ACP / Claude Code ACP / Codex ACP）提供完整的 ReAct 工具调用循环：
-   * 复用 ChatAgentRunner 已装配的全部工作流工具（记忆、文本树、任务清单、SKILL、分镜、素材、Python、API、选项卡片等），
-   * 通过结构化 ```tool-call 代码块协议在多轮中执行工具并实时同步画布节点。
+   * 为对话智能体提供 ACP 多轮工具调用循环（直接复用父类 ReactAgentRunner.runAcpToolLoop）。
    */
   public async executeWithAcp(
     invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
     abortSignal?: AbortSignal,
   ): Promise<{ reply: string }> {
-    const tools = await this.buildTools()
-    this.builtTools = tools
-    const systemPrompt = await this.buildSystemPrompt()
-
-    // 序列化每个工具的名称、说明和 JSON Schema
-    const toolSchemas: string[] = []
-    for (const [name, t] of Object.entries(tools)) {
-      if (name === 'finish') continue
-      const toolAny = t as unknown as { description?: string; inputSchema?: z.ZodTypeAny }
-      let schemaStr = '{}'
-      try {
-        if (toolAny.inputSchema) {
-          const js = z.toJSONSchema(toolAny.inputSchema) as Record<string, unknown>
-          delete js.$schema
-          schemaStr = JSON.stringify(js)
-        }
-      } catch {
-        schemaStr = '{}'
-      }
-      toolSchemas.push(`- **${name}**：${toolAny.description ?? ''}\n  参数 JSON Schema：${schemaStr}`)
-    }
-
-    const toolProtocolBlock =
-      toolSchemas.length > 0
-        ? [
-            '\n【CreateFlow 工作流工具调用协议（ACP 模式）】',
-            '你可以通过输出 ```tool-call 代码块来调用下方任意 CreateFlow 工作流工具（单轮可输出多个代码块）。',
-            '格式要求（严格输出合法 JSON）：',
-            '```tool-call',
-            '{"name": "工具名", "arguments": { ... }}',
-            '```',
-            '规则：',
-            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、读取 SKILL 文件、运行脚本或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
-            '2. 当不需要调用工具，或已拿到工具结果可以回答用户时，直接输出自然语言回复（不要再包含 ```tool-call 代码块）。',
-            '\n可用工具列表：',
-            ...toolSchemas,
-          ].join('\n')
-        : ''
-
     const historyLines = this.chatOpts.history
       .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
       .slice(-12)
@@ -4169,113 +4337,17 @@ export default makeScene2D(function* (view) {
       .map((a) => `[附件：${a.name}]\n${String(a.textContent).slice(0, 12_000)}`)
       .join('\n\n')
 
-    const scratchpad: string[] = []
-    const maxRounds = Math.min(Math.max(2, this.ctx.maxSteps || 8), 10)
-    let lastText = ''
+    const { text } = await this.runAcpToolLoop(invokeAcpPrompt, {
+      abortSignal,
+      historyLines,
+      textAttachments,
+      stopOnQuestionCard: () => Boolean(this.questionCard),
+    })
 
-    for (let round = 1; round <= maxRounds; round += 1) {
-      if (abortSignal?.aborted) {
-        throw new Error('已取消执行')
-      }
-
-      const fullPrompt = [
-        systemPrompt,
-        toolProtocolBlock,
-        historyLines ? `\n【历史对话】\n${historyLines}` : '',
-        textAttachments ? `\n【本轮附件】\n${textAttachments}` : '',
-        `\n【用户本轮消息】\n${this.ctx.userPrompt}`,
-        scratchpad.length > 0 ? `\n【本轮已执行的工具记录与返回结果】\n${scratchpad.join('\n\n')}\n\n请根据以上工具执行结果继续调用下一步工具，或直接向用户输出最终回复。` : '',
-      ]
-        .filter(Boolean)
-        .join('\n')
-
-      this.pushLog(`[ACP 第 ${round} 轮] 正在思考…`)
-      const res = await invokeAcpPrompt(fullPrompt)
-      lastText = (res.text ?? '').trim()
-
-      // 解析所有 ```tool-call 代码块
-      const callRe = /```tool-call\s*\r?\n([\s\S]*?)\r?\n```/gi
-      const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
-      let match: RegExpExecArray | null
-      while ((match = callRe.exec(lastText)) !== null) {
-        try {
-          const parsed = JSON.parse(match[1].trim()) as {
-            name?: string
-            arguments?: Record<string, unknown>
-            args?: Record<string, unknown>
-          }
-          if (parsed && typeof parsed.name === 'string' && parsed.name.trim()) {
-            calls.push({
-              name: parsed.name.trim(),
-              arguments:
-                (parsed.arguments && typeof parsed.arguments === 'object' ? parsed.arguments : undefined) ??
-                (parsed.args && typeof parsed.args === 'object' ? parsed.args : undefined) ??
-                {},
-            })
-          }
-        } catch (err) {
-          this.pushLog(`[ACP 工具解析失败] ${err instanceof Error ? err.message : String(err)}`)
-        }
-      }
-
-      // 没有工具调用：直接作为最终回复返回
-      if (calls.length === 0) {
-        this.pushLog(`[ACP (${res.commandLabel})] 完成响应（${lastText.length} 字）`)
-        return { reply: this.appendMissingGeneratedImages(lastText) }
-      }
-
-      const roundResults: string[] = []
-      let finishedReply: string | null = null
-      let onlyAskedOptions = true
-
-      for (let ci = 0; ci < calls.length; ci += 1) {
-        const c = calls[ci]
-        if (c.name !== 'ask_user_options') onlyAskedOptions = false
-        if (c.name === 'finish') {
-          finishedReply = String(c.arguments.result ?? c.arguments.text ?? '').trim()
-          break
-        }
-        const targetTool = tools[c.name] as unknown as
-          | { execute?: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> }
-          | undefined
-        if (!targetTool?.execute) {
-          const errMsg = `未找到名为「${c.name}」的工具`
-          this.pushLog(`[ACP 工具] ${errMsg}`)
-          roundResults.push(`工具 ${c.name} 执行失败：${errMsg}`)
-          continue
-        }
-        try {
-          this.pushLog(`[ACP 工具] 调用 ${c.name}…`)
-          const out = await targetTool.execute(c.arguments, {
-            toolCallId: `acp-${round}-${ci}`,
-            messages: [],
-          })
-          const outStr = typeof out === 'string' ? out : JSON.stringify(out)
-          this.pushLog(`[ACP 工具] ${c.name} 完成`)
-          roundResults.push(`工具 ${c.name} 返回：\n${outStr}`)
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err)
-          this.pushLog(`[ACP 工具] ${c.name} 失败：${errMsg}`)
-          roundResults.push(`工具 ${c.name} 执行出错：${errMsg}`)
-        }
-      }
-
-      if (finishedReply !== null) {
-        return { reply: this.appendMissingGeneratedImages(finishedReply || '（已完成）') }
-      }
-
-      // 若本轮只调用了 ask_user_options，无需再多跑一轮 ACP，直接返回引导语 + 选项卡片
-      if (onlyAskedOptions && this.questionCard) {
-        const prose = lastText.replace(callRe, '').trim()
-        return { reply: prose || '请从下方选项中选择你的偏好：' }
-      }
-
-      scratchpad.push(`第 ${round} 轮工具调用结果：\n${roundResults.join('\n\n')}`)
+    if (this.questionCard) {
+      return { reply: text }
     }
-
-    // 达到最大轮次，移除残留 tool-call 块返回
-    const cleaned = lastText.replace(/```tool-call[\s\S]*?```/gi, '').trim()
-    return { reply: this.appendMissingGeneratedImages(cleaned || '（已完成工具执行）') }
+    return { reply: this.appendMissingGeneratedImages(text) }
   }
 }
 

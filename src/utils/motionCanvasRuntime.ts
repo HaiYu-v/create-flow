@@ -1653,6 +1653,78 @@ export async function renderHtmlVideoToMp4(
     throw new Error('已取消视频合成')
   }
 
+  // 优先走后端多进程无头浏览器分片并发 + GPU 显卡直出（不占用前端主线程，真正吃满多核与显卡）
+  try {
+    opts.onProgress?.(5, '正在启动后端多进程显卡渲染引擎…')
+    const startResp = await fetch(`${opts.apiBaseUrl}/api/motion-canvas/render-mp4-parallel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        htmlUrl: targetHtmlUrl,
+        title: opts.title,
+      }),
+    })
+    if (startResp.ok) {
+      const initStatus = (await startResp.json()) as { jobId?: string }
+      const jobId = initStatus.jobId
+      if (jobId) {
+        const onAbort = () => {
+          void fetch(
+            `${opts.apiBaseUrl}/api/motion-canvas/render-mp4-parallel/abort?jobId=${encodeURIComponent(jobId)}`,
+            { method: 'POST' },
+          ).catch(() => {})
+        }
+        opts.signal?.addEventListener('abort', onAbort, { once: true })
+        try {
+          while (true) {
+            if (opts.signal?.aborted) {
+              onAbort()
+              throw new Error('已取消视频合成')
+            }
+            await new Promise((r) => setTimeout(r, 280))
+            const stResp = await fetch(
+              `${opts.apiBaseUrl}/api/motion-canvas/render-mp4-parallel/status?jobId=${encodeURIComponent(jobId)}`,
+            )
+            if (!stResp.ok) throw new Error('查询后端多进程渲染状态失败')
+            const st = (await stResp.json()) as {
+              status: 'running' | 'muxing' | 'done' | 'error' | 'aborted'
+              progress: number
+              message: string
+              url?: string
+              filename?: string
+              durationSec?: number
+              frameCount?: number
+              error?: string
+            }
+            opts.onProgress?.(st.progress, st.message)
+            if (st.status === 'done' && st.url) {
+              return {
+                htmlUrl: targetHtmlUrl,
+                url: st.url,
+                filename: st.filename ?? 'motion-canvas.mp4',
+                durationSec: st.durationSec ?? 0,
+                frameCount: st.frameCount ?? 0,
+              }
+            }
+            if (st.status === 'aborted') {
+              throw new Error('已取消视频合成')
+            }
+            if (st.status === 'error') {
+              throw new Error(st.error || '多进程显卡渲染失败')
+            }
+          }
+        } finally {
+          opts.signal?.removeEventListener('abort', onAbort)
+        }
+      }
+    }
+  } catch (err) {
+    if (opts.signal?.aborted || (err instanceof Error && err.message.includes('已取消'))) {
+      throw err
+    }
+    opts.onProgress?.(6, '多进程引擎不可用，自动切换为内置并发显卡渲染…')
+  }
+
   opts.onProgress?.(6, '加载 HTML 视频到显卡渲染环境…')
   const fetchUrl = targetHtmlUrl.startsWith('/api/') ? `${opts.apiBaseUrl}${targetHtmlUrl}` : targetHtmlUrl
   const htmlResp = await fetch(fetchUrl)
@@ -1665,18 +1737,24 @@ export async function renderHtmlVideoToMp4(
     ? htmlText.replace('<head>', `<head>${inject}`)
     : `${inject}${htmlText}`
 
-  const iframe = document.createElement('iframe')
-  iframe.style.cssText = `position:fixed;left:-99999px;top:-99999px;width:${opts.width}px;height:${opts.height}px;opacity:0;pointer-events:none;border:0;`
-  document.body.appendChild(iframe)
-
   // 使用同源 Blob URL 加载 HTML 视频（保留有效 window.location.origin，避免 srcdoc 的 origin==='null'）
   const blobUrl = URL.createObjectURL(new Blob([htmlText], { type: 'text/html; charset=utf-8' }))
-  let api: EmbeddedHtmlVideoApi | null = null
-  try {
+
+  interface WorkerSlot {
+    iframe: HTMLIFrameElement
+    api: EmbeddedHtmlVideoApi | null
+  }
+  const workers: WorkerSlot[] = []
+
+  const spawnWorker = async (): Promise<WorkerSlot> => {
+    const iframe = document.createElement('iframe')
+    iframe.style.cssText = `position:fixed;left:-99999px;top:-99999px;width:${opts.width}px;height:${opts.height}px;opacity:0;pointer-events:none;border:0;`
+    document.body.appendChild(iframe)
+    const slot: WorkerSlot = { iframe, api: null }
+    workers.push(slot)
     iframe.src = blobUrl
 
-    // 等待 HTML 视频在离屏 iframe 内预加载图片并就绪
-    api = await new Promise<EmbeddedHtmlVideoApi>((resolvePromise, rejectPromise) => {
+    slot.api = await new Promise<EmbeddedHtmlVideoApi>((resolvePromise, rejectPromise) => {
       const deadline = Date.now() + 90_000
       const timer = window.setInterval(() => {
         if (opts.signal?.aborted) {
@@ -1702,6 +1780,13 @@ export async function renderHtmlVideoToMp4(
         }
       }, 30)
     })
+    return slot
+  }
+
+  try {
+    // 先启动 1 个主 worker 获取总帧数与元信息
+    const primary = await spawnWorker()
+    const api = primary.api!
 
     const totalFrames = Math.max(1, api.totalFrames)
     const fps = Math.max(10, Math.min(60, api.fps || opts.fps))
@@ -1709,7 +1794,29 @@ export async function renderHtmlVideoToMp4(
     const height = api.height || opts.height
     const audioTracks = Array.isArray(api.audioTracks) ? api.audioTracks : []
 
-    // 优先走浏览器 WebCodecs GPU 显卡直出 H.264 编码
+    // 按帧数自动开启多路并发 iframe 渲染（默认 4 路并发）
+    const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4
+    const targetWorkers = totalFrames >= 120 ? Math.min(4, Math.max(2, Math.floor(hw / 2))) : 1
+    if (targetWorkers > 1) {
+      opts.onProgress?.(7, `正在启动 ${targetWorkers} 路并发渲染引擎…`)
+      await Promise.all(Array.from({ length: targetWorkers - 1 }, () => spawnWorker()))
+    }
+    const workerCount = workers.length
+
+    // 将 [0, totalFrames) 均匀划分为 workerCount 个连续帧段
+    const segments: Array<{ worker: WorkerSlot; start: number; end: number }> = []
+    const baseChunk = Math.floor(totalFrames / workerCount)
+    const remainder = totalFrames % workerCount
+    let cursor = 0
+    for (let i = 0; i < workerCount; i++) {
+      const len = baseChunk + (i < remainder ? 1 : 0)
+      if (len > 0) {
+        segments.push({ worker: workers[i], start: cursor, end: cursor + len })
+        cursor += len
+      }
+    }
+
+    // 优先走浏览器 WebCodecs 多路并发 GPU 显卡直出 H.264 编码（各段独立 Annex-B 关键帧对齐，无损拼接）
     const tryWebCodecsGpu = async (): Promise<{
       url: string
       filename: string
@@ -1754,132 +1861,153 @@ export async function renderHtmlVideoToMp4(
       }
       if (!chosenConfig) return null
 
-      const chunks: Uint8Array[] = []
-      let totalBytes = 0
-      let encodeErr: Error | null = null
-      const encoder = new VideoEncoder({
-        output: (chunk) => {
-          const buf = new Uint8Array(chunk.byteLength)
-          chunk.copyTo(buf)
-          chunks.push(buf)
-          totalBytes += buf.byteLength
-        },
-        error: (err) => {
-          encodeErr = err instanceof Error ? err : new Error(String(err))
-        },
-      })
+      const frameDurationUs = Math.round(1_000_000 / Math.max(1, fps))
+      const keyInterval = Math.max(1, Math.round(fps * 2))
+      let renderedCount = 0
+      let lastProgressAt = 0
 
-      let evenCanvas: HTMLCanvasElement | null = null
-      let evenCtx: CanvasRenderingContext2D | null = null
-      if (encW !== width || encH !== height) {
-        evenCanvas = document.createElement('canvas')
-        evenCanvas.width = encW
-        evenCanvas.height = encH
-        evenCtx = evenCanvas.getContext('2d')
-      }
+      const encodeSegment = async (seg: { worker: WorkerSlot; start: number; end: number }) => {
+        const segChunks: Uint8Array[] = []
+        let segBytes = 0
+        let encodeErr: Error | null = null
+        const encoder = new VideoEncoder({
+          output: (chunk) => {
+            const buf = new Uint8Array(chunk.byteLength)
+            chunk.copyTo(buf)
+            segChunks.push(buf)
+            segBytes += buf.byteLength
+          },
+          error: (err) => {
+            encodeErr = err instanceof Error ? err : new Error(String(err))
+          },
+        })
 
-      try {
-        encoder.configure(chosenConfig)
-        const frameDurationUs = Math.round(1_000_000 / Math.max(1, fps))
-        const keyInterval = Math.max(1, Math.round(fps * 2))
-
-        for (let f = 0; f < totalFrames; f++) {
-          if (opts.signal?.aborted) throw new Error('已取消视频合成')
-          if (encodeErr) throw encodeErr
-
-          while (encoder.encodeQueueSize > 8) {
-            await new Promise<void>((resolve) => {
-              const onDeq = () => {
-                encoder.removeEventListener('dequeue', onDeq)
-                resolve()
-              }
-              encoder.addEventListener('dequeue', onDeq, { once: true })
-              setTimeout(() => {
-                encoder.removeEventListener('dequeue', onDeq)
-                resolve()
-              }, 12)
-            })
-            if (encodeErr) throw encodeErr
-          }
-
-          const renderedCanvas = await api!.seekAndRender(f)
-          let src: CanvasImageSource = renderedCanvas
-          if (evenCanvas && evenCtx) {
-            evenCtx.clearRect(0, 0, encW, encH)
-            evenCtx.drawImage(renderedCanvas, 0, 0, encW, encH)
-            src = evenCanvas
-          }
-
-          const vf = new VideoFrame(src, {
-            timestamp: Math.round((f * 1_000_000) / Math.max(1, fps)),
-            duration: frameDurationUs,
-          })
-          try {
-            encoder.encode(vf, { keyFrame: f === 0 || f % keyInterval === 0 })
-          } finally {
-            vf.close()
-          }
-
-          if ((f + 1) % 15 === 0 || f === totalFrames - 1) {
-            const pct = Math.min(92, Math.round(((f + 1) / totalFrames) * 84) + 8)
-            opts.onProgress?.(pct, `HTML 显卡直出渲染 ${f + 1} / ${totalFrames}…`)
-            await new Promise((r) => setTimeout(r, 0))
-          }
+        let evenCanvas: HTMLCanvasElement | null = null
+        let evenCtx: CanvasRenderingContext2D | null = null
+        if (encW !== width || encH !== height) {
+          evenCanvas = document.createElement('canvas')
+          evenCanvas.width = encW
+          evenCanvas.height = encH
+          evenCtx = evenCanvas.getContext('2d')
         }
 
-        await encoder.flush()
-        if (encodeErr) throw encodeErr
-        if (totalBytes === 0) return null
+        try {
+          encoder.configure(chosenConfig!)
+          const segApi = seg.worker.api!
+          for (let f = seg.start; f < seg.end; f++) {
+            if (opts.signal?.aborted) throw new Error('已取消视频合成')
+            if (encodeErr) throw encodeErr
 
-        opts.onProgress?.(95, audioTracks.length > 0 ? '正在混音封装 MP4…' : '正在封装 MP4…')
-        const metaJson = JSON.stringify({
-          fps,
-          frameCount: totalFrames,
-          title: opts.title,
-          audioTracks,
-        })
-        const metaBytes = new TextEncoder().encode(metaJson)
-        // 使用二进制 body 携带 meta（[uint32LE metaLen][meta UTF-8][h264 bytes]），避免大量音轨撑爆 HTTP Header 上限
-        const packet = new Uint8Array(4 + metaBytes.byteLength + totalBytes)
-        new DataView(packet.buffer).setUint32(0, metaBytes.byteLength, true)
-        packet.set(metaBytes, 4)
-        let offset = 4 + metaBytes.byteLength
-        for (const c of chunks) {
+            while (encoder.encodeQueueSize > 8) {
+              await new Promise<void>((resolve) => {
+                const onDeq = () => {
+                  encoder.removeEventListener('dequeue', onDeq)
+                  resolve()
+                }
+                encoder.addEventListener('dequeue', onDeq, { once: true })
+                setTimeout(() => {
+                  encoder.removeEventListener('dequeue', onDeq)
+                  resolve()
+                }, 12)
+              })
+              if (encodeErr) throw encodeErr
+            }
+
+            const renderedCanvas = await segApi.seekAndRender(f)
+            let src: CanvasImageSource = renderedCanvas
+            if (evenCanvas && evenCtx) {
+              evenCtx.clearRect(0, 0, encW, encH)
+              evenCtx.drawImage(renderedCanvas, 0, 0, encW, encH)
+              src = evenCanvas
+            }
+
+            const localIdx = f - seg.start
+            const vf = new VideoFrame(src, {
+              timestamp: Math.round((localIdx * 1_000_000) / Math.max(1, fps)),
+              duration: frameDurationUs,
+            })
+            try {
+              // 每段第 0 帧强制 IDR 关键帧，保证多段 Annex-B H.264 可直接无损字节拼接
+              encoder.encode(vf, { keyFrame: localIdx === 0 || localIdx % keyInterval === 0 })
+            } finally {
+              vf.close()
+            }
+
+            renderedCount += 1
+            const now = Date.now()
+            if (now - lastProgressAt >= 120 || renderedCount === totalFrames) {
+              lastProgressAt = now
+              const pct = Math.min(92, Math.round((renderedCount / totalFrames) * 84) + 8)
+              opts.onProgress?.(
+                pct,
+                `HTML ${segments.length} 路并发显卡渲染 ${renderedCount} / ${totalFrames}…`,
+              )
+            }
+            if ((localIdx + 1) % 12 === 0) {
+              await new Promise((r) => setTimeout(r, 0))
+            }
+          }
+
+          await encoder.flush()
+          if (encodeErr) throw encodeErr
+          return { chunks: segChunks, bytes: segBytes }
+        } finally {
+          try {
+            if (encoder.state !== 'closed') encoder.close()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      const segResults = await Promise.all(segments.map((seg) => encodeSegment(seg)))
+      const totalBytes = segResults.reduce((acc, s) => acc + s.bytes, 0)
+      if (totalBytes === 0) return null
+
+      opts.onProgress?.(95, audioTracks.length > 0 ? '正在混音封装 MP4…' : '正在封装 MP4…')
+      const metaJson = JSON.stringify({
+        fps,
+        frameCount: totalFrames,
+        title: opts.title,
+        audioTracks,
+      })
+      const metaBytes = new TextEncoder().encode(metaJson)
+      // 使用二进制 body 携带 meta（[uint32LE metaLen][meta UTF-8][h264 bytes]），避免大量音轨撑爆 HTTP Header 上限
+      const packet = new Uint8Array(4 + metaBytes.byteLength + totalBytes)
+      new DataView(packet.buffer).setUint32(0, metaBytes.byteLength, true)
+      packet.set(metaBytes, 4)
+      let offset = 4 + metaBytes.byteLength
+      for (const segRes of segResults) {
+        for (const c of segRes.chunks) {
           packet.set(c, offset)
           offset += c.byteLength
         }
+      }
 
-        const muxResp = await fetch(`${opts.apiBaseUrl}/api/motion-canvas/mux-h264`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Mc-Body-Meta': '1',
-          },
-          body: packet as unknown as BodyInit,
-        })
-        const muxData = (await muxResp.json().catch(() => ({}))) as {
-          url?: string
-          filename?: string
-          durationSec?: number
-          frameCount?: number
-          error?: string
-        }
-        if (!muxResp.ok || !muxData.url) {
-          throw new Error(muxData.error || `封装 MP4 失败 (${muxResp.status})`)
-        }
-        opts.onProgress?.(100, '视频合成完成（HTML 显卡直出）')
-        return {
-          url: muxData.url,
-          filename: muxData.filename ?? 'motion-canvas.mp4',
-          durationSec: muxData.durationSec ?? Number((totalFrames / fps).toFixed(2)),
-          frameCount: muxData.frameCount ?? totalFrames,
-        }
-      } finally {
-        try {
-          if (encoder.state !== 'closed') encoder.close()
-        } catch {
-          /* ignore */
-        }
+      const muxResp = await fetch(`${opts.apiBaseUrl}/api/motion-canvas/mux-h264`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Mc-Body-Meta': '1',
+        },
+        body: packet as unknown as BodyInit,
+      })
+      const muxData = (await muxResp.json().catch(() => ({}))) as {
+        url?: string
+        filename?: string
+        durationSec?: number
+        frameCount?: number
+        error?: string
+      }
+      if (!muxResp.ok || !muxData.url) {
+        throw new Error(muxData.error || `封装 MP4 失败 (${muxResp.status})`)
+      }
+      opts.onProgress?.(100, `视频合成完成（${segments.length} 路并发显卡直出）`)
+      return {
+        url: muxData.url,
+        filename: muxData.filename ?? 'motion-canvas.mp4',
+        durationSec: muxData.durationSec ?? Number((totalFrames / fps).toFixed(2)),
+        frameCount: muxData.frameCount ?? totalFrames,
       }
     }
 
@@ -1999,37 +2127,41 @@ export async function renderHtmlVideoToMp4(
         inflight.add(task)
       }
 
-      for (let f = 0; f < totalFrames; f++) {
-        if (opts.signal?.aborted) throw new Error('已取消视频合成')
-        if (uploadError) throw uploadError
-        const renderedCanvas = await api.seekAndRender(f)
+      let fallbackRendered = 0
+      let fallbackProgressAt = 0
 
-        const slot = encodePool[f % ENCODE_POOL_SIZE]
-        if (slot.pending) {
-          readyBatch.push(await slot.pending)
-          slot.pending = null
-          if (readyBatch.length >= BATCH_SIZE) await dispatchBatch(false)
-        }
-        slot.ctx.clearRect(0, 0, width, height)
-        slot.ctx.drawImage(renderedCanvas, 0, 0)
-        const frameIdx = f
-        slot.pending = encodeCanvasToJpeg(slot.canvas).then((bytes) => ({ index: frameIdx, bytes }))
+      await Promise.all(
+        segments.map(async (seg, segIdx) => {
+          const slot = encodePool[segIdx % ENCODE_POOL_SIZE]
+          const segApi = seg.worker.api!
+          for (let f = seg.start; f < seg.end; f++) {
+            if (opts.signal?.aborted) throw new Error('已取消视频合成')
+            if (uploadError) throw uploadError
+            const renderedCanvas = await segApi.seekAndRender(f)
 
-        if ((f + 1) % BATCH_SIZE === 0 || f === totalFrames - 1) {
-          const pct = Math.min(92, Math.round(((f + 1) / totalFrames) * 84) + 8)
-          opts.onProgress?.(pct, `HTML 渲染编码 ${f + 1} / ${totalFrames}${encoderTag}…`)
-          await new Promise((r) => setTimeout(r, 0))
-        }
-      }
+            slot.ctx.clearRect(0, 0, width, height)
+            slot.ctx.drawImage(renderedCanvas, 0, 0)
+            const bytes = await encodeCanvasToJpeg(slot.canvas)
+            readyBatch.push({ index: f, bytes })
+            if (readyBatch.length >= BATCH_SIZE) await dispatchBatch(false)
 
-      const remaining = await Promise.all(
-        encodePool.map((s) => s.pending).filter((p): p is NonNullable<EncodeSlot['pending']> => p !== null),
+            fallbackRendered += 1
+            const now = Date.now()
+            if (now - fallbackProgressAt >= 120 || fallbackRendered === totalFrames) {
+              fallbackProgressAt = now
+              const pct = Math.min(92, Math.round((fallbackRendered / totalFrames) * 84) + 8)
+              opts.onProgress?.(
+                pct,
+                `HTML ${segments.length} 路并发渲染编码 ${fallbackRendered} / ${totalFrames}${encoderTag}…`,
+              )
+            }
+            if ((f - seg.start + 1) % 12 === 0) {
+              await new Promise((r) => setTimeout(r, 0))
+            }
+          }
+        }),
       )
-      remaining.sort((a, b) => a.index - b.index)
-      for (const item of remaining) {
-        readyBatch.push(item)
-        if (readyBatch.length >= BATCH_SIZE) await dispatchBatch(false)
-      }
+
       await dispatchBatch(true)
       await Promise.all(inflight)
       if (uploadError) throw uploadError
@@ -2069,12 +2201,18 @@ export async function renderHtmlVideoToMp4(
       throw err
     }
   } finally {
-    try {
-      api?.dispose()
-    } catch {
-      /* ignore */
+    for (const w of workers) {
+      try {
+        w.api?.dispose()
+      } catch {
+        /* ignore */
+      }
+      try {
+        w.iframe.remove()
+      } catch {
+        /* ignore */
+      }
     }
-    iframe.remove()
     URL.revokeObjectURL(blobUrl)
   }
 }

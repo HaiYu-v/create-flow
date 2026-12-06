@@ -99,7 +99,7 @@ const { updateNodeInternals } = useVueFlow()
 const { maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
   () => props.id,
   () => props.data,
-  { toolHandles: ['tools'], defaultMaxSteps: 24 },
+  { toolHandles: ['tools'], defaultMaxSteps: 200 },
 )
 
 function buildStoryboardChatExtra() {

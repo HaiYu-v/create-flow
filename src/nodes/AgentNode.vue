@@ -45,7 +45,7 @@ const connectedInputs = computed(() =>
       const src = graph.nodes.find((n) => n.id === e.source)
       const def = src ? NODE_DEFS[src.data.kind] : undefined
       const outPort = def?.outputs.find((o) => o.id === e.sourceHandle) ?? def?.outputs[0]
-      const portType: PortType = outPort?.type ?? 'ANY'
+      const portType: PortType = outPort?.type ?? 'MEDIA'
       return {
         id: e.id,
         label: src?.data.title?.trim() || src?.id || '输入',

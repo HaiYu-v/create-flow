@@ -364,7 +364,13 @@ export class WorkflowEngine {
       const runtime = run.steps.get(stepId)
       if (!runtime || runtime.state !== 'pending') continue
       if (this.areDependenciesDone(run, runtime.step)) {
-        runtime.resolvedInputs = this.resolveInputs(run, runtime.step)
+        try {
+          runtime.resolvedInputs = this.resolveInputs(run, runtime.step)
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          this.failStep(run.id, runtime.step.id, message)
+          return
+        }
         readySteps.push(runtime)
       }
     }
@@ -527,7 +533,9 @@ export class WorkflowEngine {
         return
       }
 
-      runtime.outputs = result.outputs ?? {}
+      const outputs = result.outputs ?? {}
+      this.validateTypedOutputs(runtime.step.title, outputs)
+      runtime.outputs = outputs
       runtime.previewUrl = result.previewUrl
       runtime.previewText = result.previewText
       runtime.state = 'done'
@@ -580,14 +588,65 @@ export class WorkflowEngine {
     return true
   }
 
+  private validateTypedOutputs(stepTitle: string, outputs: Record<string, string>) {
+    const check = (port: 'VIDEO' | 'HTML' | 'IMAGE' | 'AUDIO', raw?: string) => {
+      const val = (raw ?? '').trim()
+      if (!val) return
+      const firstLine = val.split(/\r?\n/)[0].trim()
+      const lower = firstLine.toLowerCase()
+      const clean = lower.split(/[?#]/)[0]
+      const isHtml =
+        lower.startsWith('data:text/html') ||
+        /\/api\/media\/htm-/i.test(clean) ||
+        /\.html?$/.test(clean) ||
+        /^<!doctype\s+html|^<html[\s>]/i.test(firstLine)
+      const isVideo =
+        lower.startsWith('data:video/') ||
+        /\/api\/media\/vid-/i.test(clean) ||
+        /\.(mp4|webm|mov|m4v|mkv|avi)$/.test(clean)
+      const isAudio =
+        lower.startsWith('data:audio/') ||
+        /\/api\/media\/aud-/i.test(clean) ||
+        /\.(mp3|wav|ogg|m4a|flac|aac)$/.test(clean)
+      const isImage =
+        lower.startsWith('data:image/') ||
+        /\/api\/media\/(?:ima|img)-/i.test(clean) ||
+        /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(clean)
+
+      if (port === 'VIDEO' && (isHtml || isImage || isAudio)) {
+        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 VIDEO 输出口禁止输出非视频数据（${firstLine.slice(0, 80)}）`)
+      }
+      if (port === 'HTML' && (isVideo || isImage || isAudio)) {
+        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 HTML 输出口禁止输出非 HTML 数据（${firstLine.slice(0, 80)}）`)
+      }
+      if (port === 'IMAGE' && (isHtml || isVideo || isAudio)) {
+        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 IMAGE 输出口禁止输出非图片数据（${firstLine.slice(0, 80)}）`)
+      }
+      if (port === 'AUDIO' && (isHtml || isVideo || isImage)) {
+        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 AUDIO 输出口禁止输出非音频数据（${firstLine.slice(0, 80)}）`)
+      }
+    }
+    check('VIDEO', outputs.VIDEO)
+    check('HTML', outputs.HTML)
+    check('IMAGE', outputs.IMAGE)
+    check('AUDIO', outputs.AUDIO)
+  }
+
   private resolveInputs(run: RunRecord, step: PlanStep): Record<string, string> {
+    const STRICT_PORTS = new Set(['VIDEO', 'IMAGE', 'AUDIO', 'HTML'])
     const resolved: Record<string, string> = {}
     for (const [inputKey, [sourceNodeId, sourcePortId]] of Object.entries(step.inputs)) {
       const upstream = run.steps.get(sourceNodeId)
       if (!upstream) continue
-      const direct = upstream.outputs[sourcePortId] ?? upstream.outputs[sourcePortId.toUpperCase()]
-      if (direct !== undefined) {
+      const portUpper = sourcePortId.toUpperCase()
+      const direct = upstream.outputs[sourcePortId] ?? upstream.outputs[portUpper]
+      if (direct !== undefined && direct !== '') {
+        this.validateTypedOutputs(upstream.step.title, { [portUpper]: direct })
         resolved[inputKey] = direct
+      } else if (STRICT_PORTS.has(portUpper)) {
+        throw new Error(
+          `节点「${step.title}」连入的上游「${upstream.step.title}」缺少 ${portUpper} 输出（禁止用其他类型端口替代）`,
+        )
       } else {
         const firstValue = Object.values(upstream.outputs)[0]
         if (firstValue !== undefined) resolved[inputKey] = firstValue

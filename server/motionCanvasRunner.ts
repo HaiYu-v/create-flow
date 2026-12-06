@@ -529,6 +529,16 @@ async function boot() {
     const sceneFirstFrames = player.playback.onScenesRecalculated.current.map((s: any) => s.firstFrame);
     const audioTracks = buildAudioTracks(sceneFirstFrames);
     await player.playback.reset();
+    let lastStaticSceneIdx = -1;
+    let lastRenderedFrame = -1;
+    const findSceneIdx = (frame: number): number => {
+      let idx = 0;
+      for (let i = 0; i < sceneFirstFrames.length; i++) {
+        if (frame >= sceneFirstFrames[i]) idx = i;
+        else break;
+      }
+      return idx;
+    };
     const api = {
       width: CONFIG.width,
       height: CONFIG.height,
@@ -537,10 +547,18 @@ async function boot() {
       audioTracks,
       canvas: stage.finalBuffer,
       seekAndRender: async (frame: number) => {
+        const sIdx = findSceneIdx(frame);
+        const sceneCfg = CONFIG.scenes[sIdx];
+        // 静止帧复用：静态分镜（animated === false）首帧绘制后，同分镜后续帧直接复用画布，跳过 seek 与重绘
+        if (sceneCfg && sceneCfg.animated === false && lastStaticSceneIdx === sIdx && lastRenderedFrame >= 0) {
+          return stage.finalBuffer;
+        }
         await player.playback.seek(frame);
         if (player.playback.currentScene) {
           await stage.render(player.playback.currentScene, player.playback.previousScene);
         }
+        lastRenderedFrame = frame;
+        lastStaticSceneIdx = sceneCfg && sceneCfg.animated === false ? sIdx : -1;
         return stage.finalBuffer;
       },
       dispose: () => {

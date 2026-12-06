@@ -26,7 +26,7 @@ const {
 } = useReactNode(
   () => props.id,
   () => props.data,
-  { toolHandles: ['tools'], defaultMaxSteps: 12, preferOnlineModel: true },
+  { toolHandles: ['tools'], defaultMaxSteps: 200, preferOnlineModel: true },
 )
 
 const url = computed({

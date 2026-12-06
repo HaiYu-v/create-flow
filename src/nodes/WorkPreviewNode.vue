@@ -19,12 +19,14 @@ import {
   X,
 } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
+import HtmlFrame from '@/components/HtmlFrame.vue'
 import {
   PREVIEW_WORK_PLATFORM_MAP,
   type PreviewWorkNodeKind,
   type PreviewWorkPlatformSpec,
 } from '@/data/previewWorkPlatforms'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { renderMarkdown } from '@/utils/markdown'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -45,6 +47,17 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
+
+function resolveMediaSrc(raw: string): string {
+  const s = raw.trim()
+  if (!s) return s
+  if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
+  if (/^[a-zA-Z]:[\\/]/.test(s)) {
+    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(s)}`
+  }
+  return s
+}
 
 const spec = computed<PreviewWorkPlatformSpec>(
   () =>
@@ -60,6 +73,16 @@ function parseTagList(raw: string): string[] {
     .filter(Boolean)
 }
 
+function isHtmlUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase()
+  const clean = lower.split(/[?#]/)[0]
+  return (
+    lower.startsWith('data:text/html') ||
+    /\/api\/media\/htm-/i.test(lower) ||
+    /\.html?$/.test(clean)
+  )
+}
+
 function isVideoUrl(url: string): boolean {
   const lower = url.trim().toLowerCase()
   const clean = lower.split(/[?#]/)[0]
@@ -73,6 +96,7 @@ function isVideoUrl(url: string): boolean {
 function isImageUrl(url: string): boolean {
   const lower = url.trim().toLowerCase()
   const clean = lower.split(/[?#]/)[0]
+  if (isHtmlUrl(lower) || isVideoUrl(lower)) return false
   return (
     lower.startsWith('data:image/') ||
     /\/api\/media\/(img|ima)-/i.test(lower) ||
@@ -114,14 +138,17 @@ function readUpstreamMedia(): string[] {
     if (!src) continue
     const val = (
       (src.data.kind === 'canvas-storyboard'
-        ? String(src.data.widgets?.videoUrl ?? '').trim() || src.data.outputs?.VIDEO
-        : src.data.outputs?.VIDEO) ??
+        ? String(src.data.widgets?.videoUrl ?? '').trim() ||
+          src.data.outputs?.VIDEO ||
+          String(src.data.widgets?.htmlUrl ?? '').trim() ||
+          src.data.outputs?.HTML
+        : src.data.outputs?.VIDEO ?? src.data.outputs?.HTML) ??
       src.data.outputs?.IMAGE ??
       src.data.outputs?.OUT ??
       src.data.preview ??
       String(src.data.widgets?.file ?? '')
     ).trim()
-    if (val) list.push(val)
+    if (val) list.push(resolveMediaSrc(val))
   }
   return list
 }
@@ -187,9 +214,10 @@ const safeSlide = computed(() => {
   if (mediaList.value.length === 0) return 0
   return Math.min(activeSlide.value, mediaList.value.length - 1)
 })
-const activeMedia = computed(() => mediaList.value[safeSlide.value] ?? '')
+const activeMedia = computed(() => resolveMediaSrc(mediaList.value[safeSlide.value] ?? ''))
 const activeIsVideo = computed(() => Boolean(activeMedia.value && isVideoUrl(activeMedia.value)))
-const activeIsImage = computed(() => Boolean(activeMedia.value && !activeIsVideo.value && isImageUrl(activeMedia.value)))
+const activeIsHtml = computed(() => Boolean(activeMedia.value && !activeIsVideo.value && isHtmlUrl(activeMedia.value)))
+const activeIsImage = computed(() => Boolean(activeMedia.value && !activeIsVideo.value && !activeIsHtml.value && isImageUrl(activeMedia.value)))
 
 const titleOverLimit = computed(
   () => Boolean(spec.value.titleMaxLen && title.value.length > spec.value.titleMaxLen),
@@ -352,6 +380,13 @@ const previewZoomStyle = computed(() => ({
               controls
               class="size-full object-contain"
             />
+            <HtmlFrame
+              v-else-if="activeIsHtml"
+              :key="activeMedia"
+              :src="activeMedia"
+              title="HTML 视频预览"
+              :fill="true"
+            />
             <img
               v-else-if="activeIsImage"
               :src="activeMedia"
@@ -432,6 +467,13 @@ const previewZoomStyle = computed(() => ({
               @ended="isPlaying = false"
               @timeupdate="onVideoTimeUpdate"
               @loadedmetadata="onVideoTimeUpdate"
+            />
+            <HtmlFrame
+              v-else-if="activeIsHtml"
+              :key="activeMedia"
+              :src="activeMedia"
+              title="HTML 视频预览"
+              :fill="true"
             />
             <img
               v-else-if="activeIsImage"
@@ -571,6 +613,13 @@ const previewZoomStyle = computed(() => ({
             @timeupdate="onVideoTimeUpdate"
             @loadedmetadata="onVideoTimeUpdate"
           />
+          <HtmlFrame
+            v-else-if="activeIsHtml"
+            :key="activeMedia"
+            :src="activeMedia"
+            title="HTML 视频预览"
+            :fill="true"
+          />
           <img
             v-else-if="activeIsImage"
             :src="activeMedia"
@@ -669,6 +718,13 @@ const previewZoomStyle = computed(() => ({
               :poster="cover || undefined"
               controls
               class="size-full object-contain"
+            />
+            <HtmlFrame
+              v-else-if="activeIsHtml"
+              :key="activeMedia"
+              :src="activeMedia"
+              title="HTML 视频预览"
+              :fill="true"
             />
             <img
               v-else-if="activeIsImage"
@@ -780,6 +836,9 @@ const previewZoomStyle = computed(() => ({
             <div class="min-h-0 flex-1 overflow-y-auto p-4">
               <div v-if="activeIsVideo" class="mb-3 overflow-hidden rounded-xl bg-black">
                 <video :src="activeMedia" :poster="cover || undefined" controls class="max-h-[420px] w-full object-contain" />
+              </div>
+              <div v-else-if="activeIsHtml" class="mb-3 h-[420px] overflow-hidden rounded-xl bg-black">
+                <HtmlFrame :key="activeMedia" :src="activeMedia" title="HTML 视频预览" :fill="true" />
               </div>
               <div v-else-if="activeIsImage || cover" class="mb-3 overflow-hidden rounded-xl bg-black">
                 <img :src="activeMedia || cover" referrerpolicy="no-referrer" class="max-h-[420px] w-full object-contain" />
