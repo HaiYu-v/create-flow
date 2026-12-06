@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createMediaTempDir } from '../storage/mediaCache'
 import { extname, join } from 'node:path'
 import { cacheMediaBuffer } from '../storage/mediaCache'
 
@@ -423,7 +423,7 @@ export async function downloadVideoWithYtDlp(opts: {
     throw new Error('本机未检测到 yt-dlp，请先安装 yt-dlp 或改用直链/HLS 下载')
   }
 
-  const stage = mkdtempSync(join(tmpdir(), 'cf-vdl-'))
+  const stage = createMediaTempDir('cf-vdl-')
   try {
     const outTpl = join(stage, 'video.%(ext)s')
     const quality = opts.quality || 'best'
@@ -571,7 +571,7 @@ export async function downloadHlsVideoWithFfmpeg(opts: {
     throw new Error('本机未检测到 ffmpeg，无法合并 HLS (.m3u8) 视频流')
   }
 
-  const stage = mkdtempSync(join(tmpdir(), 'cf-hls-'))
+  const stage = createMediaTempDir('cf-hls-')
   try {
     const outPath = join(stage, 'output.mp4')
     const headerLines = [`User-Agent: ${BROWSER_UA}`]

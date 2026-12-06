@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { resolveTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import type { TimelineClip, VideoEditorProject } from '../../src/types/videoEditor'
 import { cacheMediaBuffer } from '../storage/mediaCache'
@@ -192,7 +192,7 @@ export async function renderVideoEditorProject(options: {
     clips.reduce((max, c) => Math.max(max, c.start + c.duration), 0),
   )
 
-  const workDir = join(tmpdir(), `createflow-ve-${randomBytes(6).toString('hex')}`)
+  const workDir = join(resolveTempRootDir(), `createflow-ve-${randomBytes(6).toString('hex')}`)
   await mkdir(workDir, { recursive: true })
 
   try {

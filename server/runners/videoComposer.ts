@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { resolveTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { cacheMediaBuffer } from '../storage/mediaCache'
 
@@ -373,7 +373,7 @@ export async function composeStoryboardVideo(options: {
     throw new Error('没有可用的分镜图片，无法合成视频')
   }
 
-  const workDir = join(tmpdir(), `createflow-sb-video-${randomBytes(6).toString('hex')}`)
+  const workDir = join(resolveTempRootDir(), `createflow-sb-video-${randomBytes(6).toString('hex')}`)
   await mkdir(workDir, { recursive: true })
 
   try {

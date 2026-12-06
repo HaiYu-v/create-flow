@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -52,6 +52,18 @@ export function resolveMediaDir(): string {
   const fromEnv = expandDirPath(process.env.CREATEFLOW_MEDIA_DIR ?? '')
   if (fromEnv) return fromEnv
   return defaultResourcesDir()
+}
+
+/** 统一临时文件根目录：位于当前素材目录下的 `.tmp`，便于随素材目录一键清理。 */
+export function resolveTempRootDir(): string {
+  const dir = join(resolveMediaDir(), '.tmp')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+/** 在素材目录 `.tmp/` 下创建唯一临时子目录（替代 OS tmpdir）。 */
+export function createMediaTempDir(prefix: string): string {
+  return mkdtempSync(join(resolveTempRootDir(), prefix))
 }
 
 function locateCachedFile(filename: string): string | null {

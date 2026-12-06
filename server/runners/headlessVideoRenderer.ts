@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { cpus, tmpdir } from 'node:os'
+import { existsSync, rmSync } from 'node:fs'
+import { cpus } from 'node:os'
+import { createMediaTempDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { muxH264AnnexBToMp4 } from './motionCanvasRunner'
 
@@ -169,7 +170,7 @@ export function startHeadlessParallelRender(opts: {
 
   const origin = opts.serverOrigin.replace(/\/+$/, '')
   for (let i = 0; i < workerCount; i++) {
-    const profileDir = mkdtempSync(join(tmpdir(), `cf-mc-wp-${jobId}-${i}-`))
+    const profileDir = createMediaTempDir(`cf-mc-wp-${jobId}-${i}-`)
     job.profileDirs.push(profileDir)
     const workerUrl = `${origin}/api/motion-canvas/render-worker?jobId=${encodeURIComponent(jobId)}&seg=${i}&workers=${workerCount}`
     const child = spawn(

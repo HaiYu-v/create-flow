@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createMediaTempDir } from '../storage/mediaCache'
 import { join, resolve } from 'node:path'
 import * as esbuild from 'esbuild'
 import { cacheMediaBuffer, mediaUrlFor, resolveCachedMediaLocalPath } from '../storage/mediaCache'
@@ -103,7 +103,7 @@ export async function bundleMotionCanvasHtml(opts: {
       : 0.6
   const mediaBaseOrigin = mediaUrlFor('').replace(/\/api\/media\/?$/, '')
 
-  const stageDir = mkdtempSync(join(tmpdir(), 'createflow-mc-html-'))
+  const stageDir = createMediaTempDir('createflow-mc-html-')
   try {
     const sceneImports: string[] = []
     const sceneDefs: string[] = []
@@ -1055,7 +1055,7 @@ export async function startMotionCanvasVideoSession(opts: { fps?: number; title?
   }
   const encoder = await detectBestH264Encoder(ff)
   const id = `mc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-  const dir = mkdtempSync(join(tmpdir(), `createflow-mc-vid-${id}-`))
+  const dir = createMediaTempDir(`createflow-mc-vid-${id}-`)
   const videoOnlyPath = join(dir, 'video.mp4')
   const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? 30)))
   const title = (opts.title ?? 'Motion Canvas 分镜视频').trim() || 'Motion Canvas 分镜视频'
@@ -1358,7 +1358,7 @@ export async function muxH264AnnexBToMp4(opts: {
   const fps = Math.max(10, Math.min(60, Math.round(opts.fps || 30)))
   const frameCount = Math.max(1, Math.round(opts.frameCount || 1))
   const title = (opts.title ?? 'Motion Canvas 分镜视频').trim() || 'Motion Canvas 分镜视频'
-  const dir = mkdtempSync(join(tmpdir(), 'createflow-mc-h264-'))
+  const dir = createMediaTempDir('createflow-mc-h264-')
 
   try {
     const h264Path = join(dir, 'video.h264')

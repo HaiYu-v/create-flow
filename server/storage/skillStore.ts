@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -12,7 +11,7 @@ import {
   writeFileSync,
   type Dirent,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { createMediaTempDir } from './mediaCache'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { dataLocalDir } from './db'
 
@@ -699,7 +698,7 @@ export async function importSkillsFromZipBuffer(opts: {
 }): Promise<SkillMeta[]> {
   const rootDir = resolveSkillsDir(opts.dir)
   const sub = (opts.targetDir ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  const stage = mkdtempSync(join(tmpdir(), 'cf-skill-zip-'))
+  const stage = createMediaTempDir('cf-skill-zip-')
   try {
     const zipPath = join(stage, 'upload.zip')
     const extractDir = join(stage, 'extracted')
@@ -884,7 +883,7 @@ export async function inspectGithubSkills(rawUrl: string): Promise<GithubInspect
 
   // Fallback：下载 zip 并在本地扫描
   const zipBuf = await downloadGithubZipBuffer(owner, repo, branch)
-  const stage = mkdtempSync(join(tmpdir(), 'cf-skill-gh-inspect-'))
+  const stage = createMediaTempDir('cf-skill-gh-inspect-')
   try {
     const zipPath = join(stage, 'repo.zip')
     const extractDir = join(stage, 'extracted')
@@ -1069,7 +1068,7 @@ export async function importSkillsFromGithub(opts: {
 
   // 2. 回退：整包下载 zip 解压导入
   const zipBuf = await downloadGithubZipBuffer(owner, repo, branch)
-  const stage = mkdtempSync(join(tmpdir(), 'cf-skill-gh-'))
+  const stage = createMediaTempDir('cf-skill-gh-')
   try {
     const zipPath = join(stage, 'repo.zip')
     const extractDir = join(stage, 'extracted')

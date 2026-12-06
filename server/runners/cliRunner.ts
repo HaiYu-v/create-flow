@@ -2,12 +2,12 @@ import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../../src/types/model'
-import { resolveMediaDir } from '../storage/mediaCache'
+import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 
 export interface DetectedCli {
   tool: CliToolId
@@ -698,7 +698,7 @@ export async function runCliPrompt(options: {
 
     const patchArgs: string[] = []
     if (patchBlocks.length > 0) {
-      tempPatchPath = join(tmpdir(), `createflow-dsh-patch-${randomBytes(6).toString('hex')}.yml`)
+      tempPatchPath = join(resolveTempRootDir(), `createflow-dsh-patch-${randomBytes(6).toString('hex')}.yml`)
       await writeFile(tempPatchPath, patchBlocks.join('\n'), 'utf-8')
       patchArgs.push('--patch', tempPatchPath)
     }

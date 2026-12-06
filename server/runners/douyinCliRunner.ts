@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
+import { resolveTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 
@@ -146,7 +147,7 @@ async function downloadText(url: string): Promise<string> {
 export async function installDouyinCli(force = false): Promise<{ ok: boolean; message: string }> {
   if (process.platform === 'win32') {
     const script = await downloadText(`${GUIDE_BASE}/install.ps1`)
-    const file = join(tmpdir(), 'douyin-open-cli-install.ps1')
+    const file = join(resolveTempRootDir(), 'douyin-open-cli-install.ps1')
     await writeFile(file, script, 'utf-8')
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, '-AddToPath']
     if (force) args.push('-Force')
@@ -161,7 +162,7 @@ export async function installDouyinCli(force = false): Promise<{ ok: boolean; me
     return { ok: res.ok, message: res.ok ? '安装完成' : res.out.slice(-400) || '安装失败' }
   }
   const script = await downloadText(`${GUIDE_BASE}/install.sh`)
-  const file = join(tmpdir(), 'douyin-open-cli-install.sh')
+  const file = join(resolveTempRootDir(), 'douyin-open-cli-install.sh')
   await writeFile(file, script, 'utf-8')
   const res = await new Promise<{ ok: boolean; out: string }>((resolvePromise) => {
     execFile(

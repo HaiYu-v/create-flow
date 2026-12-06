@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { createMediaTempDir } from '../storage/mediaCache'
 import { extname, join } from 'node:path'
 import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
 import { resolveFfmpeg } from './videoDownloadRunner'
@@ -242,7 +242,7 @@ export async function runLocalWhisperGpu(opts: {
   signal?: AbortSignal
   onProgress?: (msg: string) => void
 }): Promise<WhisperTranscribeResult> {
-  const stageDir = mkdtempSync(join(tmpdir(), 'createflow-whisper-'))
+  const stageDir = createMediaTempDir('createflow-whisper-')
   try {
     const localFile = await resolveMediaLocalFile(opts.mediaSource, stageDir)
     const wavPath = join(stageDir, 'audio_16k.wav')

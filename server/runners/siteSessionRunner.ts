@@ -1,7 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
+import { resolveTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { dataLocalDir } from '../storage/db'
@@ -663,7 +664,7 @@ function checkNativeProfileViaHistoryDb(
     }
   }
 
-  const tmpHist = join(tmpdir(), `cf-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`)
+  const tmpHist = join(resolveTempRootDir(), `cf-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`)
   try {
     copyFileSync(historyPath, tmpHist)
     const db = new DatabaseSync(tmpHist, { readOnly: true })
@@ -796,7 +797,7 @@ function checkNativeProfileViaCookieDb(
     return checkNativeProfileViaHistoryDb(browser, site, dirName, userDataDir)
   }
 
-  const tmpDb = join(tmpdir(), `cf-cookies-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`)
+  const tmpDb = join(resolveTempRootDir(), `cf-cookies-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`)
   try {
     copyFileSync(cookieDbPath, tmpDb)
   } catch (err) {

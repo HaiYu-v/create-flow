@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createMediaTempDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { cacheMediaBuffer, resolveCachedMediaLocalPath } from '../storage/mediaCache'
 import { resolveFfmpeg } from './videoDownloadRunner'
@@ -247,7 +247,7 @@ export async function extractVideoContactSheets(opts: {
   const maxSheets = Math.min(20, Math.max(1, Math.round(opts.maxSheets ?? 6)))
   const { width, height } = QUALITY_SIZES[quality]
 
-  const stage = mkdtempSync(join(tmpdir(), 'cf-vread-'))
+  const stage = createMediaTempDir('cf-vread-')
   try {
     const localVideo = await resolveVideoLocalFile(opts.videoSource, stage)
     const [durationSec, audioCurve] = await Promise.all([
@@ -455,7 +455,7 @@ export async function extractSingleVideoFrame(opts: {
   if (!ffmpegBin) {
     throw new Error('本机未检测到 FFmpeg，无法截取单帧画面')
   }
-  const stage = mkdtempSync(join(tmpdir(), 'cf-vframe-'))
+  const stage = createMediaTempDir('cf-vframe-')
   try {
     const localVideo = await resolveVideoLocalFile(opts.videoSource, stage)
     const ts = Math.max(0, Number(opts.timestampSec) || 0)

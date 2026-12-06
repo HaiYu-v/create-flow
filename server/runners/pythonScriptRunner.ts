@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
+import { resolveTempRootDir } from '../storage/mediaCache'
 import { basename, dirname, join, resolve } from 'node:path'
 
 export interface PythonRunResult {
@@ -316,8 +317,8 @@ export async function runPythonScript(
     })
   }
 
-  // 超长代码回退到 OS tmpdir 临时文件，跑完立即删除
-  const tempDir = join(tmpdir(), 'createflow-py-scripts')
+  // 超长代码回退到素材目录 `.tmp/` 临时文件，跑完立即删除
+  const tempDir = join(resolveTempRootDir(), 'createflow-py-scripts')
   await mkdir(tempDir, { recursive: true })
   const filename = `script-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.py`
   const filePath = join(tempDir, filename)
