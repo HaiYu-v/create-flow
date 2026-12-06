@@ -126,6 +126,8 @@ export function useReactNode(
   })
 
   function toolBadgeClass(kind: NodeKind): string {
+    if (kind === 'agent') return 'bg-violet-500/15 text-violet-300'
+    if (kind === 'chat-agent') return 'bg-indigo-500/15 text-indigo-300'
     if (kind === 'text-to-image') return 'bg-fuchsia-500/15 text-fuchsia-300'
     if (kind === 'text-to-audio') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {
@@ -139,6 +141,7 @@ export function useReactNode(
     if (kind === 'git-repo') return 'bg-orange-500/15 text-orange-300'
     if (kind === 'ego-skill') return 'bg-cyan-500/15 text-cyan-300'
     if (kind === 'douyin-cli') return 'bg-pink-500/15 text-pink-300'
+    if (kind === 'shell-cli') return 'bg-emerald-500/15 text-emerald-300'
     if (kind === 'json-preview') return 'bg-teal-500/15 text-teal-300'
     if (kind === 'vector-kb') return 'bg-indigo-500/15 text-indigo-300'
     if (kind === 'api-request') return 'bg-emerald-500/15 text-emerald-300'

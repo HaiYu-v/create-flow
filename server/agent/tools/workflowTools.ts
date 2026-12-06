@@ -453,7 +453,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   if (host.nodeTools.length > 0) {
     tools.call_node_tool = tool({
       description:
-        '调用已连入智能体的其他工作流节点（如搜索作品、发布作品、文生图等），可传入 inputs 或覆盖参数 params。',
+        '调用已连入智能体的其他工作流节点（如 ReAct 子智能体、智能体、搜索作品、发布作品、文生图等），可传入 inputs（如 { prompt: "任务指令" }）或覆盖参数 params。',
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
@@ -465,10 +465,18 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ toolName, inputs, params }) => {
         const target = host.nodeTools.find((t) => t.name === toolName) ?? host.nodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
+        const isSubAgent = target.nodeKind === 'agent' || target.nodeKind === 'chat-agent'
+        const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
+        if (isSubAgent && currentDepth >= 5) {
+          return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
+        }
         host.pushLog(`[工具] 执行「${target.name}」…`)
         try {
           const forwarded = { ...host.getForwardedInputs(target.nodeId) }
           const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
+          if (isSubAgent) {
+            extraParams.__subAgentDepth = currentDepth + 1
+          }
           if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
             const existingBase = String(target.step.params?.basePrompt ?? '').trim()
             const fwd = forwarded.prompt.trim()
@@ -485,7 +493,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             { ...forwarded, ...(inputs ?? {}) },
             `${host.ctx.runId}-tool`,
           )
-          const txt = (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '').trim()
+          const txt = (
+            isSubAgent
+              ? (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
+              : (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '')
+          ).trim()
           const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
           const audioUrl = res.outputs?.AUDIO || undefined
           const imageUrls: string[] = []

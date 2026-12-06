@@ -2,12 +2,14 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import {
   BookOpen,
+  Bot,
   Braces,
   Database,
   Film,
   Globe,
   ImagePlus,
   Lock,
+  MessageSquare,
   ScrollText,
   Terminal,
   Volume2,
@@ -68,11 +70,14 @@ onBeforeUnmount(() => {
 })
 
 function kindLabel(kind: NodeKind): string {
+  if (kind === 'agent') return 'ReAct'
+  if (kind === 'chat-agent') return '智能体'
   if (kind === 'text-to-image') return '生图'
   if (kind === 'text-to-audio') return '语音'
   if (kind === 'agent-memory') return '记忆'
   if (kind === 'system-prompt') return '提示词'
   if (kind === 'python-scripts') return 'Python'
+  if (kind === 'shell-cli') return '命令行'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
   if (kind === 'vector-kb') return '知识库'
@@ -121,11 +126,13 @@ function onNoteUpdate(toolId: string, value: string) {
                   class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-[1px] text-[9px]"
                   :class="toolBadgeClass(t.kind)"
                 >
-                  <ImagePlus v-if="t.kind === 'text-to-image'" :size="9" />
+                  <Bot v-if="t.kind === 'agent'" :size="9" />
+                  <MessageSquare v-else-if="t.kind === 'chat-agent'" :size="9" />
+                  <ImagePlus v-else-if="t.kind === 'text-to-image'" :size="9" />
                   <Volume2 v-else-if="t.kind === 'text-to-audio'" :size="9" />
                   <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
                   <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
-                  <Terminal v-else-if="t.kind === 'python-scripts'" :size="9" />
+                  <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli'" :size="9" />
                   <Globe v-else-if="t.kind === 'ego-skill'" :size="9" />
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />

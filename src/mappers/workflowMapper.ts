@@ -153,8 +153,17 @@ export function validateGraph(nodes: FlowNode[], edges: FlowEdge[]): ValidationI
   )
   issues.push(...incompleteWarnings)
 
-  const outerNodes = execNodes.filter((n) => !loopOwnedNodeIds.has(n.id))
-  const outerEdges = edges.filter((e) => !loopEdgeIds.has(e.id))
+  const { agentToolEdgeIds, agentToolOwnedNodeIds } = extractAgentTools(execNodes, edges)
+  const ownedIds = new Set<string>([...loopOwnedNodeIds, ...agentToolOwnedNodeIds])
+
+  const outerNodes = execNodes.filter((n) => !ownedIds.has(n.id))
+  const outerEdges = edges.filter(
+    (e) =>
+      !loopEdgeIds.has(e.id) &&
+      !agentToolEdgeIds.has(e.id) &&
+      !ownedIds.has(e.source) &&
+      !ownedIds.has(e.target),
+  )
 
   const { cycle } = topologicalOrder(outerNodes, outerEdges)
   if (cycle.length) {

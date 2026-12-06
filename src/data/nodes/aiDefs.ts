@@ -157,14 +157,16 @@ export const AI_NODE_DEFS = {
     width: 312,
     inputs: [
       { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
-      { id: 'prompt', label: '多元输入', type: 'MEDIA', multiple: true },
+      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
+      { id: 'AGENT_TOOL', label: '智能体工具', type: 'TOOL', placement: 'top' },
       { id: 'TEXT', label: '输出', type: 'TEXT' },
       { id: 'OUT', label: '结果', type: 'MEDIA' },
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'systemPrompt', label: '系统提示词', kind: 'textarea', rows: 2, default: '', placeholder: '可选：写入系统消息的提示词…' },
     ],
   },
   'chat-agent': {
@@ -179,7 +181,9 @@ export const AI_NODE_DEFS = {
       { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
-    outputs: [],
+    outputs: [
+      { id: 'AGENT_TOOL', label: '智能体工具', type: 'TOOL', placement: 'top' },
+    ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
@@ -310,6 +314,7 @@ export const AI_NODE_DEFS = {
     widgets: [
       { key: 'tableName', label: '任务表名', kind: 'text', default: '' },
       { key: 'stateFilter', label: '状态筛选', kind: 'text', default: 'all' },
+      { key: 'retentionHours', label: '完成/失败保留(小时)', kind: 'number', default: 24, min: 0, max: 720, step: 1 },
       { key: 'taskRev', label: '同步版本', kind: 'text', default: '' },
     ],
   },

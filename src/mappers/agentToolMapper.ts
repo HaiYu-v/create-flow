@@ -7,7 +7,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -22,6 +22,8 @@ export interface AgentToolEntry {
   maxChars?: number
   scriptsDir?: string
   scripts?: string
+  cwd?: string
+  shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
   visualConfig?: string
@@ -127,7 +129,24 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       const otherOutgoing = edges.some(
         (e) => e.source === src.id && !isReactToolEdge(byId, e),
       )
-      if (!otherOutgoing) {
+      // 若双方通过工具口形成互连环路（如 ReAct ↔ 智能体），则不互相吞并，避免两个节点一起从顶层计划中消失
+      const hasReverseToolPath = (fromId: string, targetId: string): boolean => {
+        const seen = new Set<string>([fromId])
+        const queue = [fromId]
+        while (queue.length > 0) {
+          const cur = queue.shift()!
+          for (const e of edges) {
+            if (e.source !== cur || !isReactToolEdge(byId, e)) continue
+            if (e.target === targetId) return true
+            if (!seen.has(e.target)) {
+              seen.add(e.target)
+              queue.push(e.target)
+            }
+          }
+        }
+        return false
+      }
+      if (!otherOutgoing && !hasReverseToolPath(agentNode.id, src.id)) {
         agentToolOwnedNodeIds.add(src.id)
       }
 
@@ -208,6 +227,26 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         continue
       }
 
+      if (src.data.kind === 'shell-cli') {
+        const rawTimeout = Number(src.data.widgets?.timeoutSec)
+        const shellRaw = String(src.data.widgets?.shell ?? 'auto')
+        const shell: 'auto' | 'powershell' | 'cmd' | 'bash' =
+          shellRaw === 'powershell' || shellRaw === 'cmd' || shellRaw === 'bash' ? shellRaw : 'auto'
+        entries.push({
+          toolKind: 'shell-cli',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          cwd: String(src.data.widgets?.cwd ?? '').trim(),
+          shell,
+          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 5 ? Math.round(rawTimeout) : 60,
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
       if (src.data.kind === 'ego-skill') {
         const rawTimeout = Number(src.data.widgets?.timeoutSec)
         entries.push({
@@ -273,7 +312,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true,
-          taskTableName: String(src.data.widgets?.tableName ?? '').trim() || name,
+          taskTableName: String(src.data.widgets?.tableName ?? '').trim() || `task-${src.id}`,
           forwardedInputs: {},
         })
         continue
@@ -420,12 +459,14 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeKind: src.data.kind,
         ...(usageNote ? { usageNote } : {}),
         description: srcDef?.description,
-        inputPorts: srcDef?.inputs.map((p) => ({
-          id: p.id,
-          label: p.label,
-          type: p.type,
-          ...(p.optional ? { optional: true } : {}),
-        })),
+        inputPorts: srcDef?.inputs
+          .filter((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')
+          .map((p) => ({
+            id: p.id,
+            label: p.label,
+            type: p.type,
+            ...(p.optional ? { optional: true } : {}),
+          })),
         locked: src.data.locked === true,
         step: toolStep,
         forwardedInputs,
@@ -435,6 +476,62 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     if (entries.length > 0) {
       toolsByAgent.set(agentNode.id, entries)
     }
+  }
+
+  // Pass 2: 为作为子工具挂载的 ReAct / 智能体 / 派生节点递归注入它们自身挂载的工具链（带祖先集防环）
+  const serializeToolsFor = (
+    ownerId: string,
+    ancestors: Set<string>,
+  ): Array<Omit<AgentToolEntry, 'forwardedInputs'>> => {
+    const raw = toolsByAgent.get(ownerId)
+    if (!raw || raw.length === 0) return []
+    const out: Array<Omit<AgentToolEntry, 'forwardedInputs'>> = []
+    for (const entry of raw) {
+      if (ancestors.has(entry.nodeId)) continue
+      const { forwardedInputs: _f, ...rest } = entry
+      if (rest.step && toolsByAgent.has(entry.nodeId)) {
+        const nextAncestors = new Set(ancestors)
+        nextAncestors.add(entry.nodeId)
+        const nested = serializeToolsFor(entry.nodeId, nextAncestors)
+        if (nested.length > 0) {
+          out.push({
+            ...rest,
+            step: {
+              ...rest.step,
+              params: {
+                ...rest.step.params,
+                agentToolsJson: JSON.stringify(nested),
+              },
+            },
+          })
+          continue
+        }
+      }
+      out.push(rest)
+    }
+    return out
+  }
+
+  for (const [ownerId, entries] of toolsByAgent.entries()) {
+    const baseAncestors = new Set<string>([ownerId])
+    const hydrated = entries.map((entry) => {
+      if (!entry.step || !toolsByAgent.has(entry.nodeId)) return entry
+      const nextAncestors = new Set(baseAncestors)
+      nextAncestors.add(entry.nodeId)
+      const nested = serializeToolsFor(entry.nodeId, nextAncestors)
+      if (nested.length === 0) return entry
+      return {
+        ...entry,
+        step: {
+          ...entry.step,
+          params: {
+            ...entry.step.params,
+            agentToolsJson: JSON.stringify(nested),
+          },
+        },
+      }
+    })
+    toolsByAgent.set(ownerId, hydrated)
   }
 
   return { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent }

@@ -340,56 +340,80 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
   }
 
+  function enrichToolStep<
+    T extends { type?: string; params: Record<string, string | number | boolean> },
+  >(step: T): T {
+    const extra: Record<string, string> = {}
+
+    const modelId = typeof step.params.model === 'string' ? step.params.model : ''
+    const owner = modelId
+      ? models.providers.find((p) => p.models.some((m) => m.id === modelId))
+      : undefined
+    if (owner) {
+      extra.modelProvider = owner.id
+      extra.modelProtocol = owner.protocol
+      extra.apiBaseUrl = owner.baseURL
+      extra.apiKeyEnv = owner.apiKeyEnv
+      if (owner.protocol === 'local-cli' && owner.cli) {
+        extra.cliConfig = JSON.stringify(owner.cli)
+      } else if (owner.protocol === 'acp' && owner.acp) {
+        extra.acpConfig = JSON.stringify(owner.acp)
+      }
+    }
+
+    const agentModelId =
+      typeof step.params.agentModel === 'string' ? step.params.agentModel : ''
+    const agentOwner = agentModelId
+      ? models.providers.find((p) => p.models.some((m) => m.id === agentModelId))
+      : undefined
+    if (agentOwner) {
+      extra.agentModelProvider = agentOwner.id
+      extra.agentModelProtocol = agentOwner.protocol
+      extra.agentApiBaseUrl = agentOwner.baseURL
+      extra.agentApiKeyEnv = agentOwner.apiKeyEnv
+      if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
+        extra.agentCliConfig = JSON.stringify(agentOwner.cli)
+      } else if (agentOwner.protocol === 'acp' && agentOwner.acp) {
+        extra.agentAcpConfig = JSON.stringify(agentOwner.acp)
+      }
+    }
+
+    // 递归补全子智能体（ReAct / 智能体）自身挂载工具的模型与凭据配置
+    if (typeof step.params.agentToolsJson === 'string') {
+      try {
+        const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
+          step?: { type?: string; params: Record<string, string | number | boolean> }
+          [k: string]: unknown
+        }>
+        if (Array.isArray(parsed)) {
+          const enriched = parsed.map((sub) =>
+            sub?.step ? { ...sub, step: enrichToolStep(sub.step) } : sub,
+          )
+          extra.agentToolsJson = JSON.stringify(enriched)
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    if (Object.keys(extra).length === 0) return step
+    return {
+      ...step,
+      params: {
+        ...step.params,
+        ...extra,
+      },
+    }
+  }
+
   function enrichBoundTools(
     rawTools: ReturnType<typeof extractBoundToolsForNode>,
   ) {
     return rawTools.map((entry) => {
       if (!entry.step) return entry
-      const extra: Record<string, string> = {}
-
-      const modelId = typeof entry.step.params.model === 'string' ? entry.step.params.model : ''
-      const owner = modelId
-        ? models.providers.find((p) => p.models.some((m) => m.id === modelId))
-        : undefined
-      if (owner) {
-        extra.modelProvider = owner.id
-        extra.modelProtocol = owner.protocol
-        extra.apiBaseUrl = owner.baseURL
-        extra.apiKeyEnv = owner.apiKeyEnv
-        if (owner.protocol === 'local-cli' && owner.cli) {
-          extra.cliConfig = JSON.stringify(owner.cli)
-        } else if (owner.protocol === 'acp' && owner.acp) {
-          extra.acpConfig = JSON.stringify(owner.acp)
-        }
-      }
-
-      const agentModelId =
-        typeof entry.step.params.agentModel === 'string' ? entry.step.params.agentModel : ''
-      const agentOwner = agentModelId
-        ? models.providers.find((p) => p.models.some((m) => m.id === agentModelId))
-        : undefined
-      if (agentOwner) {
-        extra.agentModelProvider = agentOwner.id
-        extra.agentModelProtocol = agentOwner.protocol
-        extra.agentApiBaseUrl = agentOwner.baseURL
-        extra.agentApiKeyEnv = agentOwner.apiKeyEnv
-        if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
-          extra.agentCliConfig = JSON.stringify(agentOwner.cli)
-        } else if (agentOwner.protocol === 'acp' && agentOwner.acp) {
-          extra.agentAcpConfig = JSON.stringify(agentOwner.acp)
-        }
-      }
-
-      if (Object.keys(extra).length === 0) return entry
       return {
         ...entry,
-        step: {
-          ...entry.step,
-          params: {
-            ...entry.step.params,
-            ...extra,
-          },
-        },
+        step: enrichToolStep(entry.step),
       }
     })
   }

@@ -156,6 +156,23 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
       }
     }
 
+    if (typeof step.params.agentToolsJson === 'string') {
+      try {
+        const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
+          step?: { type?: string; params: Record<string, string | number | boolean> }
+          [k: string]: unknown
+        }>
+        if (Array.isArray(parsed)) {
+          const enriched = parsed.map((entry) =>
+            entry?.step ? { ...entry, step: enrichStepModel(entry.step) } : entry,
+          )
+          extra.agentToolsJson = JSON.stringify(enriched)
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
     if (Object.keys(extra).length === 0) return step
     return {
       ...step,
@@ -172,28 +189,7 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
   })
 
   const steps = raw.steps.map((rawStep) => {
-    let step = enrichStepModel(rawStep)
-
-    if (typeof step.params.agentToolsJson === 'string') {
-      try {
-        const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
-          step?: { type?: string; params: Record<string, string | number | boolean> }
-          [k: string]: unknown
-        }>
-        if (Array.isArray(parsed)) {
-          const enriched = parsed.map((entry) =>
-            entry?.step ? { ...entry, step: enrichStepModel(entry.step) } : entry,
-          )
-          step = {
-            ...step,
-            params: { ...step.params, agentToolsJson: JSON.stringify(enriched) },
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-      if (step.type !== 'storyboard') return step
-    }
+    const step = enrichStepModel(rawStep)
 
     if (step.type !== 'storyboard') return step
 
