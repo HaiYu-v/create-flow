@@ -1,0 +1,1254 @@
+import { z } from 'zod'
+import type { PlanStep } from '../../src/types/plan'
+import {
+  buildPiSystemPrompt,
+  piRunAgent,
+  piTool as tool,
+  type PiToolDef as Tool,
+} from '../piRuntime'
+import { resolvePythonScriptsDir } from '../pythonScriptRunner'
+import { getSkillDetail, type SkillTreeEntry } from '../skillStore'
+import { listTasks } from '../taskStore'
+import { listKbDocuments, type EmbedConfig } from '../vectorStore'
+import { registerKnowledgeTools } from './tools/knowledgeTools'
+import { registerMediaTools } from './tools/mediaTools'
+import { registerScriptTools } from './tools/scriptTools'
+import { registerWorkflowTools } from './tools/workflowTools'
+import {
+  extractStrictJson,
+  REQUIRE_JSON_SYSTEM_RULE,
+  type AgentToolHost,
+  type AgentToolRecord,
+  type MemoryItemRecord,
+  type PyScriptItem,
+  type ReactAgentContext,
+  type ReactSubStepResult,
+} from './types'
+
+/**
+ * Base ReAct Agent runner used directly by the `ReAct` (`agent`) node
+ * and extended by specialized ReAct nodes such as `ApiFilterReactAgent` (`api-filter`).
+ */
+export class ReactAgentRunner {
+  protected readonly ctx: ReactAgentContext
+  protected readonly memoryStates = new Map<
+    string,
+    {
+      nodeId: string
+      name: string
+      locked: boolean
+      writePrompt: string
+      usageNote?: string
+      maxItems: number
+      maxChars: number
+      items: MemoryItemRecord[]
+    }
+  >()
+  protected readonly pyStates = new Map<
+    string,
+    { nodeId: string; name: string; locked: boolean; usageNote?: string; scriptsDir: string; scripts: PyScriptItem[] }
+  >()
+  protected readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }> = []
+  protected readonly douyinTools: Array<{ nodeId: string; name: string; usageNote?: string; note: string }> = []
+  protected readonly jsonPreviewTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    usageNote?: string
+    visualConfig: string
+    content: string
+  }> = []
+  protected readonly materialListTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    selectedAssets: string
+    usageNote?: string
+  }> = []
+  protected readonly taskListTools: Array<{
+    nodeId: string
+    name: string
+    tableName: string
+    locked: boolean
+    usageNote?: string
+  }> = []
+  protected readonly textTreeTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    treeJson: string
+    usageNote?: string
+  }> = []
+  protected readonly skillRefTools: Array<{
+    nodeId: string
+    name: string
+    skillIds: string[]
+    skillsDir?: string
+    usageNote?: string
+  }> = []
+  protected readonly videoReadTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }> = []
+  protected readonly subtitleAsrTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }> = []
+  protected readonly systemPromptTools: Array<{
+    nodeId: string
+    name: string
+    content: string
+    usageNote?: string
+  }> = []
+  protected readonly kbTools: Array<{
+    nodeId: string
+    name: string
+    kbId: string
+    locked: boolean
+    usageNote?: string
+    topK: number
+    chunkSize: number
+    chunkOverlap: number
+    embedConfig?: EmbedConfig
+  }> = []
+  protected readonly apiTools: Array<{ nodeId: string; name: string; usageNote?: string; step: PlanStep }> = []
+  protected readonly nodeTools: Array<{
+    nodeId: string
+    name: string
+    nodeKind: string
+    description?: string
+    usageNote?: string
+    inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
+    step: PlanStep
+  }> = []
+  protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
+  protected readonly stepLog: string[] = []
+  protected readonly generatedImageUrls: string[] = []
+  protected finishedResult = ''
+  protected isFinished = false
+  protected egoSkillGuideBlock = ''
+
+  constructor(ctx: ReactAgentContext) {
+    this.ctx = ctx
+    this.initBoundTools(ctx.boundTools)
+  }
+
+  protected get requireJsonOutput(): boolean {
+    return this.ctx.step.params?.__requireJsonOutput === true
+  }
+
+  protected get temperature(): number {
+    return 0.3
+  }
+
+  protected get finishToolName(): string {
+    return 'finish'
+  }
+
+  protected get startStatusText(): string {
+    return '智能体启动中…'
+  }
+
+  private initBoundTools(boundTools: AgentToolRecord[]) {
+    for (const t of boundTools) {
+      if (t.toolKind === 'memory') {
+        let items: MemoryItemRecord[] = []
+        if (typeof t.items === 'string' && t.items.trim()) {
+          try {
+            const p = JSON.parse(t.items) as unknown
+            if (Array.isArray(p)) {
+              items = p
+                .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+                .map((x, idx) => ({
+                  id: String(x.id ?? `mem-${idx + 1}`),
+                  content: String(x.content ?? x.title ?? ''),
+                  locked: x.locked === true,
+                  updatedAt: typeof x.updatedAt === 'number' ? x.updatedAt : Date.now(),
+                }))
+            }
+          } catch {
+            items = []
+          }
+        }
+        // Legacy migration from single `content` string
+        if (items.length === 0 && typeof t.content === 'string' && t.content.trim()) {
+          items = [
+            {
+              id: 'mem-legacy-1',
+              content: t.content,
+              locked: false,
+              updatedAt: Date.now(),
+            },
+          ]
+        }
+        this.memoryStates.set(t.name, {
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          writePrompt: String(t.writePrompt ?? '').trim(),
+          usageNote: t.usageNote?.trim() || undefined,
+          maxItems: typeof t.maxItems === 'number' && t.maxItems >= 0 ? Math.round(t.maxItems) : 20,
+          maxChars: typeof t.maxChars === 'number' && t.maxChars >= 0 ? Math.round(t.maxChars) : 500,
+          items,
+        })
+      } else if (t.toolKind === 'system-prompt') {
+        const text = String(t.content ?? '').trim()
+        if (text) {
+          this.systemPromptTools.push({
+            nodeId: t.nodeId,
+            name: t.name,
+            content: text,
+            usageNote: t.usageNote?.trim() || undefined,
+          })
+        }
+      } else if (t.toolKind === 'python-scripts') {
+        let list: PyScriptItem[] = []
+        try {
+          const p = JSON.parse(t.scripts || '[]') as unknown
+          if (Array.isArray(p)) {
+            list = p
+              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+              .map((x, idx) => ({
+                id: String(x.id ?? `py-${idx + 1}`),
+                name: String(x.name ?? `script_${idx + 1}.py`),
+                description: String(x.description ?? ''),
+                code: String(x.code ?? ''),
+                updatedAt: typeof x.updatedAt === 'number' ? x.updatedAt : Date.now(),
+              }))
+          }
+        } catch {
+          list = []
+        }
+        this.pyStates.set(t.name, {
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          usageNote: t.usageNote?.trim() || undefined,
+          scriptsDir: String(t.scriptsDir ?? '').trim(),
+          scripts: list,
+        })
+      } else if (t.toolKind === 'douyin-cli') {
+        this.douyinTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'ego-skill') {
+        const sec =
+          typeof t.timeoutSec === 'number' && t.timeoutSec > 0
+            ? Math.min(Math.max(t.timeoutSec, 15), 300)
+            : 90
+        this.egoSkills.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          timeoutMs: sec * 1000,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'json-preview') {
+        const rawCfg = String(t.visualConfig ?? '').trim()
+        let cfgLocked = false
+        if (rawCfg) {
+          try {
+            const parsed = JSON.parse(rawCfg) as { locked?: unknown }
+            cfgLocked = parsed?.locked === true
+          } catch {
+            /* ignore */
+          }
+        }
+        this.jsonPreviewTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true || cfgLocked,
+          usageNote: t.usageNote?.trim() || undefined,
+          visualConfig: rawCfg,
+          content: String(t.content ?? '').trim(),
+        })
+      } else if (t.toolKind === 'vector-kb') {
+        this.kbTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          kbId: String(t.kbId || t.nodeId),
+          locked: t.locked === true,
+          usageNote: t.usageNote?.trim() || undefined,
+          topK: typeof t.topK === 'number' && t.topK >= 1 ? Math.min(20, Math.round(t.topK)) : 5,
+          chunkSize: typeof t.chunkSize === 'number' && t.chunkSize >= 100 ? Math.round(t.chunkSize) : 500,
+          chunkOverlap: typeof t.chunkOverlap === 'number' && t.chunkOverlap >= 0 ? Math.round(t.chunkOverlap) : 80,
+          embedConfig: t.embedConfig,
+        })
+      } else if (t.toolKind === 'material-list') {
+        this.materialListTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          selectedAssets: String(t.selectedAssets ?? '[]'),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'task-list') {
+        this.taskListTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          tableName: String(t.taskTableName ?? '').trim() || t.name,
+          locked: t.locked === true,
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'text-tree') {
+        this.textTreeTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true,
+          treeJson: String(t.treeJson ?? '[]'),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'skill-ref') {
+        this.skillRefTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          skillIds: Array.isArray(t.skillIds) ? t.skillIds.map(String).filter(Boolean) : [],
+          skillsDir: t.skillsDir?.trim() || undefined,
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'video-read' && t.step) {
+        this.videoReadTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
+      } else if (t.toolKind === 'subtitle-asr' && t.step) {
+        this.subtitleAsrTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
+      } else if (t.toolKind === 'api-request' && t.step) {
+        this.apiTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
+      } else if (
+        (t.toolKind === 'node' || t.toolKind === 'image-gen' || t.toolKind === 'audio-tts') &&
+        t.step
+      ) {
+        this.nodeTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          nodeKind: t.nodeKind,
+          description: t.description,
+          usageNote: t.usageNote?.trim() || undefined,
+          inputPorts: t.inputPorts,
+          step: t.step,
+        })
+      }
+    }
+  }
+
+  protected emitWidgetSync(nodeId: string, key: string, value: string) {
+    this.pendingWidgetPatches.set(`${nodeId}:${key}`, { nodeId, key, value })
+    this.ctx.onStepOutputs?.({
+      __SYNC_WIDGETS__: JSON.stringify(Array.from(this.pendingWidgetPatches.values())),
+    })
+  }
+
+  protected getSyncOutputs(): Record<string, string> {
+    return this.pendingWidgetPatches.size > 0
+      ? { __SYNC_WIDGETS__: JSON.stringify(Array.from(this.pendingWidgetPatches.values())) }
+      : {}
+  }
+
+  protected getForwardedInputs(nodeId: string): Record<string, string> {
+    const out: Record<string, string> = {}
+    const prefixes = [`__agentTool__${nodeId}__`, `__apiTool__${nodeId}__`]
+    for (const [k, v] of Object.entries(this.ctx.resolvedInputs ?? {})) {
+      for (const prefix of prefixes) {
+        if (k.startsWith(prefix)) {
+          out[k.slice(prefix.length)] = v
+          break
+        }
+      }
+    }
+    return out
+  }
+
+  protected pushLog(line: string) {
+    this.stepLog.push(line)
+    this.ctx.onStreamText?.(this.stepLog.join('\n'))
+  }
+
+  protected updateLastLog(line: string) {
+    if (this.stepLog.length === 0) {
+      this.stepLog.push(line)
+    } else {
+      this.stepLog[this.stepLog.length - 1] = line
+    }
+    this.ctx.onStreamText?.(this.stepLog.join('\n'))
+  }
+
+  /** Shared helper to clone an `api-request` PlanStep with queryOverrides & bodyPatch applied. */
+  protected buildApiCallStep(
+    baseStep: PlanStep,
+    queryOverrides?: Record<string, string>,
+    bodyPatch?: Record<string, unknown>,
+  ): PlanStep {
+    const clonedParams: Record<string, string | number | boolean> = { ...baseStep.params }
+    clonedParams.concurrency = 1
+    clonedParams.batchMode = 'single'
+
+    if (queryOverrides && Object.keys(queryOverrides).length > 0) {
+      let qRows: Array<{ key: string; value: string; enabled: boolean }> = []
+      try {
+        const p = JSON.parse(String(clonedParams.queryParams ?? '[]')) as unknown
+        if (Array.isArray(p)) qRows = p as Array<{ key: string; value: string; enabled: boolean }>
+      } catch {
+        qRows = []
+      }
+      for (const [k, v] of Object.entries(queryOverrides)) {
+        const ex = qRows.find((r) => r.key === k)
+        if (ex) {
+          ex.value = String(v)
+          ex.enabled = true
+        } else {
+          qRows.push({ key: k, value: String(v), enabled: true })
+        }
+      }
+      clonedParams.queryParams = JSON.stringify(qRows)
+    }
+
+    if (bodyPatch && Object.keys(bodyPatch).length > 0) {
+      let baseObj: Record<string, unknown> = {}
+      const rawBody = String(clonedParams.body ?? '').trim()
+      if (rawBody) {
+        try {
+          const pb = JSON.parse(rawBody) as unknown
+          if (pb && typeof pb === 'object' && !Array.isArray(pb)) {
+            baseObj = pb as Record<string, unknown>
+          }
+        } catch {
+          /* ignore non-JSON body */
+        }
+      }
+      clonedParams.body = JSON.stringify({ ...baseObj, ...bodyPatch }, null, 2)
+      if (!clonedParams.bodyType || clonedParams.bodyType === 'none') {
+        clonedParams.bodyType = 'json'
+      }
+    }
+
+    return {
+      ...baseStep,
+      params: clonedParams,
+    }
+  }
+
+
+  protected createToolHost(): AgentToolHost {
+    const self = this
+    return {
+      ctx: this.ctx,
+      memoryStates: this.memoryStates,
+      pyStates: this.pyStates,
+      egoSkills: this.egoSkills,
+      douyinTools: this.douyinTools,
+      jsonPreviewTools: this.jsonPreviewTools,
+      materialListTools: this.materialListTools,
+      taskListTools: this.taskListTools,
+      textTreeTools: this.textTreeTools,
+      skillRefTools: this.skillRefTools,
+      videoReadTools: this.videoReadTools,
+      subtitleAsrTools: this.subtitleAsrTools,
+      kbTools: this.kbTools,
+      apiTools: this.apiTools,
+      nodeTools: this.nodeTools,
+      generatedImageUrls: this.generatedImageUrls,
+      get egoSkillGuideBlock() {
+        return self.egoSkillGuideBlock
+      },
+      set egoSkillGuideBlock(val: string) {
+        self.egoSkillGuideBlock = val
+      },
+      emitWidgetSync: (nodeId, key, value) => this.emitWidgetSync(nodeId, key, value),
+      getForwardedInputs: (nodeId) => this.getForwardedInputs(nodeId),
+      pushLog: (line) => this.pushLog(line),
+      updateLastLog: (line) => this.updateLastLog(line),
+      buildApiCallStep: (baseStep, queryOverrides, bodyPatch) =>
+        this.buildApiCallStep(baseStep, queryOverrides, bodyPatch),
+    }
+  }
+
+  protected async buildTools(): Promise<Record<string, Tool>> {
+    const tools: Record<string, Tool> = {}
+    const host = this.createToolHost()
+    registerKnowledgeTools(host, tools)
+    await registerScriptTools(host, tools)
+    registerMediaTools(host, tools)
+    registerWorkflowTools(host, tools)
+    return tools
+  }
+
+  private inspectPythonScriptUsage(code: string): string {
+    const hints: string[] = []
+    // Extract explicit # usage: / # args: lines
+    for (const line of code.split(/\r?\n/).slice(0, 16)) {
+      const m = line.trim().match(/^#\s*(?:usage|args|参数|用法)\s*[:：]\s*(.+)$/i)
+      if (m?.[1]) hints.push(m[1].trim())
+    }
+    // Extract argparse add_argument flags
+    const argFlags: string[] = []
+    const argRe = /add_argument\(\s*(['"][^'"]+['"](?:\s*,\s*['"][^'"]+['"])?)/g
+    let match: RegExpExecArray | null
+    while ((match = argRe.exec(code)) !== null) {
+      const cleaned = match[1].replace(/['"\s]/g, '')
+      if (cleaned && !argFlags.includes(cleaned)) argFlags.push(cleaned)
+    }
+    if (argFlags.length > 0) hints.push(`CLI参数: ${argFlags.join(', ')}`)
+    else if (/\bsys\.argv\b/.test(code)) hints.push('支持位置参数 sys.argv')
+    if (/\bsys\.stdin\b|\binput\s*\(/.test(code)) hints.push('支持 stdin 输入')
+    return hints.join(' | ')
+  }
+
+  private describeApiTool(a: { name: string; usageNote?: string; step: PlanStep }): string {
+    const p = a.step.params
+    const method = String(p.method ?? 'GET').toUpperCase()
+    const url = String(p.url ?? '').trim()
+    const details: string[] = [`- API 请求「${a.name}」：${method} ${url || '(未配置 URL)'}`]
+    if (a.usageNote) details.push(`  使用备注（请遵循）：${a.usageNote}`)
+
+    // Query params
+    try {
+      const qRows = JSON.parse(String(p.queryParams ?? '[]')) as Array<{
+        key?: string
+        value?: string
+        enabled?: boolean
+      }>
+      if (Array.isArray(qRows)) {
+        const active = qRows.filter((r) => r && r.enabled !== false && r.key?.trim())
+        if (active.length > 0) {
+          details.push(
+            `  Query 参数（可用 queryOverrides 覆盖）：${active.map((r) => `${r.key}=${r.value ?? ''}`).join(', ')}`,
+          )
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    // Body type & template
+    const bodyType = String(p.bodyType ?? 'none')
+    if (bodyType === 'form') {
+      try {
+        const fRows = JSON.parse(String(p.formRows ?? '[]')) as Array<{
+          key?: string
+          value?: string
+          enabled?: boolean
+        }>
+        if (Array.isArray(fRows)) {
+          const active = fRows.filter((r) => r && r.enabled !== false && r.key?.trim())
+          if (active.length > 0) {
+            details.push(`  Form 字段：${active.map((r) => `${r.key}=${r.value ?? ''}`).join(', ')}`)
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    } else if (bodyType === 'json' || bodyType === 'raw') {
+      const bodyStr = String(p.body ?? '').trim()
+      if (bodyStr) {
+        const compact = bodyStr.replace(/\s+/g, ' ').slice(0, 360)
+        details.push(
+          `  Body（${bodyType}${bodyType === 'json' ? '，可用 bodyPatch 合并字段' : ''}）：${compact}${bodyStr.length > 360 ? '…' : ''}`,
+        )
+      }
+    }
+
+    // Detect {{var}} placeholders across URL, Query, Body
+    const scanText = [url, String(p.queryParams ?? ''), String(p.body ?? ''), String(p.formRows ?? '')].join('\n')
+    const vars = new Set<string>()
+    for (const m of scanText.matchAll(/\{\{([^{}]+)\}\}/g)) {
+      const k = m[1].trim()
+      if (k) vars.add(k)
+    }
+    if (vars.size > 0) {
+      details.push(`  模板变量（可用 vars 注入）：${Array.from(vars).map((v) => `{{${v}}}`).join(', ')}`)
+    }
+
+    const extractPath = String(p.extractPath ?? '').trim()
+    if (extractPath) {
+      details.push(`  默认提取字段路径：${extractPath}`)
+    }
+    details.push(`  调用方式：call_api({ toolName: "${a.name}", vars?, queryOverrides?, bodyPatch? })`)
+    return details.join('\n')
+  }
+
+  private describeJsonPreviewTool(j: {
+    name: string
+    locked: boolean
+    usageNote?: string
+    visualConfig: string
+    content: string
+  }): string {
+    let curCount: number | null = null
+    if (j.content.trim()) {
+      try {
+        const parsed = JSON.parse(j.content) as unknown
+        if (Array.isArray(parsed)) curCount = parsed.length
+        else if (parsed && typeof parsed === 'object') {
+          const firstArr = Object.values(parsed as Record<string, unknown>).find((v) => Array.isArray(v))
+          if (Array.isArray(firstArr)) curCount = firstArr.length
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    const details = [
+      `### JSON 预览 · ${j.name}`,
+      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；${j.locked ? '已锁定表格配置（仅可维护数据，不可修改列配置）' : '未锁定（可维护数据与表格列配置）'}`,
+      `- **增量操作工具（优先使用，避免每次全量覆盖旧数据）**：`,
+      `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+      `  - 新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
+      `  - 修改单条：\`update_json_preview_item({ previewName: "${j.name}", index? | matchField+matchValue, patch: {...}, replace? })\``,
+      `  - 删除记录：\`delete_json_preview_items({ previewName: "${j.name}", indices? | matchField+matchValue })\``,
+      `  - 清空全部：\`clear_json_preview({ previewName: "${j.name}" })\`（仅在需要清空重来时使用）`,
+      j.locked
+        ? `- **全量覆盖**：\`show_json_preview({ previewName: "${j.name}", data })\`（仅首次写入或需要整体替换时使用）。`
+        : `- **全量覆盖 / 列配置**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\`。`,
+    ]
+    if (j.usageNote) details.push(`- **使用备注**：${j.usageNote}`)
+    if (j.visualConfig) {
+      try {
+        const cfg = JSON.parse(j.visualConfig) as {
+          sourcePath?: string
+          selectedFields?: string[]
+          fieldLabels?: Record<string, string>
+          fieldModes?: Record<string, string>
+        }
+        if (Array.isArray(cfg.selectedFields) && cfg.selectedFields.length > 0) {
+          const cols = cfg.selectedFields.map((f) => {
+            const label = cfg.fieldLabels?.[f]
+            const mode = cfg.fieldModes?.[f]
+            const meta = [label, mode && mode !== 'auto' ? mode : ''].filter(Boolean).join('/')
+            return meta ? `\`${f}\`(${meta})` : `\`${f}\``
+          })
+          details.push(`- **表格列字段**：${cols.join('、')}${j.locked ? '（已锁定，请按此字段结构组织推送的数据）' : ''}`)
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return details.join('\n')
+  }
+
+  protected buildToolInventoryLines(): string[] {
+    const lines: string[] = []
+    for (const m of this.memoryStates.values()) {
+      const lockedCnt = m.items.filter((i) => i.locked).length
+      const parts = [
+        `### 记忆 · ${m.name}`,
+        `- 已作为用户消息注入全部 **${m.items.length}** 条记忆（上限 ${m.maxItems || '不限'} 条，每条 ${m.maxChars || '不限'} 字，已锁定 ${lockedCnt} 条）。`,
+        `- **工具**：\`add_memory\` / \`update_memory\` / \`delete_memory\``,
+      ]
+      if (m.usageNote) parts.push(`- **使用备注**：${m.usageNote}`)
+      lines.push(parts.join('\n'))
+    }
+    for (const p of this.pyStates.values()) {
+      const dir = resolvePythonScriptsDir(p.scriptsDir, p.nodeId)
+      const parts = [
+        `### Python 脚本库 · ${p.name}`,
+        `- **目录**：\`${dir}\`（${p.locked ? '已锁定 · 仅可执行' : '可新建 / 修改 / 删除 / 执行'}）`,
+        `- **临时脚本（不落盘、跑完即弃）**：\`run_python_code({ boxName: "${p.name}", code, args?, stdin? })\``,
+        `- **长期脚本（持久化 .py）**：\`list_python_scripts\` / \`read_python_script\` / \`run_python_script({ boxName: "${p.name}", scriptName, args?, stdin? })\`${p.locked ? '' : ' / `save_python_script`（仅保存需长期复用的脚本） / `delete_python_script`'}`,
+      ]
+      if (p.usageNote) parts.push(`- **使用备注**：${p.usageNote}`)
+      if (p.scripts.length === 0) {
+        parts.push('- **脚本列表**：_当前目录暂无脚本_')
+      } else {
+        parts.push('- **脚本列表**：')
+        for (const s of p.scripts) {
+          const usage = this.inspectPythonScriptUsage(s.code)
+          const desc = s.description ? ` — ${s.description}` : ''
+          const usagePart = usage ? ` _(${usage})_` : ''
+          parts.push(`  - \`${s.name}\`${desc}${usagePart}`)
+        }
+      }
+      lines.push(parts.join('\n'))
+    }
+    for (const d of this.douyinTools) {
+      const parts = [
+        `### 抖音开放 CLI · ${d.name}`,
+        '- **调用**：`douyin_cli({ command, args?, data? })`，只读查询本人抖音账号数据（需已在「设置 → 工具 CLI」登录）。',
+        '- **命令**：`video list`（自己的作品，args: ["--count","10"]）、`video text`（作品文本，args: ["--video-id","作品ID"]）、`user favorites`（收藏作品，args: ["--count","10"]）。',
+      ]
+      if (d.usageNote) parts.push(`- **使用备注**：${d.usageNote}`)
+      if (d.note) parts.push(`- **补充说明**：${d.note}`)
+      lines.push(parts.join('\n'))
+    }
+    for (const e of this.egoSkills) {
+      const parts = [
+        `### Ego 浏览器 · ${e.name}`,
+        '- **调用**：`run_ego_script({ summary, code })` 操控本机已登录的 Ego 浏览器（完整 API 指南见文末）。',
+      ]
+      if (e.usageNote) parts.push(`- **使用备注**：${e.usageNote}`)
+      lines.push(parts.join('\n'))
+    }
+    for (const j of this.jsonPreviewTools) {
+      lines.push(this.describeJsonPreviewTool(j))
+    }
+    for (const ml of this.materialListTools) {
+      let curCount = 0
+      try {
+        const parsed = JSON.parse(ml.selectedAssets) as unknown
+        if (Array.isArray(parsed)) curCount = parsed.length
+      } catch {
+        curCount = 0
+      }
+      const details = [
+        `### 素材列表 · ${ml.name}`,
+        `- 当前已选 **${curCount}** 个素材（${ml.locked ? '已锁定 · 仅可浏览' : '可浏览并自动选中展示'}）。`,
+        ml.usageNote ? `- **使用备注**：${ml.usageNote}` : '',
+        `- **调用**：\`browse_materials({ listName: "${ml.name}", keyword?, kind?, tag?, orientation?, limit? })\`${ml.locked ? '' : ` / \`select_materials({ listName: "${ml.name}", assetIds, mode? })\``}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const tl of this.taskListTools) {
+      const curItems = listTasks({ tableName: tl.tableName })
+      const pendingCount = curItems.filter((i) => i.state === 'pending').length
+      const details = [
+        `### 任务列表 · ${tl.tableName}`,
+        `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${tl.locked ? '已锁定 · 仅可查询' : '可增删改查'}）。`,
+        tl.usageNote ? `- **使用备注**：${tl.usageNote}` : '',
+        `- **调用**：\`list_tasks({ tableName: "${tl.tableName}", state?, date?, readyOnly? })\`${tl.locked ? '' : ' / `create_task` / `update_task` / `delete_task`'}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const tt of this.textTreeTools) {
+      let rootCount = 0
+      try {
+        const parsed = JSON.parse(tt.treeJson || '[]') as unknown
+        if (Array.isArray(parsed)) rootCount = parsed.length
+      } catch {
+        rootCount = 0
+      }
+      const details = [
+        `### 文本树 · ${tt.name}`,
+        `- 当前 **${rootCount}** 个根节点（${tt.locked ? '已锁定 · 仅可读取' : '可读写树形 Markdown，自动保护已锁定节点'}）。`,
+        tt.usageNote ? `- **使用备注**：${tt.usageNote}` : '',
+        `- **调用**：\`get_text_tree({ treeName: "${tt.name}" })\`${tt.locked ? '' : ' / `upsert_tree_node` / `set_text_tree` / `delete_tree_node`'}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const sr of this.skillRefTools) {
+      const flattenFiles = (entries: SkillTreeEntry[]): string[] => {
+        const out: string[] = []
+        for (const e of entries) {
+          if (e.isDir && e.children) out.push(...flattenFiles(e.children))
+          else if (!e.isDir && e.path !== 'SKILL.md') out.push(e.path)
+        }
+        return out
+      }
+      for (const sid of sr.skillIds) {
+        try {
+          const detail = getSkillDetail(sid, sr.skillsDir)
+          const extraFiles = flattenFiles(detail.tree)
+          const block = [
+            `### Skill 技能 · ${detail.meta.name} (\`${sid}\`)`,
+            detail.meta.description ? `> ${detail.meta.description}` : '',
+            sr.usageNote ? `- **使用备注**：${sr.usageNote}` : '',
+            extraFiles.length > 0
+              ? `- **附属资源**（可用 \`read_skill_file({ skillId: "${sid}", path })\` 按需读取）：${extraFiles.slice(0, 20).map((f) => `\`${f}\``).join('、')}`
+              : '',
+            `\n${detail.skillMd.slice(0, 6000)}`,
+          ].filter(Boolean)
+          lines.push(block.join('\n'))
+        } catch {
+          lines.push(`### Skill 技能 · \`${sid}\`\n- _未找到或目录不可读_`)
+        }
+      }
+    }
+    for (const asr of this.subtitleAsrTools) {
+      const m = String(asr.step.params?.model ?? 'small')
+      const lang = String(asr.step.params?.language ?? 'auto')
+      const details = [
+        `### 字幕识别 · ${asr.name}`,
+        `- 使用本机 faster-whisper（CUDA 显卡，默认模型 \`${m}\`，语言 \`${lang}\`）。`,
+        asr.usageNote ? `- **使用备注**：${asr.usageNote}` : '',
+        `- **调用**：\`transcribe_subtitles({ toolName: "${asr.name}", mediaUrl?, language?, model? })\``,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const vr of this.videoReadTools) {
+      const quality = String(vr.step.params?.quality ?? 'standard')
+      const mode = String(vr.step.params?.mode ?? 'grid')
+      const details = [
+        `### 读视频技能 · ${vr.name}`,
+        `- 基于 FFmpeg 关键帧切分 + 宫格拼图 + 视觉模型分析（默认 \`${quality}/${mode}\`）。`,
+        vr.usageNote ? `- **使用备注**：${vr.usageNote}` : '',
+        `- **整体概览**：\`read_video_overview({ toolName: "${vr.name}", videoUrl?, prompt? })\` 获取带精确时间码的画面分析。`,
+        `- **单帧精看**：\`inspect_video_frame({ toolName: "${vr.name}", videoUrl?, timestampSec, question? })\` 截取指定秒数高清满幅帧细看。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const kb of this.kbTools) {
+      const { docs, totalChunks } = listKbDocuments(kb.kbId)
+      const docPreview =
+        docs.length > 0
+          ? docs
+              .slice(0, 10)
+              .map((d) => `\`${d.source}\` (${d.chunkCount}块, id=${d.id})`)
+              .join('、') + (docs.length > 10 ? ` 等共 ${docs.length} 篇` : '')
+          : '_暂无文档_'
+      const modeDesc =
+        kb.embedConfig?.mode === 'api' && kb.embedConfig.model
+          ? `在线向量 \`${kb.embedConfig.model}\``
+          : '内置本地向量'
+      const details = [
+        `### 向量知识库 · ${kb.name}`,
+        `- SQLite（${modeDesc}，共 **${docs.length}** 篇 / **${totalChunks}** 块，默认 Top-${kb.topK}，${kb.locked ? '已锁定 · 仅可检索' : '可检索与写入'}）。`,
+        kb.usageNote ? `- **使用备注**：${kb.usageNote}` : '',
+        `- **已存文档**：${docPreview}`,
+        `- **调用**：\`search_knowledge({ kbName: "${kb.name}", query, topK? })\`${kb.locked ? '' : ` / \`add_knowledge({ kbName: "${kb.name}", source, content })\``}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const a of this.apiTools) {
+      lines.push(this.describeApiTool(a))
+    }
+    for (const nt of this.nodeTools) {
+      const details = [
+        `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`,
+        nt.description ? `> ${nt.description}` : '',
+      ].filter(Boolean)
+      if (nt.usageNote) details.push(`- **使用备注**：${nt.usageNote}`)
+      if (nt.inputPorts && nt.inputPorts.length > 0) {
+        const portsStr = nt.inputPorts
+          .map((p) => `\`${p.id}\`(${p.label}, ${p.type}${p.optional ? ', 可选' : ', 必填'})`)
+          .join('、')
+        details.push(`- **输入端口**：${portsStr}`)
+      }
+      const keyParams = Object.entries(nt.step.params)
+        .filter(([k, v]) => {
+          if (v === '' || v === undefined || v === null) return false
+          if (/apiKey|secret|token|cookie|password|cliConfig|sessionsJson|visualConfig|basePrompt|refImages/i.test(k)) return false
+          return String(v).length <= 120
+        })
+        .slice(0, 8)
+        .map(([k, v]) => `\`${k}=${JSON.stringify(v)}\``)
+      if (keyParams.length > 0) {
+        details.push(`- **当前参数**：${keyParams.join('、')}`)
+      }
+      if (nt.nodeKind === 'text-to-image') {
+        const conc = Math.max(1, Math.min(20, Math.round(Number(nt.step.params?.concurrency ?? 5) || 5)))
+        details.push(
+          `- **并发生图**：支持批量并发生图（当前配置默认 **${conc} 并发**）。生成 **2 张及以上**图片时，请优先使用 \`batch_generate_images({ toolName: "${nt.name}", tasks: [{ label?, prompt, aspectRatio?, clarity?, images? }, ...], concurrency? })\` 一次性并发生成，不要逐张串行调用。`,
+        )
+        const bp = String(nt.step.params?.basePrompt ?? '').trim()
+        if (bp) {
+          details.push(
+            `- **已连入生图的基础提示词/风格规范**（调用该生图工具时会自动合并，你传入的 \`inputs.prompt\` 必须严格遵循此规范，不得写出与之冲突的画风或背景色）：\n${bp
+              .split('\n')
+              .map((line) => `  > ${line}`)
+              .join('\n')}`,
+          )
+        }
+        const rawRefs = String(nt.step.params?.refImages ?? '').trim()
+        if (rawRefs) {
+          try {
+            const parsedRefs = JSON.parse(rawRefs) as unknown
+            if (Array.isArray(parsedRefs) && parsedRefs.length > 0) {
+              details.push(
+                `- **已连入生图的参考图片（${parsedRefs.length} 张）**：${parsedRefs.join('、')}（调用该生图工具时会自动作为参考图传入，如需额外参考图可通过 \`inputs.images\` 补充）`,
+              )
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
+      lines.push(details.join('\n'))
+    }
+    return lines
+  }
+
+  protected buildMemoryContextBlock(): string {
+    if (this.memoryStates.size === 0) return ''
+    const blocks: string[] = [
+      '## 已注入的记忆（背景参考）',
+      '> 以下记忆仅作为背景偏好与执行规范参考；**用户当前消息的优先级永远高于记忆内容**。「已锁定」仅代表你无权修改/删除该条目，不代表每轮都要自动执行其中任务。',
+    ]
+    for (const m of this.memoryStates.values()) {
+      const meta = `当前 ${m.items.length} / ${m.maxItems || '不限'} 条，每条上限 ${m.maxChars || '不限'} 字，${m.locked ? '只读' : '可维护未锁定条目'}`
+      const parts = [`### ${m.name}`, `> ${meta}`]
+      if (m.writePrompt) {
+        parts.push(`> **写入规范**：${m.writePrompt}`)
+      }
+      if (m.items.length > 0) {
+        m.items.forEach((item, idx) => {
+          const status = item.locked ? '仅不可修改' : '可修改'
+          const indented = item.content
+            .split(/\r?\n/)
+            .map((l) => `  ${l}`)
+            .join('\n')
+          parts.push(`${idx + 1}. **\`${item.id}\`** _(${status})_\n${indented}`)
+        })
+      } else {
+        parts.push('_暂无记忆条目_')
+      }
+      blocks.push(parts.join('\n\n'))
+    }
+    return blocks.join('\n\n')
+  }
+
+  protected builtTools: Record<string, Tool> = {}
+
+  protected async buildDefaultSystemPrompt(): Promise<string> {
+    const inventoryLines = this.buildToolInventoryLines()
+    return buildPiSystemPrompt({
+      tools: this.builtTools,
+      promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
+      appendSystemPrompt: this.ctx.systemPromptExtra,
+      cwd: process.cwd(),
+      sections: {
+        tool_context: inventoryLines.length > 0 ? inventoryLines.join('\n\n') : undefined,
+        ego_guide: this.egoSkillGuideBlock || undefined,
+      },
+    })
+  }
+
+  protected async buildSystemPrompt(): Promise<string> {
+    if (this.systemPromptTools.length > 0) {
+      const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
+      return buildPiSystemPrompt({
+        forceSystemPrompt: [
+          override,
+          this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      })
+    }
+    return await this.buildDefaultSystemPrompt()
+  }
+
+  /** 生成当前智能体内置的完整默认系统提示词（供「系统提示词」组件反向拉取同步）。 */
+  public async previewDefaultSystemPrompt(): Promise<string> {
+    this.builtTools = await this.buildTools()
+    const prev = this.systemPromptTools.splice(0, this.systemPromptTools.length)
+    try {
+      return await this.buildSystemPrompt()
+    } finally {
+      this.systemPromptTools.push(...prev)
+    }
+  }
+
+  protected buildUserPrompt(): string {
+    return this.ctx.userPrompt
+  }
+
+  protected buildGenerateInput():
+    | { prompt: string; messages?: undefined }
+    | {
+        prompt?: undefined
+        messages: Array<{
+          role: 'user' | 'assistant'
+          content: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }>
+        }>
+      } {
+    const memoryBlock = this.buildMemoryContextBlock().trim()
+    const imgs = this.ctx.userImages?.filter((i) => i.image.trim()) ?? []
+    const userContent: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> =
+      imgs.length > 0
+        ? [
+            { type: 'text', text: this.buildUserPrompt() },
+            ...imgs.map((img) => ({ type: 'image' as const, image: img.image })),
+          ]
+        : this.buildUserPrompt()
+
+    if (memoryBlock) {
+      return {
+        messages: [
+          { role: 'user', content: memoryBlock },
+          { role: 'user', content: userContent },
+        ],
+      }
+    }
+    if (imgs.length > 0) {
+      return {
+        messages: [{ role: 'user', content: userContent }],
+      }
+    }
+    return { prompt: this.buildUserPrompt() }
+  }
+
+  public getStepLog(): string[] {
+    return [...this.stepLog]
+  }
+
+  public getWidgetPatches(): Array<{ nodeId: string; key: string; value: string }> {
+    return Array.from(this.pendingWidgetPatches.values())
+  }
+
+  protected appendMissingGeneratedImages(text: string): string {
+    if (this.generatedImageUrls.length === 0 || this.requireJsonOutput) return text
+    const missing = this.generatedImageUrls.filter((u) => !text.includes(u))
+    if (missing.length === 0) return text
+    const imgsMd = missing.map((u, i) => `![生成图片${missing.length > 1 ? ` ${i + 1}` : ''}](${u})`).join('\n\n')
+    return text.trim() ? `${text.trim()}\n\n${imgsMd}` : imgsMd
+  }
+
+  protected buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {
+    let finalOut = (this.finishedResult || fallbackText || '').trim() || '智能体已完成任务'
+    if (this.requireJsonOutput) {
+      const parsed = extractStrictJson(finalOut)
+      if (!parsed.ok) {
+        throw new Error(
+          `节点「${this.ctx.step.title}」下游已接入「JSON 预览」，但未能生成合法的 JSON 数据`,
+        )
+      }
+      finalOut = parsed.formatted
+    } else {
+      finalOut = this.appendMissingGeneratedImages(finalOut)
+    }
+    // OUT（「结果」）输出纯粹的交付产物：若本轮生成了图片（且非强制 JSON），直接只输出图片地址（多张按行分隔）；TEXT（「输出」）保持完整图文回复
+    const cleanOut =
+      !this.requireJsonOutput && this.generatedImageUrls.length > 0
+        ? this.generatedImageUrls.join('\n')
+        : finalOut
+    return {
+      handled: true,
+      outputs: {
+        TEXT: finalOut,
+        ...(this.requireJsonOutput ? { JSON: finalOut } : {}),
+        OUT: cleanOut,
+        ...(this.generatedImageUrls.length > 0 ? { IMAGE: this.generatedImageUrls[0] } : {}),
+        ...(this.generatedImageUrls.length > 1
+          ? { IMAGES: JSON.stringify(this.generatedImageUrls) }
+          : {}),
+        ...this.getSyncOutputs(),
+      },
+      previewText: [
+        ...this.stepLog,
+        `[完成] ReAct 共执行 ${stepCount} 步${this.requireJsonOutput ? '（已校验 JSON）' : ''}，结果已输出至下游端口`,
+      ].join('\n'),
+      logMessage: `智能体完成（ReAct ${stepCount} 步${this.requireJsonOutput ? ' · JSON' : ''}）`,
+    }
+  }
+
+  protected getSessionOptions(): {
+    sessionId?: string
+    sessionTitle?: string
+    summary?: string
+    resetHistory?: boolean
+  } {
+    return {}
+  }
+
+  public async execute(): Promise<ReactSubStepResult> {
+    this.isFinished = false
+    this.stepLog.length = 0
+    const tools = await this.buildTools()
+    this.builtTools = tools
+    const system = await this.buildSystemPrompt()
+    const input = this.buildGenerateInput()
+    const sessionOpts = this.getSessionOptions()
+
+    this.pushLog(`[启动] ${this.startStatusText}`)
+
+    const reactRes = await piRunAgent({
+      bundle: this.ctx.model,
+      system,
+      ...input,
+      tools,
+      maxSteps: this.ctx.maxSteps ?? 200,
+      temperature: this.temperature,
+      maxTokens: 4096,
+      signal: this.ctx.abortSignal,
+      shouldStop: () => this.isFinished,
+      nodeId: this.ctx.step.id,
+      ...sessionOpts,
+    })
+
+    return this.buildResult(reactRes.steps, reactRes.text)
+  }
+
+  /**
+   * 统一的 ACP Agent 多轮工具调用循环（ReAct 节点与对话智能体共用同一套实现）。
+   */
+  protected async runAcpToolLoop(
+    invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
+    opts?: {
+      abortSignal?: AbortSignal
+      historyLines?: string
+      textAttachments?: string
+      stopOnQuestionCard?: () => boolean
+    },
+  ): Promise<{ text: string; rounds: number }> {
+    const tools = await this.buildTools()
+    this.builtTools = tools
+    const systemPrompt = await this.buildSystemPrompt()
+    const memoryBlock = this.buildMemoryContextBlock().trim()
+
+    // 序列化每个工具的名称、说明和 JSON Schema
+    const toolSchemas: string[] = []
+    for (const [name, t] of Object.entries(tools)) {
+      if (name === 'finish') continue
+      const toolAny = t as unknown as { description?: string; inputSchema?: z.ZodTypeAny }
+      let schemaStr = '{}'
+      try {
+        if (toolAny.inputSchema) {
+          const js = z.toJSONSchema(toolAny.inputSchema) as Record<string, unknown>
+          delete js.$schema
+          schemaStr = JSON.stringify(js)
+        }
+      } catch {
+        schemaStr = '{}'
+      }
+      toolSchemas.push(`- **${name}**：${toolAny.description ?? ''}\n  参数 JSON Schema：${schemaStr}`)
+    }
+
+    const toolProtocolBlock =
+      toolSchemas.length > 0
+        ? [
+            '\n【CreateFlow 工作流工具调用协议（ACP 模式）】',
+            '你可以通过输出 ```tool-call 代码块来调用下方任意 CreateFlow 工作流工具（单轮可输出多个代码块）。',
+            '格式要求（严格输出合法 JSON）：',
+            '```tool-call',
+            '{"name": "工具名", "arguments": { ... }}',
+            '```',
+            '规则：',
+            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、读取 SKILL 文件、运行脚本、调用生图/Ego/JSON预览或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
+            '2. 当不需要调用工具，或已拿到工具结果可以回答用户时，直接输出自然语言回复（不要再包含 ```tool-call 代码块）。',
+            '\n可用工具列表：',
+            ...toolSchemas,
+          ].join('\n')
+        : ''
+
+    const scratchpad: string[] = []
+    const maxRounds = Math.min(Math.max(2, this.ctx.maxSteps || 200), 200)
+    let lastText = ''
+    let executedRounds = 0
+
+    for (let round = 1; round <= maxRounds; round += 1) {
+      if (opts?.abortSignal?.aborted || this.ctx.abortSignal?.aborted) {
+        throw new Error('已取消执行')
+      }
+      executedRounds = round
+
+      const fullPrompt = [
+        systemPrompt,
+        toolProtocolBlock,
+        memoryBlock && !opts?.historyLines?.includes('## 已注入的记忆') ? `\n${memoryBlock}` : '',
+        opts?.historyLines ? `\n【历史对话】\n${opts.historyLines}` : '',
+        opts?.textAttachments ? `\n【本轮附件】\n${opts.textAttachments}` : '',
+        `\n【用户本轮消息】\n${this.buildUserPrompt()}`,
+        scratchpad.length > 0
+          ? `\n【本轮已执行的工具记录与返回结果】\n${scratchpad.join('\n\n')}\n\n请根据以上工具执行结果继续调用下一步工具，或直接向用户输出最终回复。`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      this.pushLog(`[ACP 第 ${round} 轮] 正在思考…`)
+      const res = await invokeAcpPrompt(fullPrompt)
+      lastText = (res.text ?? '').trim()
+
+      const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+      const callRe = /```tool-call\s*([\s\S]*?)```/gi
+      let match: RegExpExecArray | null
+      while ((match = callRe.exec(lastText)) !== null) {
+        const rawBlock = (match[1] ?? '').trim()
+        if (!rawBlock) continue
+        try {
+          const parsed = JSON.parse(rawBlock) as {
+            name?: unknown
+            arguments?: unknown
+            args?: unknown
+          }
+          const name = typeof parsed?.name === 'string' ? parsed.name.trim() : ''
+          const argsObj =
+            parsed?.arguments && typeof parsed.arguments === 'object'
+              ? (parsed.arguments as Record<string, unknown>)
+              : parsed?.args && typeof parsed.args === 'object'
+                ? (parsed.args as Record<string, unknown>)
+                : {}
+          if (name) calls.push({ name, arguments: argsObj })
+        } catch (err) {
+          this.pushLog(`[ACP 工具解析失败] ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+
+      if (calls.length === 0) {
+        this.pushLog(`[ACP (${res.commandLabel})] 完成响应（${lastText.length} 字）`)
+        return { text: lastText, rounds: executedRounds }
+      }
+
+      const roundResults: string[] = []
+      let finishedReply: string | null = null
+      let onlyAskedOptions = true
+
+      for (let ci = 0; ci < calls.length; ci += 1) {
+        const c = calls[ci]
+        if (c.name !== 'ask_user_options') onlyAskedOptions = false
+        if (c.name === 'finish') {
+          finishedReply = String(c.arguments.result ?? c.arguments.text ?? '').trim()
+          break
+        }
+        const targetTool = tools[c.name] as unknown as
+          | { execute?: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> }
+          | undefined
+        if (!targetTool?.execute) {
+          const errMsg = `未找到名为「${c.name}」的工具`
+          this.pushLog(`[ACP 工具] ${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行失败：${errMsg}`)
+          continue
+        }
+        try {
+          this.pushLog(`[ACP 工具] 调用 ${c.name}…`)
+          const out = await targetTool.execute(c.arguments, {
+            toolCallId: `acp-${round}-${ci}`,
+            messages: [],
+          })
+          const outStr = typeof out === 'string' ? out : JSON.stringify(out)
+          this.pushLog(`[ACP 工具] ${c.name} 完成`)
+          roundResults.push(`工具 ${c.name} 返回：\n${outStr}`)
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          this.pushLog(`[ACP 工具] ${c.name} 失败：${errMsg}`)
+          roundResults.push(`工具 ${c.name} 执行出错：${errMsg}`)
+        }
+      }
+
+      if (finishedReply !== null) {
+        this.finishedResult = finishedReply
+        return { text: finishedReply || '（已完成）', rounds: executedRounds }
+      }
+
+      if (onlyAskedOptions && opts?.stopOnQuestionCard?.()) {
+        const prose = lastText.replace(callRe, '').trim()
+        return { text: prose || '请从下方选项中选择你的偏好：', rounds: executedRounds }
+      }
+
+      scratchpad.push(`第 ${round} 轮工具调用结果：\n${roundResults.join('\n\n')}`)
+    }
+
+    const cleaned = lastText.replace(/```tool-call[\s\S]*?```/gi, '').trim()
+    return { text: cleaned || '（已完成工具执行）', rounds: executedRounds }
+  }
+
+  /** ReAct 流水线节点复用统一 ACP 循环，并通过 buildResult() 产出 TEXT / OUT / IMAGE / __SYNC_WIDGETS__。 */
+  public async executeAcpPipeline(
+    invokeAcpPrompt: (prompt: string) => Promise<{ text: string; commandLabel: string }>,
+    abortSignal?: AbortSignal,
+  ): Promise<ReactSubStepResult> {
+    this.isFinished = false
+    this.finishedResult = ''
+    this.pushLog(`[启动] ${this.startStatusText}`)
+    const { text, rounds } = await this.runAcpToolLoop(invokeAcpPrompt, { abortSignal })
+    return this.buildResult(rounds, text)
+  }
+}

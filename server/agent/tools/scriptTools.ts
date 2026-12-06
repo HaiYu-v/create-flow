@@ -1,0 +1,305 @@
+import { z } from 'zod'
+import { getDouyinStatus, runDouyinReadCommand } from '../../douyinCliRunner'
+import { getEgoSkillGuide, runEgoNodeScript } from '../../egoBrowserRunner'
+import { resolveMediaDir } from '../../mediaCache'
+import { piTool as tool, type PiToolDef as Tool } from '../../piRuntime'
+import {
+  deletePythonScriptInDir,
+  listPythonScriptsInDir,
+  resolvePythonScriptsDir,
+  runPythonFileInDir,
+  runPythonScript,
+  savePythonScriptInDir,
+} from '../../pythonScriptRunner'
+import type { AgentToolHost, PyScriptItem } from '../types'
+
+export async function registerScriptTools(host: AgentToolHost, tools: Record<string, Tool>) {
+  // 2. Python script tools (backed by real .py files in resolved script directory)
+  if (host.pyStates.size > 0) {
+    const defaultPyName = Array.from(host.pyStates.keys())[0]
+
+    const refreshPyBox = async (box: {
+      nodeId: string
+      name: string
+      locked: boolean
+      scriptsDir: string
+      scripts: PyScriptItem[]
+    }) => {
+      const listed = await listPythonScriptsInDir(box.scriptsDir, box.nodeId)
+      box.scripts = listed.scripts
+      return listed.dir
+    }
+
+    // Pre-load live disk scripts before building system prompt / running tools
+    for (const box of host.pyStates.values()) {
+      await refreshPyBox(box)
+    }
+
+    tools.list_python_scripts = tool({
+      description: '列出已连入的 Python 脚本节点所在目录中所有可用 .py 脚本的名称与简介。',
+      inputSchema: z.object({
+        boxName: z.string().optional().describe('Python 脚本节点名称；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ boxName }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        const dir = await refreshPyBox(box)
+        return {
+          ok: true,
+          name: box.name,
+          dir,
+          locked: box.locked,
+          scripts: box.scripts.map((s) => ({ name: s.name, description: s.description })),
+        }
+      },
+    })
+
+    tools.read_python_script = tool({
+      description: '读取指定 Python 脚本的完整源码。',
+      inputSchema: z.object({
+        boxName: z.string().optional(),
+        scriptName: z.string().describe('脚本名称'),
+      }),
+      execute: async ({ boxName, scriptName }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        await refreshPyBox(box)
+        const found = box.scripts.find(
+          (s) => s.name === scriptName || s.name === `${scriptName}.py`,
+        )
+        if (!found) return { ok: false, error: `未找到脚本「${scriptName}」` }
+        return { ok: true, name: found.name, description: found.description, code: found.code }
+      },
+    })
+
+    tools.run_python_code = tool({
+      description:
+        '直接执行一次性临时 Python 代码（通过 python -c 内存运行，不保存 .py 文件、跑完即弃），适合临时计算、解析、验证或一次性处理。',
+      inputSchema: z.object({
+        boxName: z.string().optional(),
+        code: z.string().describe('要立即执行的临时 Python 代码'),
+        args: z.array(z.string()).optional().describe('命令行参数列表（对应 sys.argv[1:]）'),
+        stdin: z.string().optional().describe('传给脚本的标准输入文本'),
+      }),
+      execute: async ({ boxName, code, args, stdin }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        if (!code.trim()) return { ok: false, error: 'Python 代码不能为空' }
+        host.pushLog('[Python] 运行临时代码…')
+        const pyRes = await runPythonScript(code, {
+          args,
+          stdin,
+          dir: box.scriptsDir,
+          nodeId: box.nodeId,
+          timeoutMs: 60_000,
+        })
+        host.updateLastLog(`[Python] 运行临时代码(${pyRes.ok ? '成功' : '失败'})`)
+        return pyRes
+      },
+    })
+
+    tools.save_python_script = tool({
+      description:
+        '保存或更新一个需要长期复用的 .py 持久化脚本到 Python 脚本节点目录（节点锁定时禁止修改）。一次性临时脚本请直接用 run_python_code，不要落盘保存。',
+      inputSchema: z.object({
+        boxName: z.string().optional(),
+        scriptName: z.string().describe('脚本名称，如 parse_data.py'),
+        description: z.string().optional().describe('脚本功能简介'),
+        code: z.string().describe('完整 Python 源码'),
+      }),
+      execute: async ({ boxName, scriptName, description, code }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        if (box.locked) {
+          host.pushLog(`[Python] 「${box.name}」已锁定，拒绝写入 ${scriptName}`)
+          return { ok: false, error: `Python 脚本节点「${box.name}」已锁定，不可创建或修改脚本` }
+        }
+        const cleanName = scriptName.trim()
+        if (!cleanName) return { ok: false, error: '脚本名称不能为空' }
+        const existed = box.scripts.some(
+          (s) => s.name === cleanName || s.name === `${cleanName}.py`,
+        )
+        const saved = await savePythonScriptInDir({
+          nodeDir: box.scriptsDir,
+          nodeId: box.nodeId,
+          name: cleanName,
+          code,
+          description,
+        })
+        await refreshPyBox(box)
+        host.emitWidgetSync(box.nodeId, 'scripts', JSON.stringify(box.scripts))
+        host.pushLog(`[Python] ${existed ? '更新' : '新建'}脚本「${saved.name}」`)
+        return {
+          ok: true,
+          action: existed ? 'updated' : 'created',
+          scriptName: saved.name,
+          filePath: saved.filePath,
+        }
+      },
+    })
+
+    tools.delete_python_script = tool({
+      description: '删除 Python 脚本节点所在目录中的指定 .py 脚本（节点锁定时禁止删除）。',
+      inputSchema: z.object({
+        boxName: z.string().optional(),
+        scriptName: z.string().describe('要删除的脚本名称'),
+      }),
+      execute: async ({ boxName, scriptName }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        if (box.locked) {
+          return { ok: false, error: `Python 脚本节点「${box.name}」已锁定，不可删除脚本` }
+        }
+        const del = await deletePythonScriptInDir(box.scriptsDir, scriptName, box.nodeId)
+        if (!del.deleted) return { ok: false, error: `未找到脚本「${scriptName}」` }
+        await refreshPyBox(box)
+        host.emitWidgetSync(box.nodeId, 'scripts', JSON.stringify(box.scripts))
+        host.pushLog(`[Python] 删除脚本「${del.name}」`)
+        return { ok: true, deleted: del.name }
+      },
+    })
+
+    tools.run_python_script = tool({
+      description: '执行 Python 脚本节点目录中已保存的长期 .py 脚本（锁定状态下仍可执行），返回 stdout / stderr / exitCode。',
+      inputSchema: z.object({
+        boxName: z.string().optional(),
+        scriptName: z.string().describe('要执行的脚本名称'),
+        args: z.array(z.string()).optional().describe('命令行参数列表'),
+        stdin: z.string().optional().describe('传给脚本的标准输入文本'),
+      }),
+      execute: async ({ boxName, scriptName, args, stdin }) => {
+        const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
+        if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
+        await refreshPyBox(box)
+        const found = box.scripts.find(
+          (s) => s.name === scriptName || s.name === `${scriptName}.py`,
+        )
+        if (!found) return { ok: false, error: `未找到脚本「${scriptName}」` }
+        host.pushLog(`[Python] 运行「${found.name}」…`)
+        const pyRes = await runPythonFileInDir(box.scriptsDir, found.name, {
+          args,
+          stdin,
+          timeoutMs: 60_000,
+          nodeId: box.nodeId,
+        }).catch(() =>
+          runPythonScript(found.code, {
+            args,
+            stdin,
+            dir: box.scriptsDir,
+            nodeId: box.nodeId,
+            timeoutMs: 60_000,
+          }),
+        )
+        host.updateLastLog(`[Python] 运行「${found.name}」(${pyRes.ok ? '成功' : '失败'})`)
+        return pyRes
+      },
+    })
+  }
+
+
+  // 2.4 Douyin Open CLI tool (read-only)
+  if (host.douyinTools.length > 0) {
+    tools.douyin_cli = tool({
+      description:
+        '调用本机已登录的抖音开放 CLI（只读查询）。command 可选：video list（查询自己的作品）、video text / video parse（获取作品文本，需 --video-id）、user favorites（查询收藏作品）、help。args 为额外命令行参数，如 ["--count","10"]、["--video-id","123"]、["--max-time","1800000000000"]；data 为完整 JSON 参数（与快捷参数互斥）。不支持登录/退出/写入。',
+      inputSchema: z.object({
+        command: z
+          .enum(['video list', 'video text', 'video parse', 'user favorites', 'help'])
+          .describe('要执行的只读命令'),
+        args: z.array(z.string()).optional().describe('额外命令行参数数组'),
+        data: z.record(z.string(), z.unknown()).optional().describe('--data 完整 JSON 参数（可选）'),
+      }),
+      execute: async ({ command, args, data }) => {
+        const st = await getDouyinStatus()
+        if (!st.installed) {
+          return { ok: false, error: '尚未安装抖音开放 CLI，请先到「设置 → 工具 CLI」一键安装' }
+        }
+        if (!st.loggedIn && command !== 'help') {
+          return { ok: false, error: '尚未登录抖音，请先到「设置 → 工具 CLI」扫码登录' }
+        }
+        host.pushLog(`[抖音 CLI] ${command} ${(args ?? []).join(' ')}`.trim())
+        const res = await runDouyinReadCommand({ command, data, extraArgs: args })
+        host.updateLastLog(`[抖音 CLI] ${command} ${res.ok ? '完成' : '失败'}`)
+        return {
+          ok: res.ok && res.json?.ok !== false,
+          result: res.json ?? res.stdout.trim().slice(0, 8000),
+          ...(res.stderr.trim() ? { stderr: res.stderr.trim().slice(0, 1000) } : {}),
+        }
+      },
+    })
+  }
+
+
+  // 2.5 Ego browser skill tool (lazy-loaded guide to avoid bloating system prompt)
+  if (host.egoSkills.length > 0) {
+    const egoTimeoutMs = Math.max(...host.egoSkills.map((e) => e.timeoutMs))
+    const egoNotes = host.egoSkills.map((e) => e.note).filter(Boolean).join('\n')
+    const mediaDir = resolveMediaDir()
+    host.egoSkillGuideBlock = [
+      '\n【Ego 浏览器工具（按需查阅指南）】',
+      '1. 首次需要编写 Ego 浏览器脚本前，先调用 `read_ego_guide` 获取官方 API 速查（不需要操作浏览器时无需调用）。',
+      '2. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本（支持 top-level await，直接复用本机已登录浏览器）；尽量复用同一个 `taskSpace(spaceId)` 和 Page，遇到登录/验证码拦截立即停止并说明。',
+      `3. 抓取/下载/截图的素材必须直接保存到素材存储目录：\`${mediaDir}\`（已设为 \`process.cwd()\` 及 \`process.env.CREATEFLOW_MEDIA_DIR\`），严禁保存到 \`.cache\` 或临时目录。`,
+      egoNotes ? `\n【用户补充的 Ego 浏览器说明】\n${egoNotes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+
+    const trimEgoGuide = (raw: string, sectionQuery?: string): string => {
+      // 按一级/二级标题切分，剔除无关的命令行拼接教程（我们已通过 run_ego_script 直接运行 .mjs）
+      const parts = raw.split(/(?=^##\s+)/m)
+      const skipped = new Set(['run browser scripts'])
+      const kept = parts.filter((part) => {
+        const m = part.match(/^##\s+(.+)/)
+        if (!m) return true
+        return !skipped.has(m[1].trim().toLowerCase())
+      })
+      if (sectionQuery?.trim()) {
+        const q = sectionQuery.trim().toLowerCase()
+        const matched = kept.filter((part) => part.toLowerCase().includes(q))
+        if (matched.length > 0) return matched.join('\n\n').trim()
+      }
+      return kept.join('\n\n').trim()
+    }
+
+    tools.read_ego_guide = tool({
+      description:
+        '按需读取本机 ego-browser 官方 API 指南（已剔除无关的命令行拼接说明）。首次编写 Ego 浏览器脚本前调用一次即可，支持按章节关键词过滤。',
+      inputSchema: z.object({
+        section: z
+          .string()
+          .optional()
+          .describe('可选：按章节关键词筛选（如 Spaces / Page operations / Files / receipts）；不填返回精简后的完整 API 指南'),
+      }),
+      execute: async ({ section }) => {
+        try {
+          const raw = await getEgoSkillGuide()
+          const guide = trimEgoGuide(raw, section)
+          return { ok: true, chars: guide.length, guide }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+
+    let egoCount = 0
+    tools.run_ego_script = tool({
+      description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。首次调用前如不确定 API 写法，可先调 \`read_ego_guide\`。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），抓取/下载的素材请直接保存到该目录，不要建 .cache 目录。返回 stdout / stderr。`,
+      inputSchema: z.object({
+        summary: z.string().optional().describe('本步浏览器操作的简短中文说明'),
+        code: z
+          .string()
+          .describe('遵循 ego-browser 技能包 API 的 ESM JavaScript 脚本，用 console.log 打印需要查看的信息'),
+      }),
+      execute: async ({ code, summary }) => {
+        egoCount++
+        const label = summary?.trim() || `Ego 脚本 #${egoCount}`
+        host.pushLog(`[Ego] ${label}…`)
+        const res = await runEgoNodeScript(code, egoTimeoutMs)
+        host.updateLastLog(`[Ego] ${label} (${res.ok ? '成功' : '失败'})`)
+        return res
+      },
+    })
+  }
+
+}
