@@ -550,7 +550,7 @@ export default makeScene2D(function* (view) {
           const clean = bgmUrl.trim()
           this.emitWidgetSync(this.ctx.step.id, 'bgmUrl', clean)
           if (bgmVolume !== undefined) {
-            this.emitWidgetSync(this.ctx.step.id, 'bgmVolume', Math.max(0, Math.min(1, bgmVolume)))
+            this.emitWidgetSync(this.ctx.step.id, 'bgmVolume', String(Math.max(0, Math.min(1, bgmVolume))))
           }
           this.pushLog(clean ? `[分镜-canvas] 已设置背景音乐（BGM）` : `[分镜-canvas] 已清除背景音乐（BGM）`)
           return { ok: true, bgmUrl: clean, bgmVolume: bgmVolume ?? 0.22 }

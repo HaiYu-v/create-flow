@@ -486,7 +486,7 @@ export class WorkflowEngine {
         runtime.resolvedInputs,
         run.id,
         (fullText) => {
-          if (run.status === 'cancelled') return
+          if ((run.status as string) === 'cancelled') return
           runtime.previewText = fullText
           runtime.progress = Math.min(95, Math.max(runtime.progress, 25))
           this.emit(run, {
@@ -511,7 +511,7 @@ export class WorkflowEngine {
           }
         },
         (partialOutputs) => {
-          if (run.status === 'cancelled') return
+          if ((run.status as string) === 'cancelled') return
           runtime.outputs = { ...runtime.outputs, ...partialOutputs }
           this.emit(run, {
             type: 'progress',
@@ -524,7 +524,7 @@ export class WorkflowEngine {
           })
         },
       )
-      if (run.status === 'cancelled') return
+      if ((run.status as string) === 'cancelled') return
 
       if (!result.handled) {
         this.markWaiting(run, runtime, result.reason ?? `节点「${runtime.step.title}」等待外部 Agent 认领`)
