@@ -302,6 +302,10 @@ export const useGraphStore = defineStore('graph', () => {
     captureHistorySnapshot()
     const def = NODE_DEFS[kind]
     const id = nextNodeId(nodes.value)
+    const initialWidgets = withModelDefaults(kind, defaultWidgets(kind))
+    if (kind === 'task-list' && !String(initialWidgets.tableName ?? '').trim()) {
+      initialWidgets.tableName = `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    }
     const node: FlowNode = {
       id,
       type: kind,
@@ -309,7 +313,7 @@ export const useGraphStore = defineStore('graph', () => {
       data: {
         kind,
         title: def.title,
-        widgets: withModelDefaults(kind, defaultWidgets(kind)),
+        widgets: initialWidgets,
         state: 'idle',
         progress: 0,
       },
@@ -470,6 +474,16 @@ export const useGraphStore = defineStore('graph', () => {
     if (!buf || buf.nodes.length === 0) return []
     captureHistorySnapshot()
     const result = materializeClipboard(nodes.value, edges.value, buf, targetPos)
+    const createdSet = new Set(result.createdIds)
+    // 复制/粘贴任务组件时自动分配独立 tableName，保证每个任务组件数据互不串台
+    for (const n of result.nodes) {
+      if (createdSet.has(n.id) && n.data.kind === 'task-list') {
+        n.data.widgets = {
+          ...n.data.widgets,
+          tableName: `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        }
+      }
+    }
     nodes.value = result.nodes
     edges.value = result.edges
     selectedNodeId.value = result.createdIds[0] ?? null
@@ -675,6 +689,12 @@ export const useGraphStore = defineStore('graph', () => {
         srcHandle = targetHandle ?? ''
         dstNode = nodeA
         dstHandle = sourceHandle ?? ''
+      } else if (
+        findOutputPort(srcNode, srcHandle)?.type === 'TOOL' &&
+        findInputPort(dstNode, 'tools')?.type === 'TOOL'
+      ) {
+        // 顶部「工具」与「智能体工具」距离较近，拖拽吸附到目标同侧口时自动落到目标的 tools 入口
+        dstHandle = 'tools'
       } else {
         return { ok: false, reason: '请连接输出端口与输入端口' }
       }

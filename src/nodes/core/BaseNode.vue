@@ -245,7 +245,7 @@ const summary = computed(() => {
     <!-- 顶部工具与配置同步连接点（统一挂载在组件头部上边缘） -->
     <div
       v-if="hasTopPorts"
-      class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-center gap-2.5"
+      class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-center gap-7"
     >
       <div
         v-for="port in topInputs"
