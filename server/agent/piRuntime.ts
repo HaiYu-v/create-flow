@@ -64,6 +64,18 @@ function isStatus404Or405(err: unknown): boolean {
 /** 网络波动自动重试间隔：第 1/2/3 次分别等待 1s、5s、10s */
 export const AGENT_RETRY_DELAYS_MS = [1000, 5000, 10000] as const
 
+let defaultSubtaskConcurrency = 5
+
+export function getDefaultSubtaskConcurrency(): number {
+  return defaultSubtaskConcurrency
+}
+
+export function setDefaultSubtaskConcurrency(raw: unknown): number {
+  const n = Number(raw)
+  defaultSubtaskConcurrency = Number.isFinite(n) && n >= 1 ? Math.min(20, Math.round(n)) : 5
+  return defaultSubtaskConcurrency
+}
+
 export function isRetryableNetworkError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return false
   const msg = (err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '')).toLowerCase()

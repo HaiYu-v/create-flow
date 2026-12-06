@@ -191,6 +191,20 @@ watch(open, (isOpen) => {
           </SettingRow>
 
           <SettingRow
+            title="子任务默认并发数"
+            desc="智能体通过并发子任务工具同时执行的任务数量上限（默认 5，范围 1~20）。"
+          >
+            <a-input-number
+              v-model:value="settings.agentSubtaskConcurrency"
+              :min="1"
+              :max="20"
+              :step="1"
+              size="small"
+              class="w-[88px]"
+            />
+          </SettingRow>
+
+          <SettingRow
             title="素材存储目录"
             desc="流水线生成的图片、语音、视频及抓取下载的文件统一存放于此目录（留空则默认保存到项目 resources 目录）。"
           >

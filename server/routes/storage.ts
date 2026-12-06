@@ -10,6 +10,7 @@ import { resolveSaveFileDir, setCustomSaveFileDir } from '../engine/llmClient'
 import type { WorkspaceEvent } from '../mcp/mcp'
 import { resolveMediaDir, setCustomResourcesDir } from '../storage/mediaCache'
 import { resolvePythonScriptsDir, setCustomPythonScriptsDir } from '../runners/pythonScriptRunner'
+import { getDefaultSubtaskConcurrency, setDefaultSubtaskConcurrency } from '../agent/piRuntime'
 import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
@@ -37,19 +38,29 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
     }
     if (req.method === 'PUT') {
       const body = (await readJsonBody(req)) as
-        | { resourcesDir?: string; saveFileDir?: string; pythonScriptsDir?: string; skillsDir?: string }
+        | {
+            resourcesDir?: string
+            saveFileDir?: string
+            pythonScriptsDir?: string
+            skillsDir?: string
+            agentSubtaskConcurrency?: number
+          }
         | undefined
       db.saveSettings(body)
       setCustomResourcesDir(body?.resourcesDir)
       setCustomSaveFileDir(body?.saveFileDir)
       setCustomPythonScriptsDir(body?.pythonScriptsDir)
       setCustomSkillsDir(body?.skillsDir ?? '')
+      if (body?.agentSubtaskConcurrency !== undefined) {
+        setDefaultSubtaskConcurrency(body.agentSubtaskConcurrency)
+      }
       sendJson(res, 200, {
         ok: true,
         resourcesDir: resolveMediaDir(),
         saveFileDir: resolveSaveFileDir(),
         pythonScriptsDir: resolvePythonScriptsDir(),
         skillsDir: resolveSkillsDir(),
+        agentSubtaskConcurrency: getDefaultSubtaskConcurrency(),
       })
       return true
     }

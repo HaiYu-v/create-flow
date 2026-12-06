@@ -47,6 +47,7 @@ interface Persisted {
   showMinimap: boolean
   panelCollapsed: boolean
   nodeFontSize: number
+  agentSubtaskConcurrency: number
   resourcesDir: string
   saveFileDir: string
   pythonScriptsDir: string
@@ -197,6 +198,11 @@ function clampNodeFontSize(raw: unknown): number {
   return Number.isFinite(n) ? Math.max(10, Math.min(24, Math.round(n))) : 14
 }
 
+function clampSubtaskConcurrency(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 1 ? Math.min(20, Math.round(n)) : 5
+}
+
 function load(): Persisted {
   const defaultList = [createDefaultEdgeTts()]
   const defaultEmbeds = [createDefaultLocalEmbedding()]
@@ -208,6 +214,7 @@ function load(): Persisted {
     showMinimap: true,
     panelCollapsed: false,
     nodeFontSize: 14,
+    agentSubtaskConcurrency: 5,
     resourcesDir: '',
     saveFileDir: '',
     pythonScriptsDir: '',
@@ -240,6 +247,7 @@ function load(): Persisted {
       showMinimap: parsed.showMinimap !== false,
       panelCollapsed: parsed.panelCollapsed === true,
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
+      agentSubtaskConcurrency: clampSubtaskConcurrency(parsed.agentSubtaskConcurrency),
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       saveFileDir: typeof parsed.saveFileDir === 'string' ? parsed.saveFileDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
@@ -265,6 +273,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showMinimap = ref(initial.showMinimap)
   const panelCollapsed = ref(initial.panelCollapsed)
   const nodeFontSize = ref(initial.nodeFontSize)
+  const agentSubtaskConcurrency = ref(initial.agentSubtaskConcurrency)
   const resourcesDir = ref(initial.resourcesDir)
   const resolvedResourcesDir = ref('')
   const defaultResourcesDir = ref('')
@@ -336,6 +345,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showMinimap: showMinimap.value,
       panelCollapsed: panelCollapsed.value,
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
+      agentSubtaskConcurrency: clampSubtaskConcurrency(agentSubtaskConcurrency.value),
       resourcesDir: resourcesDir.value.trim(),
       saveFileDir: saveFileDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
@@ -364,6 +374,9 @@ export const useSettingsStore = defineStore('settings', () => {
       if (typeof saved.panelCollapsed === 'boolean') panelCollapsed.value = saved.panelCollapsed
       if (typeof saved.nodeFontSize === 'number') {
         nodeFontSize.value = clampNodeFontSize(saved.nodeFontSize)
+      }
+      if (typeof saved.agentSubtaskConcurrency === 'number') {
+        agentSubtaskConcurrency.value = clampSubtaskConcurrency(saved.agentSubtaskConcurrency)
       }
       if (typeof saved.resourcesDir === 'string') {
         resourcesDir.value = saved.resourcesDir.trim()
@@ -487,6 +500,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showMinimap,
       panelCollapsed,
       nodeFontSize,
+      agentSubtaskConcurrency,
       resourcesDir,
       saveFileDir,
       pythonScriptsDir,
@@ -525,6 +539,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showMinimap,
     panelCollapsed,
     nodeFontSize,
+    agentSubtaskConcurrency,
     resourcesDir,
     resolvedResourcesDir,
     defaultResourcesDir,

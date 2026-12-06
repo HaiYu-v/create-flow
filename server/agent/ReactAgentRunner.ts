@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { PlanStep } from '../../src/types/plan'
 import {
   buildPiSystemPrompt,
+  getDefaultSubtaskConcurrency,
   piRunAgent,
   piTool as tool,
   withNetworkRetry,
@@ -517,6 +518,148 @@ export class ReactAgentRunner {
     await registerScriptTools(host, tools)
     registerMediaTools(host, tools)
     registerWorkflowTools(host, tools)
+
+    // 并发子任务工具：将多个互不依赖的子任务通过可控并发池并行执行（各自隔离上下文，共享父智能体工具）
+    tools.run_subtasks = tool({
+      description:
+        '并发派发多个独立子任务并行执行并汇总结果。每个子任务拥有独立上下文，可直接使用当前已挂载的分镜、生图、记忆、素材预览、Python、命令行等工具；适用于批量编写分镜代码、批量分析/生成内容等互不依赖的并行工作（注意：不要用并发子任务同时操作同一个浏览器标签页）。',
+      inputSchema: z.object({
+        tasks: z
+          .array(
+            z.object({
+              id: z.string().optional().describe('可选：子任务标识'),
+              title: z.string().optional().describe('可选：子任务简短标题（用于进度日志）'),
+              prompt: z.string().describe('交给该子任务独立完成的完整指令与必要上下文'),
+            }),
+          )
+          .min(1)
+          .max(50)
+          .describe('待并发执行的子任务列表（1~50 条）'),
+        concurrency: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe('可选：最大并发数（1~20），不填则使用全局设置（默认 5）'),
+        maxStepsPerTask: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('可选：单个子任务最多执行轮数，默认 20'),
+      }),
+      execute: async ({ tasks, concurrency: reqConc, maxStepsPerTask }) => {
+        if (!this.ctx.model) {
+          return { ok: false, error: '当前运行模式未绑定直连模型，无法启动进程内并发子任务' }
+        }
+        const defaultConc = getDefaultSubtaskConcurrency()
+        const maxConcurrency = Math.max(
+          1,
+          Math.min(20, Math.round(Number(reqConc ?? defaultConc) || defaultConc)),
+        )
+        const workerCount = Math.min(maxConcurrency, tasks.length)
+        const stepLimit =
+          typeof maxStepsPerTask === 'number' && Number.isFinite(maxStepsPerTask)
+            ? Math.max(1, Math.min(50, Math.round(maxStepsPerTask)))
+            : 20
+
+        // 继承父智能体已构建的工具，但剔除 run_subtasks / finish / ask_user_options 防止套娃或阻塞
+        const childTools: Record<string, Tool> = {}
+        const sourceTools = Object.keys(this.builtTools).length > 0 ? this.builtTools : tools
+        for (const [k, v] of Object.entries(sourceTools)) {
+          if (k === 'run_subtasks' || k === 'finish' || k === 'ask_user_options') continue
+          childTools[k] = v
+        }
+
+        const subSystem = buildPiSystemPrompt({
+          customPrompt:
+            '你是主智能体派发的独立并发子任务执行器。请专注于完成分配给你的单个子任务：需要调用工具时直接调用（写入共享分镜/记忆/表格时请精确按 id 或字段操作，勿改动无关条目），完成后直接给出简明准确的结果摘要。',
+          tools: childTools,
+        })
+
+        this.pushLog(`[并发子任务] 启动 ${tasks.length} 个子任务（并发 ${workerCount}）…`)
+
+        type SubtaskResult = {
+          index: number
+          id: string
+          title: string
+          ok: boolean
+          result?: string
+          error?: string
+          steps?: number
+        }
+        const results: SubtaskResult[] = new Array(tasks.length)
+        let nextIdx = 0
+        let completed = 0
+        let succeeded = 0
+        let failed = 0
+
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (true) {
+              if (this.ctx.abortSignal?.aborted) break
+              const idx = nextIdx++
+              if (idx >= tasks.length) break
+              const task = tasks[idx]
+              const id = (task.id ?? '').trim() || `sub-${idx + 1}`
+              const title = (task.title ?? '').trim() || `子任务 ${idx + 1}`
+              try {
+                const subRes = await piRunAgent({
+                  bundle: this.ctx.model,
+                  system: subSystem,
+                  prompt: task.prompt,
+                  tools: childTools,
+                  maxSteps: stepLimit,
+                  temperature: this.temperature,
+                  maxTokens: 4096,
+                  signal: this.ctx.abortSignal,
+                })
+                succeeded += 1
+                results[idx] = {
+                  index: idx,
+                  id,
+                  title,
+                  ok: true,
+                  result: (subRes.text ?? '').trim().slice(0, 12_000),
+                  steps: subRes.steps,
+                }
+              } catch (err) {
+                failed += 1
+                results[idx] = {
+                  index: idx,
+                  id,
+                  title,
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                }
+              } finally {
+                completed += 1
+                this.updateLastLog(
+                  `[并发子任务] 进度 ${completed}/${tasks.length}（并发 ${workerCount}，成功 ${succeeded}${failed > 0 ? `，失败 ${failed}` : ''}）…`,
+                )
+              }
+            }
+          }),
+        )
+
+        const finalResults = results.filter(Boolean)
+        this.updateLastLog(
+          `[并发子任务] 完成 ${succeeded}/${tasks.length}（并发 ${workerCount}${failed > 0 ? `，失败 ${failed}` : ''}）`,
+        )
+
+        return {
+          ok: succeeded > 0,
+          total: tasks.length,
+          succeeded,
+          failed,
+          concurrency: workerCount,
+          results: finalResults,
+        }
+      },
+    })
+
     return tools
   }
 

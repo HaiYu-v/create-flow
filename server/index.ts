@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { setDefaultSubtaskConcurrency } from './agent/piRuntime'
 import { Database } from './storage/db'
 import { WorkflowEngine } from './engine/engine'
 import { defaultSaveFileDir, resolveSaveFileDir, setCustomSaveFileDir } from './engine/llmClient'
@@ -55,11 +56,15 @@ const initialSettings = db.loadSettings() as {
   saveFileDir?: string
   pythonScriptsDir?: string
   skillsDir?: string
+  agentSubtaskConcurrency?: number
 } | null
 if (initialSettings?.resourcesDir) setCustomResourcesDir(initialSettings.resourcesDir)
 if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileDir)
 if (initialSettings?.pythonScriptsDir) setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
 if (initialSettings?.skillsDir) setCustomSkillsDir(initialSettings.skillsDir)
+if (initialSettings?.agentSubtaskConcurrency !== undefined) {
+  setDefaultSubtaskConcurrency(initialSettings.agentSubtaskConcurrency)
+}
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
   emitWorkspace({ type: 'media-updated' } as unknown as WorkspaceEvent)
