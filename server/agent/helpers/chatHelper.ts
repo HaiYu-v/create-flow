@@ -387,6 +387,22 @@ export async function runChatAgentTurn(
       },
     }
     const acpRunId = `acp-chat-${Date.now().toString(36)}`
+    const forwardWidgetSync = (outputs: Record<string, string>) => {
+      const raw = outputs.__SYNC_WIDGETS__
+      if (raw && callbacks.onWidgetSync) {
+        try {
+          const patches = JSON.parse(raw) as Array<{
+            nodeId: string
+            key: string
+            value: string
+          }>
+          if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     const runner = new ChatAgentRunner(
       {
         runId: acpRunId,
@@ -399,23 +415,10 @@ export async function runChatAgentTurn(
         boundTools,
         maxSteps: maxStepsAcp,
         abortSignal: callbacks.abortSignal,
-        runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+        runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
+          runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
         onStreamText: callbacks.onProgress,
-        onStepOutputs: (outputs) => {
-          const raw = outputs.__SYNC_WIDGETS__
-          if (raw && callbacks.onWidgetSync) {
-            try {
-              const patches = JSON.parse(raw) as Array<{
-                nodeId: string
-                key: string
-                value: string
-              }>
-              if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
-            } catch {
-              /* ignore */
-            }
-          }
-        },
+        onStepOutputs: forwardWidgetSync,
       },
       {
         history: Array.isArray(req.history) ? req.history : [],
@@ -531,6 +534,20 @@ export async function runChatAgentTurn(
   }
 
   const runOnce = async (hist: ChatTurnMessage[], sum?: string, resetHist = effectiveResetHistory) => {
+    const forwardWidgetSync = (outputs: Record<string, string>) => {
+      if (outputs.__SYNC_WIDGETS__ && callbacks.onWidgetSync) {
+        try {
+          const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
+            nodeId: string
+            key: string
+            value: string
+          }>
+          if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
     const runner = new ChatAgentRunner(
       {
         step: syntheticStep,
@@ -542,23 +559,11 @@ export async function runChatAgentTurn(
         ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
-        runSubStep: (subStep, subInputs, subRunId) => runAutoExecutor(subStep, subInputs, subRunId),
+        runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
+          runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
         onStreamText: callbacks.onProgress,
         abortSignal: callbacks.abortSignal,
-        onStepOutputs: (outputs) => {
-          if (outputs.__SYNC_WIDGETS__ && callbacks.onWidgetSync) {
-            try {
-              const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
-                nodeId: string
-                key: string
-                value: string
-              }>
-              if (Array.isArray(patches)) callbacks.onWidgetSync(patches)
-            } catch {
-              /* ignore */
-            }
-          }
-        },
+        onStepOutputs: forwardWidgetSync,
       },
       {
         sessionId: sessionId || undefined,

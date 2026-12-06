@@ -36,7 +36,8 @@ export async function runAutoExecutor(
     runId,
     onStreamText,
     onStepOutputs,
-    runSubStep: runAutoExecutor,
+    runSubStep: (subStep, subInputs, subRunId, subOnStreamText, subOnStepOutputs) =>
+      runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, subOnStepOutputs ?? onStepOutputs),
   }
   const handler = EXECUTOR_REGISTRY.get(step.type)
   if (handler) {

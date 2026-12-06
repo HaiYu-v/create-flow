@@ -143,8 +143,12 @@ async function runSmartAgentPipelineTurn(
     ...(opts.userVideos.length > 0 ? { userVideos: opts.userVideos } : {}),
     ...(opts.systemPromptExtra ? { systemPromptExtra: opts.systemPromptExtra } : {}),
     boundTools: opts.boundTools,
-    runSubStep: (subStep: typeof step, subInputs: Record<string, string>, subRunId: string) =>
-      runSubStep(subStep, subInputs, subRunId),
+    runSubStep: (
+      subStep: typeof step,
+      subInputs: Record<string, string>,
+      subRunId: string,
+      subOnStreamText?: (fullText: string) => void,
+    ) => runSubStep(subStep, subInputs, subRunId, subOnStreamText, onStepOutputs),
     onStreamText,
     onStepOutputs,
   }
@@ -216,10 +220,9 @@ async function execAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const boundTools = parseBoundAgentTools(step)
   const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
   const inlinePrompt = renderVars(rawPrompt).trim()
-  const finalPrompt = [mm.prompt, inlinePrompt].filter(Boolean).join('\n\n')
-  if (!finalPrompt) {
-    throw new Error(`节点「${step.title}」缺少输入，请连接上游文本、图片、视频或文件到「多元输入」端口`)
-  }
+  const finalPrompt =
+    [mm.prompt, inlinePrompt].filter(Boolean).join('\n\n') ||
+    '请根据系统提示词、记忆与已连入的工具执行任务。'
 
   return await runSmartAgentPipelineTurn(ctx, {
     singleTurn: true,
@@ -270,7 +273,34 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     content: m.content,
   }))
 
-  return await runSmartAgentPipelineTurn(ctx, {
+  // 实时把收到的调用消息推送到智能体聊天气泡，方便在画布直接观测
+  const now = Date.now()
+  const baseSession: StoredSession = activeSession
+    ? { ...activeSession, messages: [...(activeSession.messages ?? [])] }
+    : { id: `sess-${now.toString(36)}`, title: '默认会话', messages: [] }
+
+  const syncSessions = (nextMsgs: StoredSession['messages']) => {
+    if (!ctx.onStepOutputs) return
+    const updatedSession: StoredSession = { ...baseSession, messages: nextMsgs }
+    const nextSessions = activeSession
+      ? sessions.map((s) => (s.id === updatedSession.id ? updatedSession : s))
+      : [...sessions, updatedSession]
+    const patches = [
+      { nodeId: step.id, key: 'sessionsJson', value: JSON.stringify(nextSessions) },
+      ...(!activeSession
+        ? [{ nodeId: step.id, key: 'activeSessionId', value: updatedSession.id }]
+        : []),
+    ]
+    ctx.onStepOutputs({ __SYNC_WIDGETS__: JSON.stringify(patches) })
+  }
+
+  const msgsWithUser: StoredSession['messages'] = [
+    ...baseSession.messages,
+    { id: `msg-${now}-u`, role: 'user', content: mm.prompt },
+  ]
+  syncSessions(msgsWithUser)
+
+  const res = await runSmartAgentPipelineTurn(ctx, {
     singleTurn: false,
     prompt: mm.prompt,
     userImages: mm.userImages,
@@ -279,6 +309,25 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     history,
     summary: activeSession?.summary,
   })
+
+  const replyText = String(res.outputs?.TEXT ?? res.outputs?.OUT ?? '').trim()
+  if (res.handled && replyText) {
+    const stepsLog = String(res.previewText ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+    syncSessions([
+      ...msgsWithUser,
+      {
+        id: `msg-${Date.now()}-a`,
+        role: 'assistant',
+        content: replyText,
+        ...(stepsLog.length > 0 ? { steps: stepsLog } : {}),
+      },
+    ])
+  }
+
+  return res
 }
 
 export const agentExecutors: Record<string, NodeExecutor> = {

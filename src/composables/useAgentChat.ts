@@ -79,6 +79,23 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (!p?.nodeId || !p.key) continue
       const target = graph.nodes.find((n) => n.id === p.nodeId)
       if (!target) continue
+      if (p.key === '__NODE_STATE__') {
+        const st = p.value as GraphNodeData['state']
+        if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
+          target.data.state = st
+          if (st === 'running' || st === 'done') target.data.error = undefined
+        }
+        continue
+      }
+      if (p.key === '__NODE_LOG__') {
+        target.data.previewText = p.value
+        continue
+      }
+      if (p.key === '__NODE_ERROR__') {
+        target.data.state = 'error'
+        target.data.error = p.value
+        continue
+      }
       if (p.key === '__PREVIEW_TEXT__') {
         target.data.previewText = p.value
         target.data.outputs = {

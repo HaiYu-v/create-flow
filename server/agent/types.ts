@@ -74,7 +74,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -89,6 +89,8 @@ export interface AgentToolRecord {
   maxChars?: number
   scriptsDir?: string
   scripts?: string
+  cwd?: string
+  shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
   visualConfig?: string
@@ -138,6 +140,7 @@ export interface ReactAgentContext {
     step: PlanStep,
     resolvedInputs: Record<string, string>,
     runId: string,
+    onStreamText?: (fullText: string) => void,
   ) => Promise<ReactSubStepResult>
   onStreamText?: (fullText: string) => void
   onStepOutputs?: (outputs: Record<string, string>) => void
@@ -220,6 +223,15 @@ export interface AgentToolHost {
   readonly pyStates: Map<string, PyStateEntry>
   readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }>
   readonly douyinTools: Array<{ nodeId: string; name: string; usageNote?: string; note: string }>
+  readonly shellTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    cwd: string
+    shell: 'auto' | 'powershell' | 'cmd' | 'bash'
+    timeoutMs: number
+    note: string
+  }>
   readonly jsonPreviewTools: Array<{
     nodeId: string
     name: string

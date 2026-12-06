@@ -471,6 +471,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
         }
         host.pushLog(`[工具] 执行「${target.name}」…`)
+        if (isSubAgent) {
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
+          host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[启动] 收到「${host.ctx.step.title}」调用指令…`)
+        }
         try {
           const forwarded = { ...host.getForwardedInputs(target.nodeId) }
           const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
@@ -492,7 +496,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             callStep,
             { ...forwarded, ...(inputs ?? {}) },
             `${host.ctx.runId}-tool`,
+            isSubAgent
+              ? (fullText) => host.emitWidgetSync(target.nodeId, '__NODE_LOG__', fullText)
+              : undefined,
           )
+          if (isSubAgent) {
+            if (res.previewText) {
+              host.emitWidgetSync(target.nodeId, '__NODE_LOG__', res.previewText)
+            }
+            host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+          }
           const txt = (
             isSubAgent
               ? (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
@@ -533,7 +546,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             text: txt.slice(0, 16_000),
           }
         } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          const msg = err instanceof Error ? err.message : String(err)
+          if (isSubAgent) {
+            host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
+          }
+          return { ok: false, error: msg }
         }
       },
     })

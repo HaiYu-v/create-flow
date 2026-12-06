@@ -150,6 +150,23 @@ export const useTaskStore = defineStore('task', () => {
                   if (!p?.nodeId || !p.key || p.value === undefined) continue
                   const target = graph.nodes.find((item) => item.id === p.nodeId)
                   if (!target) continue
+                  if (p.key === '__NODE_STATE__') {
+                    const st = String(p.value) as 'running' | 'done' | 'error' | 'idle' | 'waiting'
+                    if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
+                      target.data.state = st
+                      if (st === 'running' || st === 'done') target.data.error = undefined
+                    }
+                    continue
+                  }
+                  if (p.key === '__NODE_LOG__') {
+                    target.data.previewText = String(p.value)
+                    continue
+                  }
+                  if (p.key === '__NODE_ERROR__') {
+                    target.data.state = 'error'
+                    target.data.error = String(p.value)
+                    continue
+                  }
                   if (p.key === '__PREVIEW_TEXT__') {
                     const txt = String(p.value)
                     target.data.previewText = txt
