@@ -14,6 +14,7 @@ export interface CanvasGitPayload {
   title?: string
   resolution?: string
   fps?: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   bgmUrl?: string
   bgmVolume?: number
@@ -129,6 +130,7 @@ function syncCanvasFilesToRepo(repoDir: string, payload: CanvasGitPayload): void
     title: payload.title ?? '分镜-canvas',
     resolution: payload.resolution ?? '1920x1080',
     fps: payload.fps ?? 30,
+    subtitleLeadMs: payload.subtitleLeadMs ?? 0,
     subtitleGapMs: payload.subtitleGapMs ?? 200,
     bgmUrl: payload.bgmUrl ?? '',
     bgmVolume: payload.bgmVolume ?? 0.22,
@@ -276,6 +278,7 @@ export async function gitRestoreCanvas(opts: {
   settings: {
     resolution?: string
     fps?: number
+    subtitleLeadMs?: number
     subtitleGapMs?: number
     bgmUrl?: string
     bgmVolume?: number
@@ -303,6 +306,7 @@ export async function gitRestoreCanvas(opts: {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
     resolution?: string
     fps?: number
+    subtitleLeadMs?: number
     subtitleGapMs?: number
     bgmUrl?: string
     bgmVolume?: number
@@ -333,6 +337,7 @@ export async function gitRestoreCanvas(opts: {
     settings: {
       resolution: manifest.resolution,
       fps: manifest.fps,
+      subtitleLeadMs: manifest.subtitleLeadMs,
       subtitleGapMs: manifest.subtitleGapMs,
       bgmUrl: manifest.bgmUrl,
       bgmVolume: manifest.bgmVolume,

@@ -52,6 +52,7 @@ export interface ResolvedSubtitleCue {
   startSec: number
   endSec: number
   durationSec: number
+  leadBeforeSec: number
   gapAfterSec: number
 }
 
@@ -121,6 +122,7 @@ export function estimateSubtitleDurationSec(subtitle: string): number {
 export function resolveShotTimeline(
   shot: Pick<CanvasShotItem, 'subtitle' | 'attrs' | 'durationSec' | 'lineAudios' | 'cues' | 'triggers'>,
   defaultGapSec = 0.2,
+  defaultLeadSec = 0,
 ): ResolvedShotTimeline {
   const cues: ResolvedSubtitleCue[] = []
   let cursor = 0
@@ -128,6 +130,10 @@ export function resolveShotTimeline(
     typeof defaultGapSec === 'number' && Number.isFinite(defaultGapSec) && defaultGapSec >= 0
       ? Number(defaultGapSec.toFixed(3))
       : 0.2
+  const fallbackLead =
+    typeof defaultLeadSec === 'number' && Number.isFinite(defaultLeadSec) && defaultLeadSec >= 0
+      ? Number(defaultLeadSec.toFixed(3))
+      : 0
 
   const hasExplicitSubtitle = typeof shot.subtitle === 'string'
   const explicitSubLines = hasExplicitSubtitle
@@ -186,9 +192,9 @@ export function resolveShotTimeline(
       const hasExplicitGap = typeof c.gapAfterSec === 'number' && Number.isFinite(c.gapAfterSec) && c.gapAfterSec >= 0
       const gap = hasExplicitGap
         ? Number(c.gapAfterSec!.toFixed(3))
-        : i < effectiveCues.length - 1
-          ? fallbackGap
-          : 0
+        : fallbackGap
+      const lead = fallbackLead
+      cursor += lead
       const startSec = Number(cursor.toFixed(3))
       const endSec = Number((cursor + dur).toFixed(3))
       cues.push({
@@ -198,6 +204,7 @@ export function resolveShotTimeline(
         startSec,
         endSec,
         durationSec: dur,
+        leadBeforeSec: lead,
         gapAfterSec: gap,
       })
       cursor = endSec + gap
@@ -215,7 +222,9 @@ export function resolveShotTimeline(
         typeof lineAudio?.durationSec === 'number' && Number.isFinite(lineAudio.durationSec) && lineAudio.durationSec > 0
           ? Number(lineAudio.durationSec.toFixed(2))
           : estimateSubtitleDurationSec(lines[i])
-      const gap = i < lines.length - 1 ? fallbackGap : 0
+      const lead = fallbackLead
+      const gap = fallbackGap
+      cursor += lead
       const startSec = Number(cursor.toFixed(3))
       const endSec = Number((cursor + dur).toFixed(3))
       cues.push({
@@ -225,6 +234,7 @@ export function resolveShotTimeline(
         startSec,
         endSec,
         durationSec: dur,
+        leadBeforeSec: lead,
         gapAfterSec: gap,
       })
       cursor = endSec + gap
@@ -269,8 +279,9 @@ export function resolveShotTimeline(
 export function resolveShotLineDurations(
   shot: Pick<CanvasShotItem, 'subtitle' | 'attrs' | 'lineAudios' | 'cues'>,
   defaultGapSec = 0.2,
+  defaultLeadSec = 0,
 ): number[] | undefined {
-  const tl = resolveShotTimeline(shot, defaultGapSec)
+  const tl = resolveShotTimeline(shot, defaultGapSec, defaultLeadSec)
   if (tl.cues.length === 0) return undefined
   return tl.cues.map((c) => c.durationSec)
 }
@@ -278,8 +289,9 @@ export function resolveShotLineDurations(
 export function resolveShotDurationSec(
   shot: Pick<CanvasShotItem, 'durationSec' | 'subtitle' | 'attrs' | 'lineAudios' | 'cues'>,
   defaultGapSec = 0.2,
+  defaultLeadSec = 0,
 ): number {
-  const tl = resolveShotTimeline(shot, defaultGapSec)
+  const tl = resolveShotTimeline(shot, defaultGapSec, defaultLeadSec)
   return tl.totalDurationSec
 }
 
@@ -576,6 +588,10 @@ function* playResolvedCues(
 ): ThreadGenerator {
   for (let i = 0; i < cues.length; i += 1) {
     const c = cues[i]
+    if (c.leadBeforeSec > 0.005) {
+      overlay.box.opacity(0)
+      yield* waitFor(c.leadBeforeSec)
+    }
     if (c.text) {
       overlay.txt.text(c.text)
       overlay.box.opacity(1)
@@ -585,7 +601,7 @@ function* playResolvedCues(
     if (c.durationSec > 0.01) {
       yield* waitFor(c.durationSec)
     }
-    if (c.gapAfterSec > 0.01) {
+    if (c.gapAfterSec > 0.005) {
       // 句尾留白期间隐藏字幕，留给无字幕过渡动画干净画面
       overlay.box.opacity(0)
       yield* waitFor(c.gapAfterSec)
@@ -603,6 +619,7 @@ function wrapSceneRunnerForFrame(
     cues?: CanvasSubtitleCue[]
     triggers?: CanvasAnimTrigger[]
     defaultGapSec?: number
+    defaultLeadSec?: number
   },
 ): (view: View2D) => ThreadGenerator {
   const timeline = resolveShotTimeline(
@@ -621,6 +638,7 @@ function wrapSceneRunnerForFrame(
           : undefined,
     },
     opts.defaultGapSec ?? 0.2,
+    opts.defaultLeadSec ?? 0,
   )
   const isStatic = opts.animated === false
 
@@ -725,6 +743,7 @@ function evaluateSceneDescription(
     cues?: CanvasSubtitleCue[]
     triggers?: CanvasAnimTrigger[]
     defaultGapSec?: number
+    defaultLeadSec?: number
   },
 ): FullSceneDescription {
   const patchedJs = patchMediaUrlsInCompiledJs(compiledJs)
@@ -801,6 +820,7 @@ export async function mountMotionCanvasPlayer(opts: {
   width: number
   height: number
   fps: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string | null
   resolutionScale?: number
@@ -817,6 +837,7 @@ export async function mountMotionCanvasPlayer(opts: {
   }
 
   const defaultGapSec = Math.max(0, (opts.subtitleGapMs ?? 200) / 1000)
+  const defaultLeadSec = Math.max(0, (opts.subtitleLeadMs ?? 0) / 1000)
   const fullScenes: FullSceneDescription[] = []
   const imageUrlsToPreload: string[] = []
   for (let i = 0; i < validScenes.length; i++) {
@@ -832,6 +853,7 @@ export async function mountMotionCanvasPlayer(opts: {
         cues: s.cues,
         triggers: s.triggers,
         defaultGapSec,
+        defaultLeadSec,
       }),
     )
   }
@@ -1004,6 +1026,7 @@ export async function renderMotionCanvasToMp4(opts: {
   width: number
   height: number
   fps: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
@@ -1019,6 +1042,7 @@ export async function renderMotionCanvasToMp4(opts: {
 
   opts.onProgress?.(2, '正在并发编译 Motion Canvas 分镜…')
   const defaultGapSec = Math.max(0, (opts.subtitleGapMs ?? 200) / 1000)
+  const defaultLeadSec = Math.max(0, (opts.subtitleLeadMs ?? 0) / 1000)
   const compiledList = await Promise.all(
     validScenes.map((s) => compileSceneCode(opts.apiBaseUrl, s.code)),
   )
@@ -1037,6 +1061,7 @@ export async function renderMotionCanvasToMp4(opts: {
         cues: s.cues,
         triggers: s.triggers,
         defaultGapSec,
+        defaultLeadSec,
       }),
     )
   }
@@ -1089,7 +1114,7 @@ export async function renderMotionCanvasToMp4(opts: {
   validScenes.forEach((sc, idx) => {
     const firstFrame = sceneFirstFrames[idx] ?? 0
     const startSec = Number((firstFrame / Math.max(1, opts.fps)).toFixed(3))
-    const tl = resolveShotTimeline(sc, defaultGapSec)
+    const tl = resolveShotTimeline(sc, defaultGapSec, defaultLeadSec)
     if (tl.cues.some((c) => Boolean(c.audioUrl))) {
       for (const c of tl.cues) {
         if (!c.audioUrl) continue
@@ -1556,6 +1581,7 @@ export interface BundleHtmlVideoInput {
   width: number
   height: number
   fps: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
@@ -1581,6 +1607,7 @@ export async function bundleMotionCanvasHtmlVideo(
       width: opts.width,
       height: opts.height,
       fps: opts.fps,
+      subtitleLeadMs: opts.subtitleLeadMs ?? 0,
       subtitleGapMs: opts.subtitleGapMs ?? 200,
       background: opts.background || undefined,
       bgmUrl: opts.bgmUrl || undefined,

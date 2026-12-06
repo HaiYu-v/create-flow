@@ -74,6 +74,7 @@ export async function bundleMotionCanvasHtml(opts: {
   width?: number
   height?: number
   fps?: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string
   bgmUrl?: string
@@ -89,6 +90,7 @@ export async function bundleMotionCanvasHtml(opts: {
   const width = Math.max(320, Math.min(3840, Math.round(opts.width ?? 1920)))
   const height = Math.max(240, Math.min(2160, Math.round(opts.height ?? 1080)))
   const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? 30)))
+  const subtitleLeadSec = Math.max(0, Math.min(5, (opts.subtitleLeadMs ?? 0) / 1000))
   const subtitleGapSec = Math.max(0, Math.min(5, (opts.subtitleGapMs ?? 200) / 1000))
   const background = (opts.background ?? '').trim() || null
   const title = (opts.title ?? 'Motion Canvas 分镜视频').trim() || 'Motion Canvas 分镜视频'
@@ -195,6 +197,7 @@ const CONFIG = {
   width: ${width},
   height: ${height},
   fps: ${fps},
+  subtitleLeadSec: ${subtitleLeadSec},
   subtitleGapSec: ${subtitleGapSec},
   background: ${JSON.stringify(background)},
   bgmUrl: ${JSON.stringify(bgmUrl)},
@@ -276,9 +279,10 @@ function mountSub(view: any, initialText: string) {
 function* playCues(ov: any, cues: any[]) {
   for (let i = 0; i < cues.length; i += 1) {
     const c = cues[i];
+    if (c.leadBeforeSec > 0.005) { ov.box.opacity(0); yield* waitFor(c.leadBeforeSec); }
     if (c.text) { ov.txt.text(c.text); ov.box.opacity(1); } else { ov.box.opacity(0); }
     if (c.durationSec > 0.01) yield* waitFor(c.durationSec);
-    if (c.gapAfterSec > 0.01) { ov.box.opacity(0); yield* waitFor(c.gapAfterSec); }
+    if (c.gapAfterSec > 0.005) { ov.box.opacity(0); yield* waitFor(c.gapAfterSec); }
   }
 }
 
@@ -290,7 +294,7 @@ function resolveMediaUrl(raw?: string): string {
 }
 
 const SCENE_TIMELINES: Array<{
-  cues: Array<{ id: string; text: string; audioUrl?: string; startSec: number; endSec: number; durationSec: number; gapAfterSec: number }>;
+  cues: Array<{ id: string; text: string; audioUrl?: string; startSec: number; endSec: number; durationSec: number; leadBeforeSec: number; gapAfterSec: number }>;
   triggerTimes: Record<string, number>;
   totalDurationSec: number;
 }> = [];
@@ -301,7 +305,7 @@ function normalizeScene(item: any) {
     throw new Error('场景 ' + item.name + ' 未导出有效的 makeScene2D 场景');
   }
   const full: any = { ...desc };
-  const resolvedCues: Array<{ id: string; text: string; audioUrl?: string; startSec: number; endSec: number; durationSec: number; gapAfterSec: number }> = [];
+  const resolvedCues: Array<{ id: string; text: string; audioUrl?: string; startSec: number; endSec: number; durationSec: number; leadBeforeSec: number; gapAfterSec: number }> = [];
   let cursor = 0;
   const lineAudios: any[] = Array.isArray(item.lineAudios) ? item.lineAudios : [];
   if (Array.isArray(item.cues) && item.cues.length > 0) {
@@ -311,8 +315,10 @@ function normalizeScene(item: any) {
       const la = lineAudios[i];
       const audioUrl = String(c.audioUrl || la?.url || '').trim() || undefined;
       const dur = Number(c.durationSec) > 0 ? Number(c.durationSec) : (Number(la?.durationSec) > 0 ? Number(la.durationSec) : Math.max(1.5, text.length / 4.2));
-      const gap = typeof c.gapAfterSec === 'number' && c.gapAfterSec >= 0 ? c.gapAfterSec : (i < item.cues.length - 1 ? CONFIG.subtitleGapSec : 0);
-      resolvedCues.push({ id: c.id || ('s' + (i + 1)), text, audioUrl, startSec: cursor, endSec: cursor + dur, durationSec: dur, gapAfterSec: gap });
+      const lead = CONFIG.subtitleLeadSec;
+      const gap = typeof c.gapAfterSec === 'number' && c.gapAfterSec >= 0 ? c.gapAfterSec : CONFIG.subtitleGapSec;
+      cursor += lead;
+      resolvedCues.push({ id: c.id || ('s' + (i + 1)), text, audioUrl, startSec: cursor, endSec: cursor + dur, durationSec: dur, leadBeforeSec: lead, gapAfterSec: gap });
       cursor += dur + gap;
     }
   } else {
@@ -322,21 +328,25 @@ function normalizeScene(item: any) {
       for (let i = 0; i < subLines.length; i += 1) {
         const la = lineAudios[i];
         const dur = Number(la?.durationSec) > 0 ? Number(la.durationSec) : Math.max(1.5, subLines[i].length / 4.2);
-        const gap = i < subLines.length - 1 ? CONFIG.subtitleGapSec : 0;
-        resolvedCues.push({ id: 's' + (i + 1), text: subLines[i], audioUrl: String(la?.url || '').trim() || undefined, startSec: cursor, endSec: cursor + dur, durationSec: dur, gapAfterSec: gap });
+        const lead = CONFIG.subtitleLeadSec;
+        const gap = CONFIG.subtitleGapSec;
+        cursor += lead;
+        resolvedCues.push({ id: 's' + (i + 1), text: subLines[i], audioUrl: String(la?.url || '').trim() || undefined, startSec: cursor, endSec: cursor + dur, durationSec: dur, leadBeforeSec: lead, gapAfterSec: gap });
         cursor += dur + gap;
       }
     } else {
       const total = item.durationSec > 0 ? item.durationSec : Math.max(2.5, subLines.length * 2.2);
       const weights = subLines.map((l) => Math.max(1, l.replace(/[\\s\\p{P}\\p{S}]+/gu, '').length));
       const sum = weights.reduce((a, b) => a + b, 0) || 1;
-      const gapsAll = Math.max(0, subLines.length - 1) * CONFIG.subtitleGapSec;
+      const gapsAll = subLines.length * (CONFIG.subtitleLeadSec + CONFIG.subtitleGapSec);
       const netTotal = Math.max(0.5, total - gapsAll);
       for (let i = 0; i < subLines.length; i += 1) {
         const dur = (netTotal * weights[i]) / sum;
-        const gap = i < subLines.length - 1 ? CONFIG.subtitleGapSec : 0;
+        const lead = CONFIG.subtitleLeadSec;
+        const gap = CONFIG.subtitleGapSec;
         const la = lineAudios[i];
-        resolvedCues.push({ id: 's' + (i + 1), text: subLines[i], audioUrl: String(la?.url || '').trim() || undefined, startSec: cursor, endSec: cursor + dur, durationSec: dur, gapAfterSec: gap });
+        cursor += lead;
+        resolvedCues.push({ id: 's' + (i + 1), text: subLines[i], audioUrl: String(la?.url || '').trim() || undefined, startSec: cursor, endSec: cursor + dur, durationSec: dur, leadBeforeSec: lead, gapAfterSec: gap });
         cursor += dur + gap;
       }
     }

@@ -170,6 +170,7 @@ function buildGitCanvasPayload() {
     title: props.data.title || '分镜-canvas',
     resolution: resolution.value,
     fps: fps.value,
+    subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
     bgmUrl: bgmUrl.value,
     bgmVolume: bgmVolume.value,
@@ -283,6 +284,7 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
       settings?: {
         resolution?: string
         fps?: number
+        subtitleLeadMs?: number
         subtitleGapMs?: number
         bgmUrl?: string
         bgmVolume?: number
@@ -296,6 +298,7 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
     items.value = data.items
     if (data.settings?.resolution) resolution.value = data.settings.resolution
     if (data.settings?.fps) fps.value = data.settings.fps
+    if (typeof data.settings?.subtitleLeadMs === 'number') subtitleLeadMs.value = data.settings.subtitleLeadMs
     if (typeof data.settings?.subtitleGapMs === 'number') subtitleGapMs.value = data.settings.subtitleGapMs
     if (typeof data.settings?.bgmUrl === 'string') bgmUrl.value = data.settings.bgmUrl
     if (typeof data.settings?.bgmVolume === 'number') bgmVolume.value = data.settings.bgmVolume
@@ -336,6 +339,20 @@ const fps = computed({
   get: () => Number(props.data.widgets.fps ?? 30) || 30,
   set: (v: number) => graph.updateWidget(props.id, 'fps', v),
 })
+
+const subtitleLeadMs = computed({
+  get: () => {
+    const raw = props.data.widgets.subtitleLeadMs
+    const n = raw === undefined || raw === null || raw === '' ? 0 : Number(raw)
+    return Number.isFinite(n) && n >= 0 ? Math.min(5000, Math.round(n)) : 0
+  },
+  set: (v: number) => {
+    const clamped = Number.isFinite(v) && v >= 0 ? Math.min(5000, Math.round(v)) : 0
+    graph.updateWidget(props.id, 'subtitleLeadMs', clamped)
+  },
+})
+
+const subtitleLeadSec = computed(() => Number((subtitleLeadMs.value / 1000).toFixed(3)))
 
 const subtitleGapMs = computed({
   get: () => {
@@ -850,7 +867,7 @@ async function runAudioToolForShot(idx: number, silentSuccess = false): Promise<
       ...(row.cues?.[gi]?.gapAfterSec ? { gapAfterSec: row.cues[gi].gapAfterSec } : {}),
     }))
     const gapsTotal = syncedCues.reduce(
-      (sum, c, ci) => sum + (c.gapAfterSec ?? (ci < syncedCues.length - 1 ? subtitleGapSec.value : 0)),
+      (sum, c) => sum + subtitleLeadSec.value + (c.gapAfterSec ?? subtitleGapSec.value),
       0,
     )
     const syncedDur = totalDur > 0 ? Number((totalDur + gapsTotal).toFixed(2)) : undefined
@@ -1068,6 +1085,7 @@ const contentSignature = computed(() =>
     props.data.widgets.items ?? '',
     props.data.widgets.resolution ?? '',
     props.data.widgets.fps ?? '',
+    props.data.widgets.subtitleLeadMs ?? '',
     props.data.widgets.subtitleGapMs ?? '',
     props.data.widgets.bgmUrl ?? '',
     props.data.widgets.bgmVolume ?? '',
@@ -1154,6 +1172,7 @@ function buildHtmlVideoBundlePayload() {
     width: parsedSize.value.width,
     height: parsedSize.value.height,
     fps: fps.value,
+    subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
     bgmUrl: bgmUrl.value || undefined,
     bgmVolume: bgmVolume.value,
@@ -1166,7 +1185,7 @@ function buildHtmlVideoBundlePayload() {
       triggers: s.triggers,
       code: s.code,
       animated: s.animated,
-      durationSec: resolveShotDurationSec(s, subtitleGapSec.value),
+      durationSec: resolveShotDurationSec(s, subtitleGapSec.value, subtitleLeadSec.value),
       audio: s.audio,
       lineAudios: s.lineAudios,
       sfx: s.sfx,
@@ -1257,8 +1276,8 @@ async function handleRenderVideo() {
               </select>
             </div>
 
-            <!-- 分辨率 + 帧率 + 字幕间隔 -->
-            <div class="grid grid-cols-[minmax(0,1fr)_52px_54px] gap-1">
+            <!-- 分辨率 + 帧率 -->
+            <div class="grid grid-cols-[minmax(0,1fr)_64px] gap-1">
               <div>
                 <div class="mb-0.5 text-[9px] text-ui-500">分辨率</div>
                 <select v-model="resolution" class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200">
@@ -1279,15 +1298,32 @@ async function handleRenderVideo() {
                   <option :value="60">60fps</option>
                 </select>
               </div>
+            </div>
+
+            <!-- 录音前后间隔（毫秒） -->
+            <div class="grid grid-cols-2 gap-1">
               <div>
-                <div class="mb-0.5 text-[9px] text-ui-500">字幕间隔</div>
+                <div class="mb-0.5 text-[9px] text-ui-500">录音前 (ms)</div>
                 <input
                   type="number"
                   min="0"
                   max="5000"
-                  step="50"
+                  step="10"
+                  :value="subtitleLeadMs"
+                  title="每句配音开始前的留白时长（毫秒），默认 0ms"
+                  class="field mono h-[24px] w-full px-1 text-center text-[9.5px] text-ui-200"
+                  @change="subtitleLeadMs = Number(($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <div>
+                <div class="mb-0.5 text-[9px] text-ui-500">录音后 (ms)</div>
+                <input
+                  type="number"
+                  min="0"
+                  max="5000"
+                  step="10"
                   :value="subtitleGapMs"
-                  title="两条字幕之间的默认间隔（毫秒），默认 200ms"
+                  title="每句配音结束后的留白时长（毫秒），默认 200ms"
                   class="field mono h-[24px] w-full px-1 text-center text-[9.5px] text-ui-200"
                   @change="subtitleGapMs = Number(($event.target as HTMLInputElement).value)"
                 />
@@ -1811,10 +1847,11 @@ async function handleRenderVideo() {
                     :triggers="row.triggers"
                     :code="row.code"
                     :animated="row.animated"
-                    :duration-sec="resolveShotDurationSec(row, subtitleGapSec)"
+                    :duration-sec="resolveShotDurationSec(row, subtitleGapSec, subtitleLeadSec)"
                     :width="parsedSize.width"
                     :height="parsedSize.height"
                     :fps="fps"
+                    :subtitle-lead-ms="subtitleLeadMs"
                     :subtitle-gap-ms="subtitleGapMs"
                     @open-preview="openSinglePreview(idx, false)"
                     @open-code="openSinglePreview(idx, true)"
@@ -1945,6 +1982,7 @@ async function handleRenderVideo() {
     :width="parsedSize.width"
     :height="parsedSize.height"
     :fps="fps"
+    :subtitle-lead-ms="subtitleLeadMs"
     :subtitle-gap-ms="subtitleGapMs"
     :bgm-url="bgmUrl || undefined"
     :bgm-volume="bgmVolume"

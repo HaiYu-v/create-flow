@@ -296,6 +296,9 @@ export const useTaskStore = defineStore('task', () => {
         const height = Number.isFinite(hRaw) && hRaw >= 240 ? hRaw : 1080
         const fpsRaw = Number(step.params?.fps ?? node?.data.widgets?.fps ?? 30)
         const fps = Number.isFinite(fpsRaw) && fpsRaw >= 10 && fpsRaw <= 60 ? Math.round(fpsRaw) : 30
+        const leadRaw = Number(step.params?.subtitleLeadMs ?? node?.data.widgets?.subtitleLeadMs ?? 0)
+        const subtitleLeadMs = Number.isFinite(leadRaw) && leadRaw >= 0 ? leadRaw : 0
+        const subtitleLeadSec = subtitleLeadMs / 1000
         const gapRaw = Number(step.params?.subtitleGapMs ?? node?.data.widgets?.subtitleGapMs ?? 200)
         const subtitleGapMs = Number.isFinite(gapRaw) && gapRaw >= 0 ? gapRaw : 200
         const subtitleGapSec = subtitleGapMs / 1000
@@ -336,7 +339,7 @@ export const useTaskStore = defineStore('task', () => {
             triggers: s.triggers,
             code: s.code,
             animated: s.animated,
-            durationSec: resolveShotDurationSec(s, subtitleGapSec),
+            durationSec: resolveShotDurationSec(s, subtitleGapSec, subtitleLeadSec),
             audio: s.audio,
             lineAudios: s.lineAudios,
             sfx: s.sfx,
@@ -345,6 +348,7 @@ export const useTaskStore = defineStore('task', () => {
           width,
           height,
           fps,
+          subtitleLeadMs,
           subtitleGapMs,
           bgmUrl,
           bgmVolume,

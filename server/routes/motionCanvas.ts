@@ -44,6 +44,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         width?: number
         height?: number
         fps?: number
+        subtitleLeadMs?: number
         subtitleGapMs?: number
         background?: string
         bgmUrl?: string
@@ -56,6 +57,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         width: body?.width,
         height: body?.height,
         fps: body?.fps,
+        subtitleLeadMs: body?.subtitleLeadMs,
         subtitleGapMs: body?.subtitleGapMs,
         background: body?.background,
         bgmUrl: body?.bgmUrl,

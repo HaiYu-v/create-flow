@@ -29,6 +29,7 @@ const props = defineProps<{
   width: number
   height: number
   fps: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
@@ -132,7 +133,8 @@ function syncAudioWithTimeline(frame: number, forceSeek = false) {
   const shotStartFrame = sceneStarts.value[idx] ?? 0
   const shotOffsetSec = Math.max(0, (frame - shotStartFrame) / fpsVal)
   const defaultGapSec = Math.max(0, (props.subtitleGapMs ?? 200) / 1000)
-  const tl = shot ? resolveShotTimeline(shot, defaultGapSec) : null
+  const defaultLeadSec = Math.max(0, (props.subtitleLeadMs ?? 0) / 1000)
+  const tl = shot ? resolveShotTimeline(shot, defaultGapSec, defaultLeadSec) : null
 
   let voiceSrc = ''
   let voiceKey = ''
@@ -352,6 +354,7 @@ async function mountPlayer(overrideSingleCode?: string) {
       width: props.width,
       height: props.height,
       fps: props.fps,
+      subtitleLeadMs: props.subtitleLeadMs,
       subtitleGapMs: props.subtitleGapMs,
       background: props.background,
       autoplay: true,

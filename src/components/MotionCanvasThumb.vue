@@ -21,6 +21,7 @@ const props = defineProps<{
   width: number
   height: number
   fps: number
+  subtitleLeadMs?: number
   subtitleGapMs?: number
   background?: string | null
 }>()
@@ -93,6 +94,7 @@ async function buildPreview() {
       width: props.width,
       height: props.height,
       fps: props.fps,
+      subtitleLeadMs: props.subtitleLeadMs,
       subtitleGapMs: props.subtitleGapMs,
       background: props.background,
       resolutionScale: 0.4,
@@ -186,7 +188,7 @@ onMounted(() => {
 })
 
 watch(
-  () => [props.code, props.subtitle, props.animated, props.durationSec, props.width, props.height, props.fps, props.subtitleGapMs, props.background] as const,
+  () => [props.code, props.subtitle, props.animated, props.durationSec, props.width, props.height, props.fps, props.subtitleLeadMs, props.subtitleGapMs, props.background] as const,
   () => {
     if (inView.value) scheduleRebuild()
   },
