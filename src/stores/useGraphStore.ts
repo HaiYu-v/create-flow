@@ -4,7 +4,6 @@ import type { Ref } from 'vue'
 import type { Connection } from '@vue-flow/core'
 import {
   NODE_DEFS,
-  PORT_COLORS,
   PORT_LABELS,
   canConnectPort,
   defaultWidgets,
@@ -13,6 +12,7 @@ import {
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
+import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
   buildPlan,
   countIssues,
@@ -21,79 +21,31 @@ import {
   resolvePortType,
   storyboardLoopBase,
   validateGraph,
-  type ImageLoopConfig,
 } from '@/mappers/workflowMapper'
-import type { FlowEdge, FlowNode, GraphNodeData, NodeKind, StepExecutor, WidgetValue } from '@/types/graph'
+import {
+  buildClipboardSnapshot,
+  duplicateSubgraph,
+  expandIdsWithGroupChildren,
+  materializeClipboard,
+  type ClipboardEdgeItem,
+  type ClipboardNodeItem,
+  type GraphClipboard,
+} from '@/utils/graphClipboard'
+import { makeEdge, nextNodeId } from '@/utils/graphEdgeUtils'
+import {
+  createGroupForNodes,
+  expandGroupLiveInList,
+  fitGroupBoundsInList,
+} from '@/utils/graphGrouping'
+import type { FlowEdge, FlowNode, NodeKind, StepExecutor, WidgetValue } from '@/types/graph'
 import type { SerializedWorkflow } from '@/types/workflow'
 import type { PortType } from '@/types/graph'
+
+export type { ClipboardEdgeItem, ClipboardNodeItem, GraphClipboard }
 
 export interface ConnectResult {
   ok: boolean
   reason?: string
-}
-
-function nextNodeId(nodes: FlowNode[]): string {
-  let max = 0
-  for (const node of nodes) {
-    const parsed = Number.parseInt(node.id, 10)
-    if (!Number.isNaN(parsed)) max = Math.max(max, parsed)
-  }
-  return String(max + 1)
-}
-
-function edgeStyle(portType: PortType) {
-  const safeType = normalizeLegacyPortType(portType, 'MEDIA')
-  return {
-    stroke: PORT_COLORS[safeType],
-    strokeWidth: 1.8,
-    opacity: safeType === 'CONFIG' ? 0.95 : 0.9,
-    ...(safeType === 'CONFIG' ? { strokeDasharray: '5 4' } : {}),
-  }
-}
-
-function makeEdge(
-  id: string,
-  connection: { source: string; target: string; sourceHandle: string; targetHandle: string },
-  portType: PortType,
-): FlowEdge {
-  return {
-    id,
-    source: connection.source,
-    target: connection.target,
-    sourceHandle: connection.sourceHandle,
-    targetHandle: connection.targetHandle,
-    type: 'default',
-    selectable: true,
-    interactionWidth: 20,
-    zIndex: 0,
-    data: { portType },
-    style: edgeStyle(portType),
-  }
-}
-
-export interface ClipboardNodeItem {
-  origId: string
-  type: NodeKind
-  relX: number
-  relY: number
-  parentOrigId?: string
-  extent?: FlowNode['extent']
-  style?: FlowNode['style']
-  zIndex?: number
-  data: GraphNodeData
-}
-
-export interface ClipboardEdgeItem {
-  sourceOrigId: string
-  targetOrigId: string
-  sourceHandle: string
-  targetHandle: string
-  portType: PortType
-}
-
-export interface GraphClipboard {
-  nodes: ClipboardNodeItem[]
-  edges: ClipboardEdgeItem[]
 }
 
 export const useGraphStore = defineStore('graph', () => {
@@ -254,211 +206,12 @@ export const useGraphStore = defineStore('graph', () => {
     const raw = buildPlan(nodes.value, edges.value, workflowName.value)
     const models = useModelStore()
     const settings = useSettingsStore()
-    const findOwner = (id: string) =>
-      id
-        ? models.providers.find((provider) => provider.models.some((model) => model.id === id))
-        : undefined
-
-    const enrichStepModel = <T extends { type?: string; params: Record<string, string | number | boolean> }>(
-      step: T,
-    ): T => {
-      const extra: Record<string, string> = {}
-
-      if (step.type === 'text-to-audio') {
-        const chosenId = typeof step.params.ttsProvider === 'string' ? step.params.ttsProvider : ''
-        const provider =
-          settings.ttsProviders.find((p) => p.id === chosenId) ?? settings.activeTts
-        extra.ttsProtocol = provider.protocol
-        extra.ttsProviderName = provider.name
-        extra.ttsVoice =
-          (typeof step.params.voice === 'string' && step.params.voice.trim()) || provider.voice
-        extra.ttsRate =
-          (typeof step.params.rate === 'string' && step.params.rate.trim()) || provider.rate || '+0%'
-        extra.ttsPitch =
-          (typeof step.params.pitch === 'string' && step.params.pitch.trim()) || provider.pitch || '+0Hz'
-        if (provider.baseURL) extra.ttsBaseURL = provider.baseURL
-        if (provider.apiKeyEnv) extra.ttsApiKeyEnv = provider.apiKeyEnv
-        if (provider.model) extra.ttsModel = provider.model
-      }
-      const modelId = typeof step.params.model === 'string' ? step.params.model : ''
-      const owner = findOwner(modelId)
-      if (owner) {
-        extra.modelProvider = owner.id
-        extra.modelProtocol = owner.protocol
-        extra.apiBaseUrl = owner.baseURL
-        extra.apiKeyEnv = owner.apiKeyEnv
-        if (owner.protocol === 'local-cli' && owner.cli) {
-          extra.cliConfig = JSON.stringify(owner.cli)
-        } else if (owner.protocol === 'acp' && owner.acp) {
-          extra.acpConfig = JSON.stringify(owner.acp)
-        }
-      }
-
-      const textModelId = typeof step.params.textModel === 'string' ? step.params.textModel : ''
-      const textOwner = findOwner(textModelId)
-      if (textOwner) {
-        extra.textModelProvider = textOwner.id
-        extra.textModelProtocol = textOwner.protocol
-        extra.textApiBaseUrl = textOwner.baseURL
-        extra.textApiKeyEnv = textOwner.apiKeyEnv
-        if (textOwner.protocol === 'local-cli' && textOwner.cli) {
-          extra.textCliConfig = JSON.stringify(textOwner.cli)
-        } else if (textOwner.protocol === 'acp' && textOwner.acp) {
-          extra.textAcpConfig = JSON.stringify(textOwner.acp)
-        }
-      }
-
-      const planModelId = typeof step.params.planModel === 'string' ? step.params.planModel : ''
-      const planOwner = findOwner(planModelId)
-      if (planOwner) {
-        extra.planModelProvider = planOwner.id
-        extra.planModelProtocol = planOwner.protocol
-        extra.planApiBaseUrl = planOwner.baseURL
-        extra.planApiKeyEnv = planOwner.apiKeyEnv
-        if (planOwner.protocol === 'local-cli' && planOwner.cli) {
-          extra.planCliConfig = JSON.stringify(planOwner.cli)
-        } else if (planOwner.protocol === 'acp' && planOwner.acp) {
-          extra.planAcpConfig = JSON.stringify(planOwner.acp)
-        }
-      }
-
-      const fetchModelId = typeof step.params.fetchModel === 'string' ? step.params.fetchModel : ''
-      const fetchOwner = findOwner(fetchModelId)
-      if (fetchOwner) {
-        extra.fetchModelProvider = fetchOwner.id
-        extra.fetchModelProtocol = fetchOwner.protocol
-        extra.fetchApiBaseUrl = fetchOwner.baseURL
-        extra.fetchApiKeyEnv = fetchOwner.apiKeyEnv
-        if (fetchOwner.protocol === 'local-cli' && fetchOwner.cli) {
-          extra.fetchCliConfig = JSON.stringify(fetchOwner.cli)
-        } else if (fetchOwner.protocol === 'acp' && fetchOwner.acp) {
-          extra.fetchAcpConfig = JSON.stringify(fetchOwner.acp)
-        }
-      }
-
-      const agentModelId = typeof step.params.agentModel === 'string' ? step.params.agentModel : ''
-      const agentOwner = findOwner(agentModelId)
-      if (agentOwner) {
-        extra.agentModelProvider = agentOwner.id
-        extra.agentModelProtocol = agentOwner.protocol
-        extra.agentApiBaseUrl = agentOwner.baseURL
-        extra.agentApiKeyEnv = agentOwner.apiKeyEnv
-        if (agentOwner.protocol === 'local-cli' && agentOwner.cli) {
-          extra.agentCliConfig = JSON.stringify(agentOwner.cli)
-        } else if (agentOwner.protocol === 'acp' && agentOwner.acp) {
-          extra.agentAcpConfig = JSON.stringify(agentOwner.acp)
-        }
-      }
-
-      const siteSessionId =
-        typeof step.params.siteSessionId === 'string' ? step.params.siteSessionId.trim() : ''
-      if (siteSessionId) {
-        const session = settings.siteSessions.find((s) => s.id === siteSessionId)
-        if (session) {
-          extra.siteSessionId = session.id
-          extra.siteSessionBrowser = session.browser
-          extra.siteSessionSite = session.site
-          extra.siteSessionName = session.name
-          extra.siteSessionProfileMode = session.profileMode === 'isolated' ? 'isolated' : 'native'
-          if (session.profileDirectory) {
-            extra.siteSessionProfileDirectory = session.profileDirectory
-          }
-        }
-      }
-
-      if (Object.keys(extra).length === 0) return step
-      return {
-        ...step,
-        params: {
-          ...step.params,
-          ...extra,
-        },
-      }
-    }
-
-    const enrichLoop = (loop: ImageLoopConfig): ImageLoopConfig => ({
-      ...loop,
-      steps: loop.steps.map((inner) => enrichStepModel(inner)),
+    return enrichExecutionPlan(raw, {
+      providers: models.providers,
+      ttsProviders: settings.ttsProviders,
+      activeTts: settings.activeTts,
+      siteSessions: settings.siteSessions,
     })
-
-    const steps = raw.steps.map((rawStep) => {
-      let step = enrichStepModel(rawStep)
-
-      if (typeof step.params.agentToolsJson === 'string') {
-        try {
-          const parsed = JSON.parse(step.params.agentToolsJson) as Array<{
-            step?: { type?: string; params: Record<string, string | number | boolean> }
-            [k: string]: unknown
-          }>
-          if (Array.isArray(parsed)) {
-            const enriched = parsed.map((entry) =>
-              entry?.step ? { ...entry, step: enrichStepModel(entry.step) } : entry,
-            )
-            step = {
-              ...step,
-              params: { ...step.params, agentToolsJson: JSON.stringify(enriched) },
-            }
-          }
-        } catch {
-          /* ignore */
-        }
-        if (step.type !== 'storyboard') return step
-      }
-
-      if (step.type !== 'storyboard') return step
-
-      const extra: Record<string, string> = {}
-      if (typeof step.params.unifiedImageLoop === 'string') {
-        try {
-          const parsed = JSON.parse(step.params.unifiedImageLoop) as ImageLoopConfig
-          extra.unifiedImageLoop = JSON.stringify(enrichLoop(parsed))
-        } catch {
-          /* ignore */
-        }
-      }
-      if (typeof step.params.shotImageLoops === 'string') {
-        try {
-          const parsed = JSON.parse(step.params.shotImageLoops) as Record<string, ImageLoopConfig>
-          const enriched: Record<string, ImageLoopConfig> = {}
-          for (const [k, v] of Object.entries(parsed)) {
-            enriched[k] = enrichLoop(v)
-          }
-          extra.shotImageLoops = JSON.stringify(enriched)
-        } catch {
-          /* ignore */
-        }
-      }
-      if (typeof step.params.unifiedAudioLoop === 'string') {
-        try {
-          const parsed = JSON.parse(step.params.unifiedAudioLoop) as ImageLoopConfig
-          extra.unifiedAudioLoop = JSON.stringify(enrichLoop(parsed))
-        } catch {
-          /* ignore */
-        }
-      }
-      if (typeof step.params.shotAudioLoops === 'string') {
-        try {
-          const parsed = JSON.parse(step.params.shotAudioLoops) as Record<string, ImageLoopConfig>
-          const enriched: Record<string, ImageLoopConfig> = {}
-          for (const [k, v] of Object.entries(parsed)) {
-            enriched[k] = enrichLoop(v)
-          }
-          extra.shotAudioLoops = JSON.stringify(enriched)
-        } catch {
-          /* ignore */
-        }
-      }
-
-      if (Object.keys(extra).length === 0) return step
-      return {
-        ...step,
-        params: {
-          ...step.params,
-          ...extra,
-        },
-      }
-    })
-    return { ...raw, steps }
   })
 
   const stats = computed(() => {
@@ -587,173 +340,32 @@ export const useGraphStore = defineStore('graph', () => {
 
   /** Recompute a group's position & size to tightly wrap all its children (expand or shrink on all 4 sides). */
   function fitGroupBounds(groupId: string) {
-    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
-    if (!group) return
-    const children = nodes.value.filter((n) => n.parentNode === groupId)
-    if (children.length === 0) {
-      nodes.value = nodes.value.filter((n) => n.id !== groupId)
+    const res = fitGroupBoundsInList(nodes.value, groupId)
+    if (!res.changed) return
+    if (res.removed) {
+      nodes.value = res.nodes
       if (selectedNodeId.value === groupId) selectedNodeId.value = null
       return
-    }
-
-    const PAD_X = 24
-    const PAD_TOP = 48
-    const PAD_BOTTOM = 24
-
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-
-    for (const child of children) {
-      const w = child.dimensions?.width ?? NODE_DEFS[child.data.kind]?.width ?? 260
-      const h = child.dimensions?.height ?? 160
-      minX = Math.min(minX, child.position.x)
-      minY = Math.min(minY, child.position.y)
-      maxX = Math.max(maxX, child.position.x + w)
-      maxY = Math.max(maxY, child.position.y + h)
-    }
-
-    const shiftX = Math.round(minX - PAD_X)
-    const shiftY = Math.round(minY - PAD_TOP)
-    const newW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
-    const newH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
-
-    group.position = {
-      x: Math.round(group.position.x + shiftX),
-      y: Math.round(group.position.y + shiftY),
-    }
-    group.style = { width: `${newW}px`, height: `${newH}px` }
-
-    if (shiftX !== 0 || shiftY !== 0) {
-      for (const child of children) {
-        child.position = {
-          x: Math.round(child.position.x - shiftX),
-          y: Math.round(child.position.y - shiftY),
-        }
-      }
     }
     touch()
   }
 
   /** Lightweight live expansion on right/bottom edges while dragging a child node (no origin shift = zero jitter). */
   function expandGroupLive(groupId: string) {
-    const group = nodes.value.find((n) => n.id === groupId && n.data.kind === 'group')
-    if (!group) return
-    const children = nodes.value.filter((n) => n.parentNode === groupId)
-    if (children.length === 0) return
-
-    const PAD_X = 24
-    const PAD_BOTTOM = 24
-    const styleObj = group.style && typeof group.style === 'object' ? (group.style as Record<string, string | number>) : {}
-    let curW = Number.parseFloat(String(styleObj.width ?? 360)) || 360
-    let curH = Number.parseFloat(String(styleObj.height ?? 240)) || 240
-
-    let needW = curW
-    let needH = curH
-    for (const child of children) {
-      const w = child.dimensions?.width ?? NODE_DEFS[child.data.kind]?.width ?? 260
-      const h = child.dimensions?.height ?? 160
-      needW = Math.max(needW, Math.round(child.position.x + w + PAD_X))
-      needH = Math.max(needH, Math.round(child.position.y + h + PAD_BOTTOM))
-    }
-
-    if (needW !== curW || needH !== curH) {
-      group.style = { width: `${needW}px`, height: `${needH}px` }
-    }
-  }
-
-  /** Compute absolute canvas position of a node (adding parent group offset if grouped). */
-  function absolutePosition(node: FlowNode): { x: number; y: number } {
-    if (!node.parentNode) return { x: node.position.x, y: node.position.y }
-    const parent = nodes.value.find((n) => n.id === node.parentNode)
-    if (!parent) return { x: node.position.x, y: node.position.y }
-    return {
-      x: parent.position.x + node.position.x,
-      y: parent.position.y + node.position.y,
-    }
+    expandGroupLiveInList(nodes.value, groupId)
   }
 
   /** Pin selected non-group nodes into a new movable group container. */
   function groupNodes(ids: string[], title?: string): FlowNode | null {
-    const targets = nodes.value.filter(
-      (n) => ids.includes(n.id) && n.data.kind !== 'group',
-    )
-    if (targets.length === 0) return null
-
+    const hasTargets = nodes.value.some((n) => ids.includes(n.id) && n.data.kind !== 'group')
+    if (!hasTargets) return null
     captureHistorySnapshot()
-
-    const PAD_X = 24
-    const PAD_TOP = 48
-    const PAD_BOTTOM = 24
-
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-
-    const absMap = new Map<string, { x: number; y: number }>()
-    for (const node of targets) {
-      const abs = absolutePosition(node)
-      absMap.set(node.id, abs)
-      const w = node.dimensions?.width ?? NODE_DEFS[node.data.kind]?.width ?? 260
-      const h = node.dimensions?.height ?? 160
-      minX = Math.min(minX, abs.x)
-      minY = Math.min(minY, abs.y)
-      maxX = Math.max(maxX, abs.x + w)
-      maxY = Math.max(maxY, abs.y + h)
-    }
-
-    const groupX = Math.round(minX - PAD_X)
-    const groupY = Math.round(minY - PAD_TOP)
-    const groupW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
-    const groupH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
-
-    const existingGroups = nodes.value.filter((n) => n.data.kind === 'group').length
-    const groupId = `g-${nextNodeId(nodes.value)}-${Date.now().toString(36).slice(-3)}`
-    const groupNode: FlowNode = {
-      id: groupId,
-      type: 'group',
-      position: { x: groupX, y: groupY },
-      zIndex: -1,
-      draggable: true,
-      dragHandle: '.group-drag-handle',
-      style: { width: `${groupW}px`, height: `${groupH}px` },
-      data: {
-        kind: 'group',
-        title: title?.trim() || `节点组 ${existingGroups + 1}`,
-        widgets: {},
-        locked: false,
-        state: 'idle',
-        progress: 0,
-      },
-    }
-
-    const targetIds = new Set(targets.map((n) => n.id))
-    const updatedRest = nodes.value.map((node) => {
-      if (!targetIds.has(node.id)) return node
-      const abs = absMap.get(node.id)!
-      return {
-        ...node,
-        parentNode: groupId,
-        position: {
-          x: Math.round(abs.x - groupX),
-          y: Math.round(abs.y - groupY),
-        },
-        selected: false,
-        draggable: true,
-      }
-    })
-
-    // Place group nodes before children so Vue Flow resolves parentNode immediately.
-    nodes.value = [
-      ...updatedRest.filter((n) => n.data.kind === 'group'),
-      groupNode,
-      ...updatedRest.filter((n) => n.data.kind !== 'group'),
-    ]
-    selectedNodeId.value = groupId
+    const created = createGroupForNodes(nodes.value, ids, title)
+    if (!created) return null
+    nodes.value = created.nodes
+    selectedNodeId.value = created.groupNode.id
     touch()
-    return groupNode
+    return created.groupNode
   }
 
   /** Lock/unlock all child nodes inside a group; the group itself stays draggable. */
@@ -805,247 +417,24 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function duplicateNode(id: string) {
-    const source = nodes.value.find((node) => node.id === id)
-    if (!source) return
-    captureHistorySnapshot()
-
-    if (source.data.kind === 'group') {
-      const existingList = [...nodes.value]
-      const newGroupId = nextNodeId(existingList)
-      const groupCopy: FlowNode = {
-        id: newGroupId,
-        type: source.type,
-        position: { x: source.position.x + 56, y: source.position.y + 56 },
-        dragHandle: '.group-drag-handle',
-        ...(source.style ? { style: typeof source.style === 'object' ? { ...source.style } : source.style } : {}),
-        ...(source.zIndex !== undefined ? { zIndex: source.zIndex } : {}),
-        data: {
-          ...source.data,
-          title: `${source.data.title} 副本`,
-          widgets: { ...source.data.widgets },
-          locked: false,
-          state: 'idle',
-          progress: 0,
-          preview: undefined,
-          previewText: undefined,
-          outputs: undefined,
-          elapsedMs: undefined,
-          error: undefined,
-        },
-      }
-      existingList.push(groupCopy)
-
-      const children = nodes.value.filter((n) => n.parentNode === source.id)
-      const idMap = new Map<string, string>()
-      const childCopies: FlowNode[] = []
-
-      for (const child of children) {
-        const newChildId = nextNodeId(existingList)
-        idMap.set(child.id, newChildId)
-        const childCopy: FlowNode = {
-          id: newChildId,
-          type: child.type,
-          position: { x: child.position.x, y: child.position.y },
-          parentNode: newGroupId,
-          ...(child.extent ? { extent: child.extent } : {}),
-          ...(child.zIndex !== undefined ? { zIndex: child.zIndex } : {}),
-          data: {
-            ...child.data,
-            widgets: { ...child.data.widgets },
-            locked: false,
-            state: 'idle',
-            progress: 0,
-            preview: undefined,
-            previewText: undefined,
-            outputs: undefined,
-            elapsedMs: undefined,
-            error: undefined,
-          },
-        }
-        existingList.push(childCopy)
-        childCopies.push(childCopy)
-      }
-
-      const newEdges: FlowEdge[] = []
-      let edgeSeq = 0
-      for (const edge of edges.value) {
-        const mappedSource = idMap.get(edge.source)
-        const mappedTarget = idMap.get(edge.target)
-        if (!mappedSource || !mappedTarget) continue
-        const sourceHandle = String(edge.sourceHandle ?? '')
-        const targetHandle = String(edge.targetHandle ?? '')
-        const edgeId = `e-${mappedSource}-${sourceHandle}-${mappedTarget}-${targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
-        const portType: PortType = edge.data?.portType ?? 'TEXT'
-        const cloned = makeEdge(
-          edgeId,
-          {
-            source: mappedSource,
-            target: mappedTarget,
-            sourceHandle,
-            targetHandle,
-          },
-          portType,
-        )
-        newEdges.push(cloned)
-      }
-
-      // Keep groups before child nodes so Vue Flow renders parenting cleanly
-      const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
-      const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
-      nodes.value = [...prevGroups, groupCopy, ...prevOthers, ...childCopies]
-      if (newEdges.length > 0) {
-        edges.value = [...edges.value, ...newEdges]
-      }
-      selectedNodeId.value = newGroupId
-      touch()
-      return
-    }
-
-    const copy: FlowNode = {
-      id: nextNodeId(nodes.value),
-      type: source.type,
-      position: { x: source.position.x + 48, y: source.position.y + 64 },
-      data: {
-        ...source.data,
-        title: `${source.data.title} 副本`,
-        widgets: { ...source.data.widgets },
-        locked: false,
-        state: 'idle',
-        progress: 0,
-        preview: undefined,
-        previewText: undefined,
-        outputs: undefined,
-        elapsedMs: undefined,
-        error: undefined,
-      },
-    }
-    nodes.value = [...nodes.value, copy]
-    selectedNodeId.value = copy.id
-    touch()
+    duplicateNodes([id])
   }
 
   function duplicateNodes(ids: string[]): string[] {
-    const idSet = new Set(ids)
-    // Expand any selected group to include its children
-    for (const id of Array.from(idSet)) {
-      const node = nodes.value.find((n) => n.id === id)
-      if (node?.data.kind === 'group') {
-        for (const child of nodes.value) {
-          if (child.parentNode === node.id) idSet.add(child.id)
-        }
-      }
-    }
-
-    const targets = nodes.value.filter((n) => idSet.has(n.id))
-    if (targets.length === 0) return []
-    if (targets.length === 1) {
-      duplicateNode(targets[0].id)
-      return selectedNodeId.value ? [selectedNodeId.value] : []
-    }
-
+    const hasTargets = nodes.value.some((n) => ids.includes(n.id))
+    if (!hasTargets) return []
     captureHistorySnapshot()
-
-    // Ensure groups are cloned before children so parentNode remapping works cleanly
-    const ordered = [
-      ...targets.filter((n) => n.data.kind === 'group'),
-      ...targets.filter((n) => n.data.kind !== 'group'),
-    ]
-
-    const existingList = [...nodes.value]
-    const idMap = new Map<string, string>()
-    const groupCopies: FlowNode[] = []
-    const otherCopies: FlowNode[] = []
-
-    for (const src of ordered) {
-      const newId = nextNodeId(existingList)
-      idMap.set(src.id, newId)
-
-      const mappedParent = src.parentNode ? idMap.get(src.parentNode) : undefined
-      let pos = { x: src.position.x + 56, y: src.position.y + 56 }
-      if (mappedParent) {
-        // Keep exact relative position inside the cloned parent group
-        pos = { x: src.position.x, y: src.position.y }
-      } else if (src.parentNode) {
-        // Child selected without its parent group: detach to absolute canvas position + offset
-        const parent = nodes.value.find((n) => n.id === src.parentNode)
-        pos = {
-          x: (parent?.position.x ?? 0) + src.position.x + 56,
-          y: (parent?.position.y ?? 0) + src.position.y + 56,
-        }
-      }
-
-      const copy: FlowNode = {
-        id: newId,
-        type: src.type,
-        position: pos,
-        ...(src.data.kind === 'group' ? { dragHandle: '.group-drag-handle' } : {}),
-        ...(mappedParent ? { parentNode: mappedParent } : {}),
-        ...(mappedParent && src.extent ? { extent: src.extent } : {}),
-        ...(src.data.kind === 'group' && src.style
-          ? { style: typeof src.style === 'object' ? { ...src.style } : src.style }
-          : {}),
-        ...(src.zIndex !== undefined ? { zIndex: src.zIndex } : {}),
-        data: {
-          ...src.data,
-          title: src.data.kind === 'group' ? `${src.data.title} 副本` : src.data.title,
-          widgets: { ...src.data.widgets },
-          locked: false,
-          state: 'idle',
-          progress: 0,
-          preview: undefined,
-          previewText: undefined,
-          outputs: undefined,
-          elapsedMs: undefined,
-          error: undefined,
-        },
-      }
-      existingList.push(copy)
-      if (copy.data.kind === 'group') groupCopies.push(copy)
-      else otherCopies.push(copy)
-    }
-
-    const newEdges: FlowEdge[] = []
-    let edgeSeq = 0
-    for (const edge of edges.value) {
-      const mappedSource = idMap.get(edge.source)
-      const mappedTarget = idMap.get(edge.target)
-      if (!mappedSource || !mappedTarget) continue
-      const sourceHandle = String(edge.sourceHandle ?? '')
-      const targetHandle = String(edge.targetHandle ?? '')
-      const edgeId = `e-${mappedSource}-${sourceHandle}-${mappedTarget}-${targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
-      const portType: PortType = edge.data?.portType ?? 'TEXT'
-      newEdges.push(
-        makeEdge(
-          edgeId,
-          { source: mappedSource, target: mappedTarget, sourceHandle, targetHandle },
-          portType,
-        ),
-      )
-    }
-
-    const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
-    const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
-    nodes.value = [...prevGroups, ...groupCopies, ...prevOthers, ...otherCopies]
-    if (newEdges.length > 0) {
-      edges.value = [...edges.value, ...newEdges]
-    }
-
-    const createdIds = [...groupCopies, ...otherCopies].map((n) => n.id)
-    selectedNodeId.value = createdIds[0] ?? null
+    const result = duplicateSubgraph(nodes.value, edges.value, ids)
+    if (!result) return []
+    nodes.value = result.nodes
+    edges.value = result.edges
+    selectedNodeId.value = result.createdIds[0] ?? null
     touch()
-    return createdIds
+    return result.createdIds
   }
 
   function removeNodes(ids: string[]): number {
-    const removeSet = new Set(ids)
-    for (const id of Array.from(removeSet)) {
-      const node = nodes.value.find((n) => n.id === id)
-      if (node?.data.kind === 'group') {
-        for (const child of nodes.value) {
-          if (child.parentNode === node.id) removeSet.add(child.id)
-        }
-      }
-    }
+    const removeSet = expandIdsWithGroupChildren(nodes.value, ids)
     const existingCount = nodes.value.filter((n) => removeSet.has(n.id)).length
     if (existingCount === 0) return 0
 
@@ -1070,178 +459,23 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function copyNodes(ids: string[]): number {
-    const idSet = new Set(ids)
-    for (const id of Array.from(idSet)) {
-      const node = nodes.value.find((n) => n.id === id)
-      if (node?.data.kind === 'group') {
-        for (const child of nodes.value) {
-          if (child.parentNode === node.id) idSet.add(child.id)
-        }
-      }
-    }
-
-    const targets = nodes.value.filter((n) => idSet.has(n.id))
-    if (targets.length === 0) return 0
-
-    const ordered = [
-      ...targets.filter((n) => n.data.kind === 'group'),
-      ...targets.filter((n) => n.data.kind !== 'group'),
-    ]
-
-    // Compute bounding box (minX, minY) across all top-level copied items
-    const absPosOf = (n: FlowNode): { x: number; y: number } => {
-      if (n.parentNode) {
-        const parent = nodes.value.find((p) => p.id === n.parentNode)
-        return {
-          x: (parent?.position.x ?? 0) + n.position.x,
-          y: (parent?.position.y ?? 0) + n.position.y,
-        }
-      }
-      return { x: n.position.x, y: n.position.y }
-    }
-
-    let minX = Infinity
-    let minY = Infinity
-    for (const n of ordered) {
-      if (n.parentNode && idSet.has(n.parentNode)) continue
-      const abs = absPosOf(n)
-      if (abs.x < minX) minX = abs.x
-      if (abs.y < minY) minY = abs.y
-    }
-    if (!Number.isFinite(minX)) minX = 0
-    if (!Number.isFinite(minY)) minY = 0
-
-    const copiedNodes: ClipboardNodeItem[] = ordered.map((src) => {
-      const parentCopied = Boolean(src.parentNode && idSet.has(src.parentNode))
-      const abs = absPosOf(src)
-      return {
-        origId: src.id,
-        type: src.data.kind,
-        relX: parentCopied ? src.position.x : abs.x - minX,
-        relY: parentCopied ? src.position.y : abs.y - minY,
-        ...(parentCopied && src.parentNode ? { parentOrigId: src.parentNode } : {}),
-        ...(parentCopied && src.extent ? { extent: src.extent } : {}),
-        ...(src.style ? { style: typeof src.style === 'object' ? { ...src.style } : src.style } : {}),
-        ...(src.zIndex !== undefined ? { zIndex: src.zIndex } : {}),
-        data: {
-          ...src.data,
-          widgets: { ...src.data.widgets },
-          locked: false,
-          state: 'idle',
-          progress: 0,
-          preview: undefined,
-          previewText: undefined,
-          outputs: undefined,
-          elapsedMs: undefined,
-          error: undefined,
-        },
-      }
-    })
-
-    const copiedEdges: ClipboardEdgeItem[] = []
-    for (const edge of edges.value) {
-      if (!idSet.has(edge.source) || !idSet.has(edge.target)) continue
-      copiedEdges.push({
-        sourceOrigId: edge.source,
-        targetOrigId: edge.target,
-        sourceHandle: String(edge.sourceHandle ?? ''),
-        targetHandle: String(edge.targetHandle ?? ''),
-        portType: edge.data?.portType ?? 'TEXT',
-      })
-    }
-
-    clipboard.value = { nodes: copiedNodes, edges: copiedEdges }
-    return copiedNodes.length
+    const snap = buildClipboardSnapshot(nodes.value, edges.value, ids)
+    if (!snap) return 0
+    clipboard.value = snap
+    return snap.nodes.length
   }
 
   function pasteClipboard(targetPos: { x: number; y: number }): string[] {
     const buf = clipboard.value
     if (!buf || buf.nodes.length === 0) return []
-
     captureHistorySnapshot()
-
-    const existingList = [...nodes.value]
-    const idMap = new Map<string, string>()
-    const groupCopies: FlowNode[] = []
-    const otherCopies: FlowNode[] = []
-
-    const ordered = [
-      ...buf.nodes.filter((n) => n.data.kind === 'group'),
-      ...buf.nodes.filter((n) => n.data.kind !== 'group'),
-    ]
-
-    const anchorX = Math.round(targetPos.x)
-    const anchorY = Math.round(targetPos.y)
-
-    for (const item of ordered) {
-      const newId = nextNodeId(existingList)
-      idMap.set(item.origId, newId)
-      const mappedParent = item.parentOrigId ? idMap.get(item.parentOrigId) : undefined
-
-      const copy: FlowNode = {
-        id: newId,
-        type: item.type,
-        position: mappedParent
-          ? { x: item.relX, y: item.relY }
-          : { x: anchorX + item.relX, y: anchorY + item.relY },
-        ...(mappedParent ? { parentNode: mappedParent } : {}),
-        ...(mappedParent && item.extent ? { extent: item.extent } : {}),
-        ...(item.data.kind === 'group' ? { dragHandle: '.group-drag-handle' } : {}),
-        ...(item.data.kind === 'group' && item.style
-          ? { style: typeof item.style === 'object' ? { ...item.style } : item.style }
-          : {}),
-        ...(item.zIndex !== undefined ? { zIndex: item.zIndex } : {}),
-        data: {
-          ...item.data,
-          widgets: { ...item.data.widgets },
-          locked: false,
-          state: 'idle',
-          progress: 0,
-          preview: undefined,
-          previewText: undefined,
-          outputs: undefined,
-          elapsedMs: undefined,
-          error: undefined,
-        },
-      }
-      existingList.push(copy)
-      if (copy.data.kind === 'group') groupCopies.push(copy)
-      else otherCopies.push(copy)
-    }
-
-    const newEdges: FlowEdge[] = []
-    let edgeSeq = 0
-    for (const edge of buf.edges) {
-      const mappedSource = idMap.get(edge.sourceOrigId)
-      const mappedTarget = idMap.get(edge.targetOrigId)
-      if (!mappedSource || !mappedTarget) continue
-      const edgeId = `e-${mappedSource}-${edge.sourceHandle}-${mappedTarget}-${edge.targetHandle}-${Date.now().toString(36)}-${++edgeSeq}`
-      newEdges.push(
-        makeEdge(
-          edgeId,
-          {
-            source: mappedSource,
-            target: mappedTarget,
-            sourceHandle: edge.sourceHandle,
-            targetHandle: edge.targetHandle,
-          },
-          edge.portType,
-        ),
-      )
-    }
-
-    const prevGroups = nodes.value.filter((n) => n.data.kind === 'group')
-    const prevOthers = nodes.value.filter((n) => n.data.kind !== 'group')
-    nodes.value = [...prevGroups, ...groupCopies, ...prevOthers, ...otherCopies]
-    if (newEdges.length > 0) {
-      edges.value = [...edges.value, ...newEdges]
-    }
-
-    const createdIds = [...groupCopies, ...otherCopies].map((n) => n.id)
-    selectedNodeId.value = createdIds[0] ?? null
+    const result = materializeClipboard(nodes.value, edges.value, buf, targetPos)
+    nodes.value = result.nodes
+    edges.value = result.edges
+    selectedNodeId.value = result.createdIds[0] ?? null
     clipboard.value = null
     touch()
-    return createdIds
+    return result.createdIds
   }
 
   function updateWidget(id: string, key: string, value: WidgetValue) {
