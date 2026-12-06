@@ -76,6 +76,18 @@ export function setDefaultSubtaskConcurrency(raw: unknown): number {
   return defaultSubtaskConcurrency
 }
 
+let autoCompactTokens = 32_000
+
+export function getAutoCompactTokens(): number {
+  return autoCompactTokens
+}
+
+export function setAutoCompactTokens(raw: unknown): number {
+  const n = Number(raw)
+  autoCompactTokens = Number.isFinite(n) && n >= 8_000 ? Math.min(200_000, Math.round(n)) : 32_000
+  return autoCompactTokens
+}
+
 export function isRetryableNetworkError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return false
   const msg = (err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '')).toLowerCase()
@@ -517,11 +529,14 @@ export function convertToPiAgentTools(tools: Record<string, PiToolDef>): AgentTo
  * early stop conditions, and streaming text/tool callbacks.
  */
 /**
- * 多步工具循环历史瘦身：保留最近 keepRecent 条消息原文，把更早的 toolCall 大段代码/参数
- * 以及超长 toolResult 输出折叠为简短占位，避免多轮循环把旧代码反复重发滚雪球烧额度。
+ * 多步工具循环历史瘦身（分块折叠）：保留最近 keepRecent 条消息原文，
+ * 按每 10 条为一个固定分块边界折叠更早的 toolCall 大段代码与超长 toolResult，
+ * 避免每轮滑动破坏前缀缓存（Prompt Cache），同时防止旧代码滚雪球烧额度。
  */
-function pruneStaleToolPayloadsForLlm(msgs: Message[], keepRecent = 6): Message[] {
-  const cutoff = msgs.length - keepRecent
+function pruneStaleToolPayloadsForLlm(msgs: Message[], keepRecent = 6, chunkSize = 10): Message[] {
+  const rawCutoff = msgs.length - keepRecent
+  if (rawCutoff < chunkSize) return msgs
+  const cutoff = Math.floor(rawCutoff / chunkSize) * chunkSize
   if (cutoff <= 0) return msgs
 
   const compactArgs = (toolName: string, rawArgs: unknown): unknown => {

@@ -10,7 +10,12 @@ import { resolveSaveFileDir, setCustomSaveFileDir } from '../engine/llmClient'
 import type { WorkspaceEvent } from '../mcp/mcp'
 import { resolveMediaDir, setCustomResourcesDir } from '../storage/mediaCache'
 import { resolvePythonScriptsDir, setCustomPythonScriptsDir } from '../runners/pythonScriptRunner'
-import { getDefaultSubtaskConcurrency, setDefaultSubtaskConcurrency } from '../agent/piRuntime'
+import {
+  getAutoCompactTokens,
+  getDefaultSubtaskConcurrency,
+  setAutoCompactTokens,
+  setDefaultSubtaskConcurrency,
+} from '../agent/piRuntime'
 import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
@@ -44,6 +49,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
             pythonScriptsDir?: string
             skillsDir?: string
             agentSubtaskConcurrency?: number
+            autoCompactTokens?: number
           }
         | undefined
       db.saveSettings(body)
@@ -54,6 +60,9 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
       if (body?.agentSubtaskConcurrency !== undefined) {
         setDefaultSubtaskConcurrency(body.agentSubtaskConcurrency)
       }
+      if (body?.autoCompactTokens !== undefined) {
+        setAutoCompactTokens(body.autoCompactTokens)
+      }
       sendJson(res, 200, {
         ok: true,
         resourcesDir: resolveMediaDir(),
@@ -61,6 +70,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
         pythonScriptsDir: resolvePythonScriptsDir(),
         skillsDir: resolveSkillsDir(),
         agentSubtaskConcurrency: getDefaultSubtaskConcurrency(),
+        autoCompactTokens: getAutoCompactTokens(),
       })
       return true
     }

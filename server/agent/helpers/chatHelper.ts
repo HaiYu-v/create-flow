@@ -31,7 +31,7 @@ import {
   type ChatTurnMessage,
   type StoryboardShotRecord,
 } from '../index'
-import { toPiMessages } from '../piRuntime'
+import { getAutoCompactTokens, toPiMessages } from '../piRuntime'
 
 export interface ChatAgentTurnRequest {
   nodeId: string
@@ -506,7 +506,11 @@ export async function runChatAgentTurn(
       : Math.ceil(effectiveHistory.reduce((acc, m) => acc + (m.content?.length ?? 0), 0) / 4)
   const sourceTurns =
     piSessionMsgs.length > 0 ? piMessagesToPlainTurns(piSessionMsgs) : effectiveHistory
-  if (shouldCompactPiContext(contextTokens, model.model.contextWindow, PI_DEFAULT_COMPACTION_SETTINGS)) {
+  const compactThreshold = getAutoCompactTokens()
+  if (
+    contextTokens >= compactThreshold ||
+    shouldCompactPiContext(contextTokens, model.model.contextWindow, PI_DEFAULT_COMPACTION_SETTINGS)
+  ) {
     callbacks.onProgress?.('[上下文] 历史对话较长，正在自动压缩较早记录…')
     try {
       const comp = await compactChatHistory({

@@ -205,6 +205,20 @@ watch(open, (isOpen) => {
           </SettingRow>
 
           <SettingRow
+            title="会话自动压缩阈值"
+            desc="对话上下文达到该 token 数时自动压缩较早历史（默认 32000，范围 8000~200000）。"
+          >
+            <a-input-number
+              v-model:value="settings.autoCompactTokens"
+              :min="8000"
+              :max="200000"
+              :step="4000"
+              size="small"
+              class="w-[116px]"
+            />
+          </SettingRow>
+
+          <SettingRow
             title="素材存储目录"
             desc="流水线生成的图片、语音、视频及抓取下载的文件统一存放于此目录（留空则默认保存到项目 resources 目录）。"
           >

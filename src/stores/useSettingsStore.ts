@@ -48,6 +48,7 @@ interface Persisted {
   panelCollapsed: boolean
   nodeFontSize: number
   agentSubtaskConcurrency: number
+  autoCompactTokens: number
   resourcesDir: string
   saveFileDir: string
   pythonScriptsDir: string
@@ -203,6 +204,11 @@ function clampSubtaskConcurrency(raw: unknown): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(20, Math.round(n)) : 5
 }
 
+function clampAutoCompactTokens(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 8000 ? Math.min(200000, Math.round(n)) : 32000
+}
+
 function load(): Persisted {
   const defaultList = [createDefaultEdgeTts()]
   const defaultEmbeds = [createDefaultLocalEmbedding()]
@@ -215,6 +221,7 @@ function load(): Persisted {
     panelCollapsed: false,
     nodeFontSize: 14,
     agentSubtaskConcurrency: 5,
+    autoCompactTokens: 32000,
     resourcesDir: '',
     saveFileDir: '',
     pythonScriptsDir: '',
@@ -248,6 +255,7 @@ function load(): Persisted {
       panelCollapsed: parsed.panelCollapsed === true,
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
       agentSubtaskConcurrency: clampSubtaskConcurrency(parsed.agentSubtaskConcurrency),
+      autoCompactTokens: clampAutoCompactTokens(parsed.autoCompactTokens),
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       saveFileDir: typeof parsed.saveFileDir === 'string' ? parsed.saveFileDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
@@ -274,6 +282,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const panelCollapsed = ref(initial.panelCollapsed)
   const nodeFontSize = ref(initial.nodeFontSize)
   const agentSubtaskConcurrency = ref(initial.agentSubtaskConcurrency)
+  const autoCompactTokens = ref(initial.autoCompactTokens)
   const resourcesDir = ref(initial.resourcesDir)
   const resolvedResourcesDir = ref('')
   const defaultResourcesDir = ref('')
@@ -346,6 +355,7 @@ export const useSettingsStore = defineStore('settings', () => {
       panelCollapsed: panelCollapsed.value,
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
       agentSubtaskConcurrency: clampSubtaskConcurrency(agentSubtaskConcurrency.value),
+      autoCompactTokens: clampAutoCompactTokens(autoCompactTokens.value),
       resourcesDir: resourcesDir.value.trim(),
       saveFileDir: saveFileDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
@@ -377,6 +387,9 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       if (typeof saved.agentSubtaskConcurrency === 'number') {
         agentSubtaskConcurrency.value = clampSubtaskConcurrency(saved.agentSubtaskConcurrency)
+      }
+      if (typeof saved.autoCompactTokens === 'number') {
+        autoCompactTokens.value = clampAutoCompactTokens(saved.autoCompactTokens)
       }
       if (typeof saved.resourcesDir === 'string') {
         resourcesDir.value = saved.resourcesDir.trim()
@@ -501,6 +514,7 @@ export const useSettingsStore = defineStore('settings', () => {
       panelCollapsed,
       nodeFontSize,
       agentSubtaskConcurrency,
+      autoCompactTokens,
       resourcesDir,
       saveFileDir,
       pythonScriptsDir,
@@ -540,6 +554,7 @@ export const useSettingsStore = defineStore('settings', () => {
     panelCollapsed,
     nodeFontSize,
     agentSubtaskConcurrency,
+    autoCompactTokens,
     resourcesDir,
     resolvedResourcesDir,
     defaultResourcesDir,

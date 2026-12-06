@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { setDefaultSubtaskConcurrency } from './agent/piRuntime'
+import { setAutoCompactTokens, setDefaultSubtaskConcurrency } from './agent/piRuntime'
 import { Database } from './storage/db'
 import { WorkflowEngine } from './engine/engine'
 import { defaultSaveFileDir, resolveSaveFileDir, setCustomSaveFileDir } from './engine/llmClient'
@@ -57,6 +57,7 @@ const initialSettings = db.loadSettings() as {
   pythonScriptsDir?: string
   skillsDir?: string
   agentSubtaskConcurrency?: number
+  autoCompactTokens?: number
 } | null
 if (initialSettings?.resourcesDir) setCustomResourcesDir(initialSettings.resourcesDir)
 if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileDir)
@@ -64,6 +65,9 @@ if (initialSettings?.pythonScriptsDir) setCustomPythonScriptsDir(initialSettings
 if (initialSettings?.skillsDir) setCustomSkillsDir(initialSettings.skillsDir)
 if (initialSettings?.agentSubtaskConcurrency !== undefined) {
   setDefaultSubtaskConcurrency(initialSettings.agentSubtaskConcurrency)
+}
+if (initialSettings?.autoCompactTokens !== undefined) {
+  setAutoCompactTokens(initialSettings.autoCompactTokens)
 }
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
