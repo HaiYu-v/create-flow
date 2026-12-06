@@ -1,0 +1,177 @@
+import type { ExecutionPlan, PingResult, SubmitResult, TaskProgressEvent } from '@/types/plan'
+import { cleanBaseUrl } from './http'
+
+export async function pingServer(baseUrl: string): Promise<PingResult> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/ping`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) {
+      return { ok: false, detail: `HTTP ${response.status} ${response.statusText}` }
+    }
+    const data = (await response.json()) as PingResult
+    return {
+      ok: Boolean(data.ok),
+      detail: data.detail || '服务连接正常',
+      version: data.version,
+      mcpUrl: data.mcpUrl,
+      dbPath: data.dbPath,
+      resourcesDir: data.resourcesDir,
+      defaultResourcesDir: data.defaultResourcesDir,
+      saveFileDir: data.saveFileDir,
+      defaultSaveFileDir: data.defaultSaveFileDir,
+      pythonScriptsDir: data.pythonScriptsDir,
+      defaultPythonScriptsDir: data.defaultPythonScriptsDir,
+      skillsDir: data.skillsDir,
+      defaultSkillsDir: data.defaultSkillsDir,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+export async function submitPlan(baseUrl: string, plan: ExecutionPlan): Promise<SubmitResult> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(plan),
+  })
+  if (!response.ok) {
+    const text = await response.text()
+    throw new Error(text || `提交失败 (HTTP ${response.status})`)
+  }
+  return (await response.json()) as SubmitResult
+}
+
+export async function cancelRun(baseUrl: string, runId: string): Promise<void> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    await fetch(`${root}/api/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+    })
+  } catch {
+    /* ignore network error on cancel */
+  }
+}
+
+export function subscribeRunEvents(
+  baseUrl: string,
+  runId: string,
+  handler: (event: TaskProgressEvent) => void,
+  onError?: () => void,
+): () => void {
+  const root = cleanBaseUrl(baseUrl)
+  const source = new EventSource(`${root}/api/runs/${encodeURIComponent(runId)}/events`)
+
+  source.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as TaskProgressEvent
+      handler(event)
+    } catch {
+      /* ignore malformed event */
+    }
+  }
+
+  source.onerror = () => {
+    onError?.()
+  }
+
+  return () => {
+    source.close()
+  }
+}
+
+export interface WorkspaceSyncEvent {
+  type: 'workspace_updated' | 'run_started' | 'media-updated'
+  reason?: string
+  projectId?: string
+  runId?: string
+}
+
+export function subscribeWorkspaceEvents(
+  baseUrl: string,
+  handler: (event: WorkspaceSyncEvent) => void,
+): () => void {
+  const root = cleanBaseUrl(baseUrl)
+  const source = new EventSource(`${root}/api/workspace/events`)
+  source.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as WorkspaceSyncEvent
+      handler(event)
+    } catch {
+      /* ignore malformed event */
+    }
+  }
+  return () => {
+    source.close()
+  }
+}
+
+export async function fetchStoredProjects<T>(
+  baseUrl: string,
+): Promise<{ activeId: string; projects: T[] } | null> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/projects`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) return null
+    return (await response.json()) as { activeId: string; projects: T[] }
+  } catch {
+    return null
+  }
+}
+
+export async function saveStoredProjects<T>(
+  baseUrl: string,
+  payload: { activeId: string; projects: T[] },
+): Promise<boolean> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/projects`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+export async function fetchStoredSettings<T>(baseUrl: string): Promise<T | null> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/settings`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as { settings?: T | null }
+    return data.settings ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function saveStoredSettings(baseUrl: string, settings: unknown): Promise<boolean> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+/* ── 凭据（只写） ─────────────────────────────────────── */
+

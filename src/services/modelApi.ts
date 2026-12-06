@@ -1,0 +1,245 @@
+import { cleanBaseUrl } from './http'
+
+export interface DiscoveredModel {
+  id: string
+  name?: string
+  contextWindow?: number
+  maxTokens?: number
+  image?: boolean
+}
+
+export async function discoverModels(
+  baseUrl: string,
+  body: { baseURL: string; protocol: string; apiKeyRef?: string },
+): Promise<DiscoveredModel[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/models/discover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    models?: DiscoveredModel[]
+    error?: string
+  }
+  if (!response.ok) throw new Error(data.error || `询问端点失败 (HTTP ${response.status})`)
+  return data.models ?? []
+}
+
+/* ── 本地媒体缓存（图片 / 音频 / 视频） ───────────────── */
+
+
+export interface DetectedCli {
+  tool: 'agy' | 'codex' | 'dsh' | 'custom'
+  label: string
+  command: string
+  path: string
+  available: boolean
+}
+
+export interface CliSessionInfo {
+  id: string
+  title: string
+  updatedAt: number
+}
+
+export interface CliModelInfo {
+  id: string
+  name: string
+  group?: string
+}
+
+export async function detectLocalClis(baseUrl: string): Promise<DetectedCli[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/cli/detect`, { signal: AbortSignal.timeout(5000) })
+  if (!response.ok) return []
+  const data = (await response.json()) as { tools?: DetectedCli[] }
+  return data.tools ?? []
+}
+
+export async function fetchCliSessions(
+  baseUrl: string,
+  tool: 'agy' | 'codex' | 'dsh' | 'custom',
+): Promise<CliSessionInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/cli/sessions?tool=${encodeURIComponent(tool)}`,
+    { signal: AbortSignal.timeout(5000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { sessions?: CliSessionInfo[] }
+  return data.sessions ?? []
+}
+
+export async function fetchCliModels(
+  baseUrl: string,
+  tool: 'agy' | 'codex' | 'dsh' | 'custom',
+): Promise<CliModelInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/cli/models?tool=${encodeURIComponent(tool)}`,
+    { signal: AbortSignal.timeout(16000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { models?: CliModelInfo[] }
+  return data.models ?? []
+}
+
+/* ── ACP (Agent Client Protocol) 检测与测试 ────────────── */
+
+export interface DetectedAcpAgent {
+  agent: 'agy' | 'claude' | 'codex' | 'opencode' | 'custom'
+  label: string
+  command: string
+  defaultArgs: string
+  path: string
+  available: boolean
+  version?: string
+}
+
+export interface AcpTestResult {
+  ok: boolean
+  agentName?: string
+  agentVersion?: string
+  protocolVersion?: number | string
+  detail: string
+}
+
+export interface AcpModelInfo {
+  id: string
+  name: string
+  description?: string
+  isCurrent?: boolean
+}
+
+export async function fetchAcpModels(
+  baseUrl: string,
+  acp: {
+    agent: string
+    command: string
+    args: string
+    model?: string
+    cwd?: string
+    env?: string
+    autoApprove?: boolean
+  },
+): Promise<{ models: AcpModelInfo[]; source?: string; note?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/acp/models`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acp }),
+    signal: AbortSignal.timeout(30000),
+  })
+  const data = (await response.json().catch(() => ({}))) as {
+    models?: AcpModelInfo[]
+    source?: string
+    note?: string
+  }
+  return {
+    models: data.models ?? [],
+    source: data.source,
+    note: data.note,
+  }
+}
+
+export async function detectAcpAgents(baseUrl: string): Promise<DetectedAcpAgent[]> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/acp/detect`, { signal: AbortSignal.timeout(8000) })
+    if (!response.ok) return []
+    const data = (await response.json()) as { agents?: DetectedAcpAgent[] }
+    return data.agents ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function testAcpAgent(
+  baseUrl: string,
+  acp: {
+    agent: string
+    command: string
+    args: string
+    model?: string
+    cwd?: string
+    env?: string
+    autoApprove?: boolean
+  },
+): Promise<AcpTestResult> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/acp/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acp }),
+    signal: AbortSignal.timeout(30000),
+  })
+  const data = (await response.json().catch(() => ({}))) as Partial<AcpTestResult> & {
+    error?: string
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      detail: data.detail || data.error || `测试失败（HTTP ${response.status}）`,
+    }
+  }
+  return {
+    ok: Boolean(data.ok),
+    agentName: data.agentName,
+    agentVersion: data.agentVersion,
+    protocolVersion: data.protocolVersion,
+    detail: data.detail || (data.ok ? 'ACP 握手成功' : 'ACP 握手失败'),
+  }
+}
+
+/* ── Edge TTS 音色与试听 ───────────────────────────────── */
+
+export interface TtsVoiceInfo {
+  id: string
+  name: string
+  locale: string
+  gender: string
+}
+
+export async function fetchTtsVoices(baseUrl: string, refresh = false): Promise<TtsVoiceInfo[]> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/tts/voices${refresh ? '?refresh=1' : ''}`,
+    { signal: AbortSignal.timeout(12000) },
+  )
+  if (!response.ok) return []
+  const data = (await response.json()) as { voices?: TtsVoiceInfo[] }
+  return data.voices ?? []
+}
+
+export async function synthesizeTtsPreview(
+  baseUrl: string,
+  payload: {
+    protocol?: 'edge' | 'openai-tts'
+    text: string
+    voice: string
+    rate?: string
+    pitch?: string
+    baseURL?: string
+    apiKeyEnv?: string
+    apiKey?: string
+    model?: string
+  },
+): Promise<Blob> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/tts/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!response.ok) {
+    const errText = await response.text().catch(() => `HTTP ${response.status}`)
+    throw new Error(errText || `HTTP ${response.status}`)
+  }
+  return response.blob()
+}
+
+/* ── 视频剪辑器 FFmpeg 导出渲染 ────────────────────────── */
+
