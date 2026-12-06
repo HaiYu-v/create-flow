@@ -1283,6 +1283,7 @@ async function handleRenderVideo() {
                 <select v-model="resolution" class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200">
                   <option value="1920x1080">16:9 1080p</option>
                   <option value="1080x1920">9:16 竖屏</option>
+                  <option value="1080x1440">3:4 竖屏</option>
                   <option value="1080x1080">1:1 方形</option>
                   <option value="1280x720">16:9 720p</option>
                 </select>
