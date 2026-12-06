@@ -1,0 +1,105 @@
+import type { AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
+import { cleanBaseUrl } from './http'
+
+export interface AgentWidgetPatch {
+  nodeId: string
+  key: string
+  value: string
+}
+
+export interface AgentChatStreamEvent {
+  type: 'progress' | 'widget-sync' | 'done' | 'error'
+  logText?: string
+  patches?: AgentWidgetPatch[]
+  reply?: string
+  stepsLog?: string[]
+  widgetPatches?: AgentWidgetPatch[]
+  questionCard?: AgentQuestionCardData
+  compactedState?: { summary: string; keptCount: number }
+  error?: string
+}
+
+export async function deleteAgentSession(baseUrl: string, sessionId: string): Promise<void> {
+  await fetch(`${cleanBaseUrl(baseUrl)}/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function resetAgentSession(baseUrl: string, sessionId: string): Promise<void> {
+  await fetch(
+    `${cleanBaseUrl(baseUrl)}/api/agent/sessions/${encodeURIComponent(sessionId)}/reset`,
+    { method: 'POST' },
+  )
+}
+
+export async function compactAgentSession(
+  baseUrl: string,
+  payload: Record<string, unknown>,
+): Promise<{
+  summary?: string
+  keptMessages?: Array<{ role: 'user' | 'assistant'; content: string }>
+  compressedCount?: number
+  error?: string
+}> {
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/agent/compact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = (await resp.json().catch(() => ({}))) as {
+    summary?: string
+    keptMessages?: Array<{ role: 'user' | 'assistant'; content: string }>
+    compressedCount?: number
+    error?: string
+  }
+  if (!resp.ok || data.error) {
+    throw new Error(data.error || `压缩失败 (${resp.status})`)
+  }
+  return data
+}
+
+export async function streamAgentChatTurn(
+  baseUrl: string,
+  payload: Record<string, unknown>,
+  opts: {
+    signal?: AbortSignal
+    onEvent: (ev: AgentChatStreamEvent) => void
+  },
+): Promise<void> {
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/agent/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: opts.signal,
+    body: JSON.stringify(payload),
+  })
+  if (!resp.ok || !resp.body) {
+    throw new Error(`请求失败 (${resp.status})`)
+  }
+
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const chunks = buffer.split('\n\n')
+    buffer = chunks.pop() ?? ''
+
+    for (const chunk of chunks) {
+      const line = chunk
+        .split('\n')
+        .find((l) => l.startsWith('data:'))
+        ?.slice(5)
+        .trim()
+      if (!line) continue
+      try {
+        const ev = JSON.parse(line) as AgentChatStreamEvent
+        opts.onEvent(ev)
+      } catch {
+        /* ignore malformed SSE line */
+      }
+    }
+  }
+}
