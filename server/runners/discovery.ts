@@ -1,4 +1,4 @@
-import { resolveCredential } from './credentials'
+import { resolveCredential } from '../storage/credentials'
 
 export interface DiscoverInput {
   baseURL: string

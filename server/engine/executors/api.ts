@@ -1,5 +1,5 @@
 import type { PlanStep } from '../../../src/types/plan'
-import { resolveCredential } from '../../credentials'
+import { resolveCredential } from '../../storage/credentials'
 import {
   ApiFilterReactAgent,
   compactForPrompt,
@@ -7,7 +7,7 @@ import {
   locatePrimaryArray,
   parseBoundAgentTools,
   type AgentToolRecord,
-} from '../../reactAgent'
+} from '../../agent/index'
 import {
   buildLanguageModel,
   callAiText,

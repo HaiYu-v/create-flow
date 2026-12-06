@@ -6,7 +6,7 @@ import {
   searchKb,
   testEmbeddingConnection,
   type EmbedConfig,
-} from '../vectorStore'
+} from '../storage/vectorStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleKbRoutes(ctx: RouteContext): Promise<boolean> {

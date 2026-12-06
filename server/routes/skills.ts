@@ -1,4 +1,4 @@
-import { runTranslateSkill } from '../executors'
+import { runTranslateSkill } from '../agent/aiHelpers'
 import {
   createRootFolder,
   deleteRootPath,
@@ -18,7 +18,7 @@ import {
   setCustomSkillsDir,
   writeRootRelativeFile,
   writeSkillFile,
-} from '../skillStore'
+} from '../storage/skillStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleSkillRoutes(ctx: RouteContext): Promise<boolean> {

@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { AcpConfig, CliConfig } from '../../src/types/model'
 import type { PlanStep } from '../../src/types/plan'
-import { runAcpPrompt } from '../acpRunner'
-import { runCliPrompt } from '../cliRunner'
-import { resolveCredential } from '../credentials'
+import { runAcpPrompt } from '../runners/acpRunner'
+import { runCliPrompt } from '../runners/cliRunner'
+import { resolveCredential } from '../storage/credentials'
 import { runAutoExecutor } from '../engine/executors/index'
 import {
   buildLanguageModel,
@@ -20,7 +20,7 @@ import {
   piTool as tool,
   toPiMessages,
   type PiToolDef as Tool,
-} from '../piRuntime'
+} from './piRuntime'
 import {
   estimatePiContextTokens,
   getOrCreatePiAgent,
@@ -28,7 +28,7 @@ import {
   piMessagesToPlainTurns,
   replacePiSessionMessages,
   shouldCompactPiContext,
-} from '../piSessionStore'
+} from '../storage/piSessionStore'
 import {
   ChatAgentRunner,
   compactChatHistory,
@@ -40,8 +40,8 @@ import {
   type ChatAttachmentInput,
   type ChatTurnMessage,
   type StoryboardShotRecord,
-} from '../reactAgent'
-import { getSkillDetail, mergeSkillStructured, type SkillTranslation } from '../skillStore'
+} from './index'
+import { getSkillDetail, mergeSkillStructured, type SkillTranslation } from '../storage/skillStore'
 
 export interface JsonVisualConfigRequest {
   prompt: string

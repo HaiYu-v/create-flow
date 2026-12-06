@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { getDouyinStatus, runDouyinReadCommand } from '../../douyinCliRunner'
-import { getEgoSkillGuide, runEgoNodeScript } from '../../egoBrowserRunner'
-import { resolveMediaDir } from '../../mediaCache'
-import { piTool as tool, type PiToolDef as Tool } from '../../piRuntime'
+import { getDouyinStatus, runDouyinReadCommand } from '../../runners/douyinCliRunner'
+import { getEgoSkillGuide, runEgoNodeScript } from '../../runners/egoBrowserRunner'
+import { resolveMediaDir } from '../../storage/mediaCache'
+import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
   deletePythonScriptInDir,
   listPythonScriptsInDir,
@@ -10,7 +10,7 @@ import {
   runPythonFileInDir,
   runPythonScript,
   savePythonScriptInDir,
-} from '../../pythonScriptRunner'
+} from '../../runners/pythonScriptRunner'
 import type { AgentToolHost, PyScriptItem } from '../types'
 
 export async function registerScriptTools(host: AgentToolHost, tools: Record<string, Tool>) {

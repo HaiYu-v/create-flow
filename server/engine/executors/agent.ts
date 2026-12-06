@@ -1,17 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
-import { runAcpPrompt } from '../../acpRunner'
-import { resolveCredential } from '../../credentials'
-import { getEgoSkillGuide } from '../../egoBrowserRunner'
-import { resolveCachedMediaLocalPath } from '../../mediaCache'
+import { runAcpPrompt } from '../../runners/acpRunner'
+import { resolveCredential } from '../../storage/credentials'
+import { getEgoSkillGuide } from '../../runners/egoBrowserRunner'
+import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
 import {
   ChatAgentRunner,
   compactChatHistory,
   parseBoundAgentTools,
   ReactAgentRunner,
   type ChatTurnMessage,
-} from '../../reactAgent'
-import { searchKb, type EmbedConfig } from '../../vectorStore'
+} from '../../agent/index'
+import { searchKb, type EmbedConfig } from '../../storage/vectorStore'
 import {
   buildLanguageModel,
   callAiText,

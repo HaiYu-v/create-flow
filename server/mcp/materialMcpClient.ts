@@ -3,8 +3,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { resolveMaterialWorkbenchDir } from './materialWorkbench'
-import type { PiToolDef } from './piRuntime'
+import { resolveMaterialWorkbenchDir } from '../storage/materialWorkbench'
+import type { PiToolDef } from '../agent/piRuntime'
 
 function resolveMaterialWorkbenchCommand(): string | null {
   const envBin = process.env.MATERIAL_WORKBENCH_BIN?.trim()

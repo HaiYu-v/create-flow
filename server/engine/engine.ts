@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../src/types/plan'
-import type { Database } from './db'
-import { runAutoExecutor } from './executors'
+import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../../src/types/plan'
+import type { Database } from '../storage/db'
+import { runAutoExecutor } from './executors/index'
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'cancelled'
 

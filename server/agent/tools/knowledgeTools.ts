@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { piTool as tool, type PiToolDef as Tool } from '../../piRuntime'
-import { readSkillFile } from '../../skillStore'
-import { createTask, deleteTask, listTasks, updateTask } from '../../taskStore'
-import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../vectorStore'
+import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import { readSkillFile } from '../../storage/skillStore'
+import { createTask, deleteTask, listTasks, updateTask } from '../../storage/taskStore'
+import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
 import type { AgentToolHost, MemoryItemRecord } from '../types'
 
 export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string, Tool>) {

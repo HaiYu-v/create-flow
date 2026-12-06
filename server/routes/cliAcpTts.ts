@@ -1,8 +1,8 @@
 import type { AcpConfig } from '../../src/types/model'
-import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../acpRunner'
-import { detectInstalledClis, listCliModels, listCliSessions } from '../cliRunner'
-import { resolveCredential } from '../credentials'
-import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../ttsRunner'
+import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
+import { detectInstalledClis, listCliModels, listCliSessions } from '../runners/cliRunner'
+import { resolveCredential } from '../storage/credentials'
+import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
 import { readJsonBody, sendJson, setCors, type RouteContext } from './router'
 
 export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean> {

@@ -4,13 +4,13 @@ import {
   renameCredential,
   resolveCredential,
   setCredential,
-} from '../credentials'
-import type { ProjectsPayload } from '../db'
-import { resolveSaveFileDir, setCustomSaveFileDir } from '../executors'
-import type { WorkspaceEvent } from '../mcp'
-import { resolveMediaDir, setCustomResourcesDir } from '../mediaCache'
-import { resolvePythonScriptsDir, setCustomPythonScriptsDir } from '../pythonScriptRunner'
-import { resolveSkillsDir, setCustomSkillsDir } from '../skillStore'
+} from '../storage/credentials'
+import type { ProjectsPayload } from '../storage/db'
+import { resolveSaveFileDir, setCustomSaveFileDir } from '../engine/llmClient'
+import type { WorkspaceEvent } from '../mcp/mcp'
+import { resolveMediaDir, setCustomResourcesDir } from '../storage/mediaCache'
+import { resolvePythonScriptsDir, setCustomPythonScriptsDir } from '../runners/pythonScriptRunner'
+import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {

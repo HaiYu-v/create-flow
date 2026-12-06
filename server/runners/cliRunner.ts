@@ -6,8 +6,8 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
-import type { CliConfig, CliToolId } from '../src/types/model'
-import { resolveMediaDir } from './mediaCache'
+import type { CliConfig, CliToolId } from '../../src/types/model'
+import { resolveMediaDir } from '../storage/mediaCache'
 
 export interface DetectedCli {
   tool: CliToolId

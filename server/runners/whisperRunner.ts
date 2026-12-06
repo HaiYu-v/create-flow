@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
-import { resolveCachedMediaLocalPath } from './mediaCache'
+import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
 import { resolveFfmpeg } from './videoDownloadRunner'
 
 export interface SubtitleSegment {

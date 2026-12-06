@@ -5,11 +5,11 @@ import {
   piRunAgent,
   piTool as tool,
   type PiToolDef as Tool,
-} from '../piRuntime'
-import { resolvePythonScriptsDir } from '../pythonScriptRunner'
-import { getSkillDetail, type SkillTreeEntry } from '../skillStore'
-import { listTasks } from '../taskStore'
-import { listKbDocuments, type EmbedConfig } from '../vectorStore'
+} from './piRuntime'
+import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
+import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
+import { listTasks } from '../storage/taskStore'
+import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
 import { registerKnowledgeTools } from './tools/knowledgeTools'
 import { registerMediaTools } from './tools/mediaTools'
 import { registerScriptTools } from './tools/scriptTools'

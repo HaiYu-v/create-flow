@@ -11,7 +11,7 @@ import {
 import {
   getOrCreatePiAgent,
   savePiSession,
-} from './piSessionStore'
+} from '../storage/piSessionStore'
 import {
   completeSimple,
   streamSimple,
@@ -25,7 +25,7 @@ import {
   type UserMessage,
 } from '@mariozechner/pi-ai'
 import { z } from 'zod'
-import { resolveCachedMediaLocalPath } from './mediaCache'
+import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
 
 export interface PiModelBundle {
   model: Model<Api>

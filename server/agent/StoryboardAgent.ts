@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import { piTool as tool, type PiToolDef as Tool } from './piRuntime'
 import { ReactAgentRunner } from './ReactAgentRunner'
 import type { ReactAgentContext, ReactSubStepResult } from './types'
 

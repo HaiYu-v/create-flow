@@ -1,4 +1,4 @@
-import { generateSynthSfx } from '../audioSynthRunner'
+import { generateSynthSfx } from '../runners/audioSynthRunner'
 import {
   abortHeadlessRender,
   buildHeadlessWorkerHtml,
@@ -8,7 +8,7 @@ import {
   reportHeadlessWorkerProgress,
   startHeadlessParallelRender,
   type MotionCanvasAudioTrack,
-} from '../headlessVideoRenderer'
+} from '../runners/headlessVideoRenderer'
 import {
   abortMotionCanvasVideoSession,
   appendMotionCanvasVideoFrames,
@@ -19,7 +19,7 @@ import {
   muxH264AnnexBToMp4,
   startMotionCanvasVideoSession,
   type MotionCanvasSceneInput,
-} from '../motionCanvasRunner'
+} from '../runners/motionCanvasRunner'
 import { readJsonBody, readRawBody, sendJson, setCors, type RouteContext } from './router'
 
 export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boolean> {

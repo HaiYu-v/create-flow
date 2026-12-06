@@ -1,20 +1,20 @@
 import { createServer } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { Database } from './db'
-import { WorkflowEngine } from './engine'
-import { defaultSaveFileDir, resolveSaveFileDir, setCustomSaveFileDir } from './executors'
-import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp'
+import { Database } from './storage/db'
+import { WorkflowEngine } from './engine/engine'
+import { defaultSaveFileDir, resolveSaveFileDir, setCustomSaveFileDir } from './engine/llmClient'
+import { createCreateFlowMcpServer, type WorkspaceEvent } from './mcp/mcp'
 import {
   defaultResourcesDir,
   resolveMediaDir,
   setCustomResourcesDir,
   setMediaCacheBridge,
-} from './mediaCache'
+} from './storage/mediaCache'
 import {
   defaultPythonScriptsDir,
   resolvePythonScriptsDir,
   setCustomPythonScriptsDir,
-} from './pythonScriptRunner'
+} from './runners/pythonScriptRunner'
 import { handleAiRoutes } from './routes/ai'
 import { handleCliAcpTtsRoutes } from './routes/cliAcpTts'
 import { handleIntegrationRoutes } from './routes/integrations'
@@ -31,7 +31,7 @@ import {
 import { handleRunsRoutes } from './routes/runs'
 import { handleSkillRoutes } from './routes/skills'
 import { handleStorageRoutes } from './routes/storage'
-import { defaultSkillsDir, resolveSkillsDir, setCustomSkillsDir } from './skillStore'
+import { defaultSkillsDir, resolveSkillsDir, setCustomSkillsDir } from './storage/skillStore'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)

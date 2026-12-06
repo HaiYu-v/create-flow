@@ -1,13 +1,13 @@
 import { z } from 'zod'
-import { generateSynthSfx } from '../audioSynthRunner'
-import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../gitRunner'
-import { compileMotionCanvasScene } from '../motionCanvasRunner'
+import { generateSynthSfx } from '../runners/audioSynthRunner'
+import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../runners/gitRunner'
+import { compileMotionCanvasScene } from '../runners/motionCanvasRunner'
 import {
   buildPiSystemPrompt,
   piCompleteText,
   piTool as tool,
   type PiToolDef as Tool,
-} from '../piRuntime'
+} from './piRuntime'
 import { ReactAgentRunner } from './ReactAgentRunner'
 import type { StoryboardShotRecord } from './StoryboardAgent'
 import type { AiSdkModel, ReactAgentContext, ReactSubStepResult } from './types'

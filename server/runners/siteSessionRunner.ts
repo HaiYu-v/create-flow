@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { dataLocalDir } from './db'
+import { dataLocalDir } from '../storage/db'
 import {
   BROWSER_SPECS,
   BROWSER_SPEC_MAP,
@@ -14,7 +14,7 @@ import {
   type BrowserProfileMode,
   type SiteId,
   type SiteLoginStatus,
-} from '../src/data/siteSessions'
+} from '../../src/data/siteSessions'
 
 export interface DetectedBrowserInfo {
   id: BrowserId

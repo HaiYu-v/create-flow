@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
-import { loadMaterialWorkbenchSnapshot } from '../../materialWorkbench'
-import { piTool as tool, type PiToolDef as Tool } from '../../piRuntime'
+import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
+import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
 
 export function registerMediaTools(host: AgentToolHost, tools: Record<string, Tool>) {

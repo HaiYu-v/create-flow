@@ -3,18 +3,18 @@ import { homedir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import type { AcpConfig, CliConfig } from '../../src/types/model'
 import type { PlanStep } from '../../src/types/plan'
-import { runAcpPrompt } from '../acpRunner'
-import { runCliPrompt } from '../cliRunner'
-import { resolveCredential } from '../credentials'
-import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from '../mediaCache'
+import { runAcpPrompt } from '../runners/acpRunner'
+import { runCliPrompt } from '../runners/cliRunner'
+import { resolveCredential } from '../storage/credentials'
+import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from '../storage/mediaCache'
 import {
   buildPiModel,
   piCompleteText,
   piRunAgent,
   piStreamText,
   type PiToolDef as Tool,
-} from '../piRuntime'
-import { extractStrictJson, REQUIRE_JSON_SYSTEM_RULE, type AgentToolRecord } from '../reactAgent'
+} from '../agent/piRuntime'
+import { extractStrictJson, REQUIRE_JSON_SYSTEM_RULE, type AgentToolRecord } from '../agent/index'
 
 export interface ExecutorContext {
   step: PlanStep

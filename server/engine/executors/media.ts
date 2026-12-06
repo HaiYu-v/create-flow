@@ -1,19 +1,19 @@
 import type { PlanStep } from '../../../src/types/plan'
 import { parseEditorProject } from '../../../src/types/videoEditor'
-import { withMaterialMcpTools } from '../../materialMcpClient'
-import { piCompleteText, piRunAgent, piStreamText } from '../../piRuntime'
-import { parseBoundAgentTools, VideoDownloadReactAgent } from '../../reactAgent'
-import { renderVideoEditorProject } from '../../videoEditorRenderer'
-import { extractFirstVideoUrl } from '../../videoDownloadRunner'
+import { withMaterialMcpTools } from '../../mcp/materialMcpClient'
+import { piCompleteText, piRunAgent, piStreamText } from '../../agent/piRuntime'
+import { parseBoundAgentTools, VideoDownloadReactAgent } from '../../agent/index'
+import { renderVideoEditorProject } from '../../runners/videoEditorRenderer'
+import { extractFirstVideoUrl } from '../../runners/videoDownloadRunner'
 import {
   extractSingleVideoFrame,
   extractVideoContactSheets,
   formatTimecode,
   type VideoReadMode,
   type VideoReadQuality,
-} from '../../videoReadRunner'
-import { getWechatAccountStatus, pollWechatUpdates, sendWechatTextMessage } from '../../wechatIlink'
-import { runLocalWhisperGpu } from '../../whisperRunner'
+} from '../../runners/videoReadRunner'
+import { getWechatAccountStatus, pollWechatUpdates, sendWechatTextMessage } from '../../runners/wechatIlink'
+import { runLocalWhisperGpu } from '../../runners/whisperRunner'
 import {
   buildLanguageModel,
   callAiText,

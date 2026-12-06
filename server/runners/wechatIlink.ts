@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { dataLocalDir } from './db'
+import { dataLocalDir } from '../storage/db'
 
 export const DEFAULT_WECHAT_ILINK_BASE_URL = 'https://ilinkai.weixin.qq.com'
 

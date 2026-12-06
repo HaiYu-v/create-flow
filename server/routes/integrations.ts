@@ -1,34 +1,34 @@
 import { mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isBrowserId, isSiteId } from '../../src/data/siteSessions'
-import { pickSystemDirectory } from '../directoryPicker'
+import { pickSystemDirectory } from '../runners/directoryPicker'
 import {
   douyinLoginBegin,
   douyinLoginComplete,
   douyinLogout,
   getDouyinStatus,
   installDouyinCli,
-} from '../douyinCliRunner'
+} from '../runners/douyinCliRunner'
 import {
   gitCommitCanvas,
   gitDiffRepo,
   gitLogRepo,
   gitRestoreCanvas,
   type CanvasGitPayload,
-} from '../gitRunner'
+} from '../runners/gitRunner'
 import {
   deletePythonScriptInDir,
   listPythonScriptsInDir,
   resolvePythonScriptsDir,
   runPythonScript,
   savePythonScriptInDir,
-} from '../pythonScriptRunner'
+} from '../runners/pythonScriptRunner'
 import {
   checkSiteSessionLogin,
   detectInstalledBrowsers,
   launchSiteSession,
   removeSessionProfileDir,
-} from '../siteSessionRunner'
+} from '../runners/siteSessionRunner'
 import {
   getWechatAccountStatus,
   pollWechatQrStatus,
@@ -36,7 +36,7 @@ import {
   sendWechatTextMessage,
   startWechatQrLogin,
   unbindWechatAccount,
-} from '../wechatIlink'
+} from '../runners/wechatIlink'
 import { readJsonBody, revealInFileManager, sendJson, type RouteContext } from './router'
 
 export async function handleIntegrationRoutes(ctx: RouteContext): Promise<boolean> {

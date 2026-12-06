@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import { resolveCachedMediaLocalPath } from '../../mediaCache'
-import { extractStrictJson } from '../../reactAgent'
-import { getSkillDetail } from '../../skillStore'
-import { listTasks } from '../../taskStore'
+import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
+import { extractStrictJson } from '../../agent/index'
+import { getSkillDetail } from '../../storage/skillStore'
+import { listTasks } from '../../storage/taskStore'
 import {
   formatFileName,
   inferExtFromMime,

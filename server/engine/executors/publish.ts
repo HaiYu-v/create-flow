@@ -6,11 +6,11 @@ import { resolvePublishTags } from '../../../src/data/publishTags'
 import { buildDirectSearchUrl, isSearchNodeKind, SEARCH_PLATFORM_MAP } from '../../../src/data/searchPlatforms'
 import { BROWSER_SPEC_MAP, isBrowserId, isSiteId } from '../../../src/data/siteSessions'
 import type { PlanStep } from '../../../src/types/plan'
-import { runAcpPrompt } from '../../acpRunner'
-import { runEgoNodeScript } from '../../egoBrowserRunner'
-import { cacheGeneratedMedia, resolveCachedMediaLocalPath } from '../../mediaCache'
-import { compactChatHistory, parseBoundAgentTools, ReactAgentRunner } from '../../reactAgent'
-import { launchSiteSession } from '../../siteSessionRunner'
+import { runAcpPrompt } from '../../runners/acpRunner'
+import { runEgoNodeScript } from '../../runners/egoBrowserRunner'
+import { cacheGeneratedMedia, resolveCachedMediaLocalPath } from '../../storage/mediaCache'
+import { compactChatHistory, parseBoundAgentTools, ReactAgentRunner } from '../../agent/index'
+import { launchSiteSession } from '../../runners/siteSessionRunner'
 import {
   buildLanguageModel,
   callAiText,

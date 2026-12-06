@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cacheMediaBuffer } from './mediaCache'
+import { cacheMediaBuffer } from '../storage/mediaCache'
 
 export interface StoryboardSubtitleStyle {
   /** Horizontal center position as percentage of video width (0-100, default 50) */

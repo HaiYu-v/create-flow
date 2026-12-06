@@ -1,4 +1,4 @@
-import { discoverModels, type DiscoverInput } from '../discovery'
+import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
   generateApiRequestConfig,
   generateJsonVisualConfig,
@@ -9,8 +9,8 @@ import {
   type ApiNodeAgentRequest,
   type ApiRequestConfigAiRequest,
   type JsonVisualConfigRequest,
-} from '../executors'
-import { deletePiSession, getPiSessionRecord, resetPiSession } from '../piSessionStore'
+} from '../agent/aiHelpers'
+import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {

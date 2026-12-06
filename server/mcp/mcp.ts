@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import type { ExecutionPlan, PlanLink, PlanStep } from '../src/types/plan'
-import { PUBLISH_PLATFORMS } from '../src/data/publishPlatforms'
-import type { Database, ProjectRecord, ProjectsPayload } from './db'
-import type { WorkflowEngine } from './engine'
+import type { ExecutionPlan, PlanLink, PlanStep } from '../../src/types/plan'
+import { PUBLISH_PLATFORMS } from '../../src/data/publishPlatforms'
+import type { Database, ProjectRecord, ProjectsPayload } from '../storage/db'
+import type { WorkflowEngine } from '../engine/engine'
 
 export interface WorkspaceEvent {
   type: 'workspace_updated' | 'run_started'

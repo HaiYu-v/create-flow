@@ -6,7 +6,7 @@ import {
   updateTask,
   type CreateTaskInput,
   type UpdateTaskPatch,
-} from '../taskStore'
+} from '../storage/taskStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {

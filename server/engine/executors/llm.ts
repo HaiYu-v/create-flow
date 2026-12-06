@@ -1,6 +1,6 @@
-import { resolveCredential } from '../../credentials'
-import { cacheGeneratedMedia } from '../../mediaCache'
-import { synthesizeEdgeTts, synthesizeOpenAiTts } from '../../ttsRunner'
+import { resolveCredential } from '../../storage/credentials'
+import { cacheGeneratedMedia } from '../../storage/mediaCache'
+import { synthesizeEdgeTts, synthesizeOpenAiTts } from '../../runners/ttsRunner'
 import {
   callAiImage,
   callAiText,

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { AcpAgentId, AcpConfig } from '../src/types/model'
+import type { AcpAgentId, AcpConfig } from '../../src/types/model'
 
 export interface DetectedAcpAgent {
   agent: AcpAgentId

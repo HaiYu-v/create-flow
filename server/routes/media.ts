@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadMaterialWorkbenchSnapshot } from '../materialWorkbench'
+import { loadMaterialWorkbenchSnapshot } from '../storage/materialWorkbench'
 import {
   cacheMediaBuffer,
   deleteCachedMedia,
@@ -11,8 +11,8 @@ import {
   resolveCachedMediaLocalPath,
   resolveMediaDir,
   syncResourcesHtmlCache,
-} from '../mediaCache'
-import { renderVideoEditorProject } from '../videoEditorRenderer'
+} from '../storage/mediaCache'
+import { renderVideoEditorProject } from '../runners/videoEditorRenderer'
 import {
   readJsonBody,
   readRawBody,

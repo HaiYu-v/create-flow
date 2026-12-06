@@ -1,6 +1,6 @@
 import type { PlanStep } from '../../src/types/plan'
-import type { PiModelBundle } from '../piRuntime'
-import type { EmbedConfig } from '../vectorStore'
+import type { PiModelBundle } from './piRuntime'
+import type { EmbedConfig } from '../storage/vectorStore'
 
 export const REQUIRE_JSON_SYSTEM_RULE = [
   '【输出格式强制要求 · 下游已接入 JSON 预览】',

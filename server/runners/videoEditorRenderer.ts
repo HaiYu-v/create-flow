@@ -4,8 +4,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TimelineClip, VideoEditorProject } from '../src/types/videoEditor'
-import { cacheMediaBuffer } from './mediaCache'
+import type { TimelineClip, VideoEditorProject } from '../../src/types/videoEditor'
+import { cacheMediaBuffer } from '../storage/mediaCache'
 
 function runBin(
   bin: string,

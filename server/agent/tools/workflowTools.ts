@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
-import { piTool as tool, type PiToolDef as Tool } from '../../piRuntime'
+import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { extractStrictJson, type AgentToolHost } from '../types'
 
 export function registerWorkflowTools(host: AgentToolHost, tools: Record<string, Tool>) {

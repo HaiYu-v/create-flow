@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveMediaDir } from './mediaCache'
+import { resolveMediaDir } from '../storage/mediaCache'
 
 let cachedSkillGuide: string | null = null
 

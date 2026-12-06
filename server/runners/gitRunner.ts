@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { resolveMediaDir } from './mediaCache'
+import { resolveMediaDir } from '../storage/mediaCache'
 
 export interface GitCommitInfo {
   hash: string

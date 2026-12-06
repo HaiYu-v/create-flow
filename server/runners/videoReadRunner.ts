@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cacheMediaBuffer, resolveCachedMediaLocalPath } from './mediaCache'
+import { cacheMediaBuffer, resolveCachedMediaLocalPath } from '../storage/mediaCache'
 import { resolveFfmpeg } from './videoDownloadRunner'
 // 完整移植自 SAOS-3624/dsh-see-now 核心视觉管道（多信号切点 + 1~8 档因果密度分级 + 2D 装箱 + 图内帧号 + 底部音轨波形条）
-import { createPipeline } from './dshSeeNow/pipeline.js'
+import { createPipeline } from '../dshSeeNow/pipeline.js'
 
 export type VideoReadQuality = 'low' | 'standard' | 'high'
 export type VideoReadMode = 'grid' | 'scene'

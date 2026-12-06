@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Database } from '../db'
-import type { WorkflowEngine } from '../engine'
-import type { WorkspaceEvent } from '../mcp'
+import type { Database } from '../storage/db'
+import type { WorkflowEngine } from '../engine/engine'
+import type { WorkspaceEvent } from '../mcp/mcp'
 
 export interface RouteContext {
   req: IncomingMessage
