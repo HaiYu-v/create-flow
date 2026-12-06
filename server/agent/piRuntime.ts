@@ -516,6 +516,96 @@ export function convertToPiAgentTools(tools: Record<string, PiToolDef>): AgentTo
  * Supports multi-turn history, multimodal images, dynamic tool injection, maxSteps,
  * early stop conditions, and streaming text/tool callbacks.
  */
+/**
+ * 多步工具循环历史瘦身：保留最近 keepRecent 条消息原文，把更早的 toolCall 大段代码/参数
+ * 以及超长 toolResult 输出折叠为简短占位，避免多轮循环把旧代码反复重发滚雪球烧额度。
+ */
+function pruneStaleToolPayloadsForLlm(msgs: Message[], keepRecent = 6): Message[] {
+  const cutoff = msgs.length - keepRecent
+  if (cutoff <= 0) return msgs
+
+  const compactArgs = (toolName: string, rawArgs: unknown): unknown => {
+    if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) return rawArgs
+    const args = rawArgs as Record<string, unknown>
+    let changed = false
+    const next: Record<string, unknown> = { ...args }
+
+    if (
+      (toolName === 'update_canvas_shot' || toolName === 'add_canvas_shot') &&
+      typeof args.code === 'string' &&
+      args.code.length > 400
+    ) {
+      const lines = args.code.replace(/\r\n/g, '\n').split('\n').length
+      next.code = `[已写入画面代码，共 ${lines} 行 / ${args.code.length} 字符，如需查看请调 read_canvas_shot_code]`
+      changed = true
+    } else if (toolName === 'set_canvas_shots' && Array.isArray(args.shots)) {
+      let shotsChanged = false
+      const nextShots = args.shots.map((item) => {
+        if (!item || typeof item !== 'object') return item
+        const s = item as Record<string, unknown>
+        if (typeof s.code === 'string' && s.code.length > 300) {
+          shotsChanged = true
+          const lines = s.code.replace(/\r\n/g, '\n').split('\n').length
+          return { ...s, code: `[已写入画面代码，共 ${lines} 行]` }
+        }
+        return item
+      })
+      if (shotsChanged) {
+        next.shots = nextShots
+        changed = true
+      }
+    }
+
+    for (const [k, v] of Object.entries(next)) {
+      if (typeof v === 'string' && v.length > 2000) {
+        next[k] = `${v.slice(0, 300)}\n... [历史参数已折叠，原长 ${v.length} 字符]`
+        changed = true
+      }
+    }
+    return changed ? next : rawArgs
+  }
+
+  return msgs.map((m, idx) => {
+    if (idx >= cutoff) return m
+
+    if (m.role === 'assistant' && Array.isArray(m.content)) {
+      let changed = false
+      const nextContent = m.content.map((block) => {
+        if (block && typeof block === 'object' && block.type === 'toolCall') {
+          const tc = block as { type: 'toolCall'; id: string; name: string; arguments: Record<string, unknown> }
+          const prunedArgs = compactArgs(tc.name, tc.arguments)
+          if (prunedArgs !== tc.arguments) {
+            changed = true
+            return { ...tc, arguments: prunedArgs as Record<string, unknown> }
+          }
+        }
+        return block
+      })
+      return changed ? ({ ...m, content: nextContent } as Message) : m
+    }
+
+    if (m.role === 'toolResult' && Array.isArray(m.content)) {
+      let changed = false
+      const nextContent = m.content.map((block) => {
+        if (block && typeof block === 'object' && block.type === 'text') {
+          const tb = block as TextContent
+          if (tb.text.length > 1600) {
+            changed = true
+            return {
+              ...tb,
+              text: `${tb.text.slice(0, 500)}\n... [历史工具输出已折叠，原长 ${tb.text.length} 字符；如需原文请重新查询]`,
+            }
+          }
+        }
+        return block
+      })
+      return changed ? ({ ...m, content: nextContent } as Message) : m
+    }
+
+    return m
+  })
+}
+
 export async function piRunAgent(opts: {
   bundle: PiModelBundle
   system: string
@@ -597,9 +687,12 @@ export async function piRunAgent(opts: {
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>
-      msgs.filter(
-        (m): m is Message =>
-          m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
+      pruneStaleToolPayloadsForLlm(
+        msgs.filter(
+          (m): m is Message =>
+            m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
+        ),
+        6,
       ),
     shouldStopAfterTurn: ({
       message,
