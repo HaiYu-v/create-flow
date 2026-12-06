@@ -4,6 +4,7 @@ import {
   buildPiSystemPrompt,
   piRunAgent,
   piTool as tool,
+  withNetworkRetry,
   type PiToolDef as Tool,
 } from './piRuntime'
 import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
@@ -50,6 +51,15 @@ export class ReactAgentRunner {
   >()
   protected readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }> = []
   protected readonly douyinTools: Array<{ nodeId: string; name: string; usageNote?: string; note: string }> = []
+  protected readonly shellTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    cwd: string
+    shell: 'auto' | 'powershell' | 'cmd' | 'bash'
+    timeoutMs: number
+    note: string
+  }> = []
   protected readonly jsonPreviewTools: Array<{
     nodeId: string
     name: string
@@ -236,6 +246,23 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'shell-cli') {
+        const sec =
+          typeof t.timeoutSec === 'number' && t.timeoutSec > 0
+            ? Math.min(Math.max(t.timeoutSec, 5), 600)
+            : 60
+        const shellRaw = String(t.shell ?? 'auto')
+        const shell: 'auto' | 'powershell' | 'cmd' | 'bash' =
+          shellRaw === 'powershell' || shellRaw === 'cmd' || shellRaw === 'bash' ? shellRaw : 'auto'
+        this.shellTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          cwd: String(t.cwd ?? '').trim(),
+          shell,
+          timeoutMs: sec * 1000,
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'ego-skill') {
@@ -456,6 +483,7 @@ export class ReactAgentRunner {
       pyStates: this.pyStates,
       egoSkills: this.egoSkills,
       douyinTools: this.douyinTools,
+      shellTools: this.shellTools,
       jsonPreviewTools: this.jsonPreviewTools,
       materialListTools: this.materialListTools,
       taskListTools: this.taskListTools,
@@ -686,6 +714,17 @@ export class ReactAgentRunner {
       ]
       if (d.usageNote) parts.push(`- **使用备注**：${d.usageNote}`)
       if (d.note) parts.push(`- **补充说明**：${d.note}`)
+      lines.push(parts.join('\n'))
+    }
+    for (const s of this.shellTools) {
+      const shellLabel =
+        s.shell === 'auto' ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : s.shell
+      const parts = [
+        `### 命令行 · ${s.name}`,
+        `- **调用**：\`run_shell_command({ command, cwd?, summary? })\`（${shellLabel}，超时 ${Math.round(s.timeoutMs / 1000)}s${s.cwd ? `，默认目录 \`${s.cwd}\`` : '，默认目录为素材存储目录'}）。`,
+      ]
+      if (s.usageNote) parts.push(`- **使用备注**：${s.usageNote}`)
+      if (s.note) parts.push(`- **补充说明**：${s.note}`)
       lines.push(parts.join('\n'))
     }
     for (const e of this.egoSkills) {
@@ -926,10 +965,11 @@ export class ReactAgentRunner {
       return buildPiSystemPrompt({
         forceSystemPrompt: [
           override,
+          this.ctx.systemPromptExtra?.trim() || '',
           this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
         ]
           .filter(Boolean)
-          .join('\n'),
+          .join('\n\n'),
       })
     }
     return await this.buildDefaultSystemPrompt()
@@ -1070,6 +1110,10 @@ export class ReactAgentRunner {
       signal: this.ctx.abortSignal,
       shouldStop: () => this.isFinished,
       nodeId: this.ctx.step.id,
+      onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
+        const shortErr = errMsg.replace(/\s+/g, ' ').slice(0, 80)
+        this.pushLog(`[重试 ${attempt}/${maxAttempts}] 网络波动（${shortErr}），${Math.round(delayMs / 1000)}s 后继续…`)
+      },
       ...sessionOpts,
     })
 
@@ -1154,7 +1198,13 @@ export class ReactAgentRunner {
         .join('\n')
 
       this.pushLog(`[ACP 第 ${round} 轮] 正在思考…`)
-      const res = await invokeAcpPrompt(fullPrompt)
+      const res = await withNetworkRetry(() => invokeAcpPrompt(fullPrompt), {
+        signal: opts?.abortSignal,
+        onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
+          const shortErr = errMsg.replace(/\s+/g, ' ').slice(0, 80)
+          this.pushLog(`[ACP 重试 ${attempt}/${maxAttempts}] 网络波动（${shortErr}），${Math.round(delayMs / 1000)}s 后继续…`)
+        },
+      })
       lastText = (res.text ?? '').trim()
 
       const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []

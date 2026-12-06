@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
 import {
   runAgentLoop,
+  runAgentLoopContinue,
   type AgentContext,
   type AgentEvent,
   type AgentMessage,
@@ -58,6 +59,70 @@ const resolvedV1BaseUrls = new Map<string, string>()
 function isStatus404Or405(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '')
   return /\b(404|405)\b/.test(msg)
+}
+
+/** 网络波动自动重试间隔：第 1/2/3 次分别等待 1s、5s、10s */
+export const AGENT_RETRY_DELAYS_MS = [1000, 5000, 10000] as const
+
+export function isRetryableNetworkError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false
+  const msg = (err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '')).toLowerCase()
+  if (!msg) return false
+  // 明确的客户端配置/权限/上下文超限错误不重试
+  if (
+    /\b(400|401|403|404|405|422)\b/.test(msg) ||
+    /invalid[\s_-]?api[\s_-]?key|unauthorized|authentication|insufficient[\s_-]?quota|billing|context[\s_-]?length|maximum context|too many tokens|prompt is too long|context window/.test(
+      msg,
+    )
+  ) {
+    return false
+  }
+  return /fetch failed|econnreset|econnrefused|etimedout|enotfound|epipe|eai_again|und_err|socket hang up|other side closed|network|timeout|timed out|terminated|premature close|connection closed|connection reset|stream|eof|tls|ssl|\b(429|500|502|503|504|520|522|524)\b|overloaded|rate[\s_-]?limit|bad gateway|service unavailable|gateway timeout|temporarily unavailable|aborted/.test(
+    msg,
+  )
+}
+
+export function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function withNetworkRetry<T>(
+  fn: () => Promise<T>,
+  opts: {
+    signal?: AbortSignal
+    delaysMs?: readonly number[]
+    onRetry?: (attempt: number, maxAttempts: number, delayMs: number, errorMessage: string) => void
+  } = {},
+): Promise<T> {
+  const delays = opts.delaysMs ?? AGENT_RETRY_DELAYS_MS
+  let attempt = 0
+  while (true) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt >= delays.length || !isRetryableNetworkError(err, opts.signal)) {
+        throw err
+      }
+      const delayMs = delays[attempt]
+      attempt += 1
+      const errMsg = err instanceof Error ? err.message : String(err)
+      opts.onRetry?.(attempt, delays.length, delayMs, errMsg)
+      await sleepWithAbort(delayMs, opts.signal)
+    }
+  }
 }
 
 function nextV1FallbackBundle(bundle: PiModelBundle): PiModelBundle | null {
@@ -296,15 +361,19 @@ export async function piCompleteText(opts: {
     return extractAssistantText(res)
   }
 
-  try {
-    return await runCall(opts.bundle)
-  } catch (err) {
-    if (!opts.signal?.aborted && isStatus404Or405(err)) {
-      const retryBundle = nextV1FallbackBundle(opts.bundle)
-      if (retryBundle) return await runCall(retryBundle)
+  const executeWith404Fallback = async () => {
+    try {
+      return await runCall(opts.bundle)
+    } catch (err) {
+      if (!opts.signal?.aborted && isStatus404Or405(err)) {
+        const retryBundle = nextV1FallbackBundle(opts.bundle)
+        if (retryBundle) return await runCall(retryBundle)
+      }
+      throw err
     }
-    throw err
   }
+
+  return await withNetworkRetry(executeWith404Fallback, { signal: opts.signal })
 }
 
 /** Streaming text/vision completion via `@mariozechner/pi-ai`. */
@@ -370,15 +439,19 @@ export async function piStreamText(opts: {
     return { text: finalText, reasoning: finalReasoning }
   }
 
-  try {
-    return await runStream(opts.bundle)
-  } catch (err) {
-    if (!opts.signal?.aborted && isStatus404Or405(err)) {
-      const retryBundle = nextV1FallbackBundle(opts.bundle)
-      if (retryBundle) return await runStream(retryBundle)
+  const executeWith404Fallback = async () => {
+    try {
+      return await runStream(opts.bundle)
+    } catch (err) {
+      if (!opts.signal?.aborted && isStatus404Or405(err)) {
+        const retryBundle = nextV1FallbackBundle(opts.bundle)
+        if (retryBundle) return await runStream(retryBundle)
+      }
+      throw err
     }
-    throw err
   }
+
+  return await withNetworkRetry(executeWith404Fallback, { signal: opts.signal })
 }
 
 function zodToJsonSchemaObj(schema?: z.ZodTypeAny): Record<string, unknown> {
@@ -453,6 +526,7 @@ export async function piRunAgent(opts: {
   onText?: (fullText: string) => void
   onReasoning?: (fullReasoning: string) => void
   onEvent?: (ev: AgentEvent) => void
+  onRetry?: (attempt: number, maxAttempts: number, delayMs: number, errorMessage: string) => void
 }): Promise<{ text: string; steps: number; messages: AgentMessage[]; sessionMessageCount?: number }> {
   const allMessages = await toPiMessages(
     { prompt: opts.prompt, messages: opts.messages },
@@ -500,86 +574,154 @@ export async function piRunAgent(opts: {
   let streamingReasoning = ''
   let lastEmit = 0
   let fatalError = ''
+  let consecutiveRetries = 0
 
-  const context: AgentContext = {
-    systemPrompt: opts.system,
-    messages: baseMessages,
-    tools: piTools,
+  const accumulatedNewMessages: AgentMessage[] = []
+  let isFirstRun = true
+
+  const loopConfig = {
+    model: opts.bundle.model,
+    apiKey: opts.bundle.apiKey,
+    ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    convertToLlm: (msgs: AgentMessage[]) =>
+      msgs.filter(
+        (m): m is Message =>
+          m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
+      ),
+    shouldStopAfterTurn: ({
+      message,
+      toolResults,
+    }: {
+      message: AssistantMessage
+      toolResults: Array<{ toolName: string }>
+    }) => {
+      if (message.stopReason === 'error') {
+        fatalError = message.errorMessage || '智能体执行失败'
+        return true
+      }
+      turnCount += 1
+      consecutiveRetries = 0
+      if (opts.shouldStop?.()) return true
+      if (stopNames.size > 0 && toolResults.some((tr) => stopNames.has(tr.toolName))) {
+        return true
+      }
+      if (turnCount >= maxTurns) return true
+      return false
+    },
   }
 
-  const newMessages = await runAgentLoop(
-    prompts,
-    context,
-    {
-      model: opts.bundle.model,
-      apiKey: opts.bundle.apiKey,
-      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
-      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
-      convertToLlm: (msgs) =>
-        msgs.filter(
-          (m): m is Message =>
-            m.role === 'user' || m.role === 'assistant' || m.role === 'toolResult',
-        ),
-      shouldStopAfterTurn: ({ message, toolResults }) => {
-        turnCount += 1
-        if (message.stopReason === 'error') {
-          fatalError = message.errorMessage || '智能体执行失败'
-          return true
+  const handleEvent = (ev: AgentEvent) => {
+    opts.onEvent?.(ev)
+    if (ev.type === 'message_start' && ev.message.role === 'assistant') {
+      streamingText = ''
+      streamingReasoning = ''
+    } else if (ev.type === 'message_update') {
+      const ae = ev.assistantMessageEvent
+      if (ae.type === 'text_delta') {
+        streamingText += ae.delta
+        const now = Date.now()
+        if (opts.onText && now - lastEmit >= 40) {
+          lastEmit = now
+          opts.onText(streamingText)
         }
-        if (opts.shouldStop?.()) return true
-        if (stopNames.size > 0 && toolResults.some((tr) => stopNames.has(tr.toolName))) {
-          return true
-        }
-        if (turnCount >= maxTurns) return true
-        return false
-      },
-    },
-    (ev) => {
-      opts.onEvent?.(ev)
-      if (ev.type === 'message_start' && ev.message.role === 'assistant') {
-        streamingText = ''
-        streamingReasoning = ''
-      } else if (ev.type === 'message_update') {
-        const ae = ev.assistantMessageEvent
-        if (ae.type === 'text_delta') {
-          streamingText += ae.delta
-          const now = Date.now()
-          if (opts.onText && now - lastEmit >= 40) {
-            lastEmit = now
-            opts.onText(streamingText)
-          }
-        } else if (ae.type === 'thinking_delta') {
-          streamingReasoning += ae.delta
-          const now = Date.now()
-          if (opts.onReasoning && now - lastEmit >= 40) {
-            lastEmit = now
-            opts.onReasoning(streamingReasoning)
-          }
-        }
-      } else if (ev.type === 'message_end' && ev.message.role === 'assistant') {
-        const am = ev.message as AssistantMessage
-        if (am.stopReason === 'error') {
-          fatalError = am.errorMessage || '智能体调用模型失败'
-        }
-        const extracted = extractAssistantText(am)
-        if (extracted.text.trim()) {
-          latestAssistantText = extracted.text
-          opts.onText?.(latestAssistantText)
+      } else if (ae.type === 'thinking_delta') {
+        streamingReasoning += ae.delta
+        const now = Date.now()
+        if (opts.onReasoning && now - lastEmit >= 40) {
+          lastEmit = now
+          opts.onReasoning(streamingReasoning)
         }
       }
-    },
-    opts.signal,
-  )
-
-  if (fatalError && !latestAssistantText && !opts.shouldStop?.()) {
-    if (!opts.signal?.aborted && isStatus404Or405(fatalError)) {
-      const retryBundle = nextV1FallbackBundle(opts.bundle)
-      if (retryBundle) {
-        return await piRunAgent({ ...opts, bundle: retryBundle })
+    } else if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+      const am = ev.message as AssistantMessage
+      if (am.stopReason === 'error') {
+        fatalError = am.errorMessage || '智能体调用模型失败'
+        return
+      }
+      const extracted = extractAssistantText(am)
+      if (extracted.text.trim()) {
+        latestAssistantText = extracted.text
+        opts.onText?.(latestAssistantText)
       }
     }
-    throw new Error(fatalError)
   }
+
+  const stripTrailingErrorAssistant = (msgs: AgentMessage[]) => {
+    while (msgs.length > 0) {
+      const last = msgs[msgs.length - 1]
+      if (last.role === 'assistant' && (last as AssistantMessage).stopReason === 'error') {
+        msgs.pop()
+      } else {
+        break
+      }
+    }
+  }
+
+  while (true) {
+    fatalError = ''
+    let thrownErr: unknown = null
+    try {
+      let batch: AgentMessage[]
+      if (isFirstRun) {
+        isFirstRun = false
+        const context: AgentContext = {
+          systemPrompt: opts.system,
+          messages: [...baseMessages],
+          tools: piTools,
+        }
+        batch = await runAgentLoop(prompts, context, loopConfig, handleEvent, opts.signal)
+      } else {
+        const context: AgentContext = {
+          systemPrompt: opts.system,
+          messages: [...baseMessages, ...accumulatedNewMessages],
+          tools: piTools,
+        }
+        batch = await runAgentLoopContinue(context, loopConfig, handleEvent, opts.signal)
+      }
+      accumulatedNewMessages.push(...batch)
+    } catch (err) {
+      thrownErr = err
+    }
+
+    const errToCheck = thrownErr ?? (fatalError ? new Error(fatalError) : null)
+    if (!errToCheck) break
+
+    const errMsg = errToCheck instanceof Error ? errToCheck.message : String(errToCheck)
+    if (
+      !opts.shouldStop?.() &&
+      consecutiveRetries < AGENT_RETRY_DELAYS_MS.length &&
+      isRetryableNetworkError(errToCheck, opts.signal)
+    ) {
+      stripTrailingErrorAssistant(accumulatedNewMessages)
+      // 若首轮直接抛错导致 prompts 尚未写入上下文，补回 prompts 以便 continue 续跑
+      if (accumulatedNewMessages.length === 0) {
+        accumulatedNewMessages.push(...prompts)
+      }
+      const delayMs = AGENT_RETRY_DELAYS_MS[consecutiveRetries]
+      consecutiveRetries += 1
+      opts.onRetry?.(consecutiveRetries, AGENT_RETRY_DELAYS_MS.length, delayMs, errMsg)
+      await sleepWithAbort(delayMs, opts.signal)
+      continue
+    }
+
+    if (thrownErr) {
+      throw thrownErr
+    }
+    if (fatalError && !latestAssistantText && !opts.shouldStop?.()) {
+      if (!opts.signal?.aborted && isStatus404Or405(fatalError)) {
+        const retryBundle = nextV1FallbackBundle(opts.bundle)
+        if (retryBundle) {
+          return await piRunAgent({ ...opts, bundle: retryBundle })
+        }
+      }
+      throw new Error(fatalError)
+    }
+    break
+  }
+
+  stripTrailingErrorAssistant(accumulatedNewMessages)
+  const newMessages = accumulatedNewMessages
 
   if (sessionAgent && sessionId && newMessages.length > 0) {
     sessionAgent.state.messages = [...baseMessages, ...newMessages]
