@@ -20,7 +20,6 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
-  Subtitles,
   Trash2,
   Unlock,
   Upload,
@@ -49,7 +48,6 @@ import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 import {
   bundleMotionCanvasHtmlVideo,
-  parseSubtitlesToFrames,
   renderHtmlVideoToMp4,
   resolveShotDurationSec,
   type CanvasAnimTrigger,
@@ -1035,35 +1033,6 @@ export default makeScene2D(function* (view) {
   items.value = [...items.value, newShot]
 }
 
-function splitFramesFromSubtitle() {
-  const raw = resolveHandleText('script') || resolveHandleText('prompt')
-  if (!raw.trim()) {
-    toast.push('warning', '请先连入「文案」或 SRT 字幕输入')
-    return
-  }
-  const parsed = parseSubtitlesToFrames(raw)
-  if (parsed.length === 0) {
-    toast.push('warning', '未能从文案中拆出有效字幕条目')
-    return
-  }
-  const next: CanvasShotItem[] = parsed.map((entry, idx) => {
-    return {
-      id: `mc-${Date.now().toString(36)}-${idx + 1}`,
-      name: `分镜 ${idx + 1}`,
-      subtitle: entry.subtitle,
-      desc: '',
-      animated: false,
-      durationSec: entry.durationSec,
-      code: `import { makeScene2D } from '@motion-canvas/2d';
-
-// 在此绘制本分镜画面；底部字幕已自动叠加上画布
-export default makeScene2D(function* (_view) {});`,
-    }
-  })
-  items.value = next
-  toast.push('success', `已按字幕拆分为 ${next.length} 个分镜`)
-}
-
 function removeShot(idx: number) {
   const next = [...items.value]
   next.splice(idx, 1)
@@ -1572,17 +1541,6 @@ async function handleRenderVideo() {
                 <LoaderCircle v-if="generatingSfx" :size="9.5" class="animate-spin" />
                 <Music v-else :size="9.5" />
                 <span>生成音效</span>
-              </button>
-
-              <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-sky-500/15 px-1.5 text-[9.5px] text-sky-300 transition hover:bg-sky-500/25"
-                title="按连入的文案 / SRT 字幕一键拆成分镜列表（一行一条）"
-                @mousedown.stop
-                @click.stop="splitFramesFromSubtitle"
-              >
-                <Subtitles :size="9.5" />
-                <span>按字幕拆分镜</span>
               </button>
 
               <button
