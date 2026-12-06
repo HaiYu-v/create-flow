@@ -1,0 +1,582 @@
+import { NODE_DEFS } from '@/data/nodeDefs'
+import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
+import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
+import type { FlowEdge, FlowNode, NodeKind } from '@/types/graph'
+import type { PlanLink, PlanStep } from '@/types/plan'
+import { outputPortId } from './portResolver'
+import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
+
+export interface AgentToolEntry {
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  nodeId: string
+  name: string
+  nodeKind: NodeKind
+  description?: string
+  usageNote?: string
+  inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
+  locked?: boolean
+  writePrompt?: string
+  items?: string
+  content?: string
+  maxItems?: number
+  maxChars?: number
+  scriptsDir?: string
+  scripts?: string
+  timeoutSec?: number
+  note?: string
+  visualConfig?: string
+  selectedAssets?: string
+  taskTableName?: string
+  treeJson?: string
+  skillIds?: string[]
+  skillsDir?: string
+  kbId?: string
+  topK?: number
+  chunkSize?: number
+  chunkOverlap?: number
+  embedConfig?: { mode?: 'local' | 'api'; baseUrl?: string; apiKeyEnv?: string; model?: string }
+  step?: PlanStep
+  forwardedInputs: Record<string, PlanLink>
+}
+
+export interface AgentToolExtraction {
+  agentToolEdgeIds: Set<string>
+  agentToolOwnedNodeIds: Set<string>
+  toolsByAgent: Map<string, AgentToolEntry[]>
+}
+
+const PURE_DATA_KINDS = new Set<NodeKind>([
+  'text-input',
+  'image-input',
+  'prompt-template',
+])
+
+const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
+  agent: new Set(['tools']),
+  'chat-agent': new Set(['tools']),
+  'api-filter': new Set(['apiTool', 'tools', 'data']),
+  storyboard: new Set(['tools']),
+  'canvas-storyboard': new Set(['tools']),
+  ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, new Set(['tools'])])),
+}
+
+function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
+  const target = byId.get(edge.target)
+  if (!target) return false
+  const handles = REACT_NODE_TOOL_HANDLES[target.data.kind]
+  if (!handles || !edge.targetHandle) return false
+  if (handles.has(edge.targetHandle)) return true
+  if (
+    target.data.kind === 'api-filter' &&
+    (edge.targetHandle === 'visualConfig' || edge.targetHandle === 'VISUAL_CONFIG')
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Shared ReAct tool extractor for `ReAct` (`agent`) and derived ReAct nodes (`api-filter`).
+ */
+export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolExtraction {
+  const byId = new Map(execNodes.map((n) => [n.id, n]))
+  const agentToolEdgeIds = new Set<string>()
+  const agentToolOwnedNodeIds = new Set<string>()
+  const toolsByAgent = new Map<string, AgentToolEntry[]>()
+
+  const reactNodes = execNodes.filter((n) => Boolean(REACT_NODE_TOOL_HANDLES[n.data.kind]))
+  for (const agentNode of reactNodes) {
+    const allowedHandles = REACT_NODE_TOOL_HANDLES[agentNode.data.kind]!
+    const incoming = edges.filter(
+      (e) => e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle)),
+    )
+    if (incoming.length === 0) continue
+
+    let toolNotesMap: Record<string, string> = {}
+    const rawToolNotes = agentNode.data.widgets?.toolNotes
+    if (typeof rawToolNotes === 'string' && rawToolNotes.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolNotes) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          toolNotesMap = parsed as Record<string, string>
+        }
+      } catch {
+        toolNotesMap = {}
+      }
+    }
+
+    const entries: AgentToolEntry[] = []
+    for (const edge of incoming) {
+      const src = byId.get(edge.source)
+      if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
+      const usageNote = typeof toolNotesMap[src.id] === 'string' ? toolNotesMap[src.id].trim() || undefined : undefined
+
+      agentToolEdgeIds.add(edge.id)
+      // Also mark any companion VISUAL_CONFIG edge from this source node to an api-filter node
+      if (agentNode.data.kind === 'api-filter') {
+        for (const ve of edges) {
+          if (
+            ve.source === src.id &&
+            ve.target === agentNode.id &&
+            (ve.targetHandle === 'visualConfig' || ve.targetHandle === 'VISUAL_CONFIG')
+          ) {
+            agentToolEdgeIds.add(ve.id)
+          }
+        }
+      }
+      const otherOutgoing = edges.some(
+        (e) => e.source === src.id && !isReactToolEdge(byId, e),
+      )
+      if (!otherOutgoing) {
+        agentToolOwnedNodeIds.add(src.id)
+      }
+
+      const name = src.data.title.trim() || src.id
+      if (src.data.kind === 'agent-memory') {
+        const rawMaxItems = Number(src.data.widgets?.maxItems)
+        const rawMaxChars = Number(src.data.widgets?.maxChars)
+        entries.push({
+          toolKind: 'memory',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          writePrompt: String(src.data.widgets?.writePrompt ?? ''),
+          items: String(src.data.widgets?.items ?? ''),
+          content: String(src.data.widgets?.content ?? ''),
+          maxItems: Number.isFinite(rawMaxItems) && rawMaxItems >= 0 ? Math.round(rawMaxItems) : 20,
+          maxChars: Number.isFinite(rawMaxChars) && rawMaxChars >= 0 ? Math.round(rawMaxChars) : 500,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'system-prompt') {
+        entries.push({
+          toolKind: 'system-prompt',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          content: String(src.data.widgets?.content ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'git-repo') {
+        entries.push({
+          toolKind: 'git-repo',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          scriptsDir: String(src.data.widgets?.repoDir ?? ''),
+          forwardedInputs: {},
+          branch: String(src.data.widgets?.branch ?? 'main'),
+        } as AgentToolEntry)
+        continue
+      }
+
+      if (src.data.kind === 'python-scripts') {
+        entries.push({
+          toolKind: 'python-scripts',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          scriptsDir: String(src.data.widgets?.scriptsDir ?? ''),
+          scripts: String(src.data.widgets?.scripts ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'douyin-cli') {
+        entries.push({
+          toolKind: 'douyin-cli',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'ego-skill') {
+        const rawTimeout = Number(src.data.widgets?.timeoutSec)
+        entries.push({
+          toolKind: 'ego-skill',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 10 ? Math.round(rawTimeout) : 60,
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'json-preview') {
+        const rawVisualConfig = String(src.data.widgets?.visualConfig ?? '')
+        let configLocked = false
+        if (rawVisualConfig.trim()) {
+          try {
+            const parsed = JSON.parse(rawVisualConfig) as { locked?: unknown }
+            configLocked = parsed?.locked === true
+          } catch {
+            /* ignore */
+          }
+        }
+        const curJsonContent = String(
+          src.data.previewText ?? src.data.outputs?.JSON ?? src.data.outputs?.TEXT ?? src.data.outputs?.OUT ?? '',
+        ).trim()
+        entries.push({
+          toolKind: 'json-preview',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || configLocked,
+          visualConfig: rawVisualConfig,
+          content: curJsonContent,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'material-list') {
+        entries.push({
+          toolKind: 'material-list',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          selectedAssets: String(src.data.widgets?.selectedAssets ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'task-list') {
+        entries.push({
+          toolKind: 'task-list',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          taskTableName: String(src.data.widgets?.tableName ?? '').trim() || name,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'text-tree') {
+        entries.push({
+          toolKind: 'text-tree',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          treeJson: String(src.data.widgets?.treeJson ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'skill-ref') {
+        let skillIds: string[] = []
+        try {
+          const parsed = JSON.parse(String(src.data.widgets?.selectedSkillIds ?? '[]')) as unknown
+          if (Array.isArray(parsed)) skillIds = parsed.map(String).filter(Boolean)
+        } catch {
+          skillIds = []
+        }
+        entries.push({
+          toolKind: 'skill-ref',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          skillIds,
+          skillsDir: String(src.data.widgets?.skillsDir ?? '').trim() || undefined,
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'vector-kb') {
+        const rawTopK = Number(src.data.widgets?.topK)
+        const rawChunkSize = Number(src.data.widgets?.chunkSize)
+        const chunkSizeVal = Number.isFinite(rawChunkSize) && rawChunkSize >= 100 ? Math.round(rawChunkSize) : 500
+        const mode = String(src.data.widgets?.embedMode ?? 'local') === 'api' ? 'api' : 'local'
+        entries.push({
+          toolKind: 'vector-kb',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          kbId: String(src.data.widgets?.kbId ?? '').trim() || src.id,
+          topK: Number.isFinite(rawTopK) && rawTopK >= 1 ? Math.min(20, Math.round(rawTopK)) : 5,
+          chunkSize: chunkSizeVal,
+          chunkOverlap: Math.min(120, Math.round(chunkSizeVal * 0.16)),
+          embedConfig: {
+            mode,
+            baseUrl: String(src.data.widgets?.embedBaseUrl ?? '').trim() || undefined,
+            apiKeyEnv: String(src.data.widgets?.embedApiKeyEnv ?? '').trim() || undefined,
+            model: String(src.data.widgets?.embedModel ?? '').trim() || undefined,
+          },
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      const toolStep = buildStepForNode(src, byId, edges)
+      if (!toolStep) continue
+      const forwardedInputs: Record<string, PlanLink> = {}
+      for (const [k, link] of Object.entries(toolStep.inputs)) {
+        forwardedInputs[k] = link
+      }
+      // For text-to-image bound as a tool, also embed any cached reference images wired to its `images` input
+      // and any wired base prompt / prompt-template connected to its `prompt` input.
+      if (src.data.kind === 'text-to-image') {
+        const extRefUrls: string[] = []
+        const basePrompts: string[] = []
+        for (const e of edges) {
+          if (e.target !== src.id) continue
+          const refNode = byId.get(e.source)
+          if (!refNode) continue
+          if (e.targetHandle === 'images') {
+            const cached = collectCachedOutputs(refNode)
+            if (cached.IMAGE) extRefUrls.push(cached.IMAGE)
+          } else if (e.targetHandle === 'prompt') {
+            const cached = collectCachedOutputs(refNode)
+            const txt =
+              refNode.data.kind === 'prompt-template'
+                ? renderPromptTemplateLive(refNode, Array.from(byId.values()), edges).trim() ||
+                  String(refNode.data.widgets?.template ?? cached.TEXT ?? '').trim()
+                : refNode.data.kind === 'system-prompt'
+                  ? String(refNode.data.widgets?.content ?? cached.TEXT ?? '').trim()
+                  : String(
+                      cached.TEXT ??
+                        cached.OUT ??
+                        refNode.data.widgets?.text ??
+                        refNode.data.widgets?.content ??
+                        refNode.data.previewText ??
+                        '',
+                    ).trim()
+            if (txt) basePrompts.push(txt)
+          }
+        }
+        if (extRefUrls.length > 0) {
+          toolStep.params.refImages = JSON.stringify(extRefUrls)
+        }
+        if (basePrompts.length > 0) {
+          toolStep.params.basePrompt = basePrompts.join('\n')
+        }
+      }
+      if (src.data.kind === 'video-read') {
+        for (const e of edges) {
+          if (e.target !== src.id || e.targetHandle !== 'video') continue
+          const vNode = byId.get(e.source)
+          if (!vNode) continue
+          const cached = collectCachedOutputs(vNode)
+          const vUrl = String(cached.VIDEO ?? vNode.data.preview ?? '').trim()
+          if (vUrl) {
+            toolStep.params.defaultVideo = vUrl
+            break
+          }
+        }
+      }
+      toolStep.inputs = {}
+
+      const srcDef = NODE_DEFS[src.data.kind]
+      const resolvedToolKind: AgentToolEntry['toolKind'] =
+        src.data.kind === 'api-request'
+          ? 'api-request'
+          : src.data.kind === 'text-to-image'
+            ? 'image-gen'
+            : src.data.kind === 'text-to-audio'
+              ? 'audio-tts'
+              : src.data.kind === 'video-read'
+                ? 'video-read'
+                : src.data.kind === 'subtitle-asr'
+                  ? 'subtitle-asr'
+                  : 'node'
+      entries.push({
+        toolKind: resolvedToolKind,
+        nodeId: src.id,
+        name,
+        nodeKind: src.data.kind,
+        ...(usageNote ? { usageNote } : {}),
+        description: srcDef?.description,
+        inputPorts: srcDef?.inputs.map((p) => ({
+          id: p.id,
+          label: p.label,
+          type: p.type,
+          ...(p.optional ? { optional: true } : {}),
+        })),
+        locked: src.data.locked === true,
+        step: toolStep,
+        forwardedInputs,
+      })
+    }
+
+    if (entries.length > 0) {
+      toolsByAgent.set(agentNode.id, entries)
+    }
+  }
+
+  return { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent }
+}
+
+export function extractBoundToolsForNode(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  nodeId: string,
+): Array<Omit<AgentToolEntry, 'forwardedInputs'>> {
+  const execNodes = nodes.filter((n) => n.data.kind !== 'group')
+  const { toolsByAgent } = extractAgentTools(execNodes, edges)
+  const list = toolsByAgent.get(nodeId) ?? []
+  return list.map(({ forwardedInputs: _f, ...rest }) => rest)
+}
+
+export interface UpstreamInputPayload {
+  label: string
+  portType: string
+  value: string
+}
+
+/** 提取连入指定节点 `prompt` 多元输入端口的所有上游节点当前可用值（用于智能体交互对话）。 */
+/**
+ * Live-render a `prompt-template` node by substituting all `{{varName}}` placeholders
+ * from its connected upstream nodes (supports multi-item text-input, subtitle-asr, chained templates, etc.).
+ */
+export function renderPromptTemplateLive(
+  tplNode: FlowNode,
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  visited = new Set<string>(),
+): string {
+  const rawTemplate = String(tplNode.data.widgets?.template ?? '').trim()
+  const cachedOut = String(tplNode.data.outputs?.TEXT ?? tplNode.data.previewText ?? '').trim()
+  if (!rawTemplate) return cachedOut
+  if (visited.has(tplNode.id)) return cachedOut || rawTemplate
+  visited.add(tplNode.id)
+
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const varMap = new Map<string, string>()
+
+  for (const edge of edges) {
+    if (edge.target !== tplNode.id) continue
+    const src = byId.get(edge.source)
+    if (!src) continue
+
+    if (src.data.kind === 'text-input') {
+      const items = parseMultiInputItems(src.data.widgets?.items)
+      if (items.length >= 2) {
+        items.forEach((it, idx) => {
+          const k = it.key.trim() || `${src.data.title.trim() || src.id}_${idx + 1}`
+          if (k) varMap.set(k, it.value.trim())
+        })
+        continue
+      }
+    }
+
+    let val = ''
+    if (src.data.kind === 'prompt-template') {
+      val = renderPromptTemplateLive(src, nodes, edges, new Set(visited))
+    } else {
+      const cached = collectCachedOutputs(src)
+      const outPortId = outputPortId(src, edge.sourceHandle)
+      const candidates = [
+        cached[outPortId],
+        cached.TEXT,
+        cached.SRT,
+        cached.OUT,
+        src.data.previewText,
+        src.data.widgets?.text,
+      ]
+      val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
+    }
+
+    const keys = exposedInputKeysOfNode(src)
+    for (const k of keys) {
+      if (k && val) varMap.set(k, val)
+    }
+    const titleKey = src.data.title.trim()
+    if (titleKey && val && !varMap.has(titleKey)) {
+      varMap.set(titleKey, val)
+    }
+  }
+
+  let hasUnresolved = false
+  const rendered = rawTemplate.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (full, rawKey: string) => {
+    const key = rawKey.trim()
+    if (varMap.has(key)) return varMap.get(key)!
+    hasUnresolved = true
+    return full
+  })
+
+  if (hasUnresolved && cachedOut && !/\{\{[^{}]+\}\}/.test(cachedOut)) {
+    return cachedOut
+  }
+  return rendered
+}
+
+export function extractUpstreamInputsForNode(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  nodeId: string,
+): UpstreamInputPayload[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const result: UpstreamInputPayload[] = []
+  for (const edge of edges) {
+    if (edge.target !== nodeId || (edge.targetHandle !== 'prompt' && edge.targetHandle !== 'script')) continue
+    const src = byId.get(edge.source)
+    if (!src) continue
+    const def = NODE_DEFS[src.data.kind]
+    const outPortId = outputPortId(src, edge.sourceHandle)
+    const outPortDef = def?.outputs.find((o) => o.id === outPortId) ?? def?.outputs[0]
+    const portType = outPortDef?.type ?? 'MEDIA'
+    const cached = collectCachedOutputs(src)
+    let val = ''
+    if (src.data.kind === 'prompt-template') {
+      val = renderPromptTemplateLive(src, nodes, edges)
+    } else {
+      val = String(cached[outPortId] ?? '').trim()
+      if (!val) {
+        val = String(
+          cached.VIDEO ??
+            cached.IMAGE ??
+            cached.AUDIO ??
+            cached.TEXT ??
+            cached.JSON ??
+            src.data.preview ??
+            src.data.previewText ??
+            src.data.widgets?.text ??
+            src.data.widgets?.url ??
+            '',
+        ).trim()
+      }
+    }
+    if (!val) continue
+    result.push({
+      label: src.data.title.trim() || src.id,
+      portType,
+      value: val,
+    })
+  }
+  return result
+}
+
