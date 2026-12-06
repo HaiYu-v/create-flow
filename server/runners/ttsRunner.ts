@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process'
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 
 const TTS_TRIM_FILTER =
-  'silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.02:detection=peak,areverse,silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.02:detection=peak,areverse'
+  'silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.1:detection=peak,areverse,silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.1:detection=peak,areverse'
 
-/** 用 ffmpeg silenceremove 自动裁掉 TTS 音频首尾静音（保留 20ms 自然缓冲），失败时静默回退原音频 */
+/** 用 ffmpeg silenceremove 自动裁掉 TTS 音频首尾静音（前后各保留 100ms 自然缓冲），失败时静默回退原音频 */
 export function trimTtsSilence(input: Buffer): Promise<Buffer> {
   if (input.byteLength === 0) return Promise.resolve(input)
   return new Promise((resolve) => {
