@@ -1,4 +1,68 @@
+import { spawn } from 'node:child_process'
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
+
+const TTS_TRIM_FILTER =
+  'silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.02:detection=peak,areverse,silenceremove=start_periods=1:start_duration=0:start_threshold=-40dB:start_silence=0.02:detection=peak,areverse'
+
+/** 用 ffmpeg silenceremove 自动裁掉 TTS 音频首尾静音（保留 20ms 自然缓冲），失败时静默回退原音频 */
+export function trimTtsSilence(input: Buffer): Promise<Buffer> {
+  if (input.byteLength === 0) return Promise.resolve(input)
+  return new Promise((resolve) => {
+    const child = spawn(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        'pipe:0',
+        '-af',
+        TTS_TRIM_FILTER,
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        '64k',
+        '-f',
+        'mp3',
+        'pipe:1',
+      ],
+      { windowsHide: true },
+    )
+    const chunks: Buffer[] = []
+    let settled = false
+    const done = (out: Buffer) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(out)
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        /* ignore */
+      }
+      done(input)
+    }, 15_000)
+
+    child.stdout.on('data', (d: Buffer) => chunks.push(d))
+    child.on('error', () => done(input))
+    child.on('close', (code) => {
+      if (code === 0 && chunks.length > 0) {
+        const out = Buffer.concat(chunks)
+        if (out.byteLength > 256) {
+          done(out)
+          return
+        }
+      }
+      done(input)
+    })
+    child.stdin.on('error', () => {
+      /* ignore EPIPE if ffmpeg exits early */
+    })
+    child.stdin.end(input)
+  })
+}
 
 export interface TtsVoiceInfo {
   id: string
@@ -100,7 +164,7 @@ export async function synthesizeEdgeTts(options: {
   if (buf.byteLength === 0) {
     throw new Error('Edge TTS 未返回有效音频数据')
   }
-  return buf
+  return await trimTtsSilence(buf)
 }
 
 export async function synthesizeOpenAiTts(options: {
@@ -139,5 +203,5 @@ export async function synthesizeOpenAiTts(options: {
   if (buf.byteLength === 0) {
     throw new Error('TTS API 未返回有效音频数据')
   }
-  return buf
+  return await trimTtsSilence(buf)
 }
