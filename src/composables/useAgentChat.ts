@@ -656,7 +656,6 @@ export function useAgentChat(props: UseAgentChatProps) {
       activeAbortController = null
     }
     sending.value = false
-    liveLog.value = ''
     finishRunningStates('idle')
   }
 
@@ -856,13 +855,14 @@ export function useAgentChat(props: UseAgentChatProps) {
           .map((l) => l.trim())
           .filter(Boolean)
         const stoppedContent = '（已停止生成）'
+        const stopMsgId = `msg-${Date.now()}-stop`
         if (!opts.replaceAssistantId) {
           updateActiveSession((s) => ({
             ...s,
             messages: [
               ...s.messages,
               {
-                id: `msg-${Date.now()}-stop`,
+                id: stopMsgId,
                 role: 'assistant',
                 content: stoppedContent,
                 steps: partialSteps.length > 0 ? partialSteps : undefined,
@@ -870,28 +870,41 @@ export function useAgentChat(props: UseAgentChatProps) {
               },
             ],
           }))
+          if (partialSteps.length > 0) {
+            expandedSteps.value = { ...expandedSteps.value, [stopMsgId]: true }
+          }
         }
         finishRunningStates('idle')
         toast.push('info', '已停止生成')
+        scrollToBottom(false)
         return
       }
 
+      const partialErrSteps = liveLog.value
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
       const msg = err instanceof Error ? err.message : String(err)
       finishRunningStates('error', msg)
       toast.push('error', '智能体对话失败', msg)
       if (!opts.replaceAssistantId) {
+        const errMsgId = `msg-${Date.now()}-err`
         updateActiveSession((s) => ({
           ...s,
           messages: [
             ...s.messages,
             {
-              id: `msg-${Date.now()}-err`,
+              id: errMsgId,
               role: 'assistant',
               content: `**执行出错**：${msg}`,
+              steps: partialErrSteps.length > 0 ? partialErrSteps : undefined,
               createdAt: Date.now(),
             },
           ],
         }))
+        if (partialErrSteps.length > 0) {
+          expandedSteps.value = { ...expandedSteps.value, [errMsgId]: true }
+        }
       }
       scrollToBottom(false)
     } finally {
