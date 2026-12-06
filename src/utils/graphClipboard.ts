@@ -28,10 +28,15 @@ export interface GraphClipboard {
 }
 
 function resetClonedNodeData(data: GraphNodeData, titleOverride?: string): GraphNodeData {
+  const clonedWidgets = { ...data.widgets }
+  // 确保 JSON 预览 / API 等组件的表格配置在复制粘贴时完整保留（兼容仅存在 outputs.VISUAL_CONFIG 的旧数据）
+  if (!String(clonedWidgets.visualConfig ?? '').trim() && data.outputs?.VISUAL_CONFIG?.trim()) {
+    clonedWidgets.visualConfig = data.outputs.VISUAL_CONFIG.trim()
+  }
   return {
     ...data,
     ...(titleOverride !== undefined ? { title: titleOverride } : {}),
-    widgets: { ...data.widgets },
+    widgets: clonedWidgets,
     locked: false,
     state: 'idle',
     progress: 0,
