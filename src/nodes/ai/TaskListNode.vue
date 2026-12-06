@@ -73,13 +73,35 @@ const locked = computed(() => props.data.locked === true)
 
 const tableName = computed(() => {
   const custom = String(props.data.widgets.tableName ?? '').trim()
-  return custom || props.data.title.trim() || '任务列表'
+  return custom || `task-${props.id}`
 })
 
 const stateFilter = computed({
   get: () => String(props.data.widgets.stateFilter ?? 'all'),
   set: (v: string) => graph.updateWidget(props.id, 'stateFilter', v),
 })
+
+const retentionHours = computed<number>({
+  get: () => {
+    const raw = props.data.widgets.retentionHours
+    if (raw === '' || raw === undefined || raw === null) return 24
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= 0 ? Math.min(720, Math.round(n)) : 24
+  },
+  set: (v: number) => {
+    const n = Number(v)
+    const clamped = Number.isFinite(n) && n >= 0 ? Math.min(720, Math.round(n)) : 24
+    graph.updateWidget(props.id, 'retentionHours', clamped)
+  },
+})
+
+const RETENTION_OPTIONS = [
+  { label: '6小时后隐藏', value: 6 },
+  { label: '1天后隐藏', value: 24 },
+  { label: '3天后隐藏', value: 72 },
+  { label: '7天后隐藏', value: 168 },
+  { label: '永久保留', value: 0 },
+]
 
 const keyword = ref('')
 const dateFilter = ref<string>('')
@@ -103,11 +125,12 @@ function todayYmd(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-async function fetchTasks(silent = true) {
+async function fetchTasks(silent = true, retryLeft = 2) {
   loading.value = true
   try {
     const qs = new URLSearchParams()
     qs.set('table', tableName.value)
+    qs.set('retentionHours', String(retentionHours.value))
     if (stateFilter.value && stateFilter.value !== 'all') qs.set('state', stateFilter.value)
     if ((dateFilter.value ?? '').trim()) qs.set('date', (dateFilter.value ?? '').trim())
     if ((keyword.value ?? '').trim()) qs.set('keyword', (keyword.value ?? '').trim())
@@ -119,6 +142,10 @@ async function fetchTasks(silent = true) {
     if (!resp.ok) throw new Error(data.error || `查询失败 (${resp.status})`)
     tasks.value = Array.isArray(data.items) ? data.items : []
   } catch (err) {
+    if (silent && retryLeft > 0) {
+      setTimeout(() => void fetchTasks(true, retryLeft - 1), 1200)
+      return
+    }
     if (!silent) {
       toast.push('error', '读取任务列表失败', err instanceof Error ? err.message : String(err))
     }
@@ -132,9 +159,38 @@ onMounted(() => {
 })
 
 watch(
-  [tableName, stateFilter, () => props.data.widgets.taskRev],
+  [tableName, stateFilter, retentionHours, () => props.data.widgets.taskRev],
   () => {
     void fetchTasks(true)
+  },
+)
+
+// 重命名任务组件时，同步迁移数据库里的 table_name（若与其他任务组件重名则自动附加节点 ID 防冲突）
+watch(
+  () => props.data.title,
+  async (nextTitle, prevTitle) => {
+    const next = (nextTitle ?? '').trim()
+    const prev = (prevTitle ?? '').trim()
+    if (!next || !prev || next === prev) return
+    const oldTable = tableName.value
+    const conflict = graph.nodes.some(
+      (n) =>
+        n.id !== props.id &&
+        n.data.kind === 'task-list' &&
+        (String(n.data.widgets.tableName ?? '').trim() || `task-${n.id}`) === next,
+    )
+    const targetTable = conflict ? `${next}-${props.id}` : next
+    if (targetTable === oldTable) return
+    try {
+      await fetch(`${settings.normalizedUrl}/api/tasks/rename-table`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldTableName: oldTable, newTableName: targetTable }),
+      })
+    } catch {
+      /* ignore network error */
+    }
+    graph.updateWidget(props.id, 'tableName', targetTable)
   },
 )
 
@@ -359,6 +415,14 @@ async function copyActiveJson() {
               {{ opt.value }}
             </a-select-option>
           </a-select>
+          <!-- 已完成/失败任务自动逻辑删除配置（默认 1 天） -->
+          <a-select
+            v-model:value="retentionHours"
+            size="small"
+            class="w-[96px] shrink-0"
+            title="已完成或失败的任务超过此时长后自动逻辑删除（不再在表格显示）"
+            :options="RETENTION_OPTIONS"
+          />
 
           <a-date-picker
             v-model:value="dateFilter"

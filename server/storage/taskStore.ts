@@ -144,14 +144,37 @@ function getTaskDb(): DatabaseSync {
       state TEXT NOT NULL DEFAULT 'pending',
       deadline TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      deleted_at INTEGER DEFAULT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_workflow_tasks_table_state ON workflow_tasks (table_name, state);
     CREATE INDEX IF NOT EXISTS idx_workflow_tasks_date ON workflow_tasks (date);
   `)
+  // 兼容旧版 tasks.db：补充 deleted_at 逻辑删除列
+  try {
+    db.exec(`ALTER TABLE workflow_tasks ADD COLUMN deleted_at INTEGER DEFAULT NULL`)
+  } catch {
+    /* column already exists */
+  }
   cachedDb = db
   return db
+}
+
+/** 将已完成（success）或失败（failed）超过保留时长的任务执行逻辑删除（标记 deleted_at），不再在任务表展示。 */
+function softDeleteAgedTasks(db: DatabaseSync, tableName: string | undefined, retentionHours: number): void {
+  if (!Number.isFinite(retentionHours) || retentionHours <= 0) return
+  const now = Date.now()
+  const cutoff = now - Math.round(retentionHours * 3600 * 1000)
+  if (tableName?.trim()) {
+    db.prepare(
+      `UPDATE workflow_tasks SET deleted_at = ? WHERE deleted_at IS NULL AND table_name = ? AND state IN ('success', 'failed') AND updated_at <= ?`,
+    ).run(now, tableName.trim(), cutoff)
+  } else {
+    db.prepare(
+      `UPDATE workflow_tasks SET deleted_at = ? WHERE deleted_at IS NULL AND state IN ('success', 'failed') AND updated_at <= ?`,
+    ).run(now, cutoff)
+  }
 }
 
 function expireOverdueTasks(db: DatabaseSync): void {
@@ -192,12 +215,24 @@ export function listTasks(opts: {
   keyword?: string
   readyOnly?: boolean
   limit?: number
+  /** 已完成/失败任务保留小时数（默认 24 小时 = 1 天；0 表示永不自动隐藏） */
+  retentionHours?: number
+  includeDeleted?: boolean
 } = {}): TaskRecord[] {
   const db = getTaskDb()
   expireOverdueTasks(db)
+  const retentionHours =
+    opts.retentionHours !== undefined && Number.isFinite(opts.retentionHours)
+      ? Math.max(0, opts.retentionHours)
+      : 24
+  softDeleteAgedTasks(db, opts.tableName, retentionHours)
 
   const where: string[] = []
   const params: Array<string | number> = []
+
+  if (!opts.includeDeleted) {
+    where.push('deleted_at IS NULL')
+  }
 
   if (opts.tableName?.trim()) {
     where.push('table_name = ?')
@@ -364,4 +399,16 @@ export function deleteTask(id: string): boolean {
   const db = getTaskDb()
   const res = db.prepare(`DELETE FROM workflow_tasks WHERE id = ?`).run(id)
   return Number(res.changes ?? 0) > 0
+}
+
+export function renameTaskTable(oldTableName: string, newTableName: string): number {
+  const from = oldTableName.trim()
+  const to = newTableName.trim()
+  if (!from || !to || from === to) return 0
+  const db = getTaskDb()
+  const res = db
+    .prepare(`UPDATE workflow_tasks SET table_name = ? WHERE table_name = ?`)
+    .run(to, from)
+  db.prepare(`UPDATE workflow_tasks SET pre_task_table = ? WHERE pre_task_table = ?`).run(to, from)
+  return Number(res.changes ?? 0)
 }

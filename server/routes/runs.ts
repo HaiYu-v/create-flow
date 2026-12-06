@@ -3,6 +3,7 @@ import {
   createTask,
   deleteTask,
   listTasks,
+  renameTaskTable,
   updateTask,
   type CreateTaskInput,
   type UpdateTaskPatch,
@@ -16,6 +17,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
   if (pathname === '/api/tasks') {
     if (req.method === 'GET') {
       try {
+        const rawRetention = url.searchParams.get('retentionHours')
         const items = listTasks({
           tableName: url.searchParams.get('table') ?? undefined,
           state: url.searchParams.get('state') ?? undefined,
@@ -23,6 +25,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
           keyword: url.searchParams.get('keyword') ?? undefined,
           readyOnly: url.searchParams.get('readyOnly') === '1',
           limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+          retentionHours: rawRetention !== null && rawRetention !== '' ? Number(rawRetention) : undefined,
         })
         sendJson(res, 200, { ok: true, items })
       } catch (err) {
@@ -40,6 +43,17 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
       }
       return true
     }
+  }
+
+  if (pathname === '/api/tasks/rename-table' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as { oldTableName?: string; newTableName?: string }
+    try {
+      const moved = renameTaskTable(body?.oldTableName ?? '', body?.newTableName ?? '')
+      sendJson(res, 200, { ok: true, moved })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
   }
 
   if (pathname.startsWith('/api/tasks/')) {
