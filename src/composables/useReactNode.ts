@@ -1,7 +1,8 @@
 import { computed, watch } from 'vue'
+import { NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
-import type { GraphNodeData, NodeKind } from '@/types/graph'
+import type { GraphNodeData, NodeKind, PortType } from '@/types/graph'
 
 const PURE_DATA_KINDS = new Set<NodeKind>([
   'text-input',
@@ -99,6 +100,23 @@ export function useReactNode(
     return list
   })
 
+  const connectedInputs = computed(() => {
+    const id = getId()
+    return graph.edges
+      .filter((e) => e.target === id && e.targetHandle === 'prompt')
+      .map((e) => {
+        const src = graph.nodes.find((n) => n.id === e.source)
+        const def = src ? NODE_DEFS[src.data.kind] : undefined
+        const outPort = def?.outputs.find((o) => o.id === e.sourceHandle) ?? def?.outputs[0]
+        const portType: PortType = outPort?.type ?? 'MEDIA'
+        return {
+          id: e.id,
+          label: src?.data.title?.trim() || src?.id || '输入',
+          portType,
+        }
+      })
+  })
+
   const statusLabel = computed(() => {
     const st = getData().state
     if (st === 'running') return '执行中…'
@@ -164,6 +182,7 @@ export function useReactNode(
     model,
     maxSteps,
     connectedTools,
+    connectedInputs,
     statusLabel,
     toolBadgeClass,
     toolNotes,

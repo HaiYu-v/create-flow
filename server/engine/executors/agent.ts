@@ -1,26 +1,19 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { extname } from 'node:path'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { resolveCredential } from '../../storage/credentials'
 import { getEgoSkillGuide } from '../../runners/egoBrowserRunner'
-import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
 import {
   ChatAgentRunner,
   compactChatHistory,
   parseBoundAgentTools,
-  ReactAgentRunner,
   type ChatTurnMessage,
 } from '../../agent/index'
 import { searchKb, type EmbedConfig } from '../../storage/vectorStore'
 import {
   buildLanguageModel,
-  callAiText,
   collectStepMultimodalInputs,
   getApiConfig,
   paramStr,
   parseAcpConfig,
-  parseCliConfig,
-  resolveImageForVisionHelper,
   type AutoExecuteResult,
   type ExecutorContext,
   type NodeExecutor,
@@ -118,353 +111,174 @@ async function execVectorKb(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       }
 }
 
-async function execAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+/** 统一 Pi / ACP 智能体执行入口：ReAct = 单轮智能体（singleTurn: true, history: []），智能体 = 多轮会话 */
+async function runSmartAgentPipelineTurn(
+  ctx: ExecutorContext,
+  opts: {
+    singleTurn: boolean
+    prompt: string
+    userImages: Array<{ label: string; image: string; rawUrl: string }>
+    userVideos: Array<{ label: string; url: string }>
+    systemPromptExtra?: string
+    boundTools: ReturnType<typeof parseBoundAgentTools>
+    history?: ChatTurnMessage[]
+    summary?: string
+  },
+): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
-  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
-      const modelId = paramStr(step, 'model')
-      if (!modelId) {
-        throw new Error(`节点「${step.title}」未选择执行模型`)
-      }
-      const rawSys = paramStr(step, 'systemPrompt')
-      const rawPrompt = paramStr(step, 'prompt')
-      const maxSteps = 200
+  const modelId = paramStr(step, 'model')
+  if (!modelId) {
+    throw new Error(`节点「${step.title}」未选择执行模型`)
+  }
+  const maxSteps = 200
+  const protocol = paramStr(step, 'modelProtocol')
 
-      const namedInputs: Record<string, string> = {}
-      for (const [k, v] of Object.entries(resolvedInputs)) {
-        if (!k.includes('#') && !k.startsWith('__agentTool__')) {
-          namedInputs[k] = v
-        }
-      }
+  const baseCtx = {
+    step,
+    resolvedInputs,
+    runId,
+    maxSteps,
+    userPrompt: opts.prompt,
+    ...(opts.userImages.length > 0 ? { userImages: opts.userImages } : {}),
+    ...(opts.userVideos.length > 0 ? { userVideos: opts.userVideos } : {}),
+    ...(opts.systemPromptExtra ? { systemPromptExtra: opts.systemPromptExtra } : {}),
+    boundTools: opts.boundTools,
+    runSubStep: (subStep: typeof step, subInputs: Record<string, string>, subRunId: string) =>
+      runSubStep(subStep, subInputs, subRunId),
+    onStreamText,
+    onStepOutputs,
+  }
 
-      const renderVars = (tpl: string): string =>
-        tpl.replace(/\{\{([^{}]+)\}\}/g, (full, rawKey: string) => {
-          const key = rawKey.trim()
-          if (!key) return full
-          if (key in namedInputs) return namedInputs[key]
-          const cred = resolveCredential(key)
-          return cred ?? full
-        })
+  const chatOpts = {
+    singleTurn: opts.singleTurn,
+    history: opts.history ?? [],
+    summary: opts.summary,
+  }
 
-      // 解析所有连入「多元输入」端口的文本、图片、视频、音频与文件
-      interface InputMetaEntry {
-        inputKey: string
-        label: string
-        portType: string
-        sourceKind: string
-        sourcePort: string
-      }
-      let inputMetaList: InputMetaEntry[] = []
-      const rawMetaJson = paramStr(step, '__inputMetaJson')
-      if (rawMetaJson) {
-        try {
-          const parsed = JSON.parse(rawMetaJson) as unknown
-          if (Array.isArray(parsed)) {
-            inputMetaList = parsed.filter(
-              (x): x is InputMetaEntry => Boolean(x && typeof x === 'object' && typeof (x as InputMetaEntry).inputKey === 'string'),
-            )
-          }
-        } catch {
-          inputMetaList = []
-        }
-      }
-      if (inputMetaList.length === 0) {
-        const promptKeys = Object.keys(resolvedInputs).filter((k) => k.startsWith('prompt#'))
-        if (promptKeys.length > 0) {
-          inputMetaList = promptKeys.map((k, idx) => ({
-            inputKey: k,
-            label: `输入 ${idx + 1}`,
-            portType: 'ANY',
-            sourceKind: '',
-            sourcePort: '',
-          }))
-        } else if ((resolvedInputs.prompt ?? '').trim()) {
-          inputMetaList = [
-            { inputKey: 'prompt', label: '任务输入', portType: 'TEXT', sourceKind: '', sourcePort: '' },
-          ]
-        }
-      }
+  if (protocol === 'acp') {
+    const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
+    if (!acp) {
+      throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
+    }
+    const runner = new ChatAgentRunner(
+      {
+        ...baseCtx,
+        model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
+      },
+      chatOpts,
+    )
+    return await runner.executeAcpPipeline((prompt) =>
+      runAcpPrompt({
+        acp,
+        prompt,
+        onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
+      }),
+    )
+  }
 
-      const resolveImageForVision = (rawUrl: string): string => {
-        const trimmed = rawUrl.trim()
-        if (!trimmed) return ''
-        if (/^data:image\//i.test(trimmed)) return trimmed
-        const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
-        if (localPath && existsSync(localPath)) {
-          try {
-            const buf = readFileSync(localPath)
-            const ext = extname(localPath).toLowerCase()
-            const mime =
-              ext === '.png'
-                ? 'image/png'
-                : ext === '.webp'
-                  ? 'image/webp'
-                  : ext === '.gif'
-                    ? 'image/gif'
-                    : 'image/jpeg'
-            return `data:${mime};base64,${buf.toString('base64')}`
-          } catch {
-            return trimmed
-          }
-        }
-        return trimmed
-      }
+  const cfg = getApiConfig(step)
+  if (!cfg) {
+    throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
+  }
 
-      const inferMediaKind = (val: string, portType: string): 'image' | 'video' | 'audio' | 'text' => {
-        if (portType === 'IMAGE') return 'image'
-        if (portType === 'VIDEO') return 'video'
-        if (portType === 'AUDIO') return 'audio'
-        const trimmed = val.trim()
-        if (/^data:image\//i.test(trimmed)) return 'image'
-        if (/^data:video\//i.test(trimmed)) return 'video'
-        if (/^data:audio\//i.test(trimmed)) return 'audio'
-        const cleanPath = trimmed.split('?')[0].toLowerCase()
-        if (/\.(png|jpe?g|webp|gif|bmp|avif)$/.test(cleanPath)) return 'image'
-        if (/\.(mp4|mov|webm|mkv|m4v|avi|flv)$/.test(cleanPath)) return 'video'
-        if (/\.(mp3|wav|m4a|ogg|flac|aac|opus)$/.test(cleanPath)) return 'audio'
-        return 'text'
-      }
+  const model = buildLanguageModel(
+    cfg,
+    modelId,
+    paramStr(step, 'modelProvider', 'custom'),
+    runId,
+    `${step.id}-${opts.singleTurn ? 'agent' : 'chat-agent'}`,
+  )
 
-      const textEntries: Array<{ label: string; content: string }> = []
-      const userImages: Array<{ label: string; image: string; rawUrl: string }> = []
-      const userVideos: Array<{ label: string; url: string }> = []
-      const userAudios: Array<{ label: string; url: string }> = []
+  const runner = new ChatAgentRunner({ ...baseCtx, model }, chatOpts)
+  return await runner.execute()
+}
 
-      for (const meta of inputMetaList) {
-        const rawVal = (resolvedInputs[meta.inputKey] ?? '').trim()
-        if (!rawVal) continue
-        const kind = inferMediaKind(rawVal, meta.portType)
-        if (kind === 'image') {
-          const resolvedImg = resolveImageForVision(rawVal)
-          if (resolvedImg) {
-            userImages.push({ label: meta.label, image: resolvedImg, rawUrl: rawVal })
-          }
-        } else if (kind === 'video') {
-          userVideos.push({ label: meta.label, url: rawVal })
-        } else if (kind === 'audio') {
-          userAudios.push({ label: meta.label, url: rawVal })
-        } else {
-          textEntries.push({ label: meta.label, content: rawVal })
-        }
-      }
+async function execAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs } = ctx
+  const rawSys = paramStr(step, 'systemPrompt')
+  const rawPrompt = paramStr(step, 'prompt')
 
-      const inlinePrompt = renderVars(rawPrompt).trim()
-      const boundTools = parseBoundAgentTools(step)
-      const hasVideoReader = boundTools.some((t) => t.toolKind === 'video-read')
+  const namedInputs: Record<string, string> = {}
+  for (const [k, v] of Object.entries(resolvedInputs)) {
+    if (!k.includes('#') && !k.startsWith('__agentTool__')) {
+      namedInputs[k] = v
+    }
+  }
+  const renderVars = (tpl: string): string =>
+    tpl.replace(/\{\{([^{}]+)\}\}/g, (full, rawKey: string) => {
+      const key = rawKey.trim()
+      if (!key) return full
+      if (key in namedInputs) return namedInputs[key]
+      const cred = resolveCredential(key)
+      return cred ?? full
+    })
 
-      const promptParts: string[] = []
-      if (textEntries.length === 1 && userImages.length === 0 && userVideos.length === 0 && userAudios.length === 0) {
-        promptParts.push(textEntries[0].content)
-      } else {
-        for (const t of textEntries) {
-          promptParts.push(`【输入 · ${t.label}】\n${t.content}`)
-        }
-      }
-      if (inlinePrompt) {
-        promptParts.push(inlinePrompt)
-      }
+  const boundTools = parseBoundAgentTools(step)
+  const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
+  const inlinePrompt = renderVars(rawPrompt).trim()
+  const finalPrompt = [mm.prompt, inlinePrompt].filter(Boolean).join('\n\n')
+  if (!finalPrompt) {
+    throw new Error(`节点「${step.title}」缺少输入，请连接上游文本、图片、视频或文件到「多元输入」端口`)
+  }
 
-      const mediaLines: string[] = []
-      for (const img of userImages) {
-        mediaLines.push(`- [图片 · ${img.label}] ${img.rawUrl}（已附带图片画面，可直接观察）`)
-      }
-      for (const vid of userVideos) {
-        mediaLines.push(
-          `- [视频 · ${vid.label}] ${vid.url}${
-            hasVideoReader
-              ? '（可调用 read_video_overview / inspect_video_frame 查看视频画面内容）'
-              : ''
-          }`,
-        )
-      }
-      for (const aud of userAudios) {
-        mediaLines.push(`- [音频 · ${aud.label}] ${aud.url}`)
-      }
-      if (mediaLines.length > 0) {
-        promptParts.push(`【已输入媒体 / 文件】\n${mediaLines.join('\n')}`)
-        if (textEntries.length === 0 && !inlinePrompt) {
-          promptParts.push('请结合已连入的工具与技能，分析并处理以上输入的文件或媒体内容。')
-        }
-      }
-
-      const finalPrompt = promptParts.filter(Boolean).join('\n\n')
-      if (!finalPrompt) {
-        throw new Error(`节点「${step.title}」缺少输入，请连接上游文本、图片、视频或文件到「多元输入」端口`)
-      }
-
-      const protocol = paramStr(step, 'modelProtocol')
-      if (protocol === 'acp') {
-        const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
-        if (!acp) {
-          throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
-        }
-        const runner = new ReactAgentRunner({
-          step,
-          resolvedInputs,
-          runId,
-          model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
-          maxSteps,
-          userPrompt: finalPrompt,
-          ...(userImages.length > 0 ? { userImages } : {}),
-          ...(userVideos.length > 0 ? { userVideos } : {}),
-          systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
-          boundTools,
-          runSubStep: (subStep, subInputs, subRunId) => runSubStep(subStep, subInputs, subRunId),
-          onStreamText,
-          onStepOutputs,
-        })
-        return await runner.executeAcpPipeline((prompt) =>
-          runAcpPrompt({
-            acp,
-            prompt,
-            onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
-          }),
-        )
-      }
-
-      const cfg = getApiConfig(step)
-      if (!cfg) {
-        throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
-      }
-
-      const model = buildLanguageModel(
-        cfg,
-        modelId,
-        paramStr(step, 'modelProvider', 'custom'),
-        runId,
-        `${step.id}-agent`,
-      )
-
-      const runner = new ReactAgentRunner({
-        step,
-        resolvedInputs,
-        runId,
-        model,
-        maxSteps,
-        userPrompt: finalPrompt,
-        ...(userImages.length > 0 ? { userImages } : {}),
-        ...(userVideos.length > 0 ? { userVideos } : {}),
-        systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
-        boundTools,
-        runSubStep: (subStep, subInputs, subRunId) => runSubStep(subStep, subInputs, subRunId),
-        onStreamText,
-        onStepOutputs,
-      })
-
-      return await runner.execute()
+  return await runSmartAgentPipelineTurn(ctx, {
+    singleTurn: true,
+    prompt: finalPrompt,
+    userImages: mm.userImages,
+    userVideos: mm.userVideos,
+    systemPromptExtra: rawSys ? renderVars(rawSys) : undefined,
+    boundTools,
+  })
 }
 
 async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
-  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
-      // Pipeline run mode: if upstream prompt/media inputs are wired, run one ReAct turn in the active session;
-      // otherwise pass through the active session's latest assistant reply to downstream nodes.
-      const modelId = paramStr(step, 'model')
-      const maxSteps = 200
+  const { step, resolvedInputs } = ctx
+  interface StoredSession {
+    id: string
+    title: string
+    summary?: string
+    messages: Array<{ id?: string; role: 'user' | 'assistant'; content: string; steps?: string[] }>
+  }
+  let sessions: StoredSession[] = []
+  try {
+    const parsed = JSON.parse(String(step.params?.sessionsJson ?? '[]')) as unknown
+    if (Array.isArray(parsed)) sessions = parsed as StoredSession[]
+  } catch {
+    sessions = []
+  }
+  const activeId = paramStr(step, 'activeSessionId')
+  const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
 
-      interface StoredSession {
-        id: string
-        title: string
-        summary?: string
-        messages: Array<{ id?: string; role: 'user' | 'assistant'; content: string; steps?: string[] }>
-      }
-      let sessions: StoredSession[] = []
-      try {
-        const parsed = JSON.parse(String(step.params?.sessionsJson ?? '[]')) as unknown
-        if (Array.isArray(parsed)) sessions = parsed as StoredSession[]
-      } catch {
-        sessions = []
-      }
-      const activeId = paramStr(step, 'activeSessionId')
-      const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
+  const boundTools = parseBoundAgentTools(step)
+  const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
 
-      const boundTools = parseBoundAgentTools(step)
-      const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
+  if (!mm.prompt) {
+    const lastAssistant = [...(activeSession?.messages ?? [])]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.content.trim())
+    const out = lastAssistant?.content.trim() ?? ''
+    return {
+      handled: true,
+      outputs: { TEXT: out, OUT: out },
+      previewText: out ? `[智能体] 已透传当前会话最新回复（${out.length} 字）` : '暂无对话记录',
+      logMessage: out ? `智能体透传最新回复（${out.length} 字）` : '智能体当前会话无回复',
+    }
+  }
 
-      if (!mm.prompt) {
-        const lastAssistant = [...(activeSession?.messages ?? [])]
-          .reverse()
-          .find((m) => m.role === 'assistant' && m.content.trim())
-        const out = lastAssistant?.content.trim() ?? ''
-        return {
-          handled: true,
-          outputs: { TEXT: out, OUT: out },
-          previewText: out ? `[智能体] 已透传当前会话最新回复（${out.length} 字）` : '暂无对话记录',
-          logMessage: out ? `智能体透传最新回复（${out.length} 字）` : '智能体当前会话无回复',
-        }
-      }
+  const history: ChatTurnMessage[] = (activeSession?.messages ?? []).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }))
 
-      if (!modelId) {
-        throw new Error(`节点「${step.title}」未选择执行模型`)
-      }
-      const protocol = paramStr(step, 'modelProtocol')
-      if (protocol === 'acp') {
-        const acp = parseAcpConfig(paramStr(step, 'acpConfig'))
-        if (!acp) {
-          throw new Error(`节点「${step.title}」所选 ACP Agent 缺少配置，请在设置中检查 ACP 配置`)
-        }
-        const runner = new ReactAgentRunner({
-          step,
-          resolvedInputs,
-          runId,
-          model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
-          maxSteps,
-          userPrompt: mm.prompt,
-          ...(mm.userImages.length > 0 ? { userImages: mm.userImages } : {}),
-          ...(mm.userVideos.length > 0 ? { userVideos: mm.userVideos } : {}),
-          boundTools,
-          runSubStep: (subStep, subInputs, subRunId) => runSubStep(subStep, subInputs, subRunId),
-          onStreamText,
-          onStepOutputs,
-        })
-        return await runner.executeAcpPipeline((prompt) =>
-          runAcpPrompt({
-            acp,
-            prompt,
-            onStreamText: (txt) => onStreamText?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
-          }),
-        )
-      }
-
-      const cfg = getApiConfig(step)
-      if (!cfg) {
-        throw new Error(`节点「${step.title}」所选模型未配置 API Key，请先在设置中配置服务商或切换可用模型`)
-      }
-
-      const model = buildLanguageModel(
-        cfg,
-        modelId,
-        paramStr(step, 'modelProvider', 'custom'),
-        runId,
-        `${step.id}-chat-agent`,
-      )
-
-      const history: ChatTurnMessage[] = (activeSession?.messages ?? []).map((m) => ({
-        role: m.role,
-        content: m.content,
-      }))
-
-      const runner = new ChatAgentRunner(
-        {
-          step,
-          resolvedInputs,
-          runId,
-          model,
-          maxSteps,
-          userPrompt: mm.prompt,
-          ...(mm.userImages.length > 0 ? { userImages: mm.userImages } : {}),
-          ...(mm.userVideos.length > 0 ? { userVideos: mm.userVideos } : {}),
-          boundTools,
-          runSubStep: (subStep, subInputs, subRunId) => runSubStep(subStep, subInputs, subRunId),
-          onStreamText,
-          onStepOutputs,
-        },
-        {
-          history,
-          summary: activeSession?.summary,
-        },
-      )
-
-      return await runner.execute()
+  return await runSmartAgentPipelineTurn(ctx, {
+    singleTurn: false,
+    prompt: mm.prompt,
+    userImages: mm.userImages,
+    userVideos: mm.userVideos,
+    boundTools,
+    history,
+    summary: activeSession?.summary,
+  })
 }
 
 export const agentExecutors: Record<string, NodeExecutor> = {

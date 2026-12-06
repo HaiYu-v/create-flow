@@ -63,6 +63,8 @@ export interface CanvasStoryboardShotRecord {
 }
 
 export interface ChatAgentOptions {
+  /** 单轮模式（用于 ReAct 节点）：复用智能体完整 Pi 链路，但关闭交互式选项卡片工具 */
+  singleTurn?: boolean
   sessionId?: string
   sessionTitle?: string
   resetSessionHistory?: boolean
@@ -177,8 +179,9 @@ export class ChatAgentRunner extends ReactAgentRunner {
   protected override async buildTools(): Promise<Record<string, Tool>> {
     const tools = await super.buildTools()
 
-    // 交互式选项提问工具：让前端渲染可点击的单选/多选/自定义输入卡片
-    tools.ask_user_options = tool({
+    // 交互式选项提问工具：单轮 ReAct 模式不注册，多轮对话模式让前端渲染可点击的单选/多选/自定义输入卡片
+    if (!this.chatOpts.singleTurn) {
+      tools.ask_user_options = tool({
       description:
         '向用户展示交互式选项提问卡片（支持单选、多选、推荐项与自定义补充）。当需求不明确、需要用户决策风格/方案/方向时调用，调用后立即通过 finish 给出简短引导语并等待用户选择。',
       inputSchema: z.object({
@@ -230,6 +233,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
         }
       },
     })
+    }
 
     if (this.chatOpts.canvasStoryboard) {
       const makeFallbackShotCode = (shotName: string, subtitle?: string) => {

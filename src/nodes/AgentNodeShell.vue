@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { Bot, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
+import BaseNode from './BaseNode.vue'
+import ReactToolList from '@/components/ReactToolList.vue'
+import { useReactNode } from '@/composables/useReactNode'
+import type { GraphNodeData } from '@/types/graph'
+
+const props = withDefaults(
+  defineProps<{
+    id: string
+    data: GraphNodeData
+    selected?: boolean
+    showModelLabel?: boolean
+  }>(),
+  {
+    showModelLabel: false,
+  },
+)
+
+const {
+  textModelGroups,
+  model,
+  connectedTools,
+  connectedInputs,
+  statusLabel,
+  toolBadgeClass,
+  getToolNote,
+  setToolNote,
+} = useReactNode(
+  () => props.id,
+  () => props.data,
+  { toolHandles: ['tools'], preferOnlineModel: true },
+)
+</script>
+
+<template>
+  <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 头部右上角：已连接工具浮窗 -->
+    <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+      >
+        <template #header-extra>
+          <slot name="header-extra" />
+        </template>
+      </ReactToolList>
+    </template>
+
+    <template #widgets>
+      <div class="mt-2 flex min-h-0 flex-1 flex-col gap-1.5">
+        <!-- 执行模型选择 -->
+        <div class="shrink-0">
+          <div v-if="showModelLabel" class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
+            <Bot :size="9" />
+            <span>执行模型</span>
+          </div>
+          <select
+            v-model="model"
+            class="nodrag nopan field h-[23px] w-full shrink-0 px-1.5 text-[10px]"
+            title="执行模型"
+            @mousedown.stop
+          >
+            <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
+            <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+              <option v-for="m in group.models" :key="m.id" :value="m.id">
+                {{ m.name || m.id }}
+              </option>
+            </optgroup>
+          </select>
+        </div>
+
+        <!-- 已连入的多元输入标签（文本 / 图片 / 视频 / 音频 / 文件） -->
+        <div
+          v-if="connectedInputs.length > 0"
+          class="flex shrink-0 flex-wrap items-center gap-1"
+        >
+          <span
+            v-for="item in connectedInputs"
+            :key="item.id"
+            class="inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-0.5 text-[9.5px]"
+            :class="
+              item.portType === 'IMAGE'
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : item.portType === 'VIDEO'
+                  ? 'bg-sky-500/15 text-sky-300'
+                  : item.portType === 'AUDIO'
+                    ? 'bg-amber-500/15 text-amber-300'
+                    : item.portType === 'TEXT'
+                      ? 'bg-violet-500/15 text-violet-300'
+                      : 'bg-ui-800/90 text-ui-300'
+            "
+            :title="`${item.label} (${item.portType})`"
+          >
+            <span class="flex shrink-0 items-center justify-center">
+              <ImageIcon v-if="item.portType === 'IMAGE'" :size="9.5" />
+              <Film v-else-if="item.portType === 'VIDEO'" :size="9.5" />
+              <Music v-else-if="item.portType === 'AUDIO'" :size="9.5" />
+              <FileText v-else-if="item.portType === 'TEXT'" :size="9.5" />
+              <Paperclip v-else :size="9.5" />
+            </span>
+            <span class="truncate">{{ item.label }}</span>
+          </span>
+        </div>
+
+        <!-- 主体内容插槽（智能体多轮对话面板 / ReAct 单轮执行日志） -->
+        <slot :model="model" :status-label="statusLabel" />
+      </div>
+    </template>
+  </BaseNode>
+</template>
