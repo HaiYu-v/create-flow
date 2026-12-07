@@ -387,7 +387,7 @@ const masterVolume = computed({
     const clamped = Math.max(0, Math.min(2, v))
     graph.updateWidget(props.id, 'masterVolume', clamped)
     if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
-      previewAudioEl.volume = Math.max(0, Math.min(1, bgmVolume.value * clamped))
+      previewAudioEl.volume = Math.max(0, Math.min(1, bgmVolume.value * clamped * 1.5))
     }
   },
 })
@@ -403,7 +403,7 @@ const bgmVolume = computed({
     const clamped = Math.max(0, Math.min(1, v))
     graph.updateWidget(props.id, 'bgmVolume', clamped)
     if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
-      previewAudioEl.volume = Math.max(0, Math.min(1, clamped * masterVolume.value))
+      previewAudioEl.volume = Math.max(0, Math.min(1, clamped * masterVolume.value * 1.5))
     }
   },
 })
@@ -1440,7 +1440,7 @@ async function handleRenderVideo() {
                     : 'bg-[var(--overlay-soft)] text-ui-200 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
                 "
                 title="点击试听 / 暂停背景音乐"
-                @click.stop="toggleInlineAudio('__bgm__', bgmUrl, bgmVolume * masterVolume)"
+                @click.stop="toggleInlineAudio('__bgm__', bgmUrl, bgmVolume * masterVolume * 1.5)"
               >
                 <span class="flex items-center justify-center">
                   <Pause v-if="playingAudioKey === '__bgm__'" :size="10" />
@@ -1849,7 +1849,7 @@ async function handleRenderVideo() {
                             : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                         "
                         :title="`播放第 ${li + 1} 行：${la.text}${la.durationSec ? ` (${la.durationSec}s)` : ''}`"
-                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url, masterVolume)"
+                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url, masterVolume * 1.5)"
                       >
                         <Pause v-if="playingAudioKey === `${row.id}-la-${li}`" :size="9.5" />
                         <Play v-else :size="9.5" />
@@ -1865,7 +1865,7 @@ async function handleRenderVideo() {
                           : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                       "
                       title="播放本分镜语音"
-                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio, masterVolume)"
+                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio, masterVolume * 1.5)"
                     >
                       <Pause v-if="playingAudioKey === `${row.id}-aud`" :size="9.5" />
                       <Play v-else :size="9.5" />
@@ -1880,7 +1880,7 @@ async function handleRenderVideo() {
                           : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/28'
                       "
                       title="播放本分镜音效（右键移除音效）"
-                      @click.stop="toggleInlineAudio(`${row.id}-sfx`, row.sfx, sfxVolume * masterVolume)"
+                      @click.stop="toggleInlineAudio(`${row.id}-sfx`, row.sfx, sfxVolume * masterVolume * 1.5)"
                       @contextmenu.prevent.stop="updateRow(idx, { sfx: undefined })"
                     >
                       <Pause v-if="playingAudioKey === `${row.id}-sfx`" :size="9" />

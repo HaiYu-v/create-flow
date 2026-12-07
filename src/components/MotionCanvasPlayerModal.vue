@@ -101,7 +101,9 @@ function stopAllAudio() {
 
 function getMasterVol(): number {
   const n = props.masterVolume
-  return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1
+  const uiVal = typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1
+  // 以原 150% 音量作为 100% 基准
+  return uiVal * 1.5
 }
 
 function initBgmAudio() {

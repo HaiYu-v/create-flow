@@ -1103,17 +1103,18 @@ export async function renderMotionCanvasToMp4(opts: {
   await player.playback.recalculate()
   const totalFrames = Math.max(1, player.playback.duration)
   const sceneFirstFrames = player.playback.onScenesRecalculated.current.map((s) => s.firstFrame)
+  // 以原 150% 音量作为 100% 基准（0%–200% 对应 0x–3x 增益）
   const masterVol =
-    typeof opts.masterVolume === 'number' && Number.isFinite(opts.masterVolume)
+    (typeof opts.masterVolume === 'number' && Number.isFinite(opts.masterVolume)
       ? Math.max(0, Math.min(2, opts.masterVolume))
-      : 1
+      : 1) * 1.5
   const audioTracks: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }> = []
   if (opts.bgmUrl?.trim()) {
     const rawBgm = typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume) ? opts.bgmVolume : 0.22
     audioTracks.push({
       url: opts.bgmUrl.trim(),
       startSec: 0,
-      volume: Math.max(0, Math.min(2, rawBgm * masterVol)),
+      volume: Math.max(0, Math.min(3, rawBgm * masterVol)),
       loop: true,
     })
   }
@@ -1151,7 +1152,7 @@ export async function renderMotionCanvasToMp4(opts: {
         audioTracks.push({
           url: sfxU,
           startSec: Number((startSec + t).toFixed(3)),
-          volume: Math.max(0, Math.min(2, baseSfx * masterVol)),
+          volume: Math.max(0, Math.min(3, baseSfx * masterVol)),
         })
       }
     }
@@ -1166,7 +1167,7 @@ export async function renderMotionCanvasToMp4(opts: {
       audioTracks.push({
         url: sfxUrl,
         startSec,
-        volume: Math.max(0, Math.min(2, baseSfx * masterVol)),
+        volume: Math.max(0, Math.min(3, baseSfx * masterVol)),
       })
     }
   })

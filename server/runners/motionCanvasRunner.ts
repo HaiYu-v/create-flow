@@ -483,9 +483,10 @@ async function boot() {
 
   function buildAudioTracks(sceneFirstFrames: number[]) {
     const tracks: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }> = [];
-    const mv = typeof CONFIG.masterVolume === 'number' && Number.isFinite(CONFIG.masterVolume) ? Math.max(0, Math.min(2, CONFIG.masterVolume)) : 1;
+    // 以原 150% 音量作为 100% 基准（0%–200% 对应 0x–3x 增益）
+    const mv = (typeof CONFIG.masterVolume === 'number' && Number.isFinite(CONFIG.masterVolume) ? Math.max(0, Math.min(2, CONFIG.masterVolume)) : 1) * 1.5;
     if (CONFIG.bgmUrl) {
-      tracks.push({ url: CONFIG.bgmUrl, startSec: 0, volume: Math.max(0, Math.min(2, CONFIG.bgmVolume * mv)), loop: true });
+      tracks.push({ url: CONFIG.bgmUrl, startSec: 0, volume: Math.max(0, Math.min(3, CONFIG.bgmVolume * mv)), loop: true });
     }
     RAW_SCENES.forEach((sc: any, idx: number) => {
       const firstFrame = sceneFirstFrames[idx] ?? 0;
@@ -507,12 +508,12 @@ async function boot() {
           tracks.push({
             url: sfxU,
             startSec: Number((startSec + t).toFixed(3)),
-            volume: Math.max(0, Math.min(2, CONFIG.sfxVolume * mv)),
+            volume: Math.max(0, Math.min(3, CONFIG.sfxVolume * mv)),
           });
         }
       }
       if (sc.sfx) {
-        tracks.push({ url: sc.sfx, startSec, volume: Math.max(0, Math.min(2, CONFIG.sfxVolume * mv)) });
+        tracks.push({ url: sc.sfx, startSec, volume: Math.max(0, Math.min(3, CONFIG.sfxVolume * mv)) });
       }
     });
     return tracks;
@@ -620,11 +621,12 @@ async function boot() {
     }
   }
 
-  const masterVolBrowser = Math.max(0, Math.min(1, typeof CONFIG.masterVolume === 'number' ? CONFIG.masterVolume : 1));
+  const masterGainBrowser = Math.max(0, (typeof CONFIG.masterVolume === 'number' ? CONFIG.masterVolume : 1) * 1.5);
+  const masterVolBrowser = Math.max(0, Math.min(1, masterGainBrowser));
   if (CONFIG.bgmUrl) {
     bgmEl = new Audio(resolveMediaUrl(CONFIG.bgmUrl));
     bgmEl.loop = true;
-    bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterVolBrowser));
+    bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterGainBrowser));
   }
 
   function syncAudio(frame: number, forceSeek = false) {
@@ -633,7 +635,7 @@ async function boot() {
 
     if (bgmEl) {
       bgmEl.muted = muted;
-      bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterVolBrowser));
+      bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterGainBrowser));
       if (playing) {
         if (forceSeek && Number.isFinite(bgmEl.duration) && bgmEl.duration > 0) {
           bgmEl.currentTime = (frame / fpsVal) % bgmEl.duration;
@@ -718,7 +720,7 @@ async function boot() {
       if (sfxEl) { try { sfxEl.pause(); } catch {} }
       sfxEl = new Audio(targetSfx);
       sfxEl.muted = muted;
-      sfxEl.volume = Math.max(0, Math.min(1, CONFIG.sfxVolume * masterVolBrowser));
+      sfxEl.volume = Math.max(0, Math.min(1, CONFIG.sfxVolume * masterGainBrowser));
       tryPlayAudio(sfxEl);
     } else if (!playing && sfxEl && !sfxEl.paused) {
       sfxEl.pause();
@@ -1240,7 +1242,7 @@ export async function finishMotionCanvasVideoSession(
         if (local && existsSync(local)) {
           const vol =
             typeof t.volume === 'number' && Number.isFinite(t.volume)
-              ? Math.max(0, Math.min(2, t.volume))
+              ? Math.max(0, Math.min(3, t.volume))
               : 1
           resolvedAudio.push({
             path: local,
@@ -1395,7 +1397,7 @@ export async function muxH264AnnexBToMp4(opts: {
         if (local && existsSync(local)) {
           const vol =
             typeof t.volume === 'number' && Number.isFinite(t.volume)
-              ? Math.max(0, Math.min(2, t.volume))
+              ? Math.max(0, Math.min(3, t.volume))
               : 1
           resolvedAudio.push({
             path: local,
