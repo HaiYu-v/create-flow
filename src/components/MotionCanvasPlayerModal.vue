@@ -13,6 +13,8 @@ import {
 } from '@lucide/vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
+  buildEffectiveShotCode,
+  isShotRenderable,
   mountMotionCanvasPlayer,
   resolveShotDurationSec,
   resolveShotLineDurations,
@@ -293,6 +295,23 @@ const activeSceneIdx = computed(() => {
   return cur
 })
 
+const currentPlaybackShot = computed<CanvasShotItem | null>(
+  () => playbackShots.value[activeSceneIdx.value] ?? null,
+)
+const activeHtmlSrcdoc = computed(() => {
+  const shot = currentPlaybackShot.value
+  if (!shot || shot.shotType !== 'html') return ''
+  const raw = (
+    props.mode === 'single' ? draftCode.value || shot.htmlCode || shot.code : shot.htmlCode || shot.code
+  ).trim()
+  if (!raw) return ''
+  const baseTag = `<base href="${settings.normalizedUrl}/" />`
+  if (/^\s*(?:<!doctype|<html[\s>])/i.test(raw)) {
+    return raw.includes('<head>') ? raw.replace('<head>', `<head>${baseTag}`) : `${baseTag}${raw}`
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" />${baseTag}<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#05070c;}</style></head><body>${raw}</body></html>`
+})
+
 let mountToken = 0
 
 function destroyPlayer() {
@@ -331,7 +350,21 @@ async function mountPlayer(overrideSingleCode?: string) {
             id: activeShot.value.id,
             name: draftName.value.trim() || activeShot.value.name,
             subtitle: draftSubtitle.value,
-            code: overrideSingleCode ?? draftCode.value ?? activeShot.value.code,
+            code:
+              (activeShot.value.shotType ?? 'canvas') === 'canvas'
+                ? overrideSingleCode ?? draftCode.value ?? activeShot.value.code
+                : buildEffectiveShotCode(
+                    {
+                      ...activeShot.value,
+                      htmlCode:
+                        activeShot.value.shotType === 'html'
+                          ? overrideSingleCode ?? draftCode.value ?? activeShot.value.htmlCode
+                          : activeShot.value.htmlCode,
+                    },
+                    props.width,
+                    props.height,
+                    resolveShotDurationSec({ ...activeShot.value, subtitle: draftSubtitle.value }) || 4,
+                  ),
             animated: activeShot.value.animated,
             durationSec: resolveShotDurationSec({
               ...activeShot.value,
@@ -342,17 +375,22 @@ async function mountPlayer(overrideSingleCode?: string) {
             triggers: activeShot.value.triggers,
           },
         ]
-      : props.scenes.map((s) => ({
-          id: s.id,
-          name: s.name,
-          subtitle: s.subtitle,
-          code: s.code,
-          animated: s.animated,
-          durationSec: resolveShotDurationSec(s),
-          lineDurations: resolveShotLineDurations(s),
-          cues: s.cues,
-          triggers: s.triggers,
-        }))
+      : props.scenes
+          .filter((s) => isShotRenderable(s))
+          .map((s) => ({
+            id: s.id,
+            name: s.name,
+            subtitle: s.subtitle,
+            code:
+              (s.shotType ?? 'canvas') === 'canvas'
+                ? s.code
+                : buildEffectiveShotCode(s, props.width, props.height, resolveShotDurationSec(s) || 4),
+            animated: s.shotType === 'image' ? (s.imageEffect ?? 'none') !== 'none' : s.animated,
+            durationSec: resolveShotDurationSec(s),
+            lineDurations: resolveShotLineDurations(s),
+            cues: s.cues,
+            triggers: s.triggers,
+          }))
 
   loading.value = true
   try {
@@ -416,7 +454,10 @@ watch(
       draftName.value = activeShot.value.name
       draftSubtitle.value = activeShot.value.subtitle ?? ''
       draftDesc.value = activeShot.value.desc
-      draftCode.value = activeShot.value.code
+      draftCode.value =
+        activeShot.value.shotType === 'html'
+          ? (activeShot.value.htmlCode ?? activeShot.value.code)
+          : activeShot.value.code
     }
     void mountPlayer()
   },
@@ -529,6 +570,18 @@ function onCodeKeydown(e: KeyboardEvent) {
           <div class="flex min-w-0 flex-1 flex-col bg-[#05070c]">
             <div class="relative flex min-h-0 flex-1 items-center justify-center p-3">
               <div ref="stageRef" class="flex h-full w-full items-center justify-center" />
+              <!-- HTML 分镜实时预览叠层 -->
+              <div
+                v-if="activeHtmlSrcdoc"
+                class="pointer-events-none absolute inset-3 flex items-center justify-center"
+              >
+                <iframe
+                  :srcdoc="activeHtmlSrcdoc"
+                  sandbox="allow-scripts allow-same-origin"
+                  class="max-h-full max-w-full rounded border-0 bg-[#05070c]"
+                  :style="{ aspectRatio: `${width} / ${height}`, width: width >= height ? '100%' : 'auto', height: height > width ? '100%' : 'auto' }"
+                />
+              </div>
 
               <div
                 v-if="loading"

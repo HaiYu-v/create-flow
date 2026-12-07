@@ -868,6 +868,29 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
               .map((x, i) => ({
                 id: String(x.id ?? `mc-${i + 1}`),
                 name: String(x.name ?? `第 ${i + 1} 帧`),
+                shotType:
+                  x.shotType === 'image' || x.shotType === 'video' || x.shotType === 'html' || x.shotType === 'canvas'
+                    ? (x.shotType as MotionCanvasSceneInput['shotType'])
+                    : undefined,
+                mediaUrl: typeof x.mediaUrl === 'string' && x.mediaUrl.trim() ? x.mediaUrl.trim() : undefined,
+                imageEffect:
+                  x.imageEffect === 'none' ||
+                  x.imageEffect === 'zoom-in' ||
+                  x.imageEffect === 'zoom-out' ||
+                  x.imageEffect === 'pan-left' ||
+                  x.imageEffect === 'pan-right'
+                    ? (x.imageEffect as MotionCanvasSceneInput['imageEffect'])
+                    : undefined,
+                keepAudio: x.keepAudio === true ? true : undefined,
+                trimStartSec:
+                  typeof x.trimStartSec === 'number' && Number.isFinite(x.trimStartSec) && x.trimStartSec > 0
+                    ? x.trimStartSec
+                    : undefined,
+                trimEndSec:
+                  typeof x.trimEndSec === 'number' && Number.isFinite(x.trimEndSec) && x.trimEndSec > 0
+                    ? x.trimEndSec
+                    : undefined,
+                htmlCode: typeof x.htmlCode === 'string' && x.htmlCode.trim() ? x.htmlCode : undefined,
                 subtitle: String(x.subtitle ?? '').trim() || undefined,
                 audio: typeof x.audio === 'string' && x.audio.trim() ? x.audio.trim() : undefined,
                 lineAudios: Array.isArray(x.lineAudios)
@@ -887,7 +910,12 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
                     ? x.durationSec
                     : undefined,
               }))
-              .filter((x) => x.code.trim().length > 0)
+              .filter((x) => {
+                const t = x.shotType ?? 'canvas'
+                if (t === 'image' || t === 'video') return Boolean(x.mediaUrl || x.code.trim())
+                if (t === 'html') return Boolean(x.htmlCode || x.code.trim())
+                return x.code.trim().length > 0
+              })
           }
         } catch {
           scenes = []

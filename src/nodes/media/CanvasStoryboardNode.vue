@@ -47,12 +47,15 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 import {
+  buildEffectiveShotCode,
   bundleMotionCanvasHtmlVideo,
   renderHtmlVideoToMp4,
   resolveShotDurationSec,
   type CanvasAnimTrigger,
+  type CanvasImageEffect,
   type CanvasLineAudio,
   type CanvasShotItem,
+  type CanvasShotType,
   type CanvasSubtitleCue,
 } from '@/utils/motionCanvasRuntime'
 
@@ -423,6 +426,9 @@ const generatingSfx = ref(false)
 const bgmFileInputRef = ref<HTMLInputElement | null>(null)
 const sfxFileInputRef = ref<HTMLInputElement | null>(null)
 const pendingSfxRowIdx = ref<number | null>(null)
+const shotMediaInputRef = ref<HTMLInputElement | null>(null)
+const pendingShotMedia = ref<{ idx: number; kind: 'image' | 'video' } | null>(null)
+const uploadingShotMediaIdx = ref<number | null>(null)
 
 async function handleGenerateShotSfx(idx: number, preset: string) {
   try {
@@ -514,6 +520,73 @@ function triggerSfxUpload(idx: number) {
   sfxFileInputRef.value?.click()
 }
 
+function triggerShotMediaUpload(idx: number, kind: 'image' | 'video') {
+  pendingShotMedia.value = { idx, kind }
+  if (shotMediaInputRef.value) {
+    shotMediaInputRef.value.accept = kind === 'video' ? 'video/*' : 'image/*'
+    shotMediaInputRef.value.click()
+  }
+}
+
+async function onShotMediaPicked(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  const pending = pendingShotMedia.value
+  input.value = ''
+  pendingShotMedia.value = null
+  if (!file || !pending) return
+  uploadingShotMediaIdx.value = pending.idx
+  try {
+    const resp = await fetch(
+      `${settings.normalizedUrl}/api/media/upload?name=${encodeURIComponent(file.name)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': file.type || (pending.kind === 'video' ? 'video/mp4' : 'image/png') },
+        body: file,
+      },
+    )
+    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string }
+    if (!resp.ok || !data.url) {
+      throw new Error(data.error || `上传素材失败 (${resp.status})`)
+    }
+    updateRow(pending.idx, {
+      shotType: pending.kind,
+      mediaUrl: data.url,
+    })
+    toast.push('success', pending.kind === 'video' ? '分镜视频已上传' : '分镜图片已上传')
+  } catch (err) {
+    toast.push('error', '上传分镜素材失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    uploadingShotMediaIdx.value = null
+  }
+}
+
+function resolveShotEffectiveCode(row: CanvasShotItem): string {
+  const t = row.shotType ?? 'canvas'
+  if (t === 'canvas') return row.code
+  return buildEffectiveShotCode(
+    row,
+    parsedSize.value.width,
+    parsedSize.value.height,
+    resolveShotDurationSec(row, subtitleGapSec.value, subtitleLeadSec.value) || 4,
+  )
+}
+
+function handleShotTypeChange(idx: number, nextType: CanvasShotType) {
+  const row = items.value[idx]
+  if (!row) return
+  const patch: Partial<CanvasShotItem> = { shotType: nextType }
+  if (nextType === 'image') {
+    patch.imageEffect = row.imageEffect ?? 'none'
+    patch.animated = patch.imageEffect !== 'none'
+  } else if (nextType === 'video') {
+    patch.animated = true
+  } else if (nextType === 'html' && !row.htmlCode && !row.code.trim()) {
+    patch.htmlCode = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#0b0f19;color:#fff;font-family:sans-serif;font-size:48px;font-weight:700;">\n  ${row.name || 'HTML 分镜'}\n</div>`
+  }
+  updateRow(idx, patch)
+}
+
 async function onSfxFilePicked(ev: Event) {
   const input = ev.target as HTMLInputElement
   const file = input.files?.[0]
@@ -555,9 +628,34 @@ function parseRawItems(raw: unknown): CanvasShotItem[] {
               delete rawAttrs['字幕']
               delete rawAttrs.subtitle
             }
+            const rawShotType = String(x.shotType ?? '').trim()
+            const shotType: CanvasShotType | undefined =
+              rawShotType === 'image' || rawShotType === 'video' || rawShotType === 'html' || rawShotType === 'canvas'
+                ? rawShotType
+                : undefined
+            const rawImgEff = String(x.imageEffect ?? '').trim()
+            const imageEffect: CanvasImageEffect | undefined =
+              rawImgEff === 'none' ||
+              rawImgEff === 'zoom-in' ||
+              rawImgEff === 'zoom-out' ||
+              rawImgEff === 'pan-left' ||
+              rawImgEff === 'pan-right'
+                ? rawImgEff
+                : undefined
             return {
               id: String(x.id ?? `mc-${idx + 1}`),
               name: String(x.name ?? `分镜 ${idx + 1}`),
+              ...(shotType ? { shotType } : {}),
+              ...(typeof x.mediaUrl === 'string' && x.mediaUrl.trim() ? { mediaUrl: x.mediaUrl.trim() } : {}),
+              ...(imageEffect ? { imageEffect } : {}),
+              ...(x.keepAudio === true ? { keepAudio: true } : {}),
+              ...(typeof x.trimStartSec === 'number' && Number.isFinite(x.trimStartSec) && x.trimStartSec > 0
+                ? { trimStartSec: x.trimStartSec }
+                : {}),
+              ...(typeof x.trimEndSec === 'number' && Number.isFinite(x.trimEndSec) && x.trimEndSec > 0
+                ? { trimEndSec: x.trimEndSec }
+                : {}),
+              ...(typeof x.htmlCode === 'string' && x.htmlCode.trim() ? { htmlCode: x.htmlCode } : {}),
               subtitle: migratedSub,
               desc: String(x.desc ?? ''),
               attrs: rawAttrs && Object.keys(rawAttrs).length > 0 ? rawAttrs : undefined,
@@ -1082,7 +1180,7 @@ function handleSaveShot(payload: {
           name: payload.name,
           subtitle: payload.subtitle,
           desc: payload.desc,
-          code: payload.code,
+          ...(it.shotType === 'html' ? { htmlCode: payload.code } : { code: payload.code }),
         }
       : it,
   )
@@ -1242,11 +1340,18 @@ function buildHtmlVideoBundlePayload() {
     scenes: items.value.map((s) => ({
       id: s.id,
       name: s.name,
+      shotType: s.shotType,
+      mediaUrl: s.mediaUrl,
+      imageEffect: s.imageEffect,
+      keepAudio: s.keepAudio,
+      trimStartSec: s.trimStartSec,
+      trimEndSec: s.trimEndSec,
+      htmlCode: s.htmlCode,
       subtitle: s.subtitle,
       cues: s.cues,
       triggers: s.triggers,
-      code: s.code,
-      animated: s.animated,
+      code: resolveShotEffectiveCode(s),
+      animated: s.shotType === 'image' ? (s.imageEffect ?? 'none') !== 'none' : s.animated,
       durationSec: resolveShotDurationSec(s, subtitleGapSec.value, subtitleLeadSec.value),
       audio: s.audio,
       lineAudios: s.lineAudios,
@@ -1430,6 +1535,13 @@ async function handleRenderVideo() {
                 accept="audio/*"
                 class="hidden"
                 @change="onSfxFilePicked"
+              />
+              <input
+                ref="shotMediaInputRef"
+                type="file"
+                accept="image/*,video/*"
+                class="hidden"
+                @change="onShotMediaPicked"
               />
               <div class="flex items-center gap-1">
                 <button
@@ -1709,11 +1821,11 @@ async function handleRenderVideo() {
           </div>
 
           <div class="-mx-2.5 flex min-h-0 flex-1 flex-col overflow-visible bg-ui-900/70">
-            <!-- 表头（4 列：分镜名 | 字幕 | 分镜描述 | 画面预览） -->
+            <!-- 表头（4 列：分镜 | 字幕 | 分镜描述 | 画面预览） -->
             <div
-              class="grid shrink-0 grid-cols-[minmax(116px,0.95fr)_minmax(150px,1.75fr)_minmax(150px,1.75fr)_minmax(184px,2.2fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
+              class="grid shrink-0 grid-cols-[minmax(126px,1fr)_minmax(150px,1.7fr)_minmax(150px,1.7fr)_minmax(184px,2.2fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
             >
-              <span>分镜名</span>
+              <span>分镜</span>
               <span>字幕</span>
               <span>分镜描述</span>
               <span class="text-center">画面预览</span>
@@ -1727,15 +1839,15 @@ async function handleRenderVideo() {
               @wheel.stop
             >
               <div v-if="items.length === 0" class="py-4 text-center text-[10px] text-ui-500">
-                暂无分镜，可点击「按字幕拆分镜」、对话让智能体生成，或点击「添加分镜」
+                暂无分镜，可对话让智能体生成，或点击「添加分镜」
               </div>
 
               <div
                 v-for="(row, idx) in items"
                 :key="row.id"
-                class="grid grid-cols-[minmax(116px,0.95fr)_minmax(150px,1.75fr)_minmax(150px,1.75fr)_minmax(184px,2.2fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_150px]"
+                class="grid grid-cols-[minmax(126px,1fr)_minmax(150px,1.7fr)_minmax(150px,1.7fr)_minmax(184px,2.2fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_150px]"
               >
-                <!-- 列 1：序号 + 分镜名 + 动画/静态切换 + 时长(跟随字幕) + 快捷操作 -->
+                <!-- 列 1：序号 + 分镜名 + 分镜类型 + 类型专属参数 + 时长 + 快捷操作 -->
                 <div class="flex flex-col justify-between gap-1">
                   <div class="flex items-center gap-1">
                     <span class="mono flex size-4 shrink-0 items-center justify-center rounded bg-sky-500/18 text-[9px] font-semibold text-sky-300">
@@ -1748,10 +1860,123 @@ async function handleRenderVideo() {
                       @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
                     />
                   </div>
+                  <!-- 分镜类型选择 -->
                   <div class="flex items-center gap-1">
+                    <select
+                      :value="row.shotType ?? 'canvas'"
+                      class="field h-[20px] min-w-0 flex-1 px-1 text-[9.5px] text-ui-200"
+                      title="选择分镜类型"
+                      @change="handleShotTypeChange(idx, ($event.target as HTMLSelectElement).value as CanvasShotType)"
+                    >
+                      <option value="canvas">Canvas 动画</option>
+                      <option value="image">图片</option>
+                      <option value="video">视频</option>
+                      <option value="html">HTML</option>
+                    </select>
+                  </div>
+                  <!-- 图片类型：推拉/平移动效 + 上传素材 -->
+                  <div v-if="row.shotType === 'image'" class="flex items-center gap-1">
+                    <select
+                      :value="row.imageEffect ?? 'none'"
+                      class="field h-[20px] min-w-0 flex-1 px-1 text-[9px] text-ui-200"
+                      title="图片动效（Ken Burns 推拉/平移）"
+                      @change="
+                        updateRow(idx, {
+                          imageEffect: ($event.target as HTMLSelectElement).value as CanvasImageEffect,
+                          animated: ($event.target as HTMLSelectElement).value !== 'none',
+                        })
+                      "
+                    >
+                      <option value="none">静止</option>
+                      <option value="zoom-in">缓慢推进</option>
+                      <option value="zoom-out">缓慢拉远</option>
+                      <option value="pan-left">向左平移</option>
+                      <option value="pan-right">向右平移</option>
+                    </select>
                     <button
                       type="button"
-                      class="flex h-[20px] shrink-0 items-center gap-0.5 rounded px-1.5 text-[9px] transition"
+                      class="flex h-[20px] shrink-0 items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                      :disabled="uploadingShotMediaIdx === idx"
+                      title="上传或更换图片"
+                      @click.stop="triggerShotMediaUpload(idx, 'image')"
+                    >
+                      <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="9" class="animate-spin" />
+                      <Upload v-else :size="9" />
+                      <span>{{ row.mediaUrl ? '换图' : '选图' }}</span>
+                    </button>
+                  </div>
+                  <!-- 视频类型：上传视频 + 保留原声 + 裁剪起止 -->
+                  <div v-else-if="row.shotType === 'video'" class="flex flex-col gap-1">
+                    <div class="flex items-center gap-1">
+                      <button
+                        type="button"
+                        class="flex h-[20px] flex-1 items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                        :disabled="uploadingShotMediaIdx === idx"
+                        title="上传或更换视频片段"
+                        @click.stop="triggerShotMediaUpload(idx, 'video')"
+                      >
+                        <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="9" class="animate-spin" />
+                        <Upload v-else :size="9" />
+                        <span>{{ row.mediaUrl ? '换视频' : '选视频' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="flex h-[20px] shrink-0 items-center justify-center rounded px-1.5 text-[9px] transition"
+                        :class="
+                          row.keepAudio
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-[var(--overlay-soft)] text-ui-400 hover:text-ui-200'
+                        "
+                        title="是否保留原视频声音并混入最终导出"
+                        @click.stop="updateRow(idx, { keepAudio: !row.keepAudio })"
+                      >
+                        原声
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-1 text-[8.5px] text-ui-500">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        :value="row.trimStartSec ?? ''"
+                        placeholder="起(s)"
+                        title="视频裁剪起始秒数"
+                        class="field mono h-[18px] min-w-0 flex-1 px-1 text-center text-[9px] text-ui-200 placeholder:text-ui-500"
+                        @change="
+                          updateRow(idx, {
+                            trimStartSec: (() => {
+                              const n = Number(($event.target as HTMLInputElement).value)
+                              return Number.isFinite(n) && n > 0 ? Number(n.toFixed(1)) : undefined
+                            })(),
+                          })
+                        "
+                      />
+                      <span>-</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        :value="row.trimEndSec ?? ''"
+                        placeholder="止(s)"
+                        title="视频裁剪结束秒数（留空不截断）"
+                        class="field mono h-[18px] min-w-0 flex-1 px-1 text-center text-[9px] text-ui-200 placeholder:text-ui-500"
+                        @change="
+                          updateRow(idx, {
+                            trimEndSec: (() => {
+                              const n = Number(($event.target as HTMLInputElement).value)
+                              return Number.isFinite(n) && n > 0 ? Number(n.toFixed(1)) : undefined
+                            })(),
+                          })
+                        "
+                      />
+                    </div>
+                  </div>
+                  <!-- 动画/静态切换 + 时长 -->
+                  <div class="flex items-center gap-1">
+                    <button
+                      v-if="!row.shotType || row.shotType === 'canvas' || row.shotType === 'html'"
+                      type="button"
+                      class="flex h-[20px] shrink-0 items-center justify-center gap-0.5 rounded px-1.5 text-[9px] transition"
                       :class="
                         row.animated === false
                           ? 'bg-ui-800 text-ui-300 hover:bg-ui-750'
@@ -1930,16 +2155,30 @@ async function handleRenderVideo() {
                   @save="updateRow(idx, { desc: $event })"
                 />
 
-                <!-- 列 4：Motion Canvas 直接行内预览（悬浮播放，点击放大/改代码） -->
+                <!-- 列 4：画面预览（支持 Canvas 动画 / 图片 / 视频 / HTML） -->
                 <div class="flex w-full items-center">
+                  <button
+                    v-if="(row.shotType === 'image' || row.shotType === 'video') && !row.mediaUrl"
+                    type="button"
+                    class="flex h-[88px] w-full flex-col items-center justify-center gap-1 rounded-md bg-[#05070c] text-[10px] text-ui-400 transition hover:bg-ui-800/80 hover:text-ui-200"
+                    :disabled="uploadingShotMediaIdx === idx"
+                    @click.stop="triggerShotMediaUpload(idx, row.shotType)"
+                  >
+                    <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="14" class="animate-spin" />
+                    <Upload v-else :size="14" />
+                    <span>点击上传{{ row.shotType === 'video' ? '视频片段' : '图片素材' }}</span>
+                  </button>
                   <MotionCanvasThumb
+                    v-else
                     :shot-id="row.id"
                     :name="row.name"
+                    :shot-type="row.shotType"
+                    :html-code="row.htmlCode"
                     :subtitle="row.subtitle"
                     :cues="row.cues"
                     :triggers="row.triggers"
-                    :code="row.code"
-                    :animated="row.animated"
+                    :code="resolveShotEffectiveCode(row)"
+                    :animated="row.shotType === 'image' ? (row.imageEffect ?? 'none') !== 'none' : row.animated"
                     :duration-sec="resolveShotDurationSec(row, subtitleGapSec, subtitleLeadSec)"
                     :width="parsedSize.width"
                     :height="parsedSize.height"

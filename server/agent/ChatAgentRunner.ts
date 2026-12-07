@@ -28,6 +28,13 @@ export interface ChatAttachmentInput {
 export interface CanvasStoryboardShotRecord {
   id: string
   name: string
+  shotType?: 'canvas' | 'image' | 'video' | 'html'
+  mediaUrl?: string
+  imageEffect?: 'none' | 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right'
+  keepAudio?: boolean
+  trimStartSec?: number
+  trimEndSec?: number
+  htmlCode?: string
   subtitle?: string
   desc: string
   attrs?: Record<string, string>
@@ -756,6 +763,13 @@ export default makeScene2D(function* (view) {
         inputSchema: z.object({
           index: z.number().int().min(1).describe('帧序号（从 1 开始）'),
           name: z.string().optional().describe('更新帧名称'),
+          shotType: z.enum(['canvas', 'image', 'video', 'html']).optional().describe('分镜类型：canvas(默认) / image(图片+动效) / video(视频片段) / html(HTML界面)'),
+          mediaUrl: z.string().optional().describe('image/video 分镜的素材 URL'),
+          imageEffect: z.enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right']).optional().describe('image 分镜的推拉/平移动效'),
+          keepAudio: z.boolean().optional().describe('video 分镜是否保留原声'),
+          trimStartSec: z.number().min(0).optional().describe('video 分镜裁剪起始秒数'),
+          trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
+          htmlCode: z.string().optional().describe('html 分镜的 HTML/CSS/JS 源码'),
           subtitle: z.string().optional().describe('更新独立字幕文本'),
           desc: z.string().optional().describe('更新分镜描述'),
           animated: z.boolean().optional().describe('切换动画帧(true) / 静态帧(false)'),
@@ -792,9 +806,16 @@ export default makeScene2D(function* (view) {
           attrs: z.record(z.string(), z.string()).optional().describe('更新或新增其他额外属性键值对'),
           code: z.string().optional().describe('更新后的完整 Motion Canvas 2D TSX 画面代码'),
         }),
-        execute: async ({ index, name, subtitle, desc, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
+        execute: async ({ index, name, shotType, mediaUrl, imageEffect, keepAudio, trimStartSec, trimEndSec, htmlCode, subtitle, desc, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
           const target = this.workingCanvasShots[index - 1]
           if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
+          if (shotType !== undefined) target.shotType = shotType
+          if (mediaUrl !== undefined) target.mediaUrl = mediaUrl.trim() || undefined
+          if (imageEffect !== undefined) target.imageEffect = imageEffect
+          if (keepAudio !== undefined) target.keepAudio = keepAudio
+          if (trimStartSec !== undefined) target.trimStartSec = trimStartSec > 0 ? trimStartSec : undefined
+          if (trimEndSec !== undefined) target.trimEndSec = trimEndSec > 0 ? trimEndSec : undefined
+          if (htmlCode !== undefined) target.htmlCode = htmlCode
           if (code !== undefined) {
             if (target.lockCode) return { ok: false, error: `第 #${index} 帧代码已锁定，不可修改` }
             try {

@@ -10,6 +10,8 @@ import { useToastStore } from '@/stores/useToastStore'
 import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
 import {
+  buildEffectiveShotCode,
+  isShotRenderable,
   renderHtmlVideoToMp4,
   resolveShotDurationSec,
   type CanvasShotItem,
@@ -306,7 +308,7 @@ export const useTaskStore = defineStore('task', () => {
           const arr = JSON.parse(rawItems) as unknown
           if (Array.isArray(arr)) {
             parsedItems = arr.filter(
-              (x): x is CanvasShotItem => Boolean(x && typeof x === 'object' && String((x as CanvasShotItem).code ?? '').trim()),
+              (x): x is CanvasShotItem => Boolean(x && typeof x === 'object' && isShotRenderable(x as CanvasShotItem)),
             )
           }
         } catch {
@@ -363,11 +365,21 @@ export const useTaskStore = defineStore('task', () => {
           scenes: parsedItems.map((s) => ({
             id: s.id,
             name: s.name,
+            shotType: s.shotType,
+            mediaUrl: s.mediaUrl,
+            imageEffect: s.imageEffect,
+            keepAudio: s.keepAudio,
+            trimStartSec: s.trimStartSec,
+            trimEndSec: s.trimEndSec,
+            htmlCode: s.htmlCode,
             subtitle: s.subtitle,
             cues: s.cues,
             triggers: s.triggers,
-            code: s.code,
-            animated: s.animated,
+            code:
+              (s.shotType ?? 'canvas') === 'canvas'
+                ? s.code
+                : buildEffectiveShotCode(s, width, height, resolveShotDurationSec(s, subtitleGapSec, subtitleLeadSec) || 4),
+            animated: s.shotType === 'image' ? (s.imageEffect ?? 'none') !== 'none' : s.animated,
             durationSec: resolveShotDurationSec(s, subtitleGapSec, subtitleLeadSec),
             audio: s.audio,
             lineAudios: s.lineAudios,

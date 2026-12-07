@@ -31,6 +31,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   mountMotionCanvasPlayer,
   type CanvasAnimTrigger,
+  type CanvasShotType,
   type CanvasSubtitleCue,
   type MotionCanvasHandle,
 } from '@/utils/motionCanvasRuntime'
@@ -38,6 +39,8 @@ import {
 const props = defineProps<{
   shotId: string
   name: string
+  shotType?: CanvasShotType
+  htmlCode?: string
   subtitle?: string
   cues?: CanvasSubtitleCue[]
   triggers?: CanvasAnimTrigger[]
@@ -66,6 +69,28 @@ const errorMsg = ref('')
 const hovering = ref(false)
 const durationSec = ref(0)
 const posterDataUrl = ref('')
+const boxWidth = ref(184)
+
+const isHtmlShot = computed(() => props.shotType === 'html')
+const htmlSrcdoc = computed(() => {
+  if (!isHtmlShot.value) return ''
+  const raw = (props.htmlCode ?? props.code ?? '').trim()
+  if (!raw) return ''
+  const baseTag = `<base href="${settings.normalizedUrl}/" />`
+  if (/^\s*(?:<!doctype|<html[\s>])/i.test(raw)) {
+    return raw.includes('<head>') ? raw.replace('<head>', `<head>${baseTag}`) : `${baseTag}${raw}`
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" />${baseTag}<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#05070c;}</style></head><body>${raw}</body></html>`
+})
+const htmlIframeStyle = computed(() => {
+  const scale = boxWidth.value / Math.max(1, props.width)
+  return {
+    width: `${props.width}px`,
+    height: `${props.height}px`,
+    transform: `scale(${scale})`,
+    transformOrigin: 'top left',
+  }
+})
 
 let handle: MotionCanvasHandle | null = null
 let mountToken = 0
@@ -116,6 +141,11 @@ async function buildPreview(forHoverPlay = false) {
   destroyHandle()
   errorMsg.value = ''
 
+  if (isHtmlShot.value) {
+    durationSec.value = props.durationSec && props.durationSec > 0 ? Number(props.durationSec.toFixed(1)) : 0
+    loading.value = false
+    return
+  }
   if (!inView.value) {
     loading.value = false
     return
@@ -248,6 +278,9 @@ function onMouseLeave() {
 
 onMounted(() => {
   const el = rootRef.value
+  if (el) {
+    boxWidth.value = el.clientWidth || 184
+  }
   if (el && typeof IntersectionObserver !== 'undefined') {
     io = new IntersectionObserver(
       (entries) => {
@@ -271,7 +304,7 @@ onMounted(() => {
 })
 
 watch(
-  () => [props.code, props.subtitle, props.animated, props.durationSec, props.width, props.height, props.fps, props.subtitleLeadMs, props.subtitleGapMs, props.background] as const,
+  () => [props.shotType, props.htmlCode, props.code, props.subtitle, props.animated, props.durationSec, props.width, props.height, props.fps, props.subtitleLeadMs, props.subtitleGapMs, props.background] as const,
   () => {
     if (inView.value) scheduleRebuild()
   },
@@ -298,16 +331,25 @@ onBeforeUnmount(() => {
     @mouseleave="onMouseLeave"
     @click.stop="emit('open-preview')"
   >
+    <!-- HTML 分镜实时缩略 iframe -->
+    <iframe
+      v-if="isHtmlShot && htmlSrcdoc"
+      :srcdoc="htmlSrcdoc"
+      sandbox="allow-scripts allow-same-origin"
+      class="pointer-events-none absolute left-0 top-0 border-0"
+      :style="htmlIframeStyle"
+    />
+
     <!-- 静态首帧快照（释放后台播放器后零开销展示） -->
     <img
-      v-if="posterDataUrl"
+      v-else-if="posterDataUrl"
       :src="posterDataUrl"
       alt=""
       class="pointer-events-none absolute inset-0 h-full w-full object-contain"
     />
 
     <!-- Motion Canvas 实时渲染画布（仅在首次出帧或悬停播放时挂载） -->
-    <div ref="stageRef" class="relative z-[1] h-full w-full" />
+    <div v-show="!isHtmlShot" ref="stageRef" class="relative z-[1] h-full w-full" />
 
     <!-- 加载态 -->
     <div

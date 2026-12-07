@@ -62,9 +62,26 @@ export interface ResolvedShotTimeline {
   totalDurationSec: number
 }
 
+export type CanvasShotType = 'canvas' | 'image' | 'video' | 'html'
+export type CanvasImageEffect = 'none' | 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right'
+
 export interface CanvasShotItem {
   id: string
   name: string
+  /** 分镜类型：canvas(默认) / image(图片+Ken Burns动效) / video(视频片段) / html(HTML界面) */
+  shotType?: CanvasShotType
+  /** 图片/视频分镜的素材 URL */
+  mediaUrl?: string
+  /** 图片分镜的推拉/平移动效 */
+  imageEffect?: CanvasImageEffect
+  /** 视频分镜是否保留原声（默认 false） */
+  keepAudio?: boolean
+  /** 视频分镜裁剪起始秒数 */
+  trimStartSec?: number
+  /** 视频分镜裁剪结束秒数（0 或留空表示不截断） */
+  trimEndSec?: number
+  /** HTML 分镜的独立 HTML/CSS/JS 源码 */
+  htmlCode?: string
   subtitle?: string
   desc: string
   attrs?: Record<string, string>
@@ -87,6 +104,100 @@ export interface CanvasShotItem {
   code: string
   lockCode?: boolean
   lockAudio?: boolean
+}
+
+/** 判断一个分镜是否具备可预览/可导出的内容 */
+export function isShotRenderable(
+  shot: Pick<CanvasShotItem, 'shotType' | 'mediaUrl' | 'htmlCode' | 'code'>,
+): boolean {
+  const t = shot.shotType ?? 'canvas'
+  if (t === 'image' || t === 'video') return Boolean((shot.mediaUrl ?? '').trim())
+  if (t === 'html') return Boolean((shot.htmlCode ?? shot.code ?? '').trim())
+  return Boolean((shot.code ?? '').trim())
+}
+
+/**
+ * 为 image / video / html 类型分镜自动生成对应的 Motion Canvas 场景代码，
+ * 让所有分镜统一走同一套时间轴、字幕、音效与多进程 GPU 导出管线。
+ */
+export function buildEffectiveShotCode(
+  shot: Pick<
+    CanvasShotItem,
+    'shotType' | 'mediaUrl' | 'imageEffect' | 'trimStartSec' | 'trimEndSec' | 'htmlCode' | 'code' | 'durationSec'
+  >,
+  width: number,
+  height: number,
+  fallbackDurationSec = 4,
+): string {
+  const t = shot.shotType ?? 'canvas'
+  if (t === 'canvas') return shot.code ?? ''
+
+  const dur = Math.max(
+    0.5,
+    typeof shot.durationSec === 'number' && Number.isFinite(shot.durationSec) && shot.durationSec > 0
+      ? shot.durationSec
+      : fallbackDurationSec,
+  )
+
+  if (t === 'image') {
+    const src = (shot.mediaUrl ?? '').trim()
+    if (!src) return ''
+    const eff = shot.imageEffect ?? 'none'
+    const panPx = Math.round(width * 0.05)
+    let animLines = `  yield* waitFor(${dur.toFixed(3)});`
+    if (eff === 'zoom-in') {
+      animLines = `  img().scale(1);\n  yield* img().scale(1.14, ${dur.toFixed(3)}, linear);`
+    } else if (eff === 'zoom-out') {
+      animLines = `  img().scale(1.14);\n  yield* img().scale(1, ${dur.toFixed(3)}, linear);`
+    } else if (eff === 'pan-left') {
+      animLines = `  img().scale(1.14);\n  img().x(${panPx});\n  yield* img().x(${-panPx}, ${dur.toFixed(3)}, linear);`
+    } else if (eff === 'pan-right') {
+      animLines = `  img().scale(1.14);\n  img().x(${-panPx});\n  yield* img().x(${panPx}, ${dur.toFixed(3)}, linear);`
+    }
+    return `import { makeScene2D, Img, Rect } from '@motion-canvas/2d';
+import { createRef, linear, waitFor } from '@motion-canvas/core';
+
+export default makeScene2D(function* (view) {
+  const img = createRef<Img>();
+  view.add(
+    <Rect width={${width}} height={${height}} clip fill="#05070c">
+      <Img ref={img} src={${JSON.stringify(src)}} width={${width}} height={${height}} />
+    </Rect>,
+  );
+${animLines}
+});`
+  }
+
+  if (t === 'video') {
+    const src = (shot.mediaUrl ?? '').trim()
+    if (!src) return ''
+    const trimStart = Math.max(0, Number(shot.trimStartSec) || 0)
+    const trimEnd = Number(shot.trimEndSec) || 0
+    const clipDur = trimEnd > trimStart ? Math.min(dur, trimEnd - trimStart) : dur
+    return `import { makeScene2D, Video, Rect } from '@motion-canvas/2d';
+import { createRef, waitFor } from '@motion-canvas/core';
+
+export default makeScene2D(function* (view) {
+  const vid = createRef<Video>();
+  view.add(
+    <Rect width={${width}} height={${height}} clip fill="#000000">
+      <Video ref={vid} src={${JSON.stringify(src)}} width={${width}} height={${height}} volume={0} />
+    </Rect>,
+  );
+  vid().seek(${trimStart.toFixed(3)});
+  vid().play();
+  yield* waitFor(${Math.max(0.5, clipDur).toFixed(3)});
+  vid().pause();
+});`
+  }
+
+  // html 类型：Motion Canvas 侧生成等长占位时间轴（实时预览用 iframe 叠层，导出由后端无头 Chrome 渲染）
+  return `import { makeScene2D } from '@motion-canvas/2d';
+import { waitFor } from '@motion-canvas/core';
+
+export default makeScene2D(function* () {
+  yield* waitFor(${dur.toFixed(3)});
+});`
 }
 
 export function getShotSubtitle(shot: Pick<CanvasShotItem, 'subtitle' | 'attrs'>): string {
@@ -1576,6 +1687,13 @@ export interface BundleHtmlVideoInput {
   scenes: Array<{
     id: string
     name: string
+    shotType?: CanvasShotType
+    mediaUrl?: string
+    imageEffect?: CanvasImageEffect
+    keepAudio?: boolean
+    trimStartSec?: number
+    trimEndSec?: number
+    htmlCode?: string
     code: string
     subtitle?: string
     animated?: boolean
@@ -1605,7 +1723,15 @@ export interface BundleHtmlVideoInput {
 export async function bundleMotionCanvasHtmlVideo(
   opts: BundleHtmlVideoInput,
 ): Promise<{ url: string; filename: string; size: number; sceneCount: number }> {
-  const validScenes = opts.scenes.filter((s) => s.code.trim())
+  const validScenes = opts.scenes
+    .filter((s) => isShotRenderable(s))
+    .map((s) => ({
+      ...s,
+      code:
+        (s.shotType ?? 'canvas') === 'canvas'
+          ? s.code
+          : buildEffectiveShotCode(s, opts.width, opts.height, s.durationSec ?? 4),
+    }))
   if (validScenes.length === 0) {
     throw new Error('至少需要 1 个非空分镜才能打包 HTML 视频')
   }

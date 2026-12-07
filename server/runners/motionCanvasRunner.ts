@@ -9,6 +9,13 @@ import { resolveFfmpeg } from './videoDownloadRunner'
 export interface MotionCanvasSceneInput {
   id: string
   name: string
+  shotType?: 'canvas' | 'image' | 'video' | 'html'
+  mediaUrl?: string
+  imageEffect?: 'none' | 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right'
+  keepAudio?: boolean
+  trimStartSec?: number
+  trimEndSec?: number
+  htmlCode?: string
   code: string
   subtitle?: string
   animated?: boolean
@@ -65,6 +72,170 @@ function escapeHtmlAttr(s: string): string {
     .replaceAll('"', '&quot;')
 }
 
+function findChromiumExe(): string | null {
+  const candidates: string[] = []
+  if (process.platform === 'win32') {
+    const pf = process.env.ProgramFiles || 'C:\\Program Files'
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+    const local = process.env.LOCALAPPDATA || ''
+    candidates.push(
+      join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      local ? join(local, 'Google', 'Chrome', 'Application', 'chrome.exe') : '',
+      join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      local ? join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe') : '',
+    )
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    )
+  } else {
+    candidates.push('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge')
+  }
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p
+  }
+  return null
+}
+
+/** 使用本机无头 Chrome/Edge 将 HTML 分镜精准渲染为指定分辨率 PNG 并写入媒体缓存 */
+async function renderHtmlShotToImageUrl(
+  rawHtml: string,
+  width: number,
+  height: number,
+  mediaBaseOrigin: string,
+  title: string,
+): Promise<string | null> {
+  const exe = findChromiumExe()
+  if (!exe) return null
+  const tmpDir = createMediaTempDir('createflow-html-shot-')
+  try {
+    const htmlPath = join(tmpDir, 'shot.html')
+    const pngPath = join(tmpDir, 'shot.png')
+    const baseTag = `<base href="${mediaBaseOrigin}/" />`
+    const fullHtml = /^\s*(?:<!doctype|<html[\s>])/i.test(rawHtml)
+      ? rawHtml.includes('<head>')
+        ? rawHtml.replace('<head>', `<head>${baseTag}`)
+        : `${baseTag}${rawHtml}`
+      : `<!doctype html><html><head><meta charset="utf-8" />${baseTag}<style>html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden;background:#05070c;}</style></head><body>${rawHtml}</body></html>`
+    writeFileSync(htmlPath, fullHtml, 'utf-8')
+    const fileUrl = `file:///${htmlPath.replace(/\\/g, '/')}`
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      const child = spawn(
+        exe,
+        [
+          '--headless=new',
+          '--disable-gpu',
+          '--hide-scrollbars',
+          '--force-device-scale-factor=1',
+          `--window-size=${width},${height}`,
+          '--virtual-time-budget=2000',
+          `--screenshot=${pngPath}`,
+          fileUrl,
+        ],
+        { windowsHide: true, stdio: 'ignore' },
+      )
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          /* ignore */
+        }
+        rejectPromise(new Error('HTML 分镜渲染超时'))
+      }, 15_000)
+      child.on('error', (err) => {
+        clearTimeout(timer)
+        rejectPromise(err)
+      })
+      child.on('close', () => {
+        clearTimeout(timer)
+        resolvePromise()
+      })
+    })
+    if (!existsSync(pngPath)) return null
+    const buf = readFileSync(pngPath)
+    return await cacheMediaBuffer({
+      buffer: buf,
+      kind: 'image',
+      mime: 'image/png',
+      prompt: title,
+      model: 'html-shot-render',
+      nodeTitle: title,
+    })
+  } catch {
+    return null
+  } finally {
+    try {
+      rmSync(tmpDir, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 后端兜底合成 image / video / html 分镜的 Motion Canvas 场景代码 */
+function synthesizeNonCanvasCode(
+  sc: MotionCanvasSceneInput,
+  width: number,
+  height: number,
+  renderedHtmlImgUrl?: string | null,
+): string {
+  const t = sc.shotType ?? 'canvas'
+  const dur = Math.max(0.5, typeof sc.durationSec === 'number' && sc.durationSec > 0 ? sc.durationSec : 4)
+  if (t === 'html') {
+    if (renderedHtmlImgUrl) {
+      return `import { makeScene2D, Img, Rect } from '@motion-canvas/2d';
+import { waitFor } from '@motion-canvas/core';
+
+export default makeScene2D(function* (view) {
+  view.add(
+    <Rect width={${width}} height={${height}} clip fill="#05070c">
+      <Img src={${JSON.stringify(renderedHtmlImgUrl)}} width={${width}} height={${height}} />
+    </Rect>,
+  );
+  yield* waitFor(${dur.toFixed(3)});
+});`
+    }
+    return `import { makeScene2D } from '@motion-canvas/2d';\nimport { waitFor } from '@motion-canvas/core';\nexport default makeScene2D(function* () { yield* waitFor(${dur.toFixed(3)}); });`
+  }
+  if (t === 'image' && sc.mediaUrl?.trim()) {
+    const src = sc.mediaUrl.trim()
+    const eff = sc.imageEffect ?? 'none'
+    const panPx = Math.round(width * 0.05)
+    let anim = `  yield* waitFor(${dur.toFixed(3)});`
+    if (eff === 'zoom-in') anim = `  img().scale(1);\n  yield* img().scale(1.14, ${dur.toFixed(3)}, linear);`
+    else if (eff === 'zoom-out') anim = `  img().scale(1.14);\n  yield* img().scale(1, ${dur.toFixed(3)}, linear);`
+    else if (eff === 'pan-left') anim = `  img().scale(1.14);\n  img().x(${panPx});\n  yield* img().x(${-panPx}, ${dur.toFixed(3)}, linear);`
+    else if (eff === 'pan-right') anim = `  img().scale(1.14);\n  img().x(${-panPx});\n  yield* img().x(${panPx}, ${dur.toFixed(3)}, linear);`
+    return `import { makeScene2D, Img, Rect } from '@motion-canvas/2d';
+import { createRef, linear, waitFor } from '@motion-canvas/core';
+export default makeScene2D(function* (view) {
+  const img = createRef<Img>();
+  view.add(<Rect width={${width}} height={${height}} clip fill="#05070c"><Img ref={img} src={${JSON.stringify(src)}} width={${width}} height={${height}} /></Rect>);
+${anim}
+});`
+  }
+  if (t === 'video' && sc.mediaUrl?.trim()) {
+    const src = sc.mediaUrl.trim()
+    const trimStart = Math.max(0, Number(sc.trimStartSec) || 0)
+    const trimEnd = Number(sc.trimEndSec) || 0
+    const clipDur = trimEnd > trimStart ? Math.min(dur, trimEnd - trimStart) : dur
+    return `import { makeScene2D, Video, Rect } from '@motion-canvas/2d';
+import { createRef, waitFor } from '@motion-canvas/core';
+export default makeScene2D(function* (view) {
+  const vid = createRef<Video>();
+  view.add(<Rect width={${width}} height={${height}} clip fill="#000000"><Video ref={vid} src={${JSON.stringify(src)}} width={${width}} height={${height}} volume={0} /></Rect>);
+  vid().seek(${trimStart.toFixed(3)});
+  vid().play();
+  yield* waitFor(${Math.max(0.5, clipDur).toFixed(3)});
+  vid().pause();
+});`
+  }
+  return sc.code
+}
+
 /**
  * Bundle all Motion Canvas scenes + `@motion-canvas/core` + `@motion-canvas/2d`
  * into a 100% self-contained standalone `.html` player and save it to media cache.
@@ -83,7 +254,12 @@ export async function bundleMotionCanvasHtml(opts: {
   sfxVolume?: number
   scenes: MotionCanvasSceneInput[]
 }): Promise<{ url: string; filename: string; size: number; sceneCount: number }> {
-  const scenes = (opts.scenes ?? []).filter((s) => s.code?.trim())
+  const scenes = (opts.scenes ?? []).filter((s) => {
+    const t = s.shotType ?? 'canvas'
+    if (t === 'image' || t === 'video') return Boolean((s.mediaUrl ?? '').trim() || s.code?.trim())
+    if (t === 'html') return Boolean((s.htmlCode ?? s.code ?? '').trim())
+    return Boolean(s.code?.trim())
+  })
   if (scenes.length === 0) {
     throw new Error('至少需要 1 个非空分镜场景才能合成 HTML')
   }
@@ -146,11 +322,22 @@ export function* atTrigger(id: string, offsetSec = 0) {
     )
 
     const preloadImageUrlSet = new Set<string>()
-    scenes.forEach((sc, idx) => {
+    for (let idx = 0; idx < scenes.length; idx += 1) {
+      const sc = scenes[idx]
+      let effectiveCode = sc.code ?? ''
+      if (sc.shotType === 'html') {
+        const htmlRaw = (sc.htmlCode ?? sc.code ?? '').trim()
+        const renderedImg = htmlRaw
+          ? await renderHtmlShotToImageUrl(htmlRaw, width, height, mediaBaseOrigin, sc.name || `分镜 ${idx + 1}`)
+          : null
+        effectiveCode = synthesizeNonCanvasCode(sc, width, height, renderedImg)
+      } else if ((sc.shotType === 'image' || sc.shotType === 'video') && !effectiveCode.trim()) {
+        effectiveCode = synthesizeNonCanvasCode(sc, width, height)
+      }
       // 将分镜代码中的相对 `/api/media/...` 统一重写为完整绝对 URL（`http://127.0.0.1:8188/api/media/...`），
       // 避免在 `iframe.srcdoc`（location.href === 'about:srcdoc'）或本地 `file://` 打开时
       // `@motion-canvas/2d` `Img` 调用 `new URL(src, window.location.href)` 报 `Invalid base URL`
-      const normalizedCode = sc.code.replace(
+      const normalizedCode = effectiveCode.replace(
         /(["'`])(\/api\/media\/[A-Za-z0-9_.-]+(?:\?[^"'`]*)?)\1/g,
         (_m, q: string, rel: string) => `${q}${mediaBaseOrigin}${rel}${q}`,
       )
@@ -164,10 +351,11 @@ export function* atTrigger(id: string, offsetSec = 0) {
       const file = join(stageDir, `scene_${idx}.tsx`)
       writeFileSync(file, normalizedCode, 'utf-8')
       sceneImports.push(`import scene_${idx} from './scene_${idx}.tsx';`)
+      const resolvedAnimated = sc.shotType === 'html' ? false : sc.animated === false ? false : true
       sceneDefs.push(
-        `{ id: ${JSON.stringify(sc.id || `s${idx + 1}`)}, name: ${JSON.stringify(sc.name || `分镜 ${idx + 1}`)}, subtitle: ${JSON.stringify((sc.subtitle ?? '').trim())}, animated: ${sc.animated === false ? 'false' : 'true'}, durationSec: ${typeof sc.durationSec === 'number' && Number.isFinite(sc.durationSec) && sc.durationSec > 0 ? sc.durationSec : 0}, audio: ${JSON.stringify((sc.audio ?? '').trim())}, lineAudios: ${JSON.stringify(Array.isArray(sc.lineAudios) ? sc.lineAudios : [])}, sfx: ${JSON.stringify((sc.sfx ?? '').trim())}, sfxVolume: ${typeof sc.sfxVolume === 'number' && Number.isFinite(sc.sfxVolume) ? Math.max(0, Math.min(1, sc.sfxVolume)) : 'undefined'}, cues: ${JSON.stringify(Array.isArray(sc.cues) ? sc.cues : [])}, triggers: ${JSON.stringify(Array.isArray(sc.triggers) ? sc.triggers : [])}, raw: scene_${idx} }`,
+        `{ id: ${JSON.stringify(sc.id || `s${idx + 1}`)}, name: ${JSON.stringify(sc.name || `分镜 ${idx + 1}`)}, shotType: ${JSON.stringify(sc.shotType || 'canvas')}, mediaUrl: ${JSON.stringify((sc.mediaUrl ?? '').trim())}, keepAudio: ${sc.keepAudio === true ? 'true' : 'false'}, trimStartSec: ${typeof sc.trimStartSec === 'number' && Number.isFinite(sc.trimStartSec) && sc.trimStartSec > 0 ? sc.trimStartSec : 0}, trimEndSec: ${typeof sc.trimEndSec === 'number' && Number.isFinite(sc.trimEndSec) && sc.trimEndSec > 0 ? sc.trimEndSec : 0}, subtitle: ${JSON.stringify((sc.subtitle ?? '').trim())}, animated: ${resolvedAnimated ? 'true' : 'false'}, durationSec: ${typeof sc.durationSec === 'number' && Number.isFinite(sc.durationSec) && sc.durationSec > 0 ? sc.durationSec : 0}, audio: ${JSON.stringify((sc.audio ?? '').trim())}, lineAudios: ${JSON.stringify(Array.isArray(sc.lineAudios) ? sc.lineAudios : [])}, sfx: ${JSON.stringify((sc.sfx ?? '').trim())}, sfxVolume: ${typeof sc.sfxVolume === 'number' && Number.isFinite(sc.sfxVolume) ? Math.max(0, Math.min(1, sc.sfxVolume)) : 'undefined'}, cues: ${JSON.stringify(Array.isArray(sc.cues) ? sc.cues : [])}, triggers: ${JSON.stringify(Array.isArray(sc.triggers) ? sc.triggers : [])}, raw: scene_${idx} }`,
       )
-    })
+    }
 
     const entryFile = join(stageDir, 'entry.ts')
     const entrySource = `
@@ -515,6 +703,20 @@ async function boot() {
       if (sc.sfx) {
         tracks.push({ url: sc.sfx, startSec, volume: Math.max(0, Math.min(3, CONFIG.sfxVolume * mv)) });
       }
+      // 视频分镜若勾选「保留原声」，将裁剪后的原视频音轨同步混入导出 MP4
+      if (sc.shotType === 'video' && sc.keepAudio && sc.mediaUrl) {
+        const durLimit = tl?.totalDurationSec || sc.durationSec || 0;
+        const trimStart = Math.max(0, Number(sc.trimStartSec) || 0);
+        const explicitEnd = Number(sc.trimEndSec) || 0;
+        const trimEnd = explicitEnd > trimStart ? explicitEnd : (durLimit > 0 ? trimStart + durLimit : 0);
+        tracks.push({
+          url: sc.mediaUrl,
+          startSec,
+          volume: mv,
+          ...(trimStart > 0 ? { trimStartSec: trimStart } : {}),
+          ...(trimEnd > trimStart ? { trimEndSec: trimEnd } : {}),
+        } as any);
+      }
     });
     return tracks;
   }
@@ -574,6 +776,32 @@ async function boot() {
         await player.playback.seek(frame);
         if (player.playback.currentScene) {
           await stage.render(player.playback.currentScene, player.playback.previousScene);
+          // 视频分镜导出逐帧等待内部 <video> 解码就绪，避免高速跳帧出现黑帧/卡帧
+          if (sceneCfg && sceneCfg.shotType === 'video') {
+            const vids = Array.from(document.querySelectorAll('video'));
+            const pending = vids.filter((v) => v.seeking || v.readyState < 2);
+            if (pending.length > 0) {
+              await Promise.all(
+                pending.map(
+                  (v) =>
+                    new Promise<void>((res) => {
+                      let done = false;
+                      const finish = () => {
+                        if (done) return;
+                        done = true;
+                        v.removeEventListener('seeked', finish);
+                        v.removeEventListener('canplay', finish);
+                        res();
+                      };
+                      v.addEventListener('seeked', finish, { once: true });
+                      v.addEventListener('canplay', finish, { once: true });
+                      setTimeout(finish, 1200);
+                    }),
+                ),
+              );
+              await stage.render(player.playback.currentScene, player.playback.previousScene);
+            }
+          }
         }
         lastRenderedFrame = frame;
         lastStaticSceneIdx = sceneCfg && sceneCfg.animated === false ? sIdx : -1;
@@ -1366,7 +1594,14 @@ export async function muxH264AnnexBToMp4(opts: {
   fps: number
   frameCount: number
   title?: string
-  audioTracks?: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }>
+  audioTracks?: Array<{
+    url: string
+    startSec: number
+    volume?: number
+    loop?: boolean
+    trimStartSec?: number
+    trimEndSec?: number
+  }>
 }): Promise<{ url: string; filename: string; size: number; frameCount: number; durationSec: number }> {
   if (!opts.h264Buffer || opts.h264Buffer.byteLength === 0) {
     throw new Error('GPU 编码输出为空，无法封装 MP4')
@@ -1387,7 +1622,14 @@ export async function muxH264AnnexBToMp4(opts: {
     const outPath = join(dir, 'output.mp4')
     writeFileSync(h264Path, opts.h264Buffer)
 
-    const resolvedAudio: Array<{ path: string; startMs: number; volume: number; loop: boolean }> = []
+    const resolvedAudio: Array<{
+      path: string
+      startMs: number
+      volume: number
+      loop: boolean
+      trimStartSec?: number
+      trimEndSec?: number
+    }> = []
     if (Array.isArray(opts.audioTracks)) {
       for (const t of opts.audioTracks) {
         const rawUrl = String(t?.url ?? '').trim()
@@ -1404,6 +1646,14 @@ export async function muxH264AnnexBToMp4(opts: {
             startMs: Math.max(0, Math.round((Number(t.startSec) || 0) * 1000)),
             volume: vol,
             loop: t.loop === true,
+            trimStartSec:
+              typeof t.trimStartSec === 'number' && Number.isFinite(t.trimStartSec) && t.trimStartSec > 0
+                ? t.trimStartSec
+                : undefined,
+            trimEndSec:
+              typeof t.trimEndSec === 'number' && Number.isFinite(t.trimEndSec) && t.trimEndSec > 0
+                ? t.trimEndSec
+                : undefined,
           })
         }
       }
@@ -1462,6 +1712,12 @@ export async function muxH264AnnexBToMp4(opts: {
         const inIdx = i + 1
         const lbl = `a${i}`
         const parts: string[] = []
+        if (a.trimStartSec !== undefined || a.trimEndSec !== undefined) {
+          const trimParts: string[] = []
+          if (a.trimStartSec !== undefined) trimParts.push(`start=${a.trimStartSec.toFixed(3)}`)
+          if (a.trimEndSec !== undefined) trimParts.push(`end=${a.trimEndSec.toFixed(3)}`)
+          parts.push(`atrim=${trimParts.join(':')}`, 'asetpts=PTS-STARTPTS')
+        }
         if (a.volume !== 1) parts.push(`volume=${a.volume.toFixed(2)}`)
         if (a.startMs > 0) parts.push(`adelay=${a.startMs}|${a.startMs}`)
         parts.push('aformat=sample_rates=44100:channel_layouts=stereo')
