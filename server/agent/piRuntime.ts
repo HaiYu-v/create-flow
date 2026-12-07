@@ -699,6 +699,7 @@ export async function piRunAgent(opts: {
   const loopConfig = {
     model: opts.bundle.model,
     apiKey: opts.bundle.apiKey,
+    toolExecution: 'parallel' as const,
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>
@@ -918,6 +919,9 @@ export function buildPiSystemPrompt(opts: PiSystemPromptOptions = {}): string {
       rules.push(normalized)
     }
     for (const r of opts.promptGuidelines ?? []) addRule(r)
+    addRule(
+      '多个互不依赖的工具调用务必在同一轮回复中一次性并发发出（底层自动并行执行），不要逐个串行等待；有批量工具时优先批量调用，多条复杂独立任务优先调用 run_subtasks 并发执行',
+    )
     addRule('Be concise in your responses')
     addRule('Show file paths clearly when working with files')
     promptSections.rules = rules.map((r) => `- ${r}`).join('\n')

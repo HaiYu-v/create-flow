@@ -1105,9 +1105,14 @@ export class ReactAgentRunner {
   protected async buildSystemPrompt(): Promise<string> {
     if (this.systemPromptTools.length > 0) {
       const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
+      const parallelHint =
+        Object.keys(this.builtTools).length > 0 && !override.includes('并发')
+          ? '【执行效率】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务可用 run_subtasks 并发执行。'
+          : ''
       return buildPiSystemPrompt({
         forceSystemPrompt: [
           override,
+          parallelHint,
           this.ctx.systemPromptExtra?.trim() || '',
           this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
         ]
