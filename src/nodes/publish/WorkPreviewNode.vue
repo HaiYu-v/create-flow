@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Bookmark,
   ChevronLeft,
@@ -196,9 +196,15 @@ const tags = computed<string[]>(() => {
   return parseTagList(String(props.data.widgets.tags ?? ''))
 })
 
-const cover = computed(
-  () => runtimePayload.value?.cover?.trim() || readUpstreamCover(),
-)
+const cover = computed(() => {
+  const raw = runtimePayload.value?.cover?.trim() || readUpstreamCover()
+  if (!raw) return ''
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .find(Boolean)
+  return firstLine ? resolveMediaSrc(firstLine) : ''
+})
 
 const mediaList = computed<string[]>(() => {
   const raw =
@@ -240,6 +246,12 @@ const videoRef = ref<HTMLVideoElement | null>(null)
 const isPlaying = ref(false)
 const videoCurrent = ref(0)
 const videoDuration = ref(0)
+
+watch(activeMedia, () => {
+  isPlaying.value = false
+  videoCurrent.value = 0
+  videoDuration.value = 0
+})
 
 const videoProgress = computed(() =>
   videoDuration.value > 0 ? Math.min(100, (videoCurrent.value / videoDuration.value) * 100) : 0,
@@ -460,8 +472,9 @@ const previewZoomStyle = computed(() => ({
               ref="videoRef"
               :src="activeMedia"
               :poster="cover || undefined"
+              preload="metadata"
               playsinline
-              class="size-full object-cover"
+              class="size-full object-contain"
               @play="isPlaying = true"
               @pause="isPlaying = false"
               @ended="isPlaying = false"
@@ -605,8 +618,9 @@ const previewZoomStyle = computed(() => ({
             ref="videoRef"
             :src="activeMedia"
             :poster="cover || undefined"
+            preload="metadata"
             playsinline
-            class="size-full object-cover"
+            class="size-full object-contain"
             @play="isPlaying = true"
             @pause="isPlaying = false"
             @ended="isPlaying = false"
@@ -671,7 +685,7 @@ const previewZoomStyle = computed(() => ({
               <span>已关联推荐商品 · 点击查看</span>
             </div>
             <div class="text-[10.5px] font-semibold">@{{ author }}</div>
-            <div v-if="title" class="mt-0.5 text-[10px] font-medium leading-snug text-white/95">
+            <div v-if="title" class="mt-0.5 line-clamp-2 text-[10px] font-medium leading-snug text-white/95">
               {{ title }}
             </div>
             <div v-if="content" class="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-white/85">
@@ -835,7 +849,13 @@ const previewZoomStyle = computed(() => ({
             </div>
             <div class="min-h-0 flex-1 overflow-y-auto p-4">
               <div v-if="activeIsVideo" class="mb-3 overflow-hidden rounded-xl bg-black">
-                <video :src="activeMedia" :poster="cover || undefined" controls class="max-h-[420px] w-full object-contain" />
+                <video
+                  :src="activeMedia"
+                  :poster="cover || undefined"
+                  preload="metadata"
+                  controls
+                  class="max-h-[65vh] w-full object-contain"
+                />
               </div>
               <div v-else-if="activeIsHtml" class="mb-3 h-[420px] overflow-hidden rounded-xl bg-black">
                 <HtmlFrame :key="activeMedia" :src="activeMedia" title="HTML 视频预览" :fill="true" />
