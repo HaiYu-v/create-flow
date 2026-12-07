@@ -385,6 +385,10 @@ export const useTaskStore = defineStore('task', () => {
 
         if (token !== runToken) return
         step.params = { ...(step.params ?? {}), prebuiltHtmlUrl: res.htmlUrl, videoUrl: res.url }
+        // 视频已在前端渲染完成，强制走自动执行将新渲染的 VIDEO/HTML 透传给下游，避免节点设为外部 Agent 时卡在等待 MCP 认领
+        if (step.executor === 'agent') {
+          step.executor = 'auto'
+        }
         if (step.cachedOutputs) {
           step.cachedOutputs = {
             ...step.cachedOutputs,
@@ -392,6 +396,7 @@ export const useTaskStore = defineStore('task', () => {
             ...(res.htmlUrl ? { HTML: res.htmlUrl } : {}),
           }
         }
+        graph.updateWidget(step.id, 'videoUrl', res.url)
         if (node) {
           node.data.outputs = {
             ...(node.data.outputs ?? {}),
