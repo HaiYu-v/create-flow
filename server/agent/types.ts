@@ -82,6 +82,8 @@ export interface AgentToolRecord {
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
   locked?: boolean
+  /** 在已连接工具里勾选「只读」后为 true（仅可读取，禁止修改） */
+  readOnly?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -238,6 +240,7 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     locked: boolean
+    readOnly?: boolean
     usageNote?: string
     visualConfig: string
     content: string

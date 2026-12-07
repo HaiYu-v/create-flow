@@ -25,6 +25,8 @@ const props = withDefaults(
     toolBadgeClass: (kind: NodeKind) => string
     getToolNote: (toolNodeId: string) => string
     setToolNote: (toolNodeId: string, note: string) => void
+    isToolReadOnly?: (toolNodeId: string) => boolean
+    setToolReadOnly?: (toolNodeId: string, readOnly: boolean) => void
     emptyText?: string
   }>(),
   {
@@ -80,10 +82,15 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'shell-cli') return '命令行'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
+  if (kind === 'task-list') return '任务列表'
   if (kind === 'vector-kb') return '知识库'
   if (kind === 'api-request') return 'API'
   if (kind === 'video-read') return '读视频'
   return '节点'
+}
+
+function supportsReadOnlyToggle(kind: NodeKind): boolean {
+  return kind === 'json-preview' || kind === 'task-list'
 }
 
 function onNoteUpdate(toolId: string, value: string) {
@@ -143,14 +150,28 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
                 <span class="truncate font-medium text-ui-100" :title="t.name">{{ t.name }}</span>
               </div>
-              <span
-                v-if="t.locked"
-                class="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-warn"
-                title="已锁定（只读）"
-              >
-                <Lock :size="9" />
-                只读
-              </span>
+              <div class="flex shrink-0 items-center gap-1.5">
+                <label
+                  v-if="supportsReadOnlyToggle(t.kind) && setToolReadOnly"
+                  class="flex cursor-pointer items-center gap-1 text-[9.5px] text-ui-300"
+                  title="开启后当前智能体仅可读取该工具数据，不可新增、修改或删除"
+                >
+                  <span>只读</span>
+                  <a-switch
+                    size="small"
+                    :checked="Boolean(isToolReadOnly?.(t.id))"
+                    @update:checked="(val: boolean | string | number) => setToolReadOnly?.(t.id, Boolean(val))"
+                  />
+                </label>
+                <span
+                  v-else-if="t.locked"
+                  class="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-warn"
+                  title="已锁定（只读）"
+                >
+                  <Lock :size="9" />
+                  只读
+                </span>
+              </div>
             </div>
 
             <a-input

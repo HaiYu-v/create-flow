@@ -281,6 +281,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
       },
     })
 
+    if (host.taskListTools.some((t) => !t.locked)) {
     tools.batch_create_tasks = tool({
       description:
         '向已连入「任务列表」中批量新增任务（1~200 条单事务原子写入；无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
@@ -396,6 +397,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         return { ok: true, ...res }
       },
     })
+    }
   }
 
 

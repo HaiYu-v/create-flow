@@ -15,6 +15,7 @@ export interface AgentToolEntry {
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
   locked?: boolean
+  readOnly?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -107,11 +108,27 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
     }
 
+    let toolReadOnlyMap: Record<string, boolean> = {}
+    const rawToolReadOnly = agentNode.data.widgets?.toolReadOnly
+    if (typeof rawToolReadOnly === 'string' && rawToolReadOnly.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolReadOnly) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) toolReadOnlyMap[k] = true
+          }
+        }
+      } catch {
+        toolReadOnlyMap = {}
+      }
+    }
+
     const entries: AgentToolEntry[] = []
     for (const edge of incoming) {
       const src = byId.get(edge.source)
       if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
       const usageNote = typeof toolNotesMap[src.id] === 'string' ? toolNotesMap[src.id].trim() || undefined : undefined
+      const toolReadOnly = toolReadOnlyMap[src.id] === true
 
       agentToolEdgeIds.add(edge.id)
       // Also mark any companion VISUAL_CONFIG edge from this source node to an api-filter node
@@ -283,6 +300,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true || configLocked,
+          ...(toolReadOnly ? { readOnly: true } : {}),
           visualConfig: rawVisualConfig,
           content: curJsonContent,
           forwardedInputs: {},
@@ -311,7 +329,8 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          locked: src.data.locked === true,
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
           taskTableName: String(src.data.widgets?.tableName ?? '').trim() || `task-${src.id}`,
           forwardedInputs: {},
         })

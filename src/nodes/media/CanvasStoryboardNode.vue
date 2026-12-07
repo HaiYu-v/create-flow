@@ -72,7 +72,7 @@ const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const { connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
+const { connectedTools, toolBadgeClass, getToolNote, setToolNote, isToolReadOnly, setToolReadOnly } = useReactNode(
   () => props.id,
   () => props.data,
   { toolHandles: ['tools'], preferOnlineModel: true },
@@ -1421,6 +1421,8 @@ async function handleRenderVideo() {
         :tool-badge-class="toolBadgeClass"
         :get-tool-note="getToolNote"
         :set-tool-note="setToolNote"
+        :is-tool-read-only="isToolReadOnly"
+        :set-tool-read-only="setToolReadOnly"
         empty-text="暂未连入工具"
       />
     </template>

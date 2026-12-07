@@ -72,19 +72,25 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       return { serialized: JSON.stringify(base), merged: base }
     }
 
-    tools.show_json_preview = tool({
-      description:
-        '将结构化 JSON 数据推送到已连入的「JSON 预览」节点进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）；若该节点未锁定，也可通过 visualConfig 一并配置表格列字段。',
-      inputSchema: z.object({
-        previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
-        data: z.string().describe('严格合法的 JSON 字符串（数组或对象）'),
-        visualConfig: visualConfigPatchSchema
-          .optional()
-          .describe('可选的表格配置（节点已锁定时会被忽略，仅更新 JSON 数据）'),
-      }),
-      execute: async ({ previewName, data, visualConfig }) => {
-        const target = resolveJsonPreview(previewName)
-        if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+    const hasWritableJsonPreview = host.jsonPreviewTools.some((j) => !j.readOnly)
+
+    if (hasWritableJsonPreview) {
+      tools.show_json_preview = tool({
+        description:
+          '将结构化 JSON 数据推送到已连入的「JSON 预览」节点进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）；若该节点未锁定，也可通过 visualConfig 一并配置表格列字段。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          data: z.string().describe('严格合法的 JSON 字符串（数组或对象）'),
+          visualConfig: visualConfigPatchSchema
+            .optional()
+            .describe('可选的表格配置（节点已锁定时会被忽略，仅更新 JSON 数据）'),
+        }),
+        execute: async ({ previewName, data, visualConfig }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          if (target.readOnly) {
+            return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+          }
         const parsed = extractStrictJson(data)
         if (!parsed.ok) {
           return {
@@ -140,6 +146,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ previewName, ...patch }) => {
         const target = resolveJsonPreview(previewName)
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+        if (target.readOnly) {
+          return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
         if (target.locked) {
           return {
             ok: false,
@@ -160,6 +169,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
       },
     })
+    }
 
     // Helper: 定位 JSON 预览中的目标数组（支持根数组 [...] 或 visualConfig.sourcePath 指定的嵌套数组）
     const getArrayContainer = (target: { content: string; visualConfig: string }) => {
@@ -266,19 +276,23 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       },
     })
 
-    tools.add_json_preview_items = tool({
-      description:
-        '向「JSON 预览」节点的现有列表中增量新增 1 条或多条记录（保留原有数据，不清空）。支持追加到末尾或指定 1-based 插入位置。',
-      inputSchema: z.object({
-        previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
-        items: z
-          .union([z.array(z.unknown()), z.string()])
-          .describe('要新增的记录数组（推荐对象数组 [...]，也支持 JSON 字符串）'),
-        insertAt: z.number().int().min(1).optional().describe('可选：1-based 插入位置；省略则追加到末尾'),
-      }),
-      execute: async ({ previewName, items, insertAt }) => {
-        const target = resolveJsonPreview(previewName)
-        if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+    if (hasWritableJsonPreview) {
+      tools.add_json_preview_items = tool({
+        description:
+          '向「JSON 预览」节点的现有列表中增量新增 1 条或多条记录（保留原有数据，不清空）。支持追加到末尾或指定 1-based 插入位置。',
+        inputSchema: z.object({
+          previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
+          items: z
+            .union([z.array(z.unknown()), z.string()])
+            .describe('要新增的记录数组（推荐对象数组 [...]，也支持 JSON 字符串）'),
+          insertAt: z.number().int().min(1).optional().describe('可选：1-based 插入位置；省略则追加到末尾'),
+        }),
+        execute: async ({ previewName, items, insertAt }) => {
+          const target = resolveJsonPreview(previewName)
+          if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+          if (target.readOnly) {
+            return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+          }
         let toAdd: unknown[] = []
         if (typeof items === 'string') {
           const parsed = extractStrictJson(items)
@@ -319,6 +333,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ previewName, index, matchField, matchValue, patch, replace }) => {
         const target = resolveJsonPreview(previewName)
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+        if (target.readOnly) {
+          return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
         let patchObj: unknown = patch
         if (typeof patch === 'string') {
           const parsed = extractStrictJson(patch)
@@ -370,6 +387,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ previewName, indices, matchField, matchValue }) => {
         const target = resolveJsonPreview(previewName)
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+        if (target.readOnly) {
+          return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
         const { list, setList } = getArrayContainer(target)
         const idxSet = new Set((indices ?? []).map((n) => n - 1))
         let deleted = 0
@@ -407,12 +427,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ previewName }) => {
         const target = resolveJsonPreview(previewName)
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
+        if (target.readOnly) {
+          return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
         const { setList } = getArrayContainer(target)
         saveJsonContainer(target, setList([]))
         host.pushLog(`[JSON预览] 已清空「${target.name}」数据`)
         return { ok: true, previewName: target.name, total: 0 }
       },
     })
+    }
   }
 
 

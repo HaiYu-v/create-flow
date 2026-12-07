@@ -65,6 +65,7 @@ export class ReactAgentRunner {
     nodeId: string
     name: string
     locked: boolean
+    readOnly?: boolean
     usageNote?: string
     visualConfig: string
     content: string
@@ -293,6 +294,7 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           locked: t.locked === true || cfgLocked,
+          readOnly: t.readOnly === true,
           usageNote: t.usageNote?.trim() || undefined,
           visualConfig: rawCfg,
           content: String(t.content ?? '').trim(),
@@ -322,7 +324,7 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           tableName: String(t.taskTableName ?? '').trim() || t.name,
-          locked: t.locked === true,
+          locked: t.locked === true || t.readOnly === true,
           usageNote: t.usageNote?.trim() || undefined,
         })
       } else if (t.toolKind === 'text-tree') {
@@ -762,6 +764,7 @@ export class ReactAgentRunner {
   private describeJsonPreviewTool(j: {
     name: string
     locked: boolean
+    readOnly?: boolean
     usageNote?: string
     visualConfig: string
     content: string
@@ -778,6 +781,15 @@ export class ReactAgentRunner {
       } catch {
         /* ignore */
       }
+    }
+    if (j.readOnly) {
+      const roLines = [
+        `### JSON 预览 · ${j.name}`,
+        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**只读（仅可读取，禁止修改或清空）**`,
+        `- **调用**：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+      ]
+      if (j.usageNote) roLines.push(`- **使用备注**：${j.usageNote}`)
+      return roLines.join('\n')
     }
     const details = [
       `### JSON 预览 · ${j.name}`,

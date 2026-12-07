@@ -180,6 +180,38 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolNotes', JSON.stringify(next))
   }
 
+  const toolReadOnlyMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets.toolReadOnly
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function isToolReadOnly(toolNodeId: string): boolean {
+    return toolReadOnlyMap.value[toolNodeId] === true
+  }
+
+  function setToolReadOnly(toolNodeId: string, readOnly: boolean) {
+    const next = { ...toolReadOnlyMap.value }
+    if (readOnly) {
+      next[toolNodeId] = true
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolReadOnly', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -191,5 +223,7 @@ export function useReactNode(
     toolNotes,
     getToolNote,
     setToolNote,
+    isToolReadOnly,
+    setToolReadOnly,
   }
 }

@@ -28,6 +28,8 @@ const {
   toolBadgeClass,
   getToolNote,
   setToolNote,
+  isToolReadOnly,
+  setToolReadOnly,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -49,6 +51,8 @@ const parallelTools = computed({
         :tool-badge-class="toolBadgeClass"
         :get-tool-note="getToolNote"
         :set-tool-note="setToolNote"
+        :is-tool-read-only="isToolReadOnly"
+        :set-tool-read-only="setToolReadOnly"
       >
         <template #header-extra>
           <slot name="header-extra" />
