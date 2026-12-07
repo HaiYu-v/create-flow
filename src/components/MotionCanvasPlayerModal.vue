@@ -33,6 +33,7 @@ const props = defineProps<{
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
+  masterVolume?: number
   bgmVolume?: number
   sfxVolume?: number
   initialShowCode?: boolean
@@ -98,12 +99,17 @@ function stopAllAudio() {
   currentSfxKey = ''
 }
 
+function getMasterVol(): number {
+  const n = props.masterVolume
+  return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : 1
+}
+
 function initBgmAudio() {
   const src = resolveAudioSrc(props.bgmUrl)
   if (!src) return
   const el = new Audio(src)
   el.loop = true
-  el.volume = Math.max(0, Math.min(1, props.bgmVolume ?? 0.22))
+  el.volume = Math.max(0, Math.min(1, (props.bgmVolume ?? 0.22) * getMasterVol()))
   el.muted = muted.value
   bgmEl = el
 }
@@ -112,11 +118,12 @@ function syncAudioWithTimeline(frame: number, forceSeek = false) {
   if (!timelineReady) return
   const fpsVal = Math.max(1, props.fps)
   const isPlaying = !paused.value
+  const masterVol = getMasterVol()
 
   // 1. BGM 同步
   if (bgmEl) {
     bgmEl.muted = muted.value
-    bgmEl.volume = Math.max(0, Math.min(1, props.bgmVolume ?? 0.22))
+    bgmEl.volume = Math.max(0, Math.min(1, (props.bgmVolume ?? 0.22) * masterVol))
     if (isPlaying) {
       if (forceSeek && Number.isFinite(bgmEl.duration) && bgmEl.duration > 0) {
         bgmEl.currentTime = (frame / fpsVal) % bgmEl.duration
@@ -166,7 +173,7 @@ function syncAudioWithTimeline(frame: number, forceSeek = false) {
       }
       voiceEl = new Audio(voiceSrc)
       voiceEl.muted = muted.value
-      voiceEl.volume = 1
+      voiceEl.volume = Math.max(0, Math.min(1, masterVol))
       currentVoiceSrc = voiceKey
       try {
         voiceEl.currentTime = voiceLocalOffset
@@ -235,7 +242,7 @@ function syncAudioWithTimeline(frame: number, forceSeek = false) {
       }
       sfxEl = new Audio(activeSfxSrc)
       sfxEl.muted = muted.value
-      sfxEl.volume = Math.max(0, Math.min(1, activeSfxVol))
+      sfxEl.volume = Math.max(0, Math.min(1, activeSfxVol * masterVol))
       currentSfxKey = activeSfxKey
       if (activeSfxOffset < 0.5 && isPlaying) {
         void sfxEl.play().catch(() => {})

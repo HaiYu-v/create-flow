@@ -904,6 +904,11 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
       const subtitleGapMs = Number(step.params?.subtitleGapMs ?? 200)
       const background = paramStr(step, 'background') || undefined
       const bgmUrl = paramStr(step, 'bgmUrl') || undefined
+      const masterVolRaw = step.params?.masterVolume
+      const masterVolume =
+        masterVolRaw !== '' && masterVolRaw !== null && masterVolRaw !== undefined && Number.isFinite(Number(masterVolRaw))
+          ? Math.max(0, Math.min(2, Number(masterVolRaw)))
+          : 1
       const bgmVolRaw = step.params?.bgmVolume
       const bgmVolume =
         bgmVolRaw !== '' && bgmVolRaw !== null && bgmVolRaw !== undefined && Number.isFinite(Number(bgmVolRaw))
@@ -929,6 +934,7 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
           subtitleGapMs: Number.isFinite(subtitleGapMs) && subtitleGapMs >= 0 ? subtitleGapMs : 200,
           background,
           bgmUrl,
+          masterVolume,
           bgmVolume,
           sfxVolume,
           scenes,

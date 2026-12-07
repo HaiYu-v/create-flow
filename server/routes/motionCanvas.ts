@@ -48,6 +48,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         subtitleGapMs?: number
         background?: string
         bgmUrl?: string
+        masterVolume?: number
         bgmVolume?: number
         sfxVolume?: number
         scenes?: MotionCanvasSceneInput[]
@@ -61,6 +62,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         subtitleGapMs: body?.subtitleGapMs,
         background: body?.background,
         bgmUrl: body?.bgmUrl,
+        masterVolume: body?.masterVolume,
         bgmVolume: body?.bgmVolume,
         sfxVolume: body?.sfxVolume,
         scenes: Array.isArray(body?.scenes) ? body.scenes : [],

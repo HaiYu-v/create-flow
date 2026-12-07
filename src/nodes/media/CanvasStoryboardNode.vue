@@ -173,6 +173,7 @@ function buildGitCanvasPayload() {
     subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
     bgmUrl: bgmUrl.value,
+    masterVolume: masterVolume.value,
     bgmVolume: bgmVolume.value,
     sfxVolume: sfxVolume.value,
     items: items.value,
@@ -287,6 +288,7 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
         subtitleLeadMs?: number
         subtitleGapMs?: number
         bgmUrl?: string
+        masterVolume?: number
         bgmVolume?: number
         sfxVolume?: number
       }
@@ -301,6 +303,7 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
     if (typeof data.settings?.subtitleLeadMs === 'number') subtitleLeadMs.value = data.settings.subtitleLeadMs
     if (typeof data.settings?.subtitleGapMs === 'number') subtitleGapMs.value = data.settings.subtitleGapMs
     if (typeof data.settings?.bgmUrl === 'string') bgmUrl.value = data.settings.bgmUrl
+    if (typeof data.settings?.masterVolume === 'number') masterVolume.value = data.settings.masterVolume
     if (typeof data.settings?.bgmVolume === 'number') bgmVolume.value = data.settings.bgmVolume
     if (typeof data.settings?.sfxVolume === 'number') sfxVolume.value = data.settings.sfxVolume
     toast.push('success', `已回滚到版本 ${shortHash}`, `已恢复 ${data.items.length} 个分镜`)
@@ -373,6 +376,22 @@ const bgmUrl = computed({
   set: (v: string) => graph.updateWidget(props.id, 'bgmUrl', v),
 })
 
+const masterVolume = computed({
+  get: () => {
+    const raw = props.data.widgets.masterVolume
+    if (raw === undefined || raw === null || raw === '') return 1
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= 0 ? Math.min(2, n) : 1
+  },
+  set: (v: number) => {
+    const clamped = Math.max(0, Math.min(2, v))
+    graph.updateWidget(props.id, 'masterVolume', clamped)
+    if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
+      previewAudioEl.volume = Math.max(0, Math.min(1, bgmVolume.value * clamped))
+    }
+  },
+})
+
 const bgmVolume = computed({
   get: () => {
     const raw = props.data.widgets.bgmVolume
@@ -380,7 +399,13 @@ const bgmVolume = computed({
     const n = Number(raw)
     return Number.isFinite(n) && n >= 0 ? Math.min(1, n) : 0.22
   },
-  set: (v: number) => graph.updateWidget(props.id, 'bgmVolume', Math.max(0, Math.min(1, v))),
+  set: (v: number) => {
+    const clamped = Math.max(0, Math.min(1, v))
+    graph.updateWidget(props.id, 'bgmVolume', clamped)
+    if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
+      previewAudioEl.volume = Math.max(0, Math.min(1, clamped * masterVolume.value))
+    }
+  },
 })
 
 const sfxVolume = computed({
@@ -964,6 +989,7 @@ function buildCanvasChatExtra() {
       height: parsedSize.value.height,
       fps: fps.value,
       bgmUrl: bgmUrl.value || undefined,
+      masterVolume: masterVolume.value,
       bgmVolume: bgmVolume.value,
       script: resolveHandleText('script'),
       prompt: resolveHandleText('prompt'),
@@ -1088,6 +1114,7 @@ const contentSignature = computed(() =>
     props.data.widgets.subtitleLeadMs ?? '',
     props.data.widgets.subtitleGapMs ?? '',
     props.data.widgets.bgmUrl ?? '',
+    props.data.widgets.masterVolume ?? '',
     props.data.widgets.bgmVolume ?? '',
     props.data.widgets.sfxVolume ?? '',
   ]),
@@ -1175,6 +1202,7 @@ function buildHtmlVideoBundlePayload() {
     subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
     bgmUrl: bgmUrl.value || undefined,
+    masterVolume: masterVolume.value,
     bgmVolume: bgmVolume.value,
     sfxVolume: sfxVolume.value,
     scenes: items.value.map((s) => ({
@@ -1331,6 +1359,24 @@ async function handleRenderVideo() {
               </div>
             </div>
 
+            <!-- 全局音量 -->
+            <div class="flex flex-col gap-0.5">
+              <div class="flex items-center justify-between text-[9px] text-ui-500">
+                <span>全局音量</span>
+                <span class="mono text-[8.5px] text-ui-400">{{ Math.round(masterVolume * 100) }}%</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="2"
+                step="0.05"
+                :value="masterVolume"
+                class="w-full cursor-pointer accent-amber-400"
+                title="整体调节配音、BGM 和音效的总音量（0%–200%）"
+                @input="masterVolume = Number(($event.target as HTMLInputElement).value)"
+              />
+            </div>
+
             <!-- 全片背景音乐（BGM） -->
             <div class="flex flex-col gap-1">
               <div class="flex items-center justify-between text-[9px] text-ui-500">
@@ -1383,13 +1429,25 @@ async function handleRenderVideo() {
                 title="调节背景音乐音量"
                 @input="bgmVolume = Number(($event.target as HTMLInputElement).value)"
               />
-              <audio
+              <!-- BGM 试听按钮（替代窄侧栏内被压扁的原生 audio 控件） -->
+              <button
                 v-if="bgmUrl"
-                :src="resolveMediaHref(bgmUrl)"
-                controls
-                class="nodrag nopan h-6 w-full"
-                @mousedown.stop
-              />
+                type="button"
+                class="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-md px-2 text-[10px] transition"
+                :class="
+                  playingAudioKey === '__bgm__'
+                    ? 'bg-sky-500/25 text-sky-200'
+                    : 'bg-[var(--overlay-soft)] text-ui-200 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                "
+                title="点击试听 / 暂停背景音乐"
+                @click.stop="toggleInlineAudio('__bgm__', bgmUrl, bgmVolume * masterVolume)"
+              >
+                <span class="flex items-center justify-center">
+                  <Pause v-if="playingAudioKey === '__bgm__'" :size="10" />
+                  <Play v-else :size="10" />
+                </span>
+                <span>{{ playingAudioKey === '__bgm__' ? '停止试听 BGM' : '试听 BGM' }}</span>
+              </button>
             </div>
 
             <!-- 音效音量 -->
@@ -1791,7 +1849,7 @@ async function handleRenderVideo() {
                             : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                         "
                         :title="`播放第 ${li + 1} 行：${la.text}${la.durationSec ? ` (${la.durationSec}s)` : ''}`"
-                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url)"
+                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url, masterVolume)"
                       >
                         <Pause v-if="playingAudioKey === `${row.id}-la-${li}`" :size="9.5" />
                         <Play v-else :size="9.5" />
@@ -1807,7 +1865,7 @@ async function handleRenderVideo() {
                           : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                       "
                       title="播放本分镜语音"
-                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio)"
+                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio, masterVolume)"
                     >
                       <Pause v-if="playingAudioKey === `${row.id}-aud`" :size="9.5" />
                       <Play v-else :size="9.5" />
@@ -1822,7 +1880,7 @@ async function handleRenderVideo() {
                           : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/28'
                       "
                       title="播放本分镜音效（右键移除音效）"
-                      @click.stop="toggleInlineAudio(`${row.id}-sfx`, row.sfx, sfxVolume)"
+                      @click.stop="toggleInlineAudio(`${row.id}-sfx`, row.sfx, sfxVolume * masterVolume)"
                       @contextmenu.prevent.stop="updateRow(idx, { sfx: undefined })"
                     >
                       <Pause v-if="playingAudioKey === `${row.id}-sfx`" :size="9" />
@@ -1986,6 +2044,7 @@ async function handleRenderVideo() {
     :subtitle-lead-ms="subtitleLeadMs"
     :subtitle-gap-ms="subtitleGapMs"
     :bgm-url="bgmUrl || undefined"
+    :master-volume="masterVolume"
     :bgm-volume="bgmVolume"
     :sfx-volume="sfxVolume"
     :initial-show-code="playerInitialShowCode"

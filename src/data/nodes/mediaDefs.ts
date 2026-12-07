@@ -95,6 +95,7 @@ export const MEDIA_NODE_DEFS = {
       { key: 'subtitleGapMs', label: '录音后(ms)', kind: 'number', default: 200, min: 0, max: 5000, step: 10 },
       { key: 'items', label: '分镜列表', kind: 'textarea', rows: 4, default: '' },
       { key: 'bgmUrl', label: '背景音乐', kind: 'text', default: '' },
+      { key: 'masterVolume', label: '全局音量', kind: 'number', default: 1, min: 0, max: 2, step: 0.05 },
       { key: 'bgmVolume', label: 'BGM 音量', kind: 'number', default: 0.22, min: 0, max: 1, step: 0.05 },
       { key: 'sfxVolume', label: '音效音量', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
       { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },

@@ -78,6 +78,7 @@ export async function bundleMotionCanvasHtml(opts: {
   subtitleGapMs?: number
   background?: string
   bgmUrl?: string
+  masterVolume?: number
   bgmVolume?: number
   sfxVolume?: number
   scenes: MotionCanvasSceneInput[]
@@ -95,6 +96,10 @@ export async function bundleMotionCanvasHtml(opts: {
   const background = (opts.background ?? '').trim() || null
   const title = (opts.title ?? 'Motion Canvas 分镜视频').trim() || 'Motion Canvas 分镜视频'
   const bgmUrl = (opts.bgmUrl ?? '').trim() || ''
+  const masterVolume =
+    typeof opts.masterVolume === 'number' && Number.isFinite(opts.masterVolume)
+      ? Math.max(0, Math.min(2, opts.masterVolume))
+      : 1
   const bgmVolume =
     typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume)
       ? Math.max(0, Math.min(1, opts.bgmVolume))
@@ -201,6 +206,7 @@ const CONFIG = {
   subtitleGapSec: ${subtitleGapSec},
   background: ${JSON.stringify(background)},
   bgmUrl: ${JSON.stringify(bgmUrl)},
+  masterVolume: ${masterVolume},
   bgmVolume: ${bgmVolume},
   sfxVolume: ${sfxVolume},
   mediaBase: ${JSON.stringify(mediaBaseOrigin)},
@@ -477,8 +483,9 @@ async function boot() {
 
   function buildAudioTracks(sceneFirstFrames: number[]) {
     const tracks: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }> = [];
+    const mv = typeof CONFIG.masterVolume === 'number' && Number.isFinite(CONFIG.masterVolume) ? Math.max(0, Math.min(2, CONFIG.masterVolume)) : 1;
     if (CONFIG.bgmUrl) {
-      tracks.push({ url: CONFIG.bgmUrl, startSec: 0, volume: CONFIG.bgmVolume, loop: true });
+      tracks.push({ url: CONFIG.bgmUrl, startSec: 0, volume: Math.max(0, Math.min(2, CONFIG.bgmVolume * mv)), loop: true });
     }
     RAW_SCENES.forEach((sc: any, idx: number) => {
       const firstFrame = sceneFirstFrames[idx] ?? 0;
@@ -487,10 +494,10 @@ async function boot() {
       if (tl && tl.cues.some((c) => Boolean(c.audioUrl))) {
         for (const c of tl.cues) {
           if (!c.audioUrl) continue;
-          tracks.push({ url: c.audioUrl, startSec: Number((startSec + c.startSec).toFixed(3)), volume: 1 });
+          tracks.push({ url: c.audioUrl, startSec: Number((startSec + c.startSec).toFixed(3)), volume: mv });
         }
       } else if (sc.audio) {
-        tracks.push({ url: sc.audio, startSec, volume: 1 });
+        tracks.push({ url: sc.audio, startSec, volume: mv });
       }
       if (Array.isArray(sc.triggers)) {
         for (const tr of sc.triggers) {
@@ -500,12 +507,12 @@ async function boot() {
           tracks.push({
             url: sfxU,
             startSec: Number((startSec + t).toFixed(3)),
-            volume: CONFIG.sfxVolume,
+            volume: Math.max(0, Math.min(2, CONFIG.sfxVolume * mv)),
           });
         }
       }
       if (sc.sfx) {
-        tracks.push({ url: sc.sfx, startSec, volume: CONFIG.sfxVolume });
+        tracks.push({ url: sc.sfx, startSec, volume: Math.max(0, Math.min(2, CONFIG.sfxVolume * mv)) });
       }
     });
     return tracks;
@@ -613,10 +620,11 @@ async function boot() {
     }
   }
 
+  const masterVolBrowser = Math.max(0, Math.min(1, typeof CONFIG.masterVolume === 'number' ? CONFIG.masterVolume : 1));
   if (CONFIG.bgmUrl) {
     bgmEl = new Audio(resolveMediaUrl(CONFIG.bgmUrl));
     bgmEl.loop = true;
-    bgmEl.volume = CONFIG.bgmVolume;
+    bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterVolBrowser));
   }
 
   function syncAudio(frame: number, forceSeek = false) {
@@ -625,7 +633,7 @@ async function boot() {
 
     if (bgmEl) {
       bgmEl.muted = muted;
-      bgmEl.volume = CONFIG.bgmVolume;
+      bgmEl.volume = Math.max(0, Math.min(1, CONFIG.bgmVolume * masterVolBrowser));
       if (playing) {
         if (forceSeek && Number.isFinite(bgmEl.duration) && bgmEl.duration > 0) {
           bgmEl.currentTime = (frame / fpsVal) % bgmEl.duration;
@@ -675,6 +683,7 @@ async function boot() {
         forceSeek = true;
       }
       voiceEl.muted = muted;
+      voiceEl.volume = masterVolBrowser;
       if (playing) {
         if (forceSeek || Math.abs(voiceEl.currentTime - targetOffset) > 0.35) {
           try { voiceEl.currentTime = targetOffset; } catch {}
@@ -709,7 +718,7 @@ async function boot() {
       if (sfxEl) { try { sfxEl.pause(); } catch {} }
       sfxEl = new Audio(targetSfx);
       sfxEl.muted = muted;
-      sfxEl.volume = CONFIG.sfxVolume;
+      sfxEl.volume = Math.max(0, Math.min(1, CONFIG.sfxVolume * masterVolBrowser));
       tryPlayAudio(sfxEl);
     } else if (!playing && sfxEl && !sfxEl.paused) {
       sfxEl.pause();

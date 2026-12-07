@@ -316,6 +316,11 @@ export const useTaskStore = defineStore('task', () => {
         const subtitleGapMs = Number.isFinite(gapRaw) && gapRaw >= 0 ? gapRaw : 200
         const subtitleGapSec = subtitleGapMs / 1000
         const bgmUrl = String(step.params?.bgmUrl ?? node?.data.widgets?.bgmUrl ?? '').trim() || undefined
+        const masterVolRaw = step.params?.masterVolume ?? node?.data.widgets?.masterVolume
+        const masterVolume =
+          masterVolRaw !== '' && masterVolRaw !== null && masterVolRaw !== undefined && Number.isFinite(Number(masterVolRaw))
+            ? Math.max(0, Math.min(2, Number(masterVolRaw)))
+            : 1
         const bgmVolRaw = step.params?.bgmVolume ?? node?.data.widgets?.bgmVolume
         const bgmVolume =
           bgmVolRaw !== '' && bgmVolRaw !== null && bgmVolRaw !== undefined && Number.isFinite(Number(bgmVolRaw))
@@ -364,6 +369,7 @@ export const useTaskStore = defineStore('task', () => {
           subtitleLeadMs,
           subtitleGapMs,
           bgmUrl,
+          masterVolume,
           bgmVolume,
           sfxVolume,
           signal: preRunAbort.signal,

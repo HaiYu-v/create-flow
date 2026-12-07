@@ -1030,6 +1030,7 @@ export async function renderMotionCanvasToMp4(opts: {
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
+  masterVolume?: number
   bgmVolume?: number
   sfxVolume?: number
   signal?: AbortSignal
@@ -1102,12 +1103,17 @@ export async function renderMotionCanvasToMp4(opts: {
   await player.playback.recalculate()
   const totalFrames = Math.max(1, player.playback.duration)
   const sceneFirstFrames = player.playback.onScenesRecalculated.current.map((s) => s.firstFrame)
+  const masterVol =
+    typeof opts.masterVolume === 'number' && Number.isFinite(opts.masterVolume)
+      ? Math.max(0, Math.min(2, opts.masterVolume))
+      : 1
   const audioTracks: Array<{ url: string; startSec: number; volume?: number; loop?: boolean }> = []
   if (opts.bgmUrl?.trim()) {
+    const rawBgm = typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume) ? opts.bgmVolume : 0.22
     audioTracks.push({
       url: opts.bgmUrl.trim(),
       startSec: 0,
-      volume: typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume) ? opts.bgmVolume : 0.22,
+      volume: Math.max(0, Math.min(2, rawBgm * masterVol)),
       loop: true,
     })
   }
@@ -1121,11 +1127,11 @@ export async function renderMotionCanvasToMp4(opts: {
         audioTracks.push({
           url: c.audioUrl,
           startSec: Number((startSec + c.startSec).toFixed(3)),
-          volume: 1,
+          volume: masterVol,
         })
       }
     } else if (sc.audio?.trim()) {
-      audioTracks.push({ url: sc.audio.trim(), startSec, volume: 1 })
+      audioTracks.push({ url: sc.audio.trim(), startSec, volume: masterVol })
     }
     const masterSfxVol =
       typeof opts.sfxVolume === 'number' && Number.isFinite(opts.sfxVolume)
@@ -1136,29 +1142,31 @@ export async function renderMotionCanvasToMp4(opts: {
         const sfxU = tr.sfx?.trim()
         if (!sfxU) continue
         const t = tl.triggerTimes[tr.id] ?? 0
+        const baseSfx =
+          masterSfxVol !== undefined
+            ? masterSfxVol
+            : typeof tr.sfxVolume === 'number' && Number.isFinite(tr.sfxVolume)
+              ? tr.sfxVolume
+              : 0.6
         audioTracks.push({
           url: sfxU,
           startSec: Number((startSec + t).toFixed(3)),
-          volume:
-            masterSfxVol !== undefined
-              ? masterSfxVol
-              : typeof tr.sfxVolume === 'number' && Number.isFinite(tr.sfxVolume)
-                ? tr.sfxVolume
-                : 0.6,
+          volume: Math.max(0, Math.min(2, baseSfx * masterVol)),
         })
       }
     }
     const sfxUrl = sc.sfx?.trim()
     if (sfxUrl) {
+      const baseSfx =
+        masterSfxVol !== undefined
+          ? masterSfxVol
+          : typeof sc.sfxVolume === 'number' && Number.isFinite(sc.sfxVolume)
+            ? sc.sfxVolume
+            : 0.6
       audioTracks.push({
         url: sfxUrl,
         startSec,
-        volume:
-          masterSfxVol !== undefined
-            ? masterSfxVol
-            : typeof sc.sfxVolume === 'number' && Number.isFinite(sc.sfxVolume)
-              ? sc.sfxVolume
-              : 0.6,
+        volume: Math.max(0, Math.min(2, baseSfx * masterVol)),
       })
     }
   })
@@ -1585,6 +1593,7 @@ export interface BundleHtmlVideoInput {
   subtitleGapMs?: number
   background?: string | null
   bgmUrl?: string
+  masterVolume?: number
   bgmVolume?: number
   sfxVolume?: number
 }
@@ -1611,6 +1620,7 @@ export async function bundleMotionCanvasHtmlVideo(
       subtitleGapMs: opts.subtitleGapMs ?? 200,
       background: opts.background || undefined,
       bgmUrl: opts.bgmUrl || undefined,
+      masterVolume: opts.masterVolume,
       bgmVolume: opts.bgmVolume,
       sfxVolume: opts.sfxVolume,
       scenes: validScenes,
