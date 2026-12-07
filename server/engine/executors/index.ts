@@ -3,6 +3,7 @@ import type { AutoExecuteResult, ExecutorContext, NodeExecutor } from '../llmCli
 import { agentExecutors } from './agent'
 import { apiExecutors } from './api'
 import { basicExecutors } from './basic'
+import { jevExecutors } from './jev'
 import { llmExecutors } from './llm'
 import { mediaExecutors } from './media'
 import { executeFallbackNode } from './publish'
@@ -13,6 +14,7 @@ const EXECUTOR_REGISTRY = new Map<string, NodeExecutor>(
     ...basicExecutors,
     ...llmExecutors,
     ...apiExecutors,
+    ...jevExecutors,
     ...agentExecutors,
     ...storyboardExecutors,
     ...mediaExecutors,

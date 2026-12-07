@@ -10,6 +10,7 @@ import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
 import GitRepoNode from '@/nodes/integration/GitRepoNode.vue'
 import GroupNode from '@/nodes/core/GroupNode.vue'
 import ImageInputNode from '@/nodes/core/ImageInputNode.vue'
+import JevJudgeNode from '@/nodes/integration/JevJudgeNode.vue'
 import JsonPreviewNode from '@/nodes/publish/JsonPreviewNode.vue'
 import MaterialAiNode from '@/nodes/media/MaterialAiNode.vue'
 import MaterialListNode from '@/nodes/media/MaterialListNode.vue'
@@ -20,6 +21,7 @@ import PublishNode from '@/nodes/publish/PublishNode.vue'
 import PythonScriptsNode from '@/nodes/integration/PythonScriptsNode.vue'
 import SaveFileNode from '@/nodes/core/SaveFileNode.vue'
 import SearchWorkNode from '@/nodes/publish/SearchWorkNode.vue'
+import ShellCliNode from '@/nodes/integration/ShellCliNode.vue'
 import SkillRefNode from '@/nodes/ai/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/ai/SmartAgentNode.vue'
 import StoryboardNode from '@/nodes/media/StoryboardNode.vue'
@@ -74,6 +76,7 @@ export const canvasNodeTypes = {
   'save-file': markRaw(SaveFileNode),
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
+  'jev-judge': markRaw(JevJudgeNode),
   'ego-skill': markRaw(EgoSkillNode),
   agent: markRaw(AgentNode),
   'chat-agent': markRaw(SmartAgentNode),
@@ -81,6 +84,7 @@ export const canvasNodeTypes = {
   'python-scripts': markRaw(PythonScriptsNode),
   'git-repo': markRaw(GitRepoNode),
   'douyin-cli': markRaw(DouyinCliNode),
+  'shell-cli': markRaw(ShellCliNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject

@@ -1,6 +1,7 @@
 import {
   Filter,
   GitBranch,
+  GitFork,
   Music2,
   Terminal,
   Webhook,
@@ -132,6 +133,69 @@ export const INTEGRATION_NODE_DEFS = {
     ],
     widgets: [
       { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：补充查询偏好或使用约束…' },
+    ],
+  },
+  'shell-cli': {
+    kind: 'shell-cli',
+    title: '命令行',
+    typeName: 'ShellCli',
+    category: 'transform',
+    icon: Terminal,
+    description:
+      '命令行执行工具：连入 ReAct / 智能体 / 发布组件的「工具」端口后，智能体可在本机终端执行命令（如 ffmpeg、python、git、文件处理等）并获取输出。',
+    width: 280,
+    inputs: [],
+    outputs: [
+      { id: 'SHELL', label: '命令行工具', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'cwd', label: '工作目录', kind: 'text', default: '', placeholder: '留空使用素材存储目录' },
+      { key: 'shell', label: '终端类型', kind: 'select', default: 'auto', options: ['auto', 'powershell', 'cmd', 'bash'] },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 60, min: 5, max: 600, step: 5 },
+      { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：给智能体的命令使用说明或约束…' },
+    ],
+  },
+  'jev-judge': {
+    kind: 'jev-judge',
+    title: 'Jev 判断',
+    typeName: 'JevJudge',
+    category: 'transform',
+    icon: GitFork,
+    description:
+      '对接 TypeSafe AI 官方 Jev API，支持是非（Noul）、单选（Choice）、打分（Score）三种结构化判断，并按命中结果自动路由下游分支。',
+    width: 344,
+    inputs: [
+      { id: 'state', label: '待判断内容', type: 'MEDIA', optional: true },
+    ],
+    outputs: [
+      { id: 'RESULT', label: '判断结论', type: 'TEXT' },
+      { id: 'JSON', label: '完整 JSON', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'endpoint', label: 'API 地址', kind: 'text', default: 'https://api.typesafe.ai/v1/systemone', placeholder: 'https://api.typesafe.ai/v1/systemone' },
+      { key: 'apiKey', label: 'API Key', kind: 'text', default: '', placeholder: 'jv_live_... 或 {{TYPESAFE_API_KEY}}' },
+      { key: 'model', label: '模型', kind: 'text', default: 'jev-latest', placeholder: 'jev-latest' },
+      { key: 'mode', label: '判断模式', kind: 'select', default: 'noul', options: ['noul', 'choice', 'score'] },
+      { key: 'instructions', label: '判断问题', kind: 'textarea', rows: 2, default: '', placeholder: '例如：这条内容是否需要人工介入处理？' },
+      { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.5, min: 0, max: 1, step: 0.05 },
+      {
+        key: 'criteriaJson',
+        label: '单选选项',
+        kind: 'textarea',
+        rows: 3,
+        default: JSON.stringify([
+          { key: 'yes', description: '符合条件' },
+          { key: 'no', description: '不符合条件' },
+        ]),
+      },
+      {
+        key: 'levelsJson',
+        label: '打分等级',
+        kind: 'textarea',
+        rows: 2,
+        default: JSON.stringify(['low', 'medium', 'high']),
+      },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 5, max: 300, step: 5 },
     ],
   },
 } satisfies Record<string, NodeDefinition>

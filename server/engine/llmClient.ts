@@ -37,6 +37,8 @@ export interface AutoExecuteResult {
   handled: boolean
   reason?: string
   outputs?: Record<string, string>
+  /** 条件路由节点未命中的输出端口 ID 列表，仅连入这些端口的下游分支将被自动跳过。 */
+  inactivePorts?: string[]
   previewUrl?: string
   previewText?: string
   logMessage?: string

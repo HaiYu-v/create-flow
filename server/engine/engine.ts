@@ -13,6 +13,7 @@ export interface StepRuntime {
   assignee?: string
   resolvedInputs: Record<string, string>
   outputs: Record<string, string>
+  inactivePorts?: Set<string>
   previewUrl?: string
   previewText?: string
   error?: string
@@ -403,6 +404,9 @@ export class WorkflowEngine {
       }
 
       if (this.shouldSkipStep(run, runtime.step)) {
+        const inactiveBranch = Object.values(runtime.step.inputs).some(([srcId, srcPort]) =>
+          this.isInputLinkInactive(run, srcId, srcPort),
+        )
         runtime.skipped = true
         runtime.state = 'done'
         runtime.progress = 100
@@ -416,7 +420,9 @@ export class WorkflowEngine {
           progress: 0,
           overallProgress: this.computeProgress(run),
           level: 'warn',
-          message: `↷ 已跳过「${runtime.step.title}」（无有效输入）`,
+          message: inactiveBranch
+            ? `↷ 已跳过「${runtime.step.title}」（未命中分支条件）`
+            : `↷ 已跳过「${runtime.step.title}」（无有效输入）`,
         })
         continue
       }
@@ -442,12 +448,28 @@ export class WorkflowEngine {
     this.persistRun(run)
   }
 
+  private isInputLinkInactive(run: RunRecord, srcId: string, srcPort: string): boolean {
+    const upstream = run.steps.get(srcId)
+    if (!upstream) return false
+    if (upstream.skipped === true) return true
+    if (!upstream.inactivePorts || upstream.inactivePorts.size === 0) return false
+    return (
+      upstream.inactivePorts.has(srcPort) ||
+      upstream.inactivePorts.has(srcPort.toUpperCase())
+    )
+  }
+
   private shouldSkipStep(run: RunRecord, step: PlanStep): boolean {
-    if (!INPUT_DEPENDENT_TYPES.has(step.type)) return false
     const inputLinks = Object.values(step.inputs)
+    if (
+      inputLinks.length > 0 &&
+      inputLinks.every(([srcId, srcPort]) => this.isInputLinkInactive(run, srcId, srcPort))
+    ) {
+      return true
+    }
+    if (!INPUT_DEPENDENT_TYPES.has(step.type)) return false
     if (inputLinks.length === 0) return true
-    // Skip if every upstream dependency feeding this node was skipped (produced no input).
-    return inputLinks.every(([srcId]) => run.steps.get(srcId)?.skipped === true)
+    return false
   }
 
   private async executeAutoStep(run: RunRecord, runtime: StepRuntime): Promise<void> {
@@ -536,6 +558,7 @@ export class WorkflowEngine {
       const outputs = result.outputs ?? {}
       this.validateTypedOutputs(runtime.step.title, outputs)
       runtime.outputs = outputs
+      runtime.inactivePorts = result.inactivePorts?.length ? new Set(result.inactivePorts) : undefined
       runtime.previewUrl = result.previewUrl
       runtime.previewText = result.previewText
       runtime.state = 'done'
@@ -638,6 +661,7 @@ export class WorkflowEngine {
     for (const [inputKey, [sourceNodeId, sourcePortId]] of Object.entries(step.inputs)) {
       const upstream = run.steps.get(sourceNodeId)
       if (!upstream) continue
+      if (this.isInputLinkInactive(run, sourceNodeId, sourcePortId)) continue
       const portUpper = sourcePortId.toUpperCase()
       const direct = upstream.outputs[sourcePortId] ?? upstream.outputs[portUpper]
       if (direct !== undefined && direct !== '') {

@@ -44,6 +44,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'prompt-template': { w: 200, h: 132 },
   'api-request': { w: 280, h: 180 },
   'api-filter': { w: 300, h: 190 },
+  'jev-judge': { w: 310, h: 210 },
   'ego-skill': { w: 240, h: 148 },
   agent: { w: 300, h: 210 },
   'chat-agent': { w: 380, h: 360 },
