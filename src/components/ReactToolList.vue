@@ -91,7 +91,7 @@ function kindLabel(kind: NodeKind): string {
 }
 
 function supportsReadOnlyToggle(kind: NodeKind): boolean {
-  return kind === 'json-preview' || kind === 'task-list'
+  return kind === 'json-preview' || kind === 'task-list' || kind === 'agent-memory'
 }
 
 function onNoteUpdate(toolId: string, value: string) {

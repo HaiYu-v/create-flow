@@ -6,8 +6,8 @@ import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../.
 import type { AgentToolHost, MemoryItemRecord } from '../types'
 
 export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string, Tool>) {
-  // 1. Memory list tools (ReAct can read / add / update / delete; locking is strictly user-only)
-  if (host.memoryStates.size > 0) {
+  // 1. Memory list tools (ReAct can read / add / update / delete; locking or readOnly blocks writes)
+  if (host.memoryStates.size > 0 && Array.from(host.memoryStates.values()).some((m) => !m.locked)) {
     const defaultMemName = Array.from(host.memoryStates.keys())[0]
 
     const findMemItem = (

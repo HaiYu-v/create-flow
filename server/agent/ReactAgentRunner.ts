@@ -200,7 +200,7 @@ export class ReactAgentRunner {
         this.memoryStates.set(t.name, {
           nodeId: t.nodeId,
           name: t.name,
-          locked: t.locked === true,
+          locked: t.locked === true || t.readOnly === true,
           writePrompt: String(t.writePrompt ?? '').trim(),
           usageNote: t.usageNote?.trim() || undefined,
           maxItems: typeof t.maxItems === 'number' && t.maxItems >= 0 ? Math.round(t.maxItems) : 20,
