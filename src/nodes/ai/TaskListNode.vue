@@ -107,7 +107,21 @@ const keyword = ref('')
 const dateFilter = ref<string>('')
 const loading = ref(false)
 const saving = ref(false)
+const batchUpdating = ref(false)
+const batchDeleting = ref(false)
 const tasks = ref<TaskRecordItem[]>([])
+const selectedRowKeys = ref<string[]>([])
+
+const rowSelection = computed(() =>
+  locked.value
+    ? undefined
+    : {
+        selectedRowKeys: selectedRowKeys.value,
+        onChange: (keys: Array<string | number>) => {
+          selectedRowKeys.value = keys.map(String)
+        },
+      },
+)
 
 const columns = [
   { title: '任务信息', key: 'task', width: 156 },
@@ -128,19 +142,25 @@ function todayYmd(): string {
 async function fetchTasks(silent = true, retryLeft = 2) {
   loading.value = true
   try {
-    const qs = new URLSearchParams()
-    qs.set('table', tableName.value)
-    qs.set('retentionHours', String(retentionHours.value))
-    if (stateFilter.value && stateFilter.value !== 'all') qs.set('state', stateFilter.value)
-    if ((dateFilter.value ?? '').trim()) qs.set('date', (dateFilter.value ?? '').trim())
-    if ((keyword.value ?? '').trim()) qs.set('keyword', (keyword.value ?? '').trim())
-    const resp = await fetch(`${settings.normalizedUrl}/api/tasks?${qs.toString()}`)
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tableName: tableName.value,
+        retentionHours: retentionHours.value,
+        ...(stateFilter.value && stateFilter.value !== 'all' ? { states: [stateFilter.value] } : {}),
+        ...((dateFilter.value ?? '').trim() ? { date: (dateFilter.value ?? '').trim() } : {}),
+        ...((keyword.value ?? '').trim() ? { keyword: (keyword.value ?? '').trim() } : {}),
+      }),
+    })
     const data = (await resp.json().catch(() => ({}))) as {
       items?: TaskRecordItem[]
       error?: string
     }
     if (!resp.ok) throw new Error(data.error || `查询失败 (${resp.status})`)
     tasks.value = Array.isArray(data.items) ? data.items : []
+    const validIds = new Set(tasks.value.map((t) => t.id))
+    selectedRowKeys.value = selectedRowKeys.value.filter((k) => validIds.has(k))
   } catch (err) {
     if (silent && retryLeft > 0) {
       setTimeout(() => void fetchTasks(true, retryLeft - 1), 1200)
@@ -194,9 +214,11 @@ watch(
   },
 )
 
-// 新建 / 编辑任务弹窗
+// 新建（支持单条/批量）/ 编辑任务弹窗
 const modalOpen = ref(false)
 const editingId = ref<string | null>(null)
+const batchCreateMode = ref(false)
+const batchCreateText = ref('')
 const form = ref({
   id: '',
   e_id: '',
@@ -216,6 +238,8 @@ const form = ref({
 function openCreateModal() {
   if (locked.value) return
   editingId.value = null
+  batchCreateMode.value = false
+  batchCreateText.value = ''
   form.value = {
     id: '',
     e_id: '',
@@ -236,6 +260,7 @@ function openCreateModal() {
 
 function openEditModal(item: TaskRecordItem) {
   editingId.value = item.id
+  batchCreateMode.value = false
   form.value = {
     id: item.id,
     e_id: item.e_id,
@@ -268,10 +293,8 @@ function validateJsonField(label: string, raw: string): boolean {
 
 async function submitTask() {
   if (locked.value || saving.value) return
-  if (!form.value.task_name.trim()) {
-    toast.push('warning', '请填写任务名')
-    return
-  }
+  const isEdit = Boolean(editingId.value)
+
   if (
     !validateJsonField('input_data', form.value.input_data) ||
     !validateJsonField('output_data', form.value.output_data) ||
@@ -280,28 +303,105 @@ async function submitTask() {
     return
   }
 
+  const baseFields = {
+    table_name: tableName.value,
+    date: form.value.date ?? '',
+    opening: form.value.opening ?? '',
+    deadline: form.value.deadline ?? '',
+    pre_task_table: form.value.pre_task_table ?? '',
+    pre_id: form.value.pre_id ?? '',
+    pre_state: form.value.pre_state ?? '',
+    input_data: form.value.input_data || '{}',
+    output_data: form.value.output_data || '{}',
+    extra_dict: form.value.extra_dict || '{}',
+    state: form.value.state,
+  }
+
+  let tasksToCreate: Array<Record<string, unknown>> = []
+  if (!isEdit) {
+    if (batchCreateMode.value) {
+      const raw = batchCreateText.value.trim()
+      if (!raw) {
+        toast.push('warning', '请输入要批量新增的任务（每行一个任务名，或 JSON 数组）')
+        return
+      }
+      if (raw.startsWith('[')) {
+        try {
+          const arr = JSON.parse(raw) as unknown
+          if (!Array.isArray(arr) || arr.length === 0) throw new Error('JSON 数组为空')
+          tasksToCreate = arr.map((item) => {
+            if (typeof item === 'string') return { ...baseFields, task_name: item.trim() }
+            if (item && typeof item === 'object') {
+              return { ...baseFields, ...(item as Record<string, unknown>), table_name: tableName.value }
+            }
+            return { ...baseFields, task_name: String(item) }
+          })
+        } catch (err) {
+          toast.push('warning', '批量 JSON 解析失败', err instanceof Error ? err.message : String(err))
+          return
+        }
+      } else {
+        const lines = raw
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+        if (lines.length === 0) {
+          toast.push('warning', '请至少输入一条任务名')
+          return
+        }
+        tasksToCreate = lines.map((line) => ({ ...baseFields, task_name: line }))
+      }
+    } else {
+      if (!form.value.task_name.trim()) {
+        toast.push('warning', '请填写任务名')
+        return
+      }
+      tasksToCreate = [
+        {
+          ...baseFields,
+          id: form.value.id,
+          e_id: form.value.e_id,
+          task_name: form.value.task_name.trim(),
+        },
+      ]
+    }
+  } else if (!form.value.task_name.trim()) {
+    toast.push('warning', '请填写任务名')
+    return
+  }
+
   saving.value = true
   try {
-    const isEdit = Boolean(editingId.value)
-    const url = isEdit
-      ? `${settings.normalizedUrl}/api/tasks/${encodeURIComponent(editingId.value!)}`
-      : `${settings.normalizedUrl}/api/tasks`
-    const resp = await fetch(url, {
-      method: isEdit ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...form.value,
-        date: form.value.date ?? '',
-        opening: form.value.opening ?? '',
-        deadline: form.value.deadline ?? '',
-        pre_state: form.value.pre_state ?? '',
-        table_name: tableName.value,
-      }),
-    })
-    const data = (await resp.json().catch(() => ({}))) as { error?: string }
+    const resp = isEdit
+      ? await fetch(`${settings.normalizedUrl}/api/tasks/batch-update`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: [
+              {
+                id: editingId.value!,
+                ...baseFields,
+                e_id: form.value.e_id,
+                task_name: form.value.task_name.trim(),
+              },
+            ],
+          }),
+        })
+      : await fetch(`${settings.normalizedUrl}/api/tasks/batch-create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tableName: tableName.value,
+            tasks: tasksToCreate,
+          }),
+        })
+    const data = (await resp.json().catch(() => ({}))) as { count?: number; error?: string }
     if (!resp.ok) throw new Error(data.error || `保存失败 (${resp.status})`)
     modalOpen.value = false
-    toast.push('success', isEdit ? '任务已更新' : '任务已创建')
+    toast.push(
+      'success',
+      isEdit ? '任务已更新' : `已新增 ${data.count ?? tasksToCreate.length} 条任务`,
+    )
     await fetchTasks(true)
   } catch (err) {
     toast.push('error', '保存任务失败', err instanceof Error ? err.message : String(err))
@@ -313,18 +413,36 @@ async function submitTask() {
 async function quickChangeState(item: TaskRecordItem, nextState: TaskState) {
   if (locked.value || item.state === nextState) return
   try {
-    const resp = await fetch(
-      `${settings.normalizedUrl}/api/tasks/${encodeURIComponent(item.id)}`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: nextState }),
-      },
-    )
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [item.id], patch: { state: nextState } }),
+    })
     if (!resp.ok) throw new Error(`更新失败 (${resp.status})`)
     await fetchTasks(true)
   } catch (err) {
     toast.push('error', '更新状态失败', err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function batchChangeState(nextState: TaskState) {
+  if (locked.value || batchUpdating.value || selectedRowKeys.value.length === 0) return
+  batchUpdating.value = true
+  try {
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: selectedRowKeys.value, patch: { state: nextState } }),
+    })
+    const data = (await resp.json().catch(() => ({}))) as { count?: number; error?: string }
+    if (!resp.ok) throw new Error(data.error || `批量更新失败 (${resp.status})`)
+    toast.push('success', `已将 ${data.count ?? selectedRowKeys.value.length} 条任务设为 ${nextState}`)
+    selectedRowKeys.value = []
+    await fetchTasks(true)
+  } catch (err) {
+    toast.push('error', '批量更新状态失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    batchUpdating.value = false
   }
 }
 
@@ -338,15 +456,45 @@ async function removeTask(item: TaskRecordItem) {
   })
   if (!ok) return
   try {
-    const resp = await fetch(
-      `${settings.normalizedUrl}/api/tasks/${encodeURIComponent(item.id)}`,
-      { method: 'DELETE' },
-    )
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [item.id] }),
+    })
     if (!resp.ok) throw new Error(`删除失败 (${resp.status})`)
     toast.push('info', `已删除任务「${item.task_name}」`)
     await fetchTasks(true)
   } catch (err) {
     toast.push('error', '删除任务失败', err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function batchRemoveTasks() {
+  if (locked.value || batchDeleting.value || selectedRowKeys.value.length === 0) return
+  const count = selectedRowKeys.value.length
+  const ok = await confirm.ask({
+    title: `批量删除选中的 ${count} 条任务？`,
+    message: '删除后无法恢复，请确认。',
+    confirmLabel: `删除 ${count} 条`,
+    danger: true,
+  })
+  if (!ok) return
+  batchDeleting.value = true
+  try {
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: selectedRowKeys.value }),
+    })
+    const data = (await resp.json().catch(() => ({}))) as { deleted?: number; error?: string }
+    if (!resp.ok) throw new Error(data.error || `批量删除失败 (${resp.status})`)
+    toast.push('info', `已批量删除 ${data.deleted ?? count} 条任务`)
+    selectedRowKeys.value = []
+    await fetchTasks(true)
+  } catch (err) {
+    toast.push('error', '批量删除失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    batchDeleting.value = false
   }
 }
 
@@ -474,6 +622,40 @@ async function copyActiveJson() {
           </a-button>
         </div>
 
+        <!-- 批量操作栏（多选任务后展示） -->
+        <div
+          v-if="!locked && selectedRowKeys.length > 0"
+          class="nodrag nopan flex shrink-0 items-center justify-between gap-2 rounded-md bg-accent/12 px-2.5 py-1 text-[10.5px] text-ui-200"
+          @mousedown.stop
+        >
+          <span>已选 <b>{{ selectedRowKeys.length }}</b> 项</span>
+          <div class="flex items-center gap-1.5">
+            <a-dropdown :trigger="['click']">
+              <a-button size="small" :loading="batchUpdating">
+                批量改状态
+              </a-button>
+              <template #overlay>
+                <a-menu @click="({ key }: { key: string }) => batchChangeState(key as TaskState)">
+                  <a-menu-item v-for="opt in STATE_OPTIONS" :key="opt.value">
+                    {{ opt.label }}
+                  </a-menu-item>
+                </a-menu>
+              </template>
+            </a-dropdown>
+            <a-button
+              size="small"
+              danger
+              :loading="batchDeleting"
+              @click="batchRemoveTasks"
+            >
+              批量删除
+            </a-button>
+            <a-button size="small" type="text" @click="selectedRowKeys = []">
+              取消
+            </a-button>
+          </div>
+        </div>
+
         <!-- 中部：Ant Design 任务表格 -->
         <div
           class="task-ant-table nodrag nopan -mx-2.5 overflow-hidden rounded-md bg-ui-950/60"
@@ -484,6 +666,7 @@ async function copyActiveJson() {
             <a-table
               :columns="columns"
               :data-source="tasks"
+              :row-selection="rowSelection"
               :pagination="false"
               :scroll="{ y: 340 }"
               row-key="id"
@@ -660,30 +843,53 @@ async function copyActiveJson() {
         </div>
       </div>
 
-      <!-- 新建 / 编辑任务弹窗 -->
+      <!-- 新建 / 批量新增 / 编辑任务弹窗 -->
       <a-modal
         v-model:open="modalOpen"
-        :title="editingId ? `编辑任务 #${editingId}` : '新建任务'"
+        :title="editingId ? `编辑任务 #${editingId}` : batchCreateMode ? '批量新增任务' : '新建任务'"
         :width="640"
         :confirm-loading="saving"
         :ok-button-props="{ disabled: locked }"
-        ok-text="保存"
+        :ok-text="editingId ? '保存' : batchCreateMode ? '批量新增' : '创建'"
         cancel-text="取消"
         @ok="submitTask"
       >
-        <div class="grid grid-cols-2 gap-2.5 pt-2">
-          <div>
-            <div class="mb-1 text-[11px] text-ui-400">任务名 (task_name) *</div>
-            <a-input v-model:value="form.task_name" size="small" :disabled="locked" placeholder="例如：生成今日短视频分镜" />
+        <div v-if="!editingId" class="mb-2 flex items-center gap-2">
+          <a-segmented
+            v-model:value="batchCreateMode"
+            size="small"
+            :options="[
+              { label: '单条新增', value: false },
+              { label: '批量新增', value: true },
+            ]"
+          />
+        </div>
+        <div v-if="!editingId && batchCreateMode" class="mb-2.5">
+          <div class="mb-1 text-[11px] text-ui-400">
+            任务列表（每行一条任务名，或直接粘贴 JSON 数组）*
           </div>
-          <div>
-            <div class="mb-1 text-[11px] text-ui-400">实体 ID (e_id)</div>
-            <a-input v-model:value="form.e_id" size="small" :disabled="locked" placeholder="字符串形式，避免长整型截断" />
-          </div>
-          <div>
-            <div class="mb-1 text-[11px] text-ui-400">任务 ID (id，留空自动生成)</div>
-            <a-input v-model:value="form.id" size="small" :disabled="locked || Boolean(editingId)" placeholder="留空自动生成" />
-          </div>
+          <a-textarea
+            v-model:value="batchCreateText"
+            :rows="5"
+            :disabled="locked"
+            placeholder="每行输入一条任务名，例如：&#10;生成开场分镜&#10;合成第 1 段配音&#10;或者粘贴 JSON 数组：[{&quot;task_name&quot;:&quot;任务A&quot;,&quot;e_id&quot;:&quot;1001&quot;}]"
+          />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <template v-if="editingId || !batchCreateMode">
+            <div>
+              <div class="mb-1 text-[11px] text-ui-400">任务名 (task_name) *</div>
+              <a-input v-model:value="form.task_name" size="small" :disabled="locked" placeholder="例如：生成今日短视频分镜" />
+            </div>
+            <div>
+              <div class="mb-1 text-[11px] text-ui-400">实体 ID (e_id)</div>
+              <a-input v-model:value="form.e_id" size="small" :disabled="locked" placeholder="字符串形式，避免长整型截断" />
+            </div>
+            <div>
+              <div class="mb-1 text-[11px] text-ui-400">任务 ID (id，留空自动生成)</div>
+              <a-input v-model:value="form.id" size="small" :disabled="locked || Boolean(editingId)" placeholder="留空自动生成" />
+            </div>
+          </template>
           <div>
             <div class="mb-1 text-[11px] text-ui-400">任务状态 (state)</div>
             <a-select v-model:value="form.state" size="small" class="w-full" :disabled="locked">

@@ -904,7 +904,7 @@ export class ReactAgentRunner {
         `### 任务列表 · ${tl.tableName}`,
         `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${tl.locked ? '已锁定 · 仅可查询' : '可增删改查'}）。`,
         tl.usageNote ? `- **使用备注**：${tl.usageNote}` : '',
-        `- **调用**：\`list_tasks({ tableName: "${tl.tableName}", state?, date?, readyOnly? })\`${tl.locked ? '' : ' / `create_task` / `update_task` / `delete_task`'}`,
+        `- **调用**：\`batch_query_tasks({ tableName: "${tl.tableName}", states?, ids?, date?, readyOnly? })\`${tl.locked ? '' : ' / `batch_create_tasks` / `batch_update_tasks` / `batch_delete_tasks`'}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

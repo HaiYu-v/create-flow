@@ -1,10 +1,13 @@
 import type { ExecutionPlan } from '../../src/types/plan'
 import {
   createTask,
+  createTasksBatch,
   deleteTask,
+  deleteTasksBatch,
   listTasks,
   renameTaskTable,
   updateTask,
+  updateTasksBatch,
   type CreateTaskInput,
   type UpdateTaskPatch,
 } from '../storage/taskStore'
@@ -50,6 +53,100 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const moved = renameTaskTable(body?.oldTableName ?? '', body?.newTableName ?? '')
       sendJson(res, 200, { ok: true, moved })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // 批量查询任务
+  if (pathname === '/api/tasks/batch-query' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as {
+      tableName?: string
+      tableNames?: string[]
+      ids?: string[]
+      eIds?: string[]
+      state?: string
+      states?: string[]
+      date?: string
+      keyword?: string
+      readyOnly?: boolean
+      limit?: number
+      retentionHours?: number
+    }
+    try {
+      const items = listTasks({
+        tableName: body?.tableName,
+        tableNames: Array.isArray(body?.tableNames) ? body.tableNames : undefined,
+        ids: Array.isArray(body?.ids) ? body.ids : undefined,
+        eIds: Array.isArray(body?.eIds) ? body.eIds : undefined,
+        state: body?.state,
+        states: Array.isArray(body?.states) ? body.states : undefined,
+        date: body?.date,
+        keyword: body?.keyword,
+        readyOnly: body?.readyOnly === true,
+        limit: typeof body?.limit === 'number' ? body.limit : undefined,
+        retentionHours: typeof body?.retentionHours === 'number' ? body.retentionHours : undefined,
+      })
+      sendJson(res, 200, { ok: true, count: items.length, items })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // 批量新增任务
+  if (pathname === '/api/tasks/batch-create' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as { tasks?: CreateTaskInput[]; tableName?: string }
+    try {
+      const list = Array.isArray(body?.tasks) ? body.tasks : []
+      const defaultTable = (body?.tableName ?? '').trim() || '任务列表'
+      const normalized = list.map((t) => ({
+        ...t,
+        table_name: (t?.table_name ?? '').trim() || defaultTable,
+      }))
+      const items = createTasksBatch(normalized)
+      sendJson(res, 200, { ok: true, count: items.length, items })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // 批量修改任务（支持 items 逐条不同修改，或 ids + patch 统一修改）
+  if (pathname === '/api/tasks/batch-update' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as {
+      items?: Array<{ id: string; patch?: UpdateTaskPatch } & UpdateTaskPatch>
+      ids?: string[]
+      patch?: UpdateTaskPatch
+    }
+    try {
+      const entries: Array<{ id: string; patch: UpdateTaskPatch }> = []
+      if (Array.isArray(body?.items) && body.items.length > 0) {
+        for (const it of body.items) {
+          if (!it?.id) continue
+          const { id, patch, ...rest } = it
+          entries.push({ id: String(id), patch: patch ?? rest })
+        }
+      } else if (Array.isArray(body?.ids) && body.ids.length > 0 && body.patch) {
+        for (const id of body.ids) {
+          if (id) entries.push({ id: String(id), patch: body.patch })
+        }
+      }
+      const { updated, missingIds } = updateTasksBatch(entries)
+      sendJson(res, 200, { ok: true, count: updated.length, items: updated, missingIds })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // 批量删除任务
+  if (pathname === '/api/tasks/batch-delete' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as { ids?: string[] }
+    try {
+      const resDel = deleteTasksBatch(Array.isArray(body?.ids) ? body.ids : [])
+      sendJson(res, 200, { ok: true, ...resDel })
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }

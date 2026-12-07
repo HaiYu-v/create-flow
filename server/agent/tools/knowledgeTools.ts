@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { readSkillFile } from '../../storage/skillStore'
-import { createTask, deleteTask, listTasks, updateTask } from '../../storage/taskStore'
+import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
 import type { AgentToolHost, MemoryItemRecord } from '../types'
 
@@ -243,99 +243,157 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
 
     const taskStateEnum = z.enum(['pending', 'running', 'success', 'failed', 'expired', 'canceled'])
 
-    tools.list_tasks = tool({
+    tools.batch_query_tasks = tool({
       description:
-        '查询已连入「任务列表」中的任务（自动将超过 deadline 的任务标记为 expired，并计算每条任务是否满足 opening 与前置依赖 ready）。',
+        '批量查询已连入「任务列表」中的任务（支持按多状态 states、多任务 ids、多实体 e_ids、日期、关键词筛选；自动将超期任务标为 expired 并计算 ready）。',
       inputSchema: z.object({
         tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
-        state: taskStateEnum.optional().describe('按任务状态筛选'),
+        tableNames: z.array(z.string()).optional().describe('可选：同时查询多个任务列表'),
+        ids: z.array(z.string()).optional().describe('可选：按多个任务 id 批量查询'),
+        e_ids: z.array(z.string()).optional().describe('可选：按多个实体 e_id 批量查询'),
+        states: z.array(taskStateEnum).optional().describe('可选：按多个状态批量筛选'),
+        state: taskStateEnum.optional().describe('可选：按单个状态筛选'),
         date: z.string().optional().describe('按日期 YYYY-MM-dd 筛选'),
         keyword: z.string().optional().describe('按任务名/id/e_id/数据关键词筛选'),
         readyOnly: z.boolean().optional().describe('true 时仅返回当前已满足时间与前置条件、可直接执行的 pending 任务'),
+        limit: z.number().int().min(1).max(500).optional().describe('最多返回条数，默认 200'),
       }),
-      execute: async ({ tableName, state, date, keyword, readyOnly }) => {
+      execute: async ({ tableName, tableNames, ids, e_ids, states, state, date, keyword, readyOnly, limit }) => {
         const target = resolveTaskList(tableName)
         const tbl = target?.tableName ?? tableName ?? '任务列表'
-        const items = listTasks({ tableName: tbl, state, date, keyword, readyOnly })
-        host.pushLog(`[任务列表] 查询「${tbl}」命中 ${items.length} 条`)
-        return { ok: true, tableName: tbl, count: items.length, tasks: items }
+        const resolvedTables = tableNames?.length
+          ? tableNames.map((n) => resolveTaskList(n)?.tableName ?? n)
+          : undefined
+        const items = listTasks({
+          tableName: resolvedTables ? undefined : tbl,
+          tableNames: resolvedTables,
+          ids,
+          eIds: e_ids,
+          states,
+          state,
+          date,
+          keyword,
+          readyOnly,
+          limit,
+        })
+        host.pushLog(`[任务列表] 批量查询「${resolvedTables?.join(', ') || tbl}」命中 ${items.length} 条`)
+        return { ok: true, tableName: resolvedTables?.join(', ') || tbl, count: items.length, tasks: items }
       },
     })
 
-    tools.create_task = tool({
+    tools.batch_create_tasks = tool({
       description:
-        '向已连入「任务列表」中新增一条任务（无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
+        '向已连入「任务列表」中批量新增任务（1~200 条单事务原子写入；无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
       inputSchema: z.object({
-        tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
-        id: z.string().optional().describe('自定义任务 id（字符串，留空自动生成）'),
-        e_id: z.string().optional().describe('对应实体 id（字符串）'),
-        task_name: z.string().describe('任务名'),
-        date: z.string().optional().describe('任务日期 YYYY-MM-dd（默认今天）'),
-        opening: z.string().optional().describe('开始时间 YYYY-MM-dd HH:mm:ss（空表示随时可执行）'),
-        pre_task_table: z.string().optional().describe('前置任务组件名（空表示无前置）'),
-        pre_id: z.string().optional().describe('前置任务 id'),
-        pre_state: taskStateEnum.optional().describe('前置任务需达到的状态'),
-        input_data: z.string().optional().describe('启动数据 JSON 字符串'),
-        output_data: z.string().optional().describe('结束数据 JSON 字符串'),
-        extra_dict: z.string().optional().describe('附加信息 JSON 字符串，默认 {}'),
-        state: taskStateEnum.optional().describe('初始状态，默认 pending'),
-        deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss（留空自动按规则计算）'),
+        tableName: z.string().optional().describe('默认任务列表组件名；仅连接 1 个时可省略'),
+        tasks: z
+          .array(
+            z.object({
+              id: z.string().optional().describe('自定义任务 id（字符串，留空自动生成）'),
+              e_id: z.string().optional().describe('对应实体 id（字符串）'),
+              task_name: z.string().describe('任务名'),
+              date: z.string().optional().describe('任务日期 YYYY-MM-dd（默认今天）'),
+              opening: z.string().optional().describe('开始时间 YYYY-MM-dd HH:mm:ss（空表示随时可执行）'),
+              pre_task_table: z.string().optional().describe('前置任务组件名（空表示无前置）'),
+              pre_id: z.string().optional().describe('前置任务 id'),
+              pre_state: taskStateEnum.optional().describe('前置任务需达到的状态'),
+              input_data: z.string().optional().describe('启动数据 JSON 字符串'),
+              output_data: z.string().optional().describe('结束数据 JSON 字符串'),
+              extra_dict: z.string().optional().describe('附加信息 JSON 字符串，默认 {}'),
+              state: taskStateEnum.optional().describe('初始状态，默认 pending'),
+              deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss（留空自动按规则计算）'),
+            }),
+          )
+          .min(1)
+          .max(200)
+          .describe('待批量新增的任务数组'),
       }),
-      execute: async ({ tableName, ...rest }) => {
+      execute: async ({ tableName, tasks }) => {
         const target = resolveTaskList(tableName)
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可新增任务` }
         }
         const tbl = target?.tableName ?? tableName ?? '任务列表'
-        const item = createTask({ ...rest, table_name: tbl })
+        const items = createTasksBatch(tasks.map((t) => ({ ...t, table_name: tbl })))
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
-        host.pushLog(`[任务列表] 新增任务「${item.task_name}」(#${item.id})`)
-        return { ok: true, task: item }
+        host.pushLog(`[任务列表] 批量新增 ${items.length} 条任务到「${tbl}」`)
+        return { ok: true, count: items.length, tasks: items }
       },
     })
 
-    tools.update_task = tool({
-      description: '更新任务状态（state）、output_data、extra_dict 或其他字段。',
+    tools.batch_update_tasks = tool({
+      description:
+        '批量修改任务（支持 items 逐条传不同字段修改，或传 ids + patch 统一批量改状态/数据，单事务原子写入）。',
       inputSchema: z.object({
         tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
-        id: z.string().describe('任务 id'),
-        state: taskStateEnum.optional(),
-        output_data: z.string().optional().describe('结束数据 JSON 字符串'),
-        input_data: z.string().optional(),
-        extra_dict: z.string().optional(),
-        task_name: z.string().optional(),
-        opening: z.string().optional(),
-        deadline: z.string().optional(),
+        items: z
+          .array(
+            z.object({
+              id: z.string().describe('任务 id'),
+              state: taskStateEnum.optional(),
+              output_data: z.string().optional().describe('结束数据 JSON 字符串'),
+              input_data: z.string().optional(),
+              extra_dict: z.string().optional(),
+              task_name: z.string().optional(),
+              opening: z.string().optional(),
+              deadline: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe('逐条修改列表（每条可含不同字段）'),
+        ids: z.array(z.string()).optional().describe('统一批量修改的任务 id 列表（与 patch 配合使用）'),
+        patch: z
+          .object({
+            state: taskStateEnum.optional(),
+            output_data: z.string().optional(),
+            input_data: z.string().optional(),
+            extra_dict: z.string().optional(),
+            task_name: z.string().optional(),
+            opening: z.string().optional(),
+            deadline: z.string().optional(),
+          })
+          .optional()
+          .describe('与 ids 配合使用的统一更新字段'),
       }),
-      execute: async ({ tableName, id, ...patch }) => {
+      execute: async ({ tableName, items, ids, patch }) => {
         const target = resolveTaskList(tableName)
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可修改任务` }
         }
-        const updated = updateTask(id, patch)
-        if (!updated) return { ok: false, error: `未找到任务 id=${id}` }
+        const entries: Array<{ id: string; patch: Record<string, unknown> }> = []
+        if (Array.isArray(items) && items.length > 0) {
+          for (const it of items) {
+            const { id, ...rest } = it
+            entries.push({ id, patch: rest })
+          }
+        } else if (Array.isArray(ids) && ids.length > 0 && patch) {
+          for (const id of ids) entries.push({ id, patch })
+        }
+        if (entries.length === 0) {
+          return { ok: false, error: '请提供 items 或 ids + patch' }
+        }
+        const { updated, missingIds } = updateTasksBatch(entries)
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
-        host.pushLog(`[任务列表] 更新任务「${updated.task_name}」→ ${updated.state}`)
-        return { ok: true, task: updated }
+        host.pushLog(`[任务列表] 批量修改 ${updated.length} 条任务${missingIds.length ? `（${missingIds.length} 条未找到）` : ''}`)
+        return { ok: true, count: updated.length, tasks: updated, missingIds }
       },
     })
 
-    tools.delete_task = tool({
-      description: '按任务 id 删除一条任务。',
+    tools.batch_delete_tasks = tool({
+      description: '按任务 id 列表批量删除任务（单事务原子删除）。',
       inputSchema: z.object({
         tableName: z.string().optional(),
-        id: z.string().describe('任务 id'),
+        ids: z.array(z.string()).min(1).max(200).describe('待删除的任务 id 数组'),
       }),
-      execute: async ({ tableName, id }) => {
+      execute: async ({ tableName, ids }) => {
         const target = resolveTaskList(tableName)
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可删除任务` }
         }
-        const ok = deleteTask(id)
-        if (!ok) return { ok: false, error: `未找到任务 id=${id}` }
+        const res = deleteTasksBatch(ids)
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
-        host.pushLog(`[任务列表] 删除任务 #${id}`)
-        return { ok: true, deletedId: id }
+        host.pushLog(`[任务列表] 批量删除 ${res.deleted} 条任务`)
+        return { ok: true, ...res }
       },
     })
   }

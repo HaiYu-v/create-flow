@@ -210,7 +210,11 @@ function computeTaskReady(db: DatabaseSync, task: TaskRecord): boolean {
 
 export function listTasks(opts: {
   tableName?: string
+  tableNames?: string[]
+  ids?: string[]
+  eIds?: string[]
   state?: string
+  states?: string[]
   date?: string
   keyword?: string
   readyOnly?: boolean
@@ -234,11 +238,34 @@ export function listTasks(opts: {
     where.push('deleted_at IS NULL')
   }
 
-  if (opts.tableName?.trim()) {
+  const cleanTables = (opts.tableNames ?? []).map((t) => t.trim()).filter(Boolean)
+  if (cleanTables.length > 0) {
+    where.push(`table_name IN (${cleanTables.map(() => '?').join(',')})`)
+    params.push(...cleanTables)
+  } else if (opts.tableName?.trim()) {
     where.push('table_name = ?')
     params.push(opts.tableName.trim())
   }
-  if (opts.state?.trim() && opts.state !== 'all') {
+
+  const cleanIds = (opts.ids ?? []).map((x) => String(x).trim()).filter(Boolean)
+  if (cleanIds.length > 0) {
+    where.push(`id IN (${cleanIds.map(() => '?').join(',')})`)
+    params.push(...cleanIds)
+  }
+
+  const cleanEIds = (opts.eIds ?? []).map((x) => String(x).trim()).filter(Boolean)
+  if (cleanEIds.length > 0) {
+    where.push(`e_id IN (${cleanEIds.map(() => '?').join(',')})`)
+    params.push(...cleanEIds)
+  }
+
+  const cleanStates = (opts.states ?? [])
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s && s !== 'all')
+  if (cleanStates.length > 0) {
+    where.push(`state IN (${cleanStates.map(() => '?').join(',')})`)
+    params.push(...cleanStates)
+  } else if (opts.state?.trim() && opts.state !== 'all') {
     where.push('state = ?')
     params.push(opts.state.trim().toLowerCase())
   }
@@ -399,6 +426,70 @@ export function deleteTask(id: string): boolean {
   const db = getTaskDb()
   const res = db.prepare(`DELETE FROM workflow_tasks WHERE id = ?`).run(id)
   return Number(res.changes ?? 0) > 0
+}
+
+/** 批量新增任务（单事务原子写入） */
+export function createTasksBatch(inputs: CreateTaskInput[]): TaskRecord[] {
+  if (!Array.isArray(inputs) || inputs.length === 0) return []
+  const db = getTaskDb()
+  const created: TaskRecord[] = []
+  db.exec('BEGIN')
+  try {
+    for (const item of inputs) {
+      created.push(createTask(item))
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return created
+}
+
+/** 批量修改任务（单事务原子更新，支持每条不同 patch） */
+export function updateTasksBatch(
+  entries: Array<{ id: string; patch: UpdateTaskPatch }>,
+): { updated: TaskRecord[]; missingIds: string[] } {
+  if (!Array.isArray(entries) || entries.length === 0) return { updated: [], missingIds: [] }
+  const db = getTaskDb()
+  const updated: TaskRecord[] = []
+  const missingIds: string[] = []
+  db.exec('BEGIN')
+  try {
+    for (const entry of entries) {
+      const id = String(entry.id ?? '').trim()
+      if (!id) continue
+      const res = updateTask(id, entry.patch ?? {})
+      if (res) updated.push(res)
+      else missingIds.push(id)
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { updated, missingIds }
+}
+
+/** 批量删除任务（单事务原子删除） */
+export function deleteTasksBatch(ids: string[]): { deleted: number; deletedIds: string[] } {
+  const cleanIds = Array.from(new Set((ids ?? []).map((x) => String(x).trim()).filter(Boolean)))
+  if (cleanIds.length === 0) return { deleted: 0, deletedIds: [] }
+  const db = getTaskDb()
+  const deletedIds: string[] = []
+  db.exec('BEGIN')
+  try {
+    const stmt = db.prepare(`DELETE FROM workflow_tasks WHERE id = ?`)
+    for (const id of cleanIds) {
+      const res = stmt.run(id)
+      if (Number(res.changes ?? 0) > 0) deletedIds.push(id)
+    }
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { deleted: deletedIds.length, deletedIds }
 }
 
 export function renameTaskTable(oldTableName: string, newTableName: string): number {
