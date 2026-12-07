@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -530,111 +530,145 @@ async function onSfxFilePicked(ev: Event) {
   }
 }
 
-const items = computed<CanvasShotItem[]>({
-  get: () => {
-    const raw = props.data.widgets.items
-    if (typeof raw === 'string' && raw.trim()) {
-      try {
-        const parsed = JSON.parse(raw) as unknown
-        if (Array.isArray(parsed)) {
-          return parsed
-            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-            .map((x, idx) => {
-              const rawAttrs =
-                x.attrs && typeof x.attrs === 'object' && !Array.isArray(x.attrs)
-                  ? Object.fromEntries(
-                      Object.entries(x.attrs as Record<string, unknown>)
-                        .filter(([k]) => k.trim())
-                        .map(([k, v]) => [k.trim(), v == null ? '' : String(v)]),
-                    )
-                  : undefined
-              // 兼容旧数据：若 subtitle 为空且 attrs 里有「字幕」，自动迁移到独立 subtitle 列
-              const migratedSub =
-                typeof x.subtitle === 'string'
-                  ? x.subtitle
-                  : (rawAttrs?.['字幕'] ?? rawAttrs?.subtitle ?? '')
-              if (rawAttrs && ('字幕' in rawAttrs || 'subtitle' in rawAttrs)) {
-                delete rawAttrs['字幕']
-                delete rawAttrs.subtitle
-              }
-              return {
-                id: String(x.id ?? `mc-${idx + 1}`),
-                name: String(x.name ?? `分镜 ${idx + 1}`),
-                subtitle: migratedSub,
-                desc: String(x.desc ?? ''),
-                attrs: rawAttrs && Object.keys(rawAttrs).length > 0 ? rawAttrs : undefined,
-                animated: x.animated === false ? false : true,
-                durationSec:
-                  typeof x.durationSec === 'number' && Number.isFinite(x.durationSec) && x.durationSec > 0
-                    ? x.durationSec
-                    : undefined,
-                audio: typeof x.audio === 'string' && x.audio.trim() ? x.audio.trim() : undefined,
-                lineAudios: Array.isArray(x.lineAudios)
-                  ? (x.lineAudios as unknown[])
-                      .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-                      .map((a) => ({
-                        text: String(a.text ?? ''),
-                        url: String(a.url ?? '').trim(),
-                        durationSec:
-                          typeof a.durationSec === 'number' && Number.isFinite(a.durationSec) && a.durationSec > 0
-                            ? a.durationSec
-                            : undefined,
-                      }))
-                      .filter((a) => a.url.length > 0)
+function parseRawItems(raw: unknown): CanvasShotItem[] {
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((x, idx) => {
+            const rawAttrs =
+              x.attrs && typeof x.attrs === 'object' && !Array.isArray(x.attrs)
+                ? Object.fromEntries(
+                    Object.entries(x.attrs as Record<string, unknown>)
+                      .filter(([k]) => k.trim())
+                      .map(([k, v]) => [k.trim(), v == null ? '' : String(v)]),
+                  )
+                : undefined
+            // 兼容旧数据：若 subtitle 为空且 attrs 里有「字幕」，自动迁移到独立 subtitle 列
+            const migratedSub =
+              typeof x.subtitle === 'string'
+                ? x.subtitle
+                : (rawAttrs?.['字幕'] ?? rawAttrs?.subtitle ?? '')
+            if (rawAttrs && ('字幕' in rawAttrs || 'subtitle' in rawAttrs)) {
+              delete rawAttrs['字幕']
+              delete rawAttrs.subtitle
+            }
+            return {
+              id: String(x.id ?? `mc-${idx + 1}`),
+              name: String(x.name ?? `分镜 ${idx + 1}`),
+              subtitle: migratedSub,
+              desc: String(x.desc ?? ''),
+              attrs: rawAttrs && Object.keys(rawAttrs).length > 0 ? rawAttrs : undefined,
+              animated: x.animated === false ? false : true,
+              durationSec:
+                typeof x.durationSec === 'number' && Number.isFinite(x.durationSec) && x.durationSec > 0
+                  ? x.durationSec
                   : undefined,
-                cues: Array.isArray(x.cues)
-                  ? (x.cues as unknown[])
-                      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
-                      .map((c, ci): CanvasSubtitleCue => ({
-                        id: String(c.id ?? `s${ci + 1}`),
-                        text: String(c.text ?? ''),
-                        audioUrl: typeof c.audioUrl === 'string' && c.audioUrl.trim() ? c.audioUrl.trim() : undefined,
-                        durationSec:
-                          typeof c.durationSec === 'number' && Number.isFinite(c.durationSec) && c.durationSec > 0
-                            ? c.durationSec
-                            : undefined,
-                        gapAfterSec:
-                          typeof c.gapAfterSec === 'number' && Number.isFinite(c.gapAfterSec) && c.gapAfterSec > 0
-                            ? c.gapAfterSec
-                            : undefined,
-                      }))
+              audio: typeof x.audio === 'string' && x.audio.trim() ? x.audio.trim() : undefined,
+              lineAudios: Array.isArray(x.lineAudios)
+                ? (x.lineAudios as unknown[])
+                    .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
+                    .map((a) => ({
+                      text: String(a.text ?? ''),
+                      url: String(a.url ?? '').trim(),
+                      durationSec:
+                        typeof a.durationSec === 'number' && Number.isFinite(a.durationSec) && a.durationSec > 0
+                          ? a.durationSec
+                          : undefined,
+                    }))
+                    .filter((a) => a.url.length > 0)
+                : undefined,
+              cues: Array.isArray(x.cues)
+                ? (x.cues as unknown[])
+                    .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+                    .map((c, ci): CanvasSubtitleCue => ({
+                      id: String(c.id ?? `s${ci + 1}`),
+                      text: String(c.text ?? ''),
+                      audioUrl: typeof c.audioUrl === 'string' && c.audioUrl.trim() ? c.audioUrl.trim() : undefined,
+                      durationSec:
+                        typeof c.durationSec === 'number' && Number.isFinite(c.durationSec) && c.durationSec > 0
+                          ? c.durationSec
+                          : undefined,
+                      gapAfterSec:
+                        typeof c.gapAfterSec === 'number' && Number.isFinite(c.gapAfterSec) && c.gapAfterSec > 0
+                          ? c.gapAfterSec
+                          : undefined,
+                    }))
+                : undefined,
+              triggers: Array.isArray(x.triggers)
+                ? (x.triggers as unknown[])
+                    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+                    .map((t, ti): CanvasAnimTrigger => ({
+                      id: String(t.id ?? `t${ti + 1}`),
+                      label: typeof t.label === 'string' ? t.label : undefined,
+                      type: t.type === 'start' || t.type === 'after_prev' ? t.type : 'subtitle',
+                      cueId: typeof t.cueId === 'string' ? t.cueId : undefined,
+                      offsetSec:
+                        typeof t.offsetSec === 'number' && Number.isFinite(t.offsetSec) ? t.offsetSec : undefined,
+                      sfx: typeof t.sfx === 'string' && t.sfx.trim() ? t.sfx.trim() : undefined,
+                      sfxVolume:
+                        typeof t.sfxVolume === 'number' && Number.isFinite(t.sfxVolume)
+                          ? Math.max(0, Math.min(1, t.sfxVolume))
+                          : undefined,
+                    }))
+                : undefined,
+              sfx: typeof x.sfx === 'string' && x.sfx.trim() ? x.sfx.trim() : undefined,
+              sfxVolume:
+                typeof x.sfxVolume === 'number' && Number.isFinite(x.sfxVolume)
+                  ? Math.max(0, Math.min(1, x.sfxVolume))
                   : undefined,
-                triggers: Array.isArray(x.triggers)
-                  ? (x.triggers as unknown[])
-                      .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-                      .map((t, ti): CanvasAnimTrigger => ({
-                        id: String(t.id ?? `t${ti + 1}`),
-                        label: typeof t.label === 'string' ? t.label : undefined,
-                        type: t.type === 'start' || t.type === 'after_prev' ? t.type : 'subtitle',
-                        cueId: typeof t.cueId === 'string' ? t.cueId : undefined,
-                        offsetSec:
-                          typeof t.offsetSec === 'number' && Number.isFinite(t.offsetSec) ? t.offsetSec : undefined,
-                        sfx: typeof t.sfx === 'string' && t.sfx.trim() ? t.sfx.trim() : undefined,
-                        sfxVolume:
-                          typeof t.sfxVolume === 'number' && Number.isFinite(t.sfxVolume)
-                            ? Math.max(0, Math.min(1, t.sfxVolume))
-                            : undefined,
-                      }))
-                  : undefined,
-                sfx: typeof x.sfx === 'string' && x.sfx.trim() ? x.sfx.trim() : undefined,
-                sfxVolume:
-                  typeof x.sfxVolume === 'number' && Number.isFinite(x.sfxVolume)
-                    ? Math.max(0, Math.min(1, x.sfxVolume))
-                    : undefined,
-                code: String(x.code ?? ''),
-                lockCode: x.lockCode === true,
-                lockAudio: x.lockAudio === true,
-              }
-            })
-        }
-      } catch {
-        /* fallback */
+              code: String(x.code ?? ''),
+              lockCode: x.lockCode === true,
+              lockAudio: x.lockAudio === true,
+            }
+          })
       }
+    } catch {
+      /* fallback */
     }
-    return []
+  }
+  return []
+}
+
+// 本地缓存已解析的分镜数组，避免每次打字反复 JSON.stringify + JSON.parse 整份 270KB+ 分镜数据
+const localItems = shallowRef<CanvasShotItem[]>(parseRawItems(props.data.widgets.items))
+let lastWrittenItemsJson = String(props.data.widgets.items ?? '')
+let itemsSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+function flushItemsToWidget() {
+  if (itemsSyncTimer) {
+    clearTimeout(itemsSyncTimer)
+    itemsSyncTimer = null
+  }
+  const serialized = JSON.stringify(localItems.value)
+  if (serialized === lastWrittenItemsJson) return
+  lastWrittenItemsJson = serialized
+  graph.updateWidget(props.id, 'items', serialized)
+}
+
+watch(
+  () => props.data.widgets.items,
+  (raw) => {
+    const str = String(raw ?? '')
+    if (str === lastWrittenItemsJson) return
+    lastWrittenItemsJson = str
+    localItems.value = parseRawItems(raw)
   },
+)
+
+onBeforeUnmount(() => {
+  if (itemsSyncTimer) flushItemsToWidget()
+  stopInlineAudio()
+})
+
+const items = computed<CanvasShotItem[]>({
+  get: () => localItems.value,
   set: (next: CanvasShotItem[]) => {
-    graph.updateWidget(props.id, 'items', JSON.stringify(next))
+    localItems.value = next
+    if (itemsSyncTimer) clearTimeout(itemsSyncTimer)
+    itemsSyncTimer = setTimeout(flushItemsToWidget, 250)
   },
 })
 

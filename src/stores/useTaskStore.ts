@@ -131,13 +131,24 @@ export const useTaskStore = defineStore('task', () => {
         if (typeof event.progress === 'number') node.data.progress = event.progress
         if (event.assignee !== undefined) node.data.assignee = event.assignee
         if (node.data.locked !== true) {
-          if (event.outputs) node.data.outputs = { ...event.outputs }
-          if (event.previewUrl !== undefined) node.data.preview = event.previewUrl
-          if (event.previewText !== undefined) node.data.previewText = event.previewText
+          let mutated = false
+          if (event.outputs) {
+            node.data.outputs = { ...event.outputs }
+            mutated = true
+          }
+          if (event.previewUrl !== undefined) {
+            node.data.preview = event.previewUrl
+            mutated = true
+          }
+          if (event.previewText !== undefined) {
+            node.data.previewText = event.previewText
+            mutated = true
+          }
           if (node.data.kind === 'storyboard' && event.outputs?.ITEMS_JSON) {
             node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
-            graph.dirty = true
+            mutated = true
           }
+          if (mutated) graph.touch()
           if (event.outputs?.__SYNC_WIDGETS__) {
             try {
               const patches = JSON.parse(event.outputs.__SYNC_WIDGETS__) as Array<{
@@ -411,6 +422,7 @@ export const useTaskStore = defineStore('task', () => {
           }
           node.data.state = 'done'
           node.data.progress = 100
+          graph.touch()
         }
         // 若下游预览节点之前缓存了旧数据（如旧 HTML），解除缓存让它用新渲染的 MP4 重新执行
         for (const downstream of plan.steps) {

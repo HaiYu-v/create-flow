@@ -225,8 +225,11 @@ export const useGraphStore = defineStore('graph', () => {
 
   const canRun = computed(() => nodes.value.length > 0 && issueCount.value.errors === 0)
 
+  const revision = ref(0)
+
   function touch() {
     dirty.value = true
+    revision.value += 1
   }
 
   function selectNode(id: string | null) {
@@ -883,6 +886,8 @@ export const useGraphStore = defineStore('graph', () => {
     selectedEdgeId,
     selectedNode,
     dirty,
+    revision,
+    touch,
     issues,
     issueCount,
     plan,

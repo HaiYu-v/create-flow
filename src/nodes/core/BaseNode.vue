@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, RefreshCw, Unlock } from '@lucide/vue'
 import { CATEGORY_META, NODE_DEFS, PORT_COLORS } from '@/data/nodeDefs'
@@ -19,7 +19,6 @@ const models = useModelStore()
 const task = useTaskStore()
 const { viewport, updateNodeInternals } = useVueFlow()
 const rootEl = ref<HTMLElement | null>(null)
-const bodyEl = ref<HTMLElement | null>(null)
 const def = computed(() => NODE_DEFS[props.data.kind])
 const topInputs = computed(() => def.value.inputs.filter((p) => p.placement === 'top'))
 const sideInputs = computed(() => def.value.inputs.filter((p) => p.placement !== 'top'))
@@ -59,72 +58,23 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
 const minBounds = computed(() => MIN_SIZE[props.data.kind] ?? { w: Math.min(def.value.width, 200), h: 96 })
 const contentMinH = ref(0)
 
-let measuring = false
-let measureRaf = 0
-let mutationObserver: MutationObserver | null = null
-let resizeObserver: ResizeObserver | null = null
-
 function measureContentMinHeight(): number {
   const el = rootEl.value
   if (!el) return 0
-  measuring = true
   const prevHeight = el.style.height
   const borderY = Math.max(0, el.offsetHeight - el.clientHeight)
   el.style.height = '0px'
   const needed = Math.ceil(el.scrollHeight + borderY)
   el.style.height = prevHeight
-  measuring = false
   return needed
-}
-
-function scheduleMeasure() {
-  if (measuring || !props.data.height) return
-  if (measureRaf) cancelAnimationFrame(measureRaf)
-  measureRaf = requestAnimationFrame(() => {
-    measureRaf = 0
-    if (!props.data.height) {
-      contentMinH.value = 0
-      return
-    }
-    const next = measureContentMinHeight()
-    if (next > 0 && Math.abs(next - contentMinH.value) >= 1) {
-      contentMinH.value = next
-    }
-  })
 }
 
 watch(
   () => props.data.height,
   (h) => {
-    if (!h) {
-      contentMinH.value = 0
-      return
-    }
-    nextTick(() => scheduleMeasure())
+    if (!h) contentMinH.value = 0
   },
-  { immediate: true },
 )
-
-onMounted(() => {
-  const target = bodyEl.value
-  if (!target) return
-  mutationObserver = new MutationObserver(() => scheduleMeasure())
-  mutationObserver.observe(target, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['style', 'class'],
-  })
-  resizeObserver = new ResizeObserver(() => scheduleMeasure())
-  resizeObserver.observe(target)
-  if (props.data.height) scheduleMeasure()
-})
-
-onBeforeUnmount(() => {
-  if (measureRaf) cancelAnimationFrame(measureRaf)
-  mutationObserver?.disconnect()
-  resizeObserver?.disconnect()
-})
 
 const effectiveMinH = computed(() => Math.max(minBounds.value.h, contentMinH.value))
 
@@ -395,7 +345,7 @@ const summary = computed(() => {
       </div>
     </header>
 
-    <div ref="bodyEl" class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
+    <div class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
       <div
         v-if="sideInputs.length > 0 || sideOutputs.length > 0 || $slots['ports-left'] || $slots['ports-right']"
         class="flex shrink-0 items-start justify-between gap-2"

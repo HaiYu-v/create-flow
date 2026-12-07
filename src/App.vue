@@ -68,6 +68,7 @@ function onNodeDragStart() {
 function onNodeDragStop(node: { parentNode?: string }) {
   isDraggingNode = false
   if (node.parentNode) graph.fitGroupBounds(node.parentNode)
+  graph.touch()
   scheduleSyncActive(120)
 }
 
@@ -82,11 +83,10 @@ function scheduleSyncActive(delayMs = 450) {
 }
 
 watch(
-  [() => graph.nodes, () => graph.edges, () => graph.workflowName],
+  () => graph.revision,
   () => {
     scheduleSyncActive(450)
   },
-  { deep: true },
 )
 
 function onBeforeUnload() {
