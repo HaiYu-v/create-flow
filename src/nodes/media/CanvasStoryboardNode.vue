@@ -328,6 +328,11 @@ const textModel = computed({
   set: (v: string) => graph.updateWidget(props.id, 'textModel', v),
 })
 
+const parallelTools = computed({
+  get: () => props.data.widgets.parallelTools === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
+})
+
 const resolution = computed({
   get: () => String(props.data.widgets.resolution ?? '1920x1080'),
   set: (v: string) => graph.updateWidget(props.id, 'resolution', v),
@@ -1426,9 +1431,18 @@ async function handleRenderVideo() {
         <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
           <!-- 左侧：分镜设置项 -->
           <div class="nodrag nopan flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2" @mousedown.stop>
-            <!-- 分镜模型 -->
+            <!-- 分镜模型 + 并发开关 -->
             <div>
-              <div class="mb-0.5 text-[9px] text-ui-500">分镜模型</div>
+              <div class="mb-0.5 flex items-center justify-between text-[9px] text-ui-500">
+                <span>分镜模型</span>
+                <label
+                  class="flex cursor-pointer items-center gap-1 text-[9px] text-ui-300"
+                  title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+                >
+                  <span>并发</span>
+                  <a-switch v-model:checked="parallelTools" size="small" />
+                </label>
+              </div>
               <select
                 v-model="textModel"
                 class="field h-[24px] w-full px-1.5 text-[10px] text-ui-300"

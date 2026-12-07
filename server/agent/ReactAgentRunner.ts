@@ -519,8 +519,9 @@ export class ReactAgentRunner {
     registerMediaTools(host, tools)
     registerWorkflowTools(host, tools)
 
-    // 并发子任务工具：将多个互不依赖的子任务通过可控并发池并行执行（各自隔离上下文，共享父智能体工具）
-    tools.run_subtasks = tool({
+    // 并发子任务工具：仅当节点开启「并发」开关时注册
+    if (this.ctx.parallelTools) {
+      tools.run_subtasks = tool({
       description:
         '并发派发多个独立子任务并行执行并汇总结果。每个子任务拥有独立上下文，可直接使用当前已挂载的分镜、生图、记忆、素材预览、Python、命令行等工具；适用于批量编写分镜代码、批量分析/生成内容等互不依赖的并行工作（注意：不要用并发子任务同时操作同一个浏览器标签页）。',
       inputSchema: z.object({
@@ -659,6 +660,7 @@ export class ReactAgentRunner {
         }
       },
     })
+    }
 
     return tools
   }
@@ -1095,6 +1097,7 @@ export class ReactAgentRunner {
       promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
       appendSystemPrompt: this.ctx.systemPromptExtra,
       cwd: process.cwd(),
+      parallelTools: this.ctx.parallelTools === true,
       sections: {
         tool_context: inventoryLines.length > 0 ? inventoryLines.join('\n\n') : undefined,
         ego_guide: this.egoSkillGuideBlock || undefined,
@@ -1106,7 +1109,7 @@ export class ReactAgentRunner {
     if (this.systemPromptTools.length > 0) {
       const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
       const parallelHint =
-        Object.keys(this.builtTools).length > 0 && !override.includes('并发')
+        this.ctx.parallelTools && Object.keys(this.builtTools).length > 0 && !override.includes('并发')
           ? '【执行效率】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务可用 run_subtasks 并发执行。'
           : ''
       return buildPiSystemPrompt({
@@ -1253,6 +1256,7 @@ export class ReactAgentRunner {
       ...input,
       tools,
       maxSteps: this.ctx.maxSteps ?? 200,
+      parallelTools: this.ctx.parallelTools === true,
       temperature: this.temperature,
       maxTokens: 4096,
       signal: this.ctx.abortSignal,

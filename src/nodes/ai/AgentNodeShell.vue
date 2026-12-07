@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Bot, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import { useReactNode } from '@/composables/useReactNode'
+import { useGraphStore } from '@/stores/useGraphStore'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = withDefaults(
@@ -31,6 +33,11 @@ const {
   () => props.data,
   { toolHandles: ['tools'], preferOnlineModel: true },
 )
+const graph = useGraphStore()
+const parallelTools = computed({
+  get: () => props.data.widgets?.parallelTools === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
+})
 </script>
 
 <template>
@@ -51,25 +58,33 @@ const {
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-1.5">
-        <!-- 执行模型选择 -->
+        <!-- 执行模型选择 + 并发开关 -->
         <div class="shrink-0">
           <div v-if="showModelLabel" class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
             <Bot :size="9" />
             <span>执行模型</span>
           </div>
-          <select
-            v-model="model"
-            class="nodrag nopan field h-[23px] w-full shrink-0 px-1.5 text-[10px]"
-            title="执行模型"
-            @mousedown.stop
-          >
-            <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
-            <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-              <option v-for="m in group.models" :key="m.id" :value="m.id">
-                {{ m.name || m.id }}
-              </option>
-            </optgroup>
-          </select>
+          <div class="nodrag nopan flex items-center gap-1.5" @mousedown.stop>
+            <select
+              v-model="model"
+              class="field h-[23px] min-w-0 flex-1 px-1.5 text-[10px]"
+              title="执行模型"
+            >
+              <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
+              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+                <option v-for="m in group.models" :key="m.id" :value="m.id">
+                  {{ m.name || m.id }}
+                </option>
+              </optgroup>
+            </select>
+            <label
+              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
+              title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+            >
+              <span>并发</span>
+              <a-switch v-model:checked="parallelTools" size="small" />
+            </label>
+          </div>
         </div>
 
         <!-- 已连入的多元输入标签（文本 / 图片 / 视频 / 音频 / 文件） -->

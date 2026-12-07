@@ -131,6 +131,8 @@ export interface ReactAgentContext {
   runId: string
   model: AiSdkModel
   maxSteps?: number
+  /** 是否允许同轮并发调用多个独立工具及启用 run_subtasks（默认 false，需在节点开启并发开关） */
+  parallelTools?: boolean
   userPrompt: string
   userImages?: Array<{ label: string; image: string; rawUrl: string }>
   userVideos?: Array<{ label: string; url: string }>

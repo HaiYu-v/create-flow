@@ -138,6 +138,7 @@ async function runSmartAgentPipelineTurn(
     resolvedInputs,
     runId,
     maxSteps,
+    parallelTools: step.params?.parallelTools === true,
     userPrompt: opts.prompt,
     ...(opts.userImages.length > 0 ? { userImages: opts.userImages } : {}),
     ...(opts.userVideos.length > 0 ? { userVideos: opts.userVideos } : {}),

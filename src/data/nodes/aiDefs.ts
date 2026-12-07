@@ -166,6 +166,7 @@ export const AI_NODE_DEFS = {
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
       { key: 'systemPrompt', label: '系统提示词', kind: 'textarea', rows: 2, default: '', placeholder: '可选：写入系统消息的提示词…' },
     ],
   },
@@ -186,6 +187,7 @@ export const AI_NODE_DEFS = {
     ],
     widgets: [
       { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
     ],

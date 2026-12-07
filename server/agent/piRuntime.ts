@@ -628,6 +628,8 @@ export async function piRunAgent(opts: {
   messages?: InputMessageLike[]
   tools?: Record<string, PiToolDef>
   maxSteps?: number
+  /** 是否开启并发工具执行（默认 false 串行，开启后同轮多个工具并行执行） */
+  parallelTools?: boolean
   temperature?: number
   maxTokens?: number
   signal?: AbortSignal
@@ -699,7 +701,7 @@ export async function piRunAgent(opts: {
   const loopConfig = {
     model: opts.bundle.model,
     apiKey: opts.bundle.apiKey,
-    toolExecution: 'parallel' as const,
+    toolExecution: (opts.parallelTools ? 'parallel' : 'sequential') as 'parallel' | 'sequential',
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>
@@ -877,6 +879,8 @@ export interface PiSystemPromptOptions {
   sections?: Record<string, string | undefined>
   /** Working directory (formatted with forward slashes, matching Pi). */
   cwd?: string
+  /** 是否开启并发工具执行提示（仅在节点打开并发开关时注入） */
+  parallelTools?: boolean
 }
 
 const PI_DEFAULT_PREAMBLE =
@@ -919,9 +923,11 @@ export function buildPiSystemPrompt(opts: PiSystemPromptOptions = {}): string {
       rules.push(normalized)
     }
     for (const r of opts.promptGuidelines ?? []) addRule(r)
-    addRule(
-      '多个互不依赖的工具调用务必在同一轮回复中一次性并发发出（底层自动并行执行），不要逐个串行等待；有批量工具时优先批量调用，多条复杂独立任务优先调用 run_subtasks 并发执行',
-    )
+    if (opts.parallelTools) {
+      addRule(
+        '多个互不依赖的工具调用务必在同一轮回复中一次性并发发出（底层自动并行执行），不要逐个串行等待；有批量工具时优先批量调用，多条复杂独立任务优先调用 run_subtasks 并发执行',
+      )
+    }
     addRule('Be concise in your responses')
     addRule('Show file paths clearly when working with files')
     promptSections.rules = rules.map((r) => `- ${r}`).join('\n')

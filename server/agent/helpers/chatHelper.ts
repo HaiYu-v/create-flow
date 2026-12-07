@@ -43,6 +43,7 @@ export interface ChatAgentTurnRequest {
   history?: ChatTurnMessage[]
   summary?: string
   maxSteps?: number
+  parallelTools?: boolean
   requireJsonOutput?: boolean
   boundTools?: AgentToolRecord[]
   attachments?: ChatAttachmentInput[]
@@ -414,6 +415,7 @@ export async function runChatAgentTurn(
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
         maxSteps: maxStepsAcp,
+        parallelTools: req.parallelTools === true,
         abortSignal: callbacks.abortSignal,
         runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
           runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
@@ -559,6 +561,7 @@ export async function runChatAgentTurn(
         runId,
         model,
         maxSteps,
+        parallelTools: req.parallelTools === true,
         userPrompt: effectiveUserPrompt,
         ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
