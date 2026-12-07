@@ -270,9 +270,22 @@ export const useTaskStore = defineStore('task', () => {
       for (const step of canvasSteps) {
         if (token !== runToken) return
         const node = graph.nodes.find((n) => n.id === step.id)
+        // 只看本次执行计划内真正消费该节点输出的下游端口：
+        // 若本次运行只有下游接入了 HTML（即使画布上另有未参与本次运行的 VIDEO 连线），不触发转 MP4
+        const consumedPorts = new Set<string>()
+        for (const other of plan.steps) {
+          if (other.id === step.id) continue
+          for (const link of Object.values(other.inputs ?? {})) {
+            if (Array.isArray(link) && link[0] === step.id && link[1]) {
+              consumedPorts.add(link[1])
+            }
+          }
+        }
         const outEdges = graph.edges.filter((e) => e.source === step.id)
         const needsVideo =
-          outEdges.length === 0 || outEdges.some((e) => e.sourceHandle === 'VIDEO')
+          consumedPorts.size > 0
+            ? consumedPorts.has('VIDEO')
+            : outEdges.length === 0 || outEdges.some((e) => e.sourceHandle === 'VIDEO')
         if (!needsVideo) continue
 
         const rawItems = String(step.params?.items ?? node?.data.widgets?.items ?? '').trim()
