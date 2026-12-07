@@ -43,6 +43,30 @@ const keyHint = computed(() => {
   return `未配置时将自动读取环境变量 ${envName}`
 })
 
+const PRESETS = [
+  {
+    id: 'gemini',
+    label: 'Gemini Decisions',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
+    model: 'gemini-decision-1',
+    apiKeyEnv: 'GEMINI_DECISION_API_KEY',
+  },
+  {
+    id: 'typesafe',
+    label: 'TypeSafe AI Jev',
+    endpoint: 'https://api.typesafe.ai/v1/systemone',
+    model: 'jev-latest',
+    apiKeyEnv: 'TYPESAFE_API_KEY',
+  },
+] as const
+
+function applyPreset(preset: (typeof PRESETS)[number]) {
+  endpoint.value = preset.endpoint
+  model.value = preset.model
+  apiKeyEnv.value = preset.apiKeyEnv
+  pendingDeleteKey.value = false
+}
+
 function resetDefaults() {
   const defaults = createDefaultJevConfig()
   endpoint.value = defaults.endpoint
@@ -89,7 +113,7 @@ async function save() {
         <span class="flex size-6 items-center justify-center rounded-lg bg-accent/15 text-accent-hi">
           <GitFork :size="13" />
         </span>
-        <span class="text-[12.5px] font-medium text-ui-100">Jev 判断 API（TypeSafe AI）</span>
+        <span class="text-[12.5px] font-medium text-ui-100">Jev 判断 API（Gemini Decisions / TypeSafe AI）</span>
         <span
           class="size-1.5 rounded-full"
           :class="keyPreview ? 'bg-success' : 'bg-warn'"
@@ -97,6 +121,24 @@ async function save() {
         />
       </div>
       <a-button size="small" type="text" @click="resetDefaults">恢复默认</a-button>
+    </div>
+
+    <!-- 快捷预设切换 -->
+    <div class="flex items-center gap-1.5">
+      <button
+        v-for="preset in PRESETS"
+        :key="preset.id"
+        type="button"
+        class="rounded-lg px-2.5 py-1 text-[11px] transition"
+        :class="
+          model.trim() === preset.model
+            ? 'bg-accent/15 font-medium text-accent-hi'
+            : 'bg-[var(--overlay-faint)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+        "
+        @click="applyPreset(preset)"
+      >
+        {{ preset.label }}（{{ preset.model }}）
+      </button>
     </div>
 
     <!-- 配置表单 -->

@@ -74,9 +74,9 @@ interface Persisted {
 
 export function createDefaultJevConfig(overrides?: Partial<JevConfig>): JevConfig {
   return {
-    endpoint: 'https://api.typesafe.ai/v1/systemone',
-    model: 'jev-latest',
-    apiKeyEnv: 'TYPESAFE_API_KEY',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
+    model: 'gemini-decision-1',
+    apiKeyEnv: 'GEMINI_DECISION_API_KEY',
     ...overrides,
   }
 }

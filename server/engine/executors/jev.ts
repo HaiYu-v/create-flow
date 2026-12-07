@@ -25,11 +25,24 @@ function resolveJevApiKey(apiKeyEnv: string, legacyRawInput: string): string {
       return resolveCredential(trimmed) ?? trimmed
     }
   }
-  const fallback = resolveCredential('TYPESAFE_API_KEY') ?? resolveCredential('JEV_API_KEY')
+  const fallback =
+    resolveCredential('GEMINI_DECISION_API_KEY') ??
+    resolveCredential('TYPESAFE_API_KEY') ??
+    resolveCredential('JEV_API_KEY')
   if (!fallback) {
     throw new Error('未配置 Jev API Key，请前往「设置 → 模型 → Jev 判断」填写密钥')
   }
   return fallback
+}
+
+function isGeminiDecisionsEndpoint(endpoint: string, model: string): boolean {
+  const lowerUrl = endpoint.toLowerCase()
+  const lowerModel = model.toLowerCase()
+  return (
+    lowerUrl.includes('googleapis.com') ||
+    lowerUrl.includes('/decisions') ||
+    lowerModel.startsWith('gemini-decision')
+  )
 }
 
 function parseChoiceOptions(raw: string): ChoiceOption[] {
@@ -171,22 +184,38 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
     }
   }
 
-  const payload = {
-    model,
-    state: parseStatePayload(stateText),
-    questions: {
-      [questionKey]: questionDef,
-    },
-  }
+  const isGemini = isGeminiDecisionsEndpoint(endpoint, model)
+  const payload = isGemini
+    ? {
+        model,
+        input: parseStatePayload(stateText),
+        questions: {
+          [questionKey]: questionDef,
+        },
+      }
+    : {
+        model,
+        state: parseStatePayload(stateText),
+        questions: {
+          [questionKey]: questionDef,
+        },
+      }
+
+  const headers: Record<string, string> = isGemini
+    ? {
+        'x-goog-api-key': apiKey,
+        'Content-Type': 'application/json',
+      }
+    : {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      }
 
   let res: Response
   try {
     res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutSec * 1000),
     })
@@ -203,6 +232,7 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
   let data: {
     model?: string
     usage?: Record<string, unknown>
+    usageMetadata?: Record<string, unknown>
     answers?: Record<string, Record<string, unknown>>
   }
   try {
@@ -241,7 +271,7 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
       probability,
       threshold,
       model: data.model ?? model,
-      usage: data.usage,
+      usage: data.usage ?? data.usageMetadata,
       raw: answer,
     }
     const jsonText = JSON.stringify(structured, null, 2)
@@ -275,7 +305,7 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
       confidence,
       probabilities,
       model: data.model ?? model,
-      usage: data.usage,
+      usage: data.usage ?? data.usageMetadata,
       raw: answer,
     }
     const jsonText = JSON.stringify(structured, null, 2)
@@ -316,10 +346,11 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
       mode: 'score',
       winner,
       score: winner,
+      ...(typeof rawScore === 'number' && Number.isFinite(rawScore) ? { expectedScore: rawScore } : {}),
       confidence,
       probabilities,
       model: data.model ?? model,
-      usage: data.usage,
+      usage: data.usage ?? data.usageMetadata,
       raw: answer,
     }
     const jsonText = JSON.stringify(structured, null, 2)

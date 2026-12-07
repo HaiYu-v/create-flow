@@ -78,8 +78,13 @@ const threshold = computed({
 })
 
 const hasGlobalKey = computed(() => {
-  const env = settings.jevConfig.apiKeyEnv || 'TYPESAFE_API_KEY'
-  return Boolean(credentials.previewOf(env) || credentials.previewOf('TYPESAFE_API_KEY') || credentials.previewOf('JEV_API_KEY'))
+  const env = settings.jevConfig.apiKeyEnv || 'GEMINI_DECISION_API_KEY'
+  return Boolean(
+    credentials.previewOf(env) ||
+      credentials.previewOf('GEMINI_DECISION_API_KEY') ||
+      credentials.previewOf('TYPESAFE_API_KEY') ||
+      credentials.previewOf('JEV_API_KEY'),
+  )
 })
 
 const choiceOptions = computed<ChoiceOption[]>(() => {
