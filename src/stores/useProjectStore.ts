@@ -8,6 +8,8 @@ import { useTabsStore } from '@/stores/useTabsStore'
 import type { SerializedWorkflow } from '@/types/workflow'
 
 const STORAGE_KEY = 'createflow.projects.v1'
+/** 超过该节点数的标签页不做画布/内存缓存，每次切换销毁重建并从后端重新加载 */
+export const TAB_CACHE_MAX_NODES = 15
 
 export interface ProjectRecord {
   id: string
@@ -95,7 +97,10 @@ export const useProjectStore = defineStore('projects', () => {
   const activeId = ref('')
   const ready = ref(false)
   const dbHydrated = ref(false)
+  const canvasReloadSeq = ref(0)
+  const tabLoading = ref(false)
   let hydrating = false
+  let selectToken = 0
   let persistTimer: ReturnType<typeof setTimeout> | null = null
 
   const active = computed(() => projects.value.find((item) => item.id === activeId.value) ?? null)
@@ -113,8 +118,8 @@ export const useProjectStore = defineStore('projects', () => {
     }
   }
 
-  function persist() {
-    if (!ready.value || hydrating) return
+  function persist(): Promise<void> {
+    if (!ready.value || hydrating) return Promise.resolve()
     const payload: PersistedProjects = {
       version: 1,
       activeId: activeId.value,
@@ -122,12 +127,12 @@ export const useProjectStore = defineStore('projects', () => {
     }
     writeLocalCache(payload)
     // 必须等后端 SQLite 首屏拉取完成后再写回数据库，防止启动时用陈旧的 localStorage 覆盖掉 SQLite 里已保存的预览结果
-    if (!dbHydrated.value) return
+    if (!dbHydrated.value) return Promise.resolve()
     const settings = useSettingsStore()
-    void saveStoredProjects(settings.normalizedUrl, {
+    return saveStoredProjects(settings.normalizedUrl, {
       activeId: payload.activeId,
       projects: payload.projects,
-    })
+    }).then(() => undefined)
   }
 
   async function hydrateFromDb() {
@@ -232,11 +237,73 @@ export const useProjectStore = defineStore('projects', () => {
     if (id === activeId.value) return
     const target = projects.value.find((item) => item.id === id)
     if (!target) return
-    flush()
+    const prevNodeCount = active.value?.workflow?.nodes?.length ?? 0
+    const targetNodeCount = target.workflow?.nodes?.length ?? 0
+    const prevHeavy = prevNodeCount > TAB_CACHE_MAX_NODES
+    const targetHeavy = targetNodeCount > TAB_CACHE_MAX_NODES
+
+    const myToken = ++selectToken
+    syncActive(useGraphStore().toJSON())
+    const savePromise = persist()
     activeId.value = id
-    useGraphStore().loadWorkflow(target.workflow)
     useTabsStore().open(target.id, target.name)
-    persist()
+
+    // 切出或切入大节点数标签页时销毁并重建 VueFlow 实例，彻底释放旧画布 DOM/媒体缓存
+    if (prevHeavy || targetHeavy) {
+      canvasReloadSeq.value += 1
+    }
+
+    if (!targetHeavy) {
+      tabLoading.value = false
+      hydrating = true
+      try {
+        useGraphStore().loadWorkflow(target.workflow)
+      } finally {
+        hydrating = false
+      }
+      void persist()
+      return
+    }
+
+    // 节点数超过阈值：不复用内存缓存，清空画布并从后端 SQLite 重新加载最新数据
+    tabLoading.value = true
+    hydrating = true
+    try {
+      useGraphStore().loadWorkflow(emptyWorkflow(target.name))
+    } finally {
+      hydrating = false
+    }
+
+    void (async () => {
+      try {
+        await savePromise
+        if (myToken !== selectToken) return
+        const settings = useSettingsStore()
+        let nextWorkflow = target.workflow
+        if (dbHydrated.value) {
+          const saved = await fetchStoredProjects<ProjectRecord>(settings.normalizedUrl)
+          if (myToken !== selectToken) return
+          const fresh = saved?.projects?.find((item) => item.id === id)
+          if (fresh?.workflow) {
+            target.workflow = fresh.workflow
+            target.name = fresh.name
+            target.updatedAt = fresh.updatedAt
+            nextWorkflow = fresh.workflow
+          }
+        }
+        hydrating = true
+        try {
+          useGraphStore().loadWorkflow(nextWorkflow)
+        } finally {
+          hydrating = false
+        }
+        void persist()
+      } finally {
+        if (myToken === selectToken) {
+          tabLoading.value = false
+        }
+      }
+    })()
   }
 
   function create(name = '未命名流水线') {
@@ -390,6 +457,8 @@ export const useProjectStore = defineStore('projects', () => {
     activeId,
     active,
     ready,
+    canvasReloadSeq,
+    tabLoading,
     init,
     hydrateFromDb,
     syncActive,

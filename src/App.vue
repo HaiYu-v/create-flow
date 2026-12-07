@@ -91,6 +91,15 @@ function onInit(instance: VueFlowStore) {
   window.setTimeout(() => frameGraph('smart'), 120)
 }
 
+watch(
+  () => projects.tabLoading,
+  (loading, prev) => {
+    if (prev && !loading) {
+      void nextTick(() => window.setTimeout(() => frameGraph('smart'), 80))
+    }
+  },
+)
+
 function frameGraph(mode: 'smart' | 'all', duration = 0) {
   const instance = flow.value
   const host = canvas.value
@@ -369,6 +378,7 @@ const antdTheme = computed(() => {
               <div class="pointer-events-none absolute inset-0 bg-ui-950" />
 
               <VueFlow
+                :key="projects.canvasReloadSeq"
                 v-model:nodes="graph.nodes"
                 v-model:edges="graph.edges"
                 :node-types="nodeTypes"
@@ -416,6 +426,14 @@ const antdTheme = computed(() => {
                   zoomable
                 />
               </VueFlow>
+
+              <!-- 大型标签页重新加载遮罩 -->
+              <div
+                v-if="projects.tabLoading"
+                class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-ui-950/60 backdrop-blur-[1px]"
+              >
+                <a-spin tip="正在加载画布…" />
+              </div>
 
               <!-- 右键框选区域 -->
               <div
