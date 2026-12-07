@@ -4,8 +4,6 @@ import Sortable from 'sortablejs'
 import {
   BookOpen,
   Boxes,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Database,
   Ellipsis,
@@ -49,7 +47,6 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
-const collapsedParents = ref<Record<string, boolean>>({})
 const editingId = ref<string | null>(null)
 const editingName = ref('')
 const renameInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
@@ -165,13 +162,6 @@ const menuItems = computed<MenuItem[]>(() => {
   ]
 })
 
-function toggleParentExpand(parentId: string) {
-  collapsedParents.value = {
-    ...collapsedParents.value,
-    [parentId]: !collapsedParents.value[parentId],
-  }
-}
-
 function createProject() {
   const project = projects.create()
   toast.push('info', '已新建流水线', project.name)
@@ -228,7 +218,6 @@ async function onMenuSelect(action: string) {
   if (action === 'create-dataflow') {
     const df = projects.createDataflow(target.id)
     if (df) {
-      collapsedParents.value = { ...collapsedParents.value, [target.id]: false }
       emit('select-view', 'canvas')
       toast.push('success', '已创建数据流', df.name)
     }
@@ -440,16 +429,6 @@ function toggleTheme() {
               v-if="project.id === projects.activeId"
               class="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-accent"
             />
-            <button
-              v-if="!props.collapsed && projects.dataflowsOf(project.id).length > 0"
-              type="button"
-              class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
-              :title="collapsedParents[project.id] ? '展开数据流' : '收起数据流'"
-              @click.stop="toggleParentExpand(project.id)"
-            >
-              <ChevronRight v-if="collapsedParents[project.id]" :size="11" />
-              <ChevronDown v-else :size="11" />
-            </button>
             <span
               class="flex shrink-0 items-center justify-center"
               :class="project.id === projects.activeId ? 'text-accent-hi' : 'text-ui-500'"
@@ -506,7 +485,7 @@ function toggleTheme() {
 
           <!-- 子集：该工作流下的独立数据流列表 -->
           <div
-            v-if="!props.collapsed && !collapsedParents[project.id] && projects.dataflowsOf(project.id).length > 0"
+            v-if="!props.collapsed && projects.dataflowsOf(project.id).length > 0"
             class="space-y-0.5 pl-4"
           >
             <div
