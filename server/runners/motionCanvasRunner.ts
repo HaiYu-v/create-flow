@@ -1372,6 +1372,7 @@ export async function muxH264AnnexBToMp4(opts: {
 
   try {
     const h264Path = join(dir, 'video.h264')
+    const videoOnlyPath = join(dir, 'video_only.mp4')
     const outPath = join(dir, 'output.mp4')
     writeFileSync(h264Path, opts.h264Buffer)
 
@@ -1397,24 +1398,53 @@ export async function muxH264AnnexBToMp4(opts: {
       }
     }
 
-    const ffArgs: string[] = [
-      ...ff.prefixArgs,
-      '-y',
-      '-fflags',
-      '+genpts',
-      '-r',
-      String(fps),
-      '-f',
-      'h264',
-      '-i',
-      h264Path,
-    ]
-    for (const a of resolvedAudio) {
-      if (a.loop) ffArgs.push('-stream_loop', '-1')
-      ffArgs.push('-i', a.path)
-    }
+    const runFfmpeg = (args: string[], targetFile: string) =>
+      new Promise<void>((resolvePromise, rejectPromise) => {
+        const child = spawn(ff.cmd, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+        let stderr = ''
+        child.stderr?.on('data', (c: Buffer) => {
+          stderr += c.toString('utf-8')
+        })
+        child.on('error', (err) => rejectPromise(new Error(`FFmpeg 封装启动失败：${err.message}`)))
+        child.on('close', (code) => {
+          if (code === 0 && existsSync(targetFile)) resolvePromise()
+          else rejectPromise(new Error(`FFmpeg 封装 MP4 失败（exit=${code}）：${stderr.slice(-400)}`))
+        })
+      })
 
-    if (resolvedAudio.length > 0) {
+    if (resolvedAudio.length === 0) {
+      await runFfmpeg(
+        [
+          ...ff.prefixArgs,
+          '-y',
+          '-r',
+          String(fps),
+          '-f',
+          'h264',
+          '-i',
+          h264Path,
+          '-c:v',
+          'copy',
+          '-movflags',
+          '+faststart',
+          outPath,
+        ],
+        outPath,
+      )
+    } else {
+      // 先将裸 H.264 Annex-B 无损封装成带合法 PTS 时间戳的 MP4，避免 FFmpeg 9 对无 PTS 裸流混音时 -shortest 在 0s 截断整条音轨
+      await runFfmpeg(
+        [...ff.prefixArgs, '-y', '-r', String(fps), '-f', 'h264', '-i', h264Path, '-c:v', 'copy', videoOnlyPath],
+        videoOnlyPath,
+      )
+
+      const durationSecStr = Math.max(0.1, frameCount / fps).toFixed(3)
+      const ffArgs: string[] = [...ff.prefixArgs, '-y', '-i', videoOnlyPath]
+      for (const a of resolvedAudio) {
+        if (a.loop) ffArgs.push('-stream_loop', '-1')
+        ffArgs.push('-i', a.path)
+      }
+
       const filters: string[] = []
       const labels: string[] = []
       resolvedAudio.forEach((a, i) => {
@@ -1423,7 +1453,7 @@ export async function muxH264AnnexBToMp4(opts: {
         const parts: string[] = []
         if (a.volume !== 1) parts.push(`volume=${a.volume.toFixed(2)}`)
         if (a.startMs > 0) parts.push(`adelay=${a.startMs}|${a.startMs}`)
-        parts.push('aresample=44100')
+        parts.push('aformat=sample_rates=44100:channel_layouts=stereo')
         filters.push(`[${inIdx}:a]${parts.join(',')}[${lbl}]`)
         labels.push(`[${lbl}]`)
       })
@@ -1455,41 +1485,26 @@ export async function muxH264AnnexBToMp4(opts: {
         'aac',
         '-b:a',
         '192k',
-        '-shortest',
+        '-t',
+        durationSecStr,
         '-movflags',
         '+faststart',
         outPath,
       )
-    } else {
-      ffArgs.push('-c:v', 'copy', '-movflags', '+faststart', outPath)
-    }
 
-    const runFfmpeg = (args: string[]) =>
-      new Promise<void>((resolvePromise, rejectPromise) => {
-        const child = spawn(ff.cmd, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-        let stderr = ''
-        child.stderr?.on('data', (c: Buffer) => {
-          stderr += c.toString('utf-8')
-        })
-        child.on('error', (err) => rejectPromise(new Error(`FFmpeg 封装启动失败：${err.message}`)))
-        child.on('close', (code) => {
-          if (code === 0 && existsSync(outPath)) resolvePromise()
-          else rejectPromise(new Error(`FFmpeg 封装 MP4 失败（exit=${code}）：${stderr.slice(-400)}`))
-        })
-      })
-
-    try {
-      await runFfmpeg(ffArgs)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      // 兼容旧版 FFmpeg（<7.0 不支持 -/filter_complex）回退到 -filter_complex_script
-      const slashIdx = ffArgs.indexOf('-/filter_complex')
-      if (slashIdx >= 0 && msg.includes('Unrecognized option')) {
-        const fallbackArgs = [...ffArgs]
-        fallbackArgs[slashIdx] = '-filter_complex_script'
-        await runFfmpeg(fallbackArgs)
-      } else {
-        throw err
+      try {
+        await runFfmpeg(ffArgs, outPath)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        // 兼容旧版 FFmpeg（<7.0 不支持 -/filter_complex）回退到 -filter_complex_script
+        const slashIdx = ffArgs.indexOf('-/filter_complex')
+        if (slashIdx >= 0 && msg.includes('Unrecognized option')) {
+          const fallbackArgs = [...ffArgs]
+          fallbackArgs[slashIdx] = '-filter_complex_script'
+          await runFfmpeg(fallbackArgs, outPath)
+        } else {
+          throw err
+        }
       }
     }
 
