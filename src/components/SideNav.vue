@@ -47,6 +47,7 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
+const collapsedParents = ref<Record<string, boolean>>({})
 const editingId = ref<string | null>(null)
 const editingName = ref('')
 const renameInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
@@ -169,6 +170,17 @@ function createProject() {
 
 function openProject(id: string) {
   if (editingId.value === id) return
+  const hasChildren = projects.dataflowsOf(id).length > 0
+  if (hasChildren) {
+    if (projects.activeId === id) {
+      collapsedParents.value = {
+        ...collapsedParents.value,
+        [id]: !collapsedParents.value[id],
+      }
+      return
+    }
+    collapsedParents.value = { ...collapsedParents.value, [id]: false }
+  }
   projects.select(id)
 }
 
@@ -218,6 +230,7 @@ async function onMenuSelect(action: string) {
   if (action === 'create-dataflow') {
     const df = projects.createDataflow(target.id)
     if (df) {
+      collapsedParents.value = { ...collapsedParents.value, [target.id]: false }
       emit('select-view', 'canvas')
       toast.push('success', '已创建数据流', df.name)
     }
@@ -485,7 +498,7 @@ function toggleTheme() {
 
           <!-- 子集：该工作流下的独立数据流列表 -->
           <div
-            v-if="!props.collapsed && projects.dataflowsOf(project.id).length > 0"
+            v-if="!props.collapsed && !collapsedParents[project.id] && projects.dataflowsOf(project.id).length > 0"
             class="space-y-0.5 pl-4"
           >
             <div
