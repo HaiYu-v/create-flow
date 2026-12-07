@@ -297,15 +297,8 @@ function seekVideo(e: MouseEvent) {
   videoCurrent.value = el.currentTime
 }
 
-// Whole-preview proportional CSS zoom so video, description, avatar, likes, icons scale together
-const BASE_STAGE_SIZE: Record<PreviewWorkPlatformSpec['layout'], { w: number; h: number }> = {
-  'wechat-channels': { w: 260, h: 462 },
-  'vertical-video': { w: 260, h: 433 },
-  'pdd-video': { w: 260, h: 433 },
-  'xhs-note': { w: 260, h: 380 },
-  'bilibili-video': { w: 300, h: 290 },
-  'wechat-article': { w: 300, h: 340 },
-}
+// 所有作品预览统一按 9:16 手机竖屏比例等比缩放（视频、文案、头像、互动按钮同步缩放）
+const BASE_PHONE = { w: 270, h: 480 }
 
 const stageRef = ref<HTMLElement | null>(null)
 const stageWidth = ref(0)
@@ -329,17 +322,18 @@ onBeforeUnmount(() => {
 })
 
 const previewZoom = computed(() => {
-  const base = BASE_STAGE_SIZE[spec.value.layout] ?? { w: 260, h: 420 }
-  const w = stageWidth.value || Math.max(180, (props.data.width ?? base.w + 20) - 20)
-  const zoomW = w / base.w
+  const w = stageWidth.value || Math.max(180, (props.data.width ?? BASE_PHONE.w + 20) - 20)
+  const zoomW = w / BASE_PHONE.w
   if (props.data.height && stageHeight.value > 0) {
-    const zoomH = stageHeight.value / base.h
-    return Math.max(0.55, Math.min(3, Number(Math.min(zoomW, zoomH).toFixed(3))))
+    const zoomH = stageHeight.value / BASE_PHONE.h
+    return Math.max(0.45, Math.min(4, Number(Math.min(zoomW, zoomH).toFixed(3))))
   }
-  return Math.max(0.55, Math.min(3, Number(zoomW.toFixed(3))))
+  return Math.max(0.45, Math.min(4, Number(zoomW.toFixed(3))))
 })
 
-const previewZoomStyle = computed(() => ({
+const phoneFrameStyle = computed(() => ({
+  width: `${BASE_PHONE.w}px`,
+  height: `${BASE_PHONE.h}px`,
   zoom: String(previewZoom.value),
 }))
 </script>
@@ -368,23 +362,22 @@ const previewZoomStyle = computed(() => ({
           {{ spec.shortLabel }}标题建议 ≤ {{ spec.titleMaxLen }} 字（当前 {{ title.length }} 字）
         </div>
 
-        <!-- 整体缩放舞台：拖动节点大小时按比例 zoom 缩放全部内容（视频、文案、头像、点赞等） -->
+        <!-- 整体缩放舞台：所有作品预览固定 9:16 手机竖屏比例并随节点大小等比缩放 -->
         <div
           ref="stageRef"
-          class="relative w-full"
-          :class="data.height ? 'min-h-[180px] flex-1 overflow-hidden' : ''"
+          class="relative flex w-full items-center justify-center overflow-hidden"
+          :class="data.height ? 'min-h-[180px] flex-1' : ''"
+        >
+        <div
+          :style="phoneFrameStyle"
+          class="relative shrink-0 overflow-hidden rounded-xl"
         >
         <!-- 1. 小红书笔记卡片 -->
         <div
           v-if="spec.layout === 'xhs-note'"
-          :style="previewZoomStyle"
-          class="flex flex-col overflow-hidden rounded-xl border border-line bg-ui-950 text-ui-100"
-          :class="data.height ? 'absolute inset-0' : 'w-full'"
+          class="flex size-full flex-col overflow-hidden rounded-xl bg-ui-950 text-ui-100"
         >
-          <div
-            class="relative w-full overflow-hidden bg-black/80"
-            :class="data.height ? 'min-h-[160px] flex-1' : 'aspect-[3/4] max-h-[280px]'"
-          >
+          <div class="relative aspect-[3/4] max-h-[290px] w-full shrink-0 overflow-hidden bg-black/80">
             <video
               v-if="activeIsVideo"
               :src="activeMedia"
@@ -430,20 +423,20 @@ const previewZoomStyle = computed(() => ({
             </template>
           </div>
 
-          <div class="space-y-1 p-2.5">
-            <div class="text-[11.5px] font-semibold leading-snug text-ui-100">
+          <div class="flex min-h-0 flex-1 flex-col gap-1 p-2.5">
+            <div class="shrink-0 text-[11.5px] font-semibold leading-snug text-ui-100">
               {{ title || '（暂无标题）' }}
             </div>
             <div
               v-if="content"
-              class="max-h-[76px] overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-ui-300"
+              class="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-ui-300"
             >
               {{ content }}
             </div>
-            <div v-if="tags.length" class="flex flex-wrap gap-1 pt-0.5 text-[9.5px] text-sky-400">
+            <div v-if="tags.length" class="flex shrink-0 flex-wrap gap-1 pt-0.5 text-[9.5px] text-sky-400">
               <span v-for="(tag, idx) in tags" :key="idx">#{{ tag }}</span>
             </div>
-            <div class="flex items-center justify-between border-t border-line/70 pt-1.5 text-[9px] text-ui-400">
+            <div class="mt-auto flex shrink-0 items-center justify-between pt-1.5 text-[9px] text-ui-400">
               <span class="truncate font-medium text-ui-300">{{ author }}</span>
               <div class="flex items-center gap-2.5">
                 <span class="inline-flex items-center gap-0.5"><Heart :size="10" /> 128</span>
@@ -457,9 +450,7 @@ const previewZoomStyle = computed(() => ({
         <!-- 2A. 微信视频号 1:1 真实客户端布局（顶部 关注/朋友/推荐 + 底部独立黑栏：头像昵称 + 赞/转/心/评） -->
         <div
           v-else-if="spec.layout === 'wechat-channels'"
-          :style="previewZoomStyle"
-          class="flex flex-col overflow-hidden rounded-xl border border-line bg-black text-white"
-          :class="data.height ? 'absolute inset-0' : 'aspect-[9/16] w-full min-h-[420px]'"
+          class="flex size-full flex-col overflow-hidden rounded-xl bg-black text-white"
         >
           <!-- 主视频/封面画幅 -->
           <div
@@ -605,12 +596,8 @@ const previewZoomStyle = computed(() => ({
         <!-- 2B. 抖音 / 快手 / 多多视频 9:16 沉浸竖屏卡片 -->
         <div
           v-else-if="spec.layout === 'vertical-video' || spec.layout === 'pdd-video'"
-          :style="previewZoomStyle"
-          class="overflow-hidden rounded-xl border border-line bg-black text-white"
-          :class="[
-            data.height ? 'absolute inset-0' : 'relative aspect-[9/15] w-full min-h-[360px]',
-            activeIsVideo ? 'cursor-pointer' : '',
-          ]"
+          class="relative size-full overflow-hidden rounded-xl bg-black text-white"
+          :class="activeIsVideo ? 'cursor-pointer' : ''"
           @click.stop="activeIsVideo && toggleVideoPlay()"
         >
           <video
@@ -715,17 +702,12 @@ const previewZoomStyle = computed(() => ({
           </div>
         </div>
 
-        <!-- 3. B站 16:9 横屏投稿卡片 -->
+        <!-- 3. B站 手机端 9:16 投稿预览卡片 -->
         <div
           v-else-if="spec.layout === 'bilibili-video'"
-          :style="previewZoomStyle"
-          class="flex flex-col overflow-hidden rounded-xl border border-line bg-ui-950 text-ui-100"
-          :class="data.height ? 'absolute inset-0' : 'w-full'"
+          class="flex size-full flex-col overflow-hidden rounded-xl bg-ui-950 text-ui-100"
         >
-          <div
-            class="relative w-full overflow-hidden bg-black"
-            :class="data.height ? 'min-h-[160px] flex-1' : 'aspect-video'"
-          >
+          <div class="relative aspect-video w-full shrink-0 overflow-hidden bg-black">
             <video
               v-if="activeIsVideo"
               :src="activeMedia"
@@ -753,11 +735,11 @@ const previewZoomStyle = computed(() => ({
               </div>
             </div>
           </div>
-          <div class="space-y-1.5 p-2.5">
-            <div class="text-[11.5px] font-semibold leading-snug text-ui-100">
+          <div class="flex min-h-0 flex-1 flex-col gap-1.5 p-2.5">
+            <div class="shrink-0 text-[11.5px] font-semibold leading-snug text-ui-100">
               {{ title || '（暂无视频标题）' }}
             </div>
-            <div class="flex items-center justify-between text-[9px] text-ui-400">
+            <div class="flex shrink-0 items-center justify-between text-[9px] text-ui-400">
               <span class="inline-flex items-center gap-1">
                 <span class="rounded bg-sky-500/20 px-1 py-[0.5px] text-[8px] font-semibold text-sky-400">UP</span>
                 <span>{{ author }}</span>
@@ -768,7 +750,7 @@ const previewZoomStyle = computed(() => ({
                 <span class="inline-flex items-center gap-0.5"><Bookmark :size="10" /> 940</span>
               </div>
             </div>
-            <div v-if="tags.length" class="flex flex-wrap gap-1">
+            <div v-if="tags.length" class="flex shrink-0 flex-wrap gap-1">
               <span
                 v-for="(tag, idx) in tags"
                 :key="idx"
@@ -779,7 +761,7 @@ const previewZoomStyle = computed(() => ({
             </div>
             <div
               v-if="content"
-              class="max-h-[64px] overflow-y-auto whitespace-pre-wrap break-words text-[9.5px] leading-relaxed text-ui-400"
+              class="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-[9.5px] leading-relaxed text-ui-400"
             >
               {{ content }}
             </div>
@@ -789,9 +771,7 @@ const previewZoomStyle = computed(() => ({
         <!-- 4. 微信公众号图文排版卡片 -->
         <div
           v-else
-          :style="previewZoomStyle"
-          class="flex flex-col overflow-hidden rounded-xl border border-line bg-ui-950 text-ui-100"
-          :class="data.height ? 'absolute inset-0' : 'w-full'"
+          class="flex size-full flex-col overflow-hidden rounded-xl bg-ui-950 text-ui-100"
         >
           <div v-if="activeIsImage || cover" class="aspect-[2.35/1] w-full shrink-0 overflow-hidden bg-black/70">
             <img
@@ -810,17 +790,17 @@ const previewZoomStyle = computed(() => ({
             </div>
             <div
               v-if="content"
-              class="wx-md select-text overflow-y-auto border-t border-line/70 pt-2 text-[10.5px] leading-relaxed text-ui-200"
-              :class="data.height ? 'min-h-[100px] flex-1' : 'max-h-[200px]'"
+              class="wx-md min-h-0 flex-1 select-text overflow-y-auto pt-2 text-[10.5px] leading-relaxed text-ui-200"
               v-html="renderMarkdown(content)"
             />
-            <div v-else class="border-t border-line/70 py-4 text-center text-[10px] text-ui-500">
+            <div v-else class="py-4 text-center text-[10px] text-ui-500">
               连入正文 / 封面预览微信公众号文章排版
             </div>
-            <div v-if="tags.length" class="flex flex-wrap gap-1 pt-1 text-[9px] text-emerald-400/90">
+            <div v-if="tags.length" class="flex shrink-0 flex-wrap gap-1 pt-1 text-[9px] text-emerald-400/90">
               <span v-for="(tag, idx) in tags" :key="idx">#{{ tag }}</span>
             </div>
           </div>
+        </div>
         </div>
         </div>
       </div>
