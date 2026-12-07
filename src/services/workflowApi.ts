@@ -145,6 +145,41 @@ export async function saveStoredProjects<T>(
   }
 }
 
+export async function fetchStoredProject<T>(
+  baseUrl: string,
+  id: string,
+): Promise<T | null> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/projects/${encodeURIComponent(id)}`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) return null
+    const data = (await response.json()) as { project?: T | null }
+    return data.project ?? null
+  } catch {
+    return null
+  }
+}
+
+export async function saveStoredProject<T extends { id: string }>(
+  baseUrl: string,
+  project: T,
+  activeId?: string,
+): Promise<boolean> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/projects/${encodeURIComponent(project.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project, activeId }),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
 export async function fetchStoredSettings<T>(baseUrl: string): Promise<T | null> {
   const root = cleanBaseUrl(baseUrl)
   try {

@@ -198,6 +198,80 @@ export class Database {
     }
   }
 
+  /** 读取单个项目（避免切换大型标签页时拉取全部工作流） */
+  loadProject(id: string): StoredProject | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, name, workflow_json, locked, parent_id, created_at, updated_at
+         FROM projects WHERE id = ?`,
+      )
+      .get(id) as
+      | {
+          id: string
+          name: string
+          workflow_json: string
+          locked: number
+          parent_id: string | null
+          created_at: number
+          updated_at: number
+        }
+      | undefined
+    if (!row) return null
+    return {
+      id: row.id,
+      name: row.name,
+      workflow: safeJsonParse<unknown>(row.workflow_json, { version: 1, name: row.name, nodes: [], edges: [] }),
+      locked: row.locked === 1,
+      ...(row.parent_id ? { parentId: row.parent_id } : {}),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }
+  }
+
+  /** 增量保存单个项目（仅更新单行，避免全量删除重写全部工作流） */
+  saveProject(project: StoredProject, activeId?: string): void {
+    this.db.exec('BEGIN')
+    try {
+      const existing = this.db
+        .prepare(`SELECT sort_order FROM projects WHERE id = ?`)
+        .get(project.id) as { sort_order: number } | undefined
+      const sortOrder = existing?.sort_order ?? 0
+      this.db
+        .prepare(
+          `INSERT INTO projects (id, name, workflow_json, locked, parent_id, created_at, updated_at, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             workflow_json = excluded.workflow_json,
+             locked = excluded.locked,
+             parent_id = excluded.parent_id,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          project.id,
+          project.name,
+          JSON.stringify(project.workflow ?? {}),
+          project.locked ? 1 : 0,
+          project.parentId ?? null,
+          project.createdAt,
+          project.updatedAt,
+          sortOrder,
+        )
+      if (typeof activeId === 'string') {
+        this.db
+          .prepare(
+            `INSERT INTO kv_settings (key, value_json) VALUES ('active_project_id', ?)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+          )
+          .run(JSON.stringify(activeId))
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   // ---------- Settings ----------
 
   loadSettings(): unknown | null {

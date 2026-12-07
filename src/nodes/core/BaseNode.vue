@@ -229,7 +229,7 @@ const summary = computed(() => {
 <template>
   <div
     ref="rootEl"
-    class="group relative flex flex-col rounded-xl border bg-ui-850 text-ui-100 transition-[border-color,box-shadow] duration-150"
+    class="group relative flex flex-col rounded-xl border bg-ui-850 text-ui-100 transition-[border-color,box-shadow] duration-150 [contain:layout_style]"
     :class="[
       isSelected
         ? 'border-accent/60 shadow-[0_0_0_1px_rgba(86,134,254,0.25),0_14px_30px_-18px_rgba(0,0,0,0.9)]'

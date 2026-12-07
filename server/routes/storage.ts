@@ -36,6 +36,30 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
     }
   }
 
+  const singleProjectMatch = pathname.match(/^\/api\/storage\/projects\/([^/]+)$/)
+  if (singleProjectMatch) {
+    const projectId = decodeURIComponent(singleProjectMatch[1])
+    if (req.method === 'GET') {
+      const project = db.loadProject(projectId)
+      if (!project) {
+        sendJson(res, 404, { error: '项目不存在' })
+        return true
+      }
+      sendJson(res, 200, { project })
+      return true
+    }
+    if (req.method === 'PUT') {
+      const body = (await readJsonBody(req)) as { project?: ProjectsPayload['projects'][number]; activeId?: string }
+      if (!body?.project || body.project.id !== projectId) {
+        sendJson(res, 400, { error: '无效的项目数据' })
+        return true
+      }
+      db.saveProject(body.project, body.activeId)
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+  }
+
   if (pathname === '/api/storage/settings') {
     if (req.method === 'GET') {
       sendJson(res, 200, { settings: db.loadSettings() })

@@ -57,14 +57,45 @@ const tabs = useTabsStore()
 
 projects.init()
 
+let isDraggingNode = false
+let syncActiveTimer: ReturnType<typeof setTimeout> | null = null
+
+function onNodeDragStart() {
+  isDraggingNode = true
+  graph.captureHistorySnapshot()
+}
+
+function onNodeDragStop(node: { parentNode?: string }) {
+  isDraggingNode = false
+  if (node.parentNode) graph.fitGroupBounds(node.parentNode)
+  scheduleSyncActive(120)
+}
+
+function scheduleSyncActive(delayMs = 450) {
+  if (!projects.ready || isDraggingNode) return
+  if (syncActiveTimer) clearTimeout(syncActiveTimer)
+  syncActiveTimer = setTimeout(() => {
+    syncActiveTimer = null
+    if (!projects.ready || isDraggingNode) return
+    projects.syncActive(graph.toJSON())
+  }, delayMs)
+}
+
 watch(
   [() => graph.nodes, () => graph.edges, () => graph.workflowName],
   () => {
-    if (!projects.ready) return
-    projects.syncActive(graph.toJSON())
+    scheduleSyncActive(450)
   },
   { deep: true },
 )
+
+function onBeforeUnload() {
+  if (syncActiveTimer) {
+    clearTimeout(syncActiveTimer)
+    syncActiveTimer = null
+  }
+  projects.flush()
+}
 
 const flow = shallowRef<VueFlowStore | null>(null)
 const canvas = ref<HTMLElement | null>(null)
@@ -305,8 +336,14 @@ async function checkEngineStatus() {
 
 onMounted(() => {
   void checkEngineStatus()
+  window.addEventListener('beforeunload', onBeforeUnload)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  if (syncActiveTimer) {
+    clearTimeout(syncActiveTimer)
+    syncActiveTimer = null
+  }
   stopWorkspaceEvents?.()
 })
 
@@ -396,9 +433,9 @@ const antdTheme = computed(() => {
                 :elevate-nodes-on-select="false"
                 @init="onInit"
                 @connect="onConnect"
-                @node-drag-start="graph.captureHistorySnapshot()"
+                @node-drag-start="onNodeDragStart"
                 @node-drag="({ node }) => node.parentNode && graph.expandGroupLive(node.parentNode)"
-                @node-drag-stop="({ node }) => node.parentNode && graph.fitGroupBounds(node.parentNode)"
+                @node-drag-stop="({ node }) => onNodeDragStop(node)"
                 @node-click="({ node }) => graph.selectNode(node.id)"
                 @edge-click="onEdgeClick"
                 @edge-context-menu="onEdgeContextMenu"

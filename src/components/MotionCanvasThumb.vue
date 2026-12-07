@@ -1,3 +1,29 @@
+<script lang="ts">
+// 限制同时编译/渲染缩略图的并发数（最多 2 路），避免 26 张分镜同时入屏导致主线程卡顿
+const MAX_THUMB_CONCURRENCY = 2
+let activeThumbJobs = 0
+const thumbWaitQueue: Array<() => void> = []
+
+function acquireThumbSlot(): Promise<void> {
+  if (activeThumbJobs < MAX_THUMB_CONCURRENCY) {
+    activeThumbJobs += 1
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    thumbWaitQueue.push(() => {
+      activeThumbJobs += 1
+      resolve()
+    })
+  })
+}
+
+function releaseThumbSlot() {
+  activeThumbJobs = Math.max(0, activeThumbJobs - 1)
+  const next = thumbWaitQueue.shift()
+  if (next) next()
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, Code2, Maximize2, Play } from '@lucide/vue'
@@ -39,10 +65,12 @@ const loading = ref(true)
 const errorMsg = ref('')
 const hovering = ref(false)
 const durationSec = ref(0)
+const posterDataUrl = ref('')
 
 let handle: MotionCanvasHandle | null = null
 let mountToken = 0
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null
+let snapshotTimer: ReturnType<typeof setTimeout> | null = null
 let io: IntersectionObserver | null = null
 let posterFrame = 0
 
@@ -51,13 +79,39 @@ const aspectStyle = computed(() => ({
 }))
 
 function destroyHandle() {
+  if (snapshotTimer) {
+    clearTimeout(snapshotTimer)
+    snapshotTimer = null
+  }
   if (handle) {
     handle.destroy()
     handle = null
   }
 }
 
-async function buildPreview() {
+function captureStaticPosterAndRelease(token: number) {
+  if (snapshotTimer) clearTimeout(snapshotTimer)
+  snapshotTimer = setTimeout(() => {
+    snapshotTimer = null
+    if (token !== mountToken || hovering.value || !handle) return
+    const el = stageRef.value
+    const canvas = el?.querySelector('canvas')
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      try {
+        const url = canvas.toDataURL('image/webp', 0.85)
+        if (url && url.length > 64) {
+          posterDataUrl.value = url
+          // 捕获高清静帧后立即释放后台 Player/Stage，显著降低空闲内存与 CPU 占用
+          destroyHandle()
+        }
+      } catch {
+        /* 跨域或画布被污染时保留实时画布 */
+      }
+    }
+  }, 160)
+}
+
+async function buildPreview(forHoverPlay = false) {
   const token = ++mountToken
   destroyHandle()
   errorMsg.value = ''
@@ -67,13 +121,26 @@ async function buildPreview() {
     return
   }
   if (!props.code.trim()) {
+    posterDataUrl.value = ''
+    loading.value = false
+    return
+  }
+  // 已有静帧快照且非悬停播放时，直接复用静帧无需重复编译
+  if (!forHoverPlay && posterDataUrl.value) {
     loading.value = false
     return
   }
   const el = stageRef.value
   if (!el) return
 
-  loading.value = true
+  if (!posterDataUrl.value) loading.value = true
+  await acquireThumbSlot()
+  if (token !== mountToken || !inView.value) {
+    releaseThumbSlot()
+    if (token === mountToken) loading.value = false
+    return
+  }
+
   try {
     let initializedPoster = false
     const nextHandle = await mountMotionCanvasPlayer({
@@ -98,7 +165,7 @@ async function buildPreview() {
       subtitleGapMs: props.subtitleGapMs,
       background: props.background,
       resolutionScale: 0.4,
-      autoplay: false,
+      autoplay: forHoverPlay && props.animated !== false,
       loop: true,
       onDuration: (dur) => {
         if (token !== mountToken) return
@@ -112,6 +179,7 @@ async function buildPreview() {
         if (!initializedPoster && !hovering.value && handle) {
           initializedPoster = true
           handle.seek(posterFrame)
+          captureStaticPosterAndRelease(token)
         }
       },
       onError: (msg) => {
@@ -125,15 +193,20 @@ async function buildPreview() {
       return
     }
     handle = nextHandle
-    if (!initializedPoster && !hovering.value && posterFrame > 0) {
+    if (hovering.value && props.animated !== false) {
+      handle.seek(0)
+      handle.play()
+    } else if (!initializedPoster) {
       initializedPoster = true
-      handle.seek(posterFrame)
+      if (posterFrame > 0) handle.seek(posterFrame)
+      captureStaticPosterAndRelease(token)
     }
   } catch (err) {
     if (token === mountToken) {
       errorMsg.value = err instanceof Error ? err.message : String(err)
     }
   } finally {
+    releaseThumbSlot()
     if (token === mountToken) {
       loading.value = false
     }
@@ -141,25 +214,35 @@ async function buildPreview() {
 }
 
 function scheduleRebuild() {
+  posterDataUrl.value = ''
   if (rebuildTimer) clearTimeout(rebuildTimer)
   rebuildTimer = setTimeout(() => {
-    void buildPreview()
+    void buildPreview(false)
   }, 180)
 }
 
 function onMouseEnter() {
   hovering.value = true
-  if (handle && props.animated !== false) {
+  if (props.animated === false) return
+  if (handle) {
     handle.seek(0)
     handle.play()
+  } else if (props.code.trim()) {
+    void buildPreview(true)
   }
 }
 
 function onMouseLeave() {
   hovering.value = false
-  if (handle && props.animated !== false) {
+  if (props.animated === false) return
+  if (handle) {
     handle.pause()
-    handle.seek(posterFrame)
+    if (posterDataUrl.value) {
+      destroyHandle()
+    } else {
+      handle.seek(posterFrame)
+      captureStaticPosterAndRelease(mountToken)
+    }
   }
 }
 
@@ -215,8 +298,16 @@ onBeforeUnmount(() => {
     @mouseleave="onMouseLeave"
     @click.stop="emit('open-preview')"
   >
-    <!-- Motion Canvas 实时渲染画布 -->
-    <div ref="stageRef" class="h-full w-full" />
+    <!-- 静态首帧快照（释放后台播放器后零开销展示） -->
+    <img
+      v-if="posterDataUrl"
+      :src="posterDataUrl"
+      alt=""
+      class="pointer-events-none absolute inset-0 h-full w-full object-contain"
+    />
+
+    <!-- Motion Canvas 实时渲染画布（仅在首次出帧或悬停播放时挂载） -->
+    <div ref="stageRef" class="relative z-[1] h-full w-full" />
 
     <!-- 加载态 -->
     <div

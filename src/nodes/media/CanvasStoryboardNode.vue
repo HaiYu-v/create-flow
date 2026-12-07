@@ -1699,7 +1699,7 @@ async function handleRenderVideo() {
               <div
                 v-for="(row, idx) in items"
                 :key="row.id"
-                class="grid grid-cols-[minmax(116px,0.95fr)_minmax(150px,1.75fr)_minmax(150px,1.75fr)_minmax(184px,2.2fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2"
+                class="grid grid-cols-[minmax(116px,0.95fr)_minmax(150px,1.75fr)_minmax(150px,1.75fr)_minmax(184px,2.2fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_150px]"
               >
                 <!-- 列 1：序号 + 分镜名 + 动画/静态切换 + 时长(跟随字幕) + 快捷操作 -->
                 <div class="flex flex-col justify-between gap-1">

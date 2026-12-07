@@ -1,7 +1,12 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
-import { fetchStoredProjects, saveStoredProjects } from '@/services/cloudApi'
+import {
+  fetchStoredProject,
+  fetchStoredProjects,
+  saveStoredProject,
+  saveStoredProjects,
+} from '@/services/workflowApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTabsStore } from '@/stores/useTabsStore'
@@ -110,29 +115,24 @@ export const useProjectStore = defineStore('projects', () => {
     return projects.value.filter((item) => item.parentId === parentId)
   }
 
-  function writeLocalCache(payload: PersistedProjects) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
-    } catch {
-      /* storage quota exceeded or unavailable; SQLite remains the source of truth */
-    }
-  }
-
   function persist(): Promise<void> {
     if (!ready.value || hydrating) return Promise.resolve()
-    const payload: PersistedProjects = {
-      version: 1,
-      activeId: activeId.value,
-      projects: projects.value,
-    }
-    writeLocalCache(payload)
-    // 必须等后端 SQLite 首屏拉取完成后再写回数据库，防止启动时用陈旧的 localStorage 覆盖掉 SQLite 里已保存的预览结果
+    // 后端 SQLite 为唯一数据源，不再每次操作同步序列化 1MB+ 全量项目写入 localStorage
     if (!dbHydrated.value) return Promise.resolve()
     const settings = useSettingsStore()
     return saveStoredProjects(settings.normalizedUrl, {
-      activeId: payload.activeId,
-      projects: payload.projects,
+      activeId: activeId.value,
+      projects: projects.value,
     }).then(() => undefined)
+  }
+
+  /** 增量保存当前单个项目（避免全量序列化与上传所有工作流） */
+  function persistActiveProject(): Promise<void> {
+    if (!ready.value || hydrating || !dbHydrated.value) return Promise.resolve()
+    const project = active.value
+    if (!project) return Promise.resolve()
+    const settings = useSettingsStore()
+    return saveStoredProject(settings.normalizedUrl, project, activeId.value).then(() => undefined)
   }
 
   async function hydrateFromDb() {
@@ -157,11 +157,6 @@ export const useProjectStore = defineStore('projects', () => {
           tabs.reset()
           tabs.open(current.id, current.name)
         }
-        writeLocalCache({
-          version: 1,
-          activeId: activeId.value,
-          projects: projects.value,
-        })
       } finally {
         hydrating = false
         dbHydrated.value = true
@@ -173,10 +168,14 @@ export const useProjectStore = defineStore('projects', () => {
     persist()
   }
 
-  function schedulePersist() {
+  function schedulePersist(incremental = false) {
     if (hydrating) return
     if (persistTimer) clearTimeout(persistTimer)
-    persistTimer = setTimeout(persist, 350)
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      if (incremental) void persistActiveProject()
+      else void persist()
+    }, 800)
   }
 
   function read(): PersistedProjects | null {
@@ -214,8 +213,8 @@ export const useProjectStore = defineStore('projects', () => {
     }
   }
 
-  /** Write the canvas back into the active project (called on every change). */
-  function syncActive(workflow: SerializedWorkflow) {
+  /** Write the canvas back into the active project (called on debounced change). */
+  function syncActive(workflow: SerializedWorkflow, immediate = false) {
     if (hydrating) return
     const project = active.value
     if (!project) return
@@ -223,13 +222,17 @@ export const useProjectStore = defineStore('projects', () => {
     project.name = workflow.name
     project.updatedAt = Date.now()
     useGraphStore().markClean()
-    schedulePersist()
+    if (!immediate) schedulePersist(true)
   }
 
   function flush() {
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
     const graph = useGraphStore()
-    syncActive(graph.toJSON())
-    persist()
+    syncActive(graph.toJSON(), true)
+    void persistActiveProject()
     return true
   }
 
@@ -243,8 +246,12 @@ export const useProjectStore = defineStore('projects', () => {
     const targetHeavy = targetNodeCount > TAB_CACHE_MAX_NODES
 
     const myToken = ++selectToken
-    syncActive(useGraphStore().toJSON())
-    const savePromise = persist()
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    syncActive(useGraphStore().toJSON(), true)
+    const savePromise = persistActiveProject()
     activeId.value = id
     useTabsStore().open(target.id, target.name)
 
@@ -261,11 +268,11 @@ export const useProjectStore = defineStore('projects', () => {
       } finally {
         hydrating = false
       }
-      void persist()
+      void persistActiveProject()
       return
     }
 
-    // 节点数超过阈值：不复用内存缓存，清空画布并从后端 SQLite 重新加载最新数据
+    // 节点数超过阈值：不复用内存缓存，清空画布并从后端 SQLite 单项目重新加载最新数据
     tabLoading.value = true
     hydrating = true
     try {
@@ -281,9 +288,8 @@ export const useProjectStore = defineStore('projects', () => {
         const settings = useSettingsStore()
         let nextWorkflow = target.workflow
         if (dbHydrated.value) {
-          const saved = await fetchStoredProjects<ProjectRecord>(settings.normalizedUrl)
+          const fresh = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, id)
           if (myToken !== selectToken) return
-          const fresh = saved?.projects?.find((item) => item.id === id)
           if (fresh?.workflow) {
             target.workflow = fresh.workflow
             target.name = fresh.name
@@ -297,7 +303,7 @@ export const useProjectStore = defineStore('projects', () => {
         } finally {
           hydrating = false
         }
-        void persist()
+        void persistActiveProject()
       } finally {
         if (myToken === selectToken) {
           tabLoading.value = false
