@@ -158,7 +158,7 @@ export function* atTrigger(id: string, offsetSec = 0) {
       }
       const file = join(stageDir, `scene_${idx}.tsx`)
       writeFileSync(file, normalizedCode, 'utf-8')
-      sceneImports.push(`import scene_${idx} from '../scene_${idx}.tsx';`)
+      sceneImports.push(`import scene_${idx} from './scene_${idx}.tsx';`)
       sceneDefs.push(
         `{ id: ${JSON.stringify(sc.id || `s${idx + 1}`)}, name: ${JSON.stringify(sc.name || `分镜 ${idx + 1}`)}, subtitle: ${JSON.stringify((sc.subtitle ?? '').trim())}, animated: ${sc.animated === false ? 'false' : 'true'}, durationSec: ${typeof sc.durationSec === 'number' && Number.isFinite(sc.durationSec) && sc.durationSec > 0 ? sc.durationSec : 0}, audio: ${JSON.stringify((sc.audio ?? '').trim())}, lineAudios: ${JSON.stringify(Array.isArray(sc.lineAudios) ? sc.lineAudios : [])}, sfx: ${JSON.stringify((sc.sfx ?? '').trim())}, sfxVolume: ${typeof sc.sfxVolume === 'number' && Number.isFinite(sc.sfxVolume) ? Math.max(0, Math.min(1, sc.sfxVolume)) : 'undefined'}, cues: ${JSON.stringify(Array.isArray(sc.cues) ? sc.cues : [])}, triggers: ${JSON.stringify(Array.isArray(sc.triggers) ? sc.triggers : [])}, raw: scene_${idx} }`,
       )
@@ -180,7 +180,7 @@ import {
 } from '@motion-canvas/core';
 import DefaultPlugin from '@motion-canvas/core/lib/plugin/DefaultPlugin';
 import { Img, makeScene2D, Node as McNode, Rect, Txt } from '@motion-canvas/2d';
-import { __setActiveTimeline, atCue, atTime, atTrigger } from '../timeline';
+import { __setActiveTimeline, atCue, atTime, atTrigger } from './timeline';
 (globalThis as any).atCue = atCue;
 (globalThis as any).atTime = atTime;
 (globalThis as any).atTrigger = atTrigger;
