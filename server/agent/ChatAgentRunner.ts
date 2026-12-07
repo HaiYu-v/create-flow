@@ -321,6 +321,13 @@ export default makeScene2D(function* (view) {
                 index: idx,
                 id: s.id,
                 name: s.name,
+                shotType: s.shotType ?? 'canvas',
+                ...(s.mediaUrl ? { mediaUrl: s.mediaUrl } : {}),
+                ...(s.imageEffect ? { imageEffect: s.imageEffect } : {}),
+                ...(s.keepAudio ? { keepAudio: true } : {}),
+                ...(s.trimStartSec ? { trimStartSec: s.trimStartSec } : {}),
+                ...(s.trimEndSec ? { trimEndSec: s.trimEndSec } : {}),
+                ...(s.htmlCode ? { hasHtmlCode: true, ...(withCode ? { htmlCode: s.htmlCode } : {}) } : {}),
                 subtitle: s.subtitle ?? s.attrs?.['字幕'] ?? s.attrs?.subtitle ?? '',
                 desc: s.desc,
                 animated: s.animated !== false,
@@ -464,7 +471,9 @@ export default makeScene2D(function* (view) {
         execute: async ({ index, startLine, endLine }) => {
           const target = this.workingCanvasShots[index - 1]
           if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
-          const lines = (target.code ?? '').replace(/\r\n/g, '\n').split('\n')
+          const isHtml = target.shotType === 'html'
+          const rawSrc = isHtml ? (target.htmlCode ?? target.code ?? '') : (target.code ?? '')
+          const lines = rawSrc.replace(/\r\n/g, '\n').split('\n')
           const totalLines = lines.length
           const from = Math.max(1, Math.min(totalLines, startLine ?? 1))
           const to = Math.max(from, Math.min(totalLines, endLine ?? Math.min(totalLines, from + 119)))
@@ -511,7 +520,8 @@ export default makeScene2D(function* (view) {
           if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
           if (target.lockCode) return { ok: false, error: `第 #${index} 帧代码已锁定，不可修改` }
 
-          let nextCode = (target.code ?? '').replace(/\r\n/g, '\n')
+          const isHtml = target.shotType === 'html'
+          let nextCode = (isHtml ? (target.htmlCode ?? target.code ?? '') : (target.code ?? '')).replace(/\r\n/g, '\n')
           let applied = 0
 
           for (let ei = 0; ei < edits.length; ei += 1) {
@@ -556,16 +566,19 @@ export default makeScene2D(function* (view) {
             }
           }
 
-          try {
-            await compileMotionCanvasScene(nextCode)
-          } catch (err) {
-            return {
-              ok: false,
-              error: `第 #${index} 帧局部修改后 TSX 编译失败（已回滚）：${err instanceof Error ? err.message : String(err)}`,
+          if (!isHtml) {
+            try {
+              await compileMotionCanvasScene(nextCode)
+            } catch (err) {
+              return {
+                ok: false,
+                error: `第 #${index} 帧局部修改后 TSX 编译失败（已回滚）：${err instanceof Error ? err.message : String(err)}`,
+              }
             }
+            target.code = nextCode
+          } else {
+            target.htmlCode = nextCode
           }
-
-          target.code = nextCode
           this.syncCanvasShots()
           this.pushLog(`[分镜-canvas] 已局部修改第 #${index} 帧「${target.name}」（${applied} 处）`)
           return {
@@ -650,13 +663,26 @@ export default makeScene2D(function* (view) {
 
       tools.set_canvas_shots = tool({
         description:
-          '批量写入或重置分镜-canvas 的全部帧列表（一条字幕对应一帧；字幕单独存为 subtitle 字段，不再放进额外属性；支持设置 animated 动画/静态帧、durationSec 跟随字幕时长、分镜描述与画面 TSX 代码）。',
+          '批量写入或重置分镜-canvas 的全部帧列表（支持为每帧自主选择最合适的分镜类型 shotType: canvas / html / image / video；字幕单独存为 subtitle 字段；支持设置 animated 动画/静态帧、durationSec 跟随字幕时长、分镜描述与对应素材/代码）。',
         inputSchema: z.object({
           shots: z
             .array(
               z.object({
                 id: z.string().optional(),
                 name: z.string().describe('帧名称'),
+                shotType: z
+                  .enum(['canvas', 'image', 'video', 'html'])
+                  .optional()
+                  .describe('分镜类型：canvas(Motion Canvas 动画，适合动态图表/几何/多步卡点动效)、html(HTML界面，适合网页/App/终端/表格/复杂图文排版卡片)、image(图片+推拉平移动效)、video(视频片段)'),
+                mediaUrl: z.string().optional().describe('shotType 为 image/video 时的素材 URL'),
+                imageEffect: z
+                  .enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right'])
+                  .optional()
+                  .describe('shotType 为 image 时的推拉/平移动效'),
+                keepAudio: z.boolean().optional().describe('shotType 为 video 时是否保留原声'),
+                trimStartSec: z.number().min(0).optional().describe('shotType 为 video 时的裁剪起始秒数'),
+                trimEndSec: z.number().min(0).optional().describe('shotType 为 video 时的裁剪结束秒数'),
+                htmlCode: z.string().optional().describe('shotType 为 html 时的 HTML/CSS/JS 源码'),
                 subtitle: z.string().optional().describe('该帧对应的单条字幕文本（独立字幕列）'),
                 desc: z.string().optional().describe('画面与动效描述'),
                 animated: z.boolean().optional().describe('是否播放动画：true=动画帧，false=静态帧（不播动画，静止展示满字幕时长）'),
@@ -665,7 +691,7 @@ export default makeScene2D(function* (view) {
                 code: z
                   .string()
                   .optional()
-                  .describe('该帧的 Motion Canvas 2D TSX 画面代码（export default makeScene2D(...)）；静态帧只需 view.add(...) 画出静态构图即可'),
+                  .describe('shotType 为 canvas 时的 Motion Canvas 2D TSX 画面代码（export default makeScene2D(...)）'),
               }),
             )
             .min(1),
@@ -678,27 +704,44 @@ export default makeScene2D(function* (view) {
             const existing = (raw.id ? prevById.get(raw.id) : undefined) ?? this.workingCanvasShots[i]
             const subText = (raw.subtitle ?? raw.attrs?.['字幕'] ?? existing?.subtitle ?? '').trim()
             const mergedAttrs = mergeExtraAttrs(existing?.attrs, raw.attrs)
-            const candidateCode =
-              raw.code?.trim() ||
-              existing?.code?.trim() ||
-              makeFallbackShotCode(raw.name.trim() || `第 ${i + 1} 帧`, subText)
-            const finalCode = existing?.lockCode ? existing.code : candidateCode
-            try {
-              await compileMotionCanvasScene(finalCode)
-            } catch (err) {
-              return {
-                ok: false,
-                error: `第 ${i + 1} 帧「${raw.name}」TSX 编译失败：${err instanceof Error ? err.message : String(err)}`,
+            const shotType = raw.shotType ?? existing?.shotType ?? 'canvas'
+            const mediaUrl = (raw.mediaUrl ?? existing?.mediaUrl ?? '').trim() || undefined
+            const htmlCode = (raw.htmlCode ?? existing?.htmlCode ?? '').trim() || undefined
+
+            let finalCode = existing?.lockCode ? existing.code : (raw.code?.trim() ?? existing?.code?.trim() ?? '')
+            if (shotType === 'canvas') {
+              if (!finalCode) {
+                finalCode = makeFallbackShotCode(raw.name.trim() || `第 ${i + 1} 帧`, subText)
+              }
+              try {
+                await compileMotionCanvasScene(finalCode)
+              } catch (err) {
+                return {
+                  ok: false,
+                  error: `第 ${i + 1} 帧「${raw.name}」TSX 编译失败：${err instanceof Error ? err.message : String(err)}`,
+                }
               }
             }
             const resolvedDur = raw.durationSec ?? existing?.durationSec ?? estimateSubSec(subText)
+            const resolvedImageEffect = raw.imageEffect ?? existing?.imageEffect
+            const resolvedAnimated =
+              shotType === 'image'
+                ? (resolvedImageEffect ?? 'none') !== 'none'
+                : (raw.animated ?? existing?.animated ?? true)
             next.push({
               id: raw.id?.trim() || existing?.id || `mc-${Date.now().toString(36)}-${i + 1}`,
               name: raw.name.trim() || `第 ${i + 1} 帧`,
+              shotType,
+              ...(mediaUrl ? { mediaUrl } : {}),
+              ...(resolvedImageEffect ? { imageEffect: resolvedImageEffect } : {}),
+              ...(raw.keepAudio ?? existing?.keepAudio ? { keepAudio: true } : {}),
+              ...(raw.trimStartSec ?? existing?.trimStartSec ? { trimStartSec: raw.trimStartSec ?? existing?.trimStartSec } : {}),
+              ...(raw.trimEndSec ?? existing?.trimEndSec ? { trimEndSec: raw.trimEndSec ?? existing?.trimEndSec } : {}),
+              ...(htmlCode ? { htmlCode } : {}),
               subtitle: subText,
               desc: (raw.desc ?? '').trim(),
               ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
-              animated: raw.animated ?? existing?.animated ?? true,
+              animated: resolvedAnimated,
               ...(resolvedDur ? { durationSec: resolvedDur } : {}),
               code: finalCode,
               lockCode: existing?.lockCode === true,
@@ -712,37 +755,78 @@ export default makeScene2D(function* (view) {
       })
 
       tools.add_canvas_shot = tool({
-        description: '在分镜-canvas 中新增一帧（支持设置独立字幕 subtitle、动画/静态帧、帧时长、描述与画面 TSX 代码）。',
+        description:
+          '在分镜-canvas 中新增一帧（支持自主选择分镜类型 shotType: canvas / html / image / video，以及字幕、动效、时长与对应素材/代码）。',
         inputSchema: z.object({
           name: z.string().describe('帧名称'),
+          shotType: z
+            .enum(['canvas', 'image', 'video', 'html'])
+            .optional()
+            .describe('分镜类型：canvas(默认) / html / image / video'),
+          mediaUrl: z.string().optional().describe('image/video 分镜的素材 URL'),
+          imageEffect: z
+            .enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right'])
+            .optional()
+            .describe('image 分镜的推拉/平移动效'),
+          keepAudio: z.boolean().optional().describe('video 分镜是否保留原声'),
+          trimStartSec: z.number().min(0).optional().describe('video 分镜裁剪起始秒数'),
+          trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
+          htmlCode: z.string().optional().describe('html 分镜的 HTML/CSS/JS 源码'),
           subtitle: z.string().optional().describe('该帧对应的字幕文本（独立字幕列）'),
           desc: z.string().optional().describe('画面描述'),
           animated: z.boolean().optional().describe('是否播放动画（false=静态帧）'),
           durationSec: z.number().positive().optional().describe('帧时长（秒）'),
           attrs: z.record(z.string(), z.string()).optional().describe('其他额外属性（不含字幕）'),
-          code: z.string().optional().describe('Motion Canvas 2D TSX 画面代码'),
+          code: z.string().optional().describe('shotType 为 canvas 时的 Motion Canvas 2D TSX 画面代码'),
           insertAt: z.number().int().min(1).optional().describe('可选插入位置（1-based，默认追加到末尾）'),
         }),
-        execute: async ({ name, subtitle, desc, animated, durationSec, attrs, code, insertAt }) => {
+        execute: async ({
+          name,
+          shotType,
+          mediaUrl,
+          imageEffect,
+          keepAudio,
+          trimStartSec,
+          trimEndSec,
+          htmlCode,
+          subtitle,
+          desc,
+          animated,
+          durationSec,
+          attrs,
+          code,
+          insertAt,
+        }) => {
           const subText = (subtitle ?? attrs?.['字幕'] ?? '').trim()
           const mergedAttrs = mergeExtraAttrs(undefined, attrs)
-          const finalCode = code?.trim() || makeFallbackShotCode(name.trim() || '新帧', subText)
-          try {
-            await compileMotionCanvasScene(finalCode)
-          } catch (err) {
-            return {
-              ok: false,
-              error: `新增帧「${name}」TSX 编译失败：${err instanceof Error ? err.message : String(err)}`,
+          const resolvedType = shotType ?? 'canvas'
+          let finalCode = code?.trim() ?? ''
+          if (resolvedType === 'canvas') {
+            if (!finalCode) finalCode = makeFallbackShotCode(name.trim() || '新帧', subText)
+            try {
+              await compileMotionCanvasScene(finalCode)
+            } catch (err) {
+              return {
+                ok: false,
+                error: `新增帧「${name}」TSX 编译失败：${err instanceof Error ? err.message : String(err)}`,
+              }
             }
           }
           const resolvedDur = durationSec ?? estimateSubSec(subText)
           const rec: CanvasStoryboardShotRecord = {
             id: `mc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
             name: name.trim() || `第 ${this.workingCanvasShots.length + 1} 帧`,
+            shotType: resolvedType,
+            ...(mediaUrl?.trim() ? { mediaUrl: mediaUrl.trim() } : {}),
+            ...(imageEffect ? { imageEffect } : {}),
+            ...(keepAudio ? { keepAudio: true } : {}),
+            ...(trimStartSec && trimStartSec > 0 ? { trimStartSec } : {}),
+            ...(trimEndSec && trimEndSec > 0 ? { trimEndSec } : {}),
+            ...(htmlCode?.trim() ? { htmlCode: htmlCode.trim() } : {}),
             subtitle: subText,
             desc: (desc ?? '').trim(),
             ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
-            animated: animated ?? true,
+            animated: resolvedType === 'image' ? (imageEffect ?? 'none') !== 'none' : (animated ?? true),
             ...(resolvedDur ? { durationSec: resolvedDur } : {}),
             code: finalCode,
           }
@@ -1235,7 +1319,8 @@ export default makeScene2D(function* (view) {
     const csb = this.chatOpts.canvasStoryboard
     const csbBlock = csb
       ? `<canvas_storyboard>\n${[
-          `- 当前挂载在「分镜-canvas」节点（基于 Motion Canvas 2D，画布 ${csb.width}×${csb.height} @ ${csb.fps}fps，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
+          `- 当前挂载在「分镜-canvas」节点（画布 ${csb.width}×${csb.height} @ ${csb.fps}fps，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
+          '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `html`（HTML 界面）：复杂 UI/网页/App/终端/代码/聊天气泡模拟、对比表格、信息卡片、海报式图文排版（直接写完整 HTML+CSS 到 `htmlCode`，尺寸适配 ${csb.width}×${csb.height}，无需套 `makeScene2D`）；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
           '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
           '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
           '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚。',
