@@ -558,7 +558,7 @@ async function boot() {
       canvas: stage.finalBuffer,
       seekAndRender: async (frame: number) => {
         const sIdx = findSceneIdx(frame);
-        const sceneCfg = CONFIG.scenes[sIdx];
+        const sceneCfg = RAW_SCENES[sIdx];
         // 静止帧复用：静态分镜（animated === false）首帧绘制后，同分镜后续帧直接复用画布，跳过 seek 与重绘
         if (sceneCfg && sceneCfg.animated === false && lastStaticSceneIdx === sIdx && lastRenderedFrame >= 0) {
           return stage.finalBuffer;
