@@ -8,6 +8,7 @@ export interface ProjectRecord {
   name: string
   workflow: Record<string, unknown>
   locked?: boolean
+  parentId?: string
   createdAt: number
   updatedAt: number
 }
@@ -66,6 +67,7 @@ export class Database {
         name TEXT NOT NULL,
         workflow_json TEXT NOT NULL,
         locked INTEGER NOT NULL DEFAULT 0,
+        parent_id TEXT DEFAULT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         sort_order INTEGER NOT NULL DEFAULT 0
@@ -116,10 +118,13 @@ export class Database {
       );
     `)
 
-    // Migrate existing projects table if `locked` column does not yet exist
+    // Migrate existing projects table if `locked` / `parent_id` columns do not yet exist
     const projectCols = this.db.prepare(`PRAGMA table_info(projects)`).all() as Array<{ name: string }>
     if (!projectCols.some((c) => c.name === 'locked')) {
       this.db.exec(`ALTER TABLE projects ADD COLUMN locked INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!projectCols.some((c) => c.name === 'parent_id')) {
+      this.db.exec(`ALTER TABLE projects ADD COLUMN parent_id TEXT DEFAULT NULL`)
     }
   }
 
@@ -128,7 +133,7 @@ export class Database {
   loadProjects(): ProjectsPayload {
     const rows = this.db
       .prepare(
-        `SELECT id, name, workflow_json, locked, created_at, updated_at
+        `SELECT id, name, workflow_json, locked, parent_id, created_at, updated_at
          FROM projects
          ORDER BY sort_order ASC, updated_at DESC`,
       )
@@ -137,6 +142,7 @@ export class Database {
       name: string
       workflow_json: string
       locked: number
+      parent_id: string | null
       created_at: number
       updated_at: number
     }>
@@ -146,6 +152,7 @@ export class Database {
       name: row.name,
       workflow: safeJsonParse<Record<string, unknown>>(row.workflow_json, {}),
       locked: Boolean(row.locked),
+      ...(row.parent_id ? { parentId: row.parent_id } : {}),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at),
     }))
@@ -163,8 +170,8 @@ export class Database {
     try {
       this.db.exec('DELETE FROM projects')
       const insert = this.db.prepare(
-        `INSERT INTO projects (id, name, workflow_json, locked, created_at, updated_at, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, name, workflow_json, locked, parent_id, created_at, updated_at, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       payload.projects.forEach((project, idx) => {
         insert.run(
@@ -172,6 +179,7 @@ export class Database {
           project.name,
           JSON.stringify(project.workflow ?? {}),
           project.locked ? 1 : 0,
+          project.parentId ?? null,
           project.createdAt,
           project.updatedAt,
           idx,

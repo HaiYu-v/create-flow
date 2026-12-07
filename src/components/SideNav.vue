@@ -4,9 +4,13 @@ import Sortable from 'sortablejs'
 import {
   BookOpen,
   Boxes,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  Database,
   Ellipsis,
   Gauge,
+  GitFork,
   Lock,
   LockOpen,
   Moon,
@@ -14,6 +18,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Plus,
+  Replace,
   Settings,
   Sun,
   Trash,
@@ -44,6 +49,7 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
+const collapsedParents = ref<Record<string, boolean>>({})
 const editingId = ref<string | null>(null)
 const editingName = ref('')
 const renameInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
@@ -109,7 +115,38 @@ const menuItems = computed<MenuItem[]>(() => {
     ? projects.projects.find((item) => item.id === menu.value!.id)
     : null
   const locked = Boolean(target?.locked)
+  const isDataflow = Boolean(target?.parentId)
+
+  if (isDataflow) {
+    const parent = projects.projects.find((item) => item.id === target?.parentId)
+    const parentLocked = Boolean(parent?.locked)
+    return [
+      {
+        id: 'overwrite-parent',
+        label: parentLocked ? '覆盖工作流（父工作流已锁定）' : '覆盖工作流',
+        icon: Replace,
+        disabled: parentLocked,
+      },
+      { id: 'rename', label: '重命名', icon: Pencil },
+      {
+        id: 'lock',
+        label: locked ? '解锁数据流' : '锁定数据流',
+        icon: locked ? LockOpen : Lock,
+      },
+      { id: 'duplicate', label: '复制数据流', icon: Copy },
+      { id: 'sep', separator: true },
+      {
+        id: 'delete',
+        label: locked ? '删除数据流（已锁定）' : '删除数据流',
+        icon: Trash,
+        danger: true,
+        disabled: locked,
+      },
+    ]
+  }
+
   return [
+    { id: 'create-dataflow', label: '拷贝为数据流', icon: GitFork },
     { id: 'rename', label: '重命名', icon: Pencil },
     {
       id: 'lock',
@@ -127,6 +164,13 @@ const menuItems = computed<MenuItem[]>(() => {
     },
   ]
 })
+
+function toggleParentExpand(parentId: string) {
+  collapsedParents.value = {
+    ...collapsedParents.value,
+    [parentId]: !collapsedParents.value[parentId],
+  }
+}
 
 function createProject() {
   const project = projects.create()
@@ -181,6 +225,35 @@ async function onMenuSelect(action: string) {
   const target = menu.value
   if (!target) return
 
+  if (action === 'create-dataflow') {
+    const df = projects.createDataflow(target.id)
+    if (df) {
+      collapsedParents.value = { ...collapsedParents.value, [target.id]: false }
+      emit('select-view', 'canvas')
+      toast.push('success', '已创建数据流', df.name)
+    }
+    return
+  }
+
+  if (action === 'overwrite-parent') {
+    const df = projects.projects.find((item) => item.id === target.id)
+    const parent = df?.parentId
+      ? projects.projects.find((item) => item.id === df.parentId)
+      : null
+    if (!df || !parent || parent.locked) return
+    const ok = await confirm.ask({
+      title: `用「${df.name}」覆盖工作流「${parent.name}」？`,
+      message: '父工作流当前的节点与连线将被该数据流内容替换，操作无法撤销。',
+      confirmLabel: '确认覆盖',
+    })
+    if (!ok) return
+    const updated = projects.overwriteParentWorkflow(df.id)
+    if (updated) {
+      toast.push('success', '已覆盖工作流', updated.name)
+    }
+    return
+  }
+
   if (action === 'rename') {
     void startRename(target.id)
     return
@@ -189,28 +262,41 @@ async function onMenuSelect(action: string) {
   if (action === 'lock') {
     const project = projects.projects.find((item) => item.id === target.id)
     if (!project) return
+    const isDf = Boolean(project.parentId)
     const locked = projects.toggleLock(target.id)
-    toast.push('info', locked ? '已锁定流水线' : '已解锁流水线', project.name)
+    toast.push(
+      'info',
+      locked ? (isDf ? '已锁定数据流' : '已锁定流水线') : isDf ? '已解锁数据流' : '已解锁流水线',
+      project.name,
+    )
     return
   }
 
   if (action === 'duplicate') {
     const copy = projects.duplicate(target.id)
-    if (copy) toast.push('info', '已复制流水线', copy.name)
+    if (copy) {
+      toast.push('info', copy.parentId ? '已复制数据流' : '已复制流水线', copy.name)
+    }
     return
   }
 
   if (action === 'delete') {
     const project = projects.projects.find((item) => item.id === target.id)
     if (!project || project.locked) return
+    const isDf = Boolean(project.parentId)
+    const childCount = !isDf ? projects.dataflowsOf(project.id).length : 0
     const ok = await confirm.ask({
-      title: `删除流水线「${project.name}」？`,
-      message: '这条流水线会从项目组里移除，操作无法撤销。',
-      confirmLabel: '删除流水线',
+      title: isDf ? `删除数据流「${project.name}」？` : `删除流水线「${project.name}」？`,
+      message: isDf
+        ? '该数据流会从当前工作流下移除，操作无法撤销。'
+        : childCount > 0
+          ? `这条流水线及其下未锁定的 ${childCount} 个数据流会一并移除，操作无法撤销。`
+          : '这条流水线会从项目组里移除，操作无法撤销。',
+      confirmLabel: isDf ? '删除数据流' : '删除流水线',
     })
     if (!ok) return
     if (projects.remove(target.id)) {
-      toast.push('info', '已删除流水线', project.name)
+      toast.push('info', isDf ? '已删除数据流' : '已删除流水线', project.name)
     }
   }
 }
@@ -321,89 +407,184 @@ function toggleTheme() {
         </button>
       </div>
 
+      <!-- 左侧：工作流与子集数据流列表 -->
       <div ref="projectListRef" class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
         <div
-          v-for="project in projects.projects"
+          v-for="project in projects.rootProjects"
           :key="project.id"
           data-sortable-project
-          role="button"
-          tabindex="0"
-          class="group relative flex h-8 w-full cursor-pointer select-none items-center rounded-lg transition-colors"
-          :class="[
-            props.collapsed ? 'justify-center px-0' : 'gap-2 px-2.5',
-            project.id === projects.activeId
-              ? 'bg-[var(--overlay-hover)] text-ui-100'
-              : 'text-ui-400 hover:bg-[var(--overlay-faint)]',
-          ]"
-          :title="
-            props.collapsed
-              ? `${project.name}${project.locked ? '（已锁定）' : ''}`
-              : undefined
-          "
-          @click="openProject(project.id); emit('select-view', 'canvas')"
-          @keydown.enter.prevent="openProject(project.id); emit('select-view', 'canvas')"
-          @keydown.space.prevent="openProject(project.id); emit('select-view', 'canvas')"
-          @contextmenu="onProjectMenu($event, project.id)"
+          class="space-y-0.5"
         >
-          <span
-            v-if="project.id === projects.activeId"
-            class="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-accent"
-          />
-          <Workflow
-            :size="12"
-            class="shrink-0"
-            :class="project.id === projects.activeId ? 'text-accent-hi' : 'text-ui-500'"
-          />
-          <template v-if="!props.collapsed">
-            <input
-              v-if="editingId === project.id"
-              ref="renameInputRef"
-              v-model="editingName"
-              type="text"
-              class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[12px] text-ui-100 outline-none ring-1 ring-accent"
-              @click.stop
-              @keydown.space.stop
-              @keydown.enter.stop.prevent="commitRename"
-              @keydown.escape.stop.prevent="cancelRename"
-              @blur="commitRename"
-            />
+          <!-- 主工作流行 -->
+          <div
+            role="button"
+            tabindex="0"
+            class="group relative flex h-8 w-full cursor-pointer select-none items-center rounded-lg transition-colors"
+            :class="[
+              props.collapsed ? 'justify-center px-0' : 'gap-1.5 px-2',
+              project.id === projects.activeId
+                ? 'bg-[var(--overlay-hover)] text-ui-100'
+                : 'text-ui-400 hover:bg-[var(--overlay-faint)]',
+            ]"
+            :title="
+              props.collapsed
+                ? `${project.name}${project.locked ? '（已锁定）' : ''}`
+                : undefined
+            "
+            @click="openProject(project.id); emit('select-view', 'canvas')"
+            @keydown.enter.prevent="openProject(project.id); emit('select-view', 'canvas')"
+            @keydown.space.prevent="openProject(project.id); emit('select-view', 'canvas')"
+            @contextmenu="onProjectMenu($event, project.id)"
+          >
             <span
-              v-else
-              class="min-w-0 flex-1 truncate text-[12px]"
-              @dblclick.stop="startRename(project.id)"
-            >
-              {{ project.name }}
-            </span>
-            <Lock
-              v-if="project.locked && editingId !== project.id"
-              :size="11"
-              class="shrink-0 text-amber-400/80"
-              title="已锁定，不可删除"
+              v-if="project.id === projects.activeId"
+              class="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-full bg-accent"
             />
+            <button
+              v-if="!props.collapsed && projects.dataflowsOf(project.id).length > 0"
+              type="button"
+              class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+              :title="collapsedParents[project.id] ? '展开数据流' : '收起数据流'"
+              @click.stop="toggleParentExpand(project.id)"
+            >
+              <ChevronRight v-if="collapsedParents[project.id]" :size="11" />
+              <ChevronDown v-else :size="11" />
+            </button>
+            <span
+              class="flex shrink-0 items-center justify-center"
+              :class="project.id === projects.activeId ? 'text-accent-hi' : 'text-ui-500'"
+            >
+              <Workflow :size="12" />
+            </span>
+            <template v-if="!props.collapsed">
+              <input
+                v-if="editingId === project.id"
+                ref="renameInputRef"
+                v-model="editingName"
+                type="text"
+                class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[12px] text-ui-100 outline-none ring-1 ring-accent"
+                @click.stop
+                @keydown.space.stop
+                @keydown.enter.stop.prevent="commitRename"
+                @keydown.escape.stop.prevent="cancelRename"
+                @blur="commitRename"
+              />
+              <span
+                v-else
+                class="min-w-0 flex-1 truncate text-[12px]"
+                @dblclick.stop="startRename(project.id)"
+              >
+                {{ project.name }}
+              </span>
+              <Lock
+                v-if="project.locked && editingId !== project.id"
+                :size="11"
+                class="shrink-0 text-amber-400/80"
+                title="已锁定，不可删除"
+              />
+              <div
+                v-if="editingId !== project.id"
+                class="relative flex size-5 shrink-0 items-center justify-center"
+              >
+                <span
+                  class="mono text-[9.5px] text-ui-500 transition group-hover:opacity-0"
+                  :class="menu?.id === project.id && 'opacity-0'"
+                >
+                  {{ project.workflow.nodes.length }}
+                </span>
+                <button
+                  class="absolute inset-0 flex items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100"
+                  :class="menu?.id === project.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                  :aria-label="`流水线「${project.name}」的操作`"
+                  @click.stop="onRowMenu($event, project.id)"
+                >
+                  <Ellipsis :size="12" />
+                </button>
+              </div>
+            </template>
+          </div>
+
+          <!-- 子集：该工作流下的独立数据流列表 -->
+          <div
+            v-if="!props.collapsed && !collapsedParents[project.id] && projects.dataflowsOf(project.id).length > 0"
+            class="space-y-0.5 pl-4"
+          >
             <div
-              v-if="editingId !== project.id"
-              class="relative grid size-5 shrink-0 place-items-center"
+              v-for="df in projects.dataflowsOf(project.id)"
+              :key="df.id"
+              role="button"
+              tabindex="0"
+              class="group relative flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-lg px-2 transition-colors"
+              :class="
+                df.id === projects.activeId
+                  ? 'bg-[var(--overlay-hover)] text-ui-100'
+                  : 'text-ui-400 hover:bg-[var(--overlay-faint)]'
+              "
+              @click="openProject(df.id); emit('select-view', 'canvas')"
+              @keydown.enter.prevent="openProject(df.id); emit('select-view', 'canvas')"
+              @keydown.space.prevent="openProject(df.id); emit('select-view', 'canvas')"
+              @contextmenu="onProjectMenu($event, df.id)"
             >
               <span
-                class="mono text-[9.5px] text-ui-500 transition group-hover:opacity-0"
-                :class="menu?.id === project.id && 'opacity-0'"
+                v-if="df.id === projects.activeId"
+                class="absolute left-0 top-1/2 h-3.5 w-[2px] -translate-y-1/2 rounded-full bg-sky-400"
+              />
+              <span
+                class="flex shrink-0 items-center justify-center"
+                :class="df.id === projects.activeId ? 'text-sky-400' : 'text-ui-500'"
               >
-                {{ project.workflow.nodes.length }}
+                <Database :size="11" />
               </span>
-              <button
-                class="absolute inset-0 grid place-items-center rounded text-ui-400 opacity-0 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100 group-hover:opacity-100"
-                :class="menu?.id === project.id && '!opacity-100'"
-                :aria-label="`流水线「${project.name}」的操作`"
-                @click.stop="onRowMenu($event, project.id)"
+              <input
+                v-if="editingId === df.id"
+                ref="renameInputRef"
+                v-model="editingName"
+                type="text"
+                class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[11.5px] text-ui-100 outline-none ring-1 ring-accent"
+                @click.stop
+                @keydown.space.stop
+                @keydown.enter.stop.prevent="commitRename"
+                @keydown.escape.stop.prevent="cancelRename"
+                @blur="commitRename"
+              />
+              <span
+                v-else
+                class="min-w-0 flex-1 truncate text-[11.5px]"
+                @dblclick.stop="startRename(df.id)"
               >
-                <Ellipsis :size="12" />
-              </button>
+                {{ df.name }}
+              </span>
+              <Lock
+                v-if="df.locked && editingId !== df.id"
+                :size="10"
+                class="shrink-0 text-amber-400/80"
+                title="已锁定，不可删除"
+              />
+              <div
+                v-if="editingId !== df.id"
+                class="relative flex size-5 shrink-0 items-center justify-center"
+              >
+                <span
+                  class="mono text-[9px] text-ui-500 transition group-hover:opacity-0"
+                  :class="menu?.id === df.id && 'opacity-0'"
+                >
+                  {{ df.workflow.nodes.length }}
+                </span>
+                <button
+                  class="absolute inset-0 flex items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100"
+                  :class="menu?.id === df.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                  :aria-label="`数据流「${df.name}」的操作`"
+                  @click.stop="onRowMenu($event, df.id)"
+                >
+                  <Ellipsis :size="11" />
+                </button>
+              </div>
             </div>
-          </template>
+          </div>
         </div>
 
         <div
-          v-if="projects.projects.length === 0"
+          v-if="projects.rootProjects.length === 0"
           class="px-2 py-6 text-center text-[10.5px] text-ui-600"
         >
           还没有流水线

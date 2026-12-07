@@ -14,6 +14,8 @@ export interface ProjectRecord {
   name: string
   workflow: SerializedWorkflow
   locked?: boolean
+  /** 若有值，表示该条目是某个主工作流下的子集「数据流」 */
+  parentId?: string
   createdAt: number
   updatedAt: number
 }
@@ -32,9 +34,56 @@ function emptyWorkflow(name: string): SerializedWorkflow {
   return { version: 1, name, nodes: [], edges: [] }
 }
 
-function makeProject(name: string, workflow: SerializedWorkflow): ProjectRecord {
+function makeProject(
+  name: string,
+  workflow: SerializedWorkflow,
+  parentId?: string,
+): ProjectRecord {
   const now = Date.now()
-  return { id: uid(), name, workflow, createdAt: now, updatedAt: now }
+  return {
+    id: uid(),
+    name,
+    workflow,
+    ...(parentId ? { parentId } : {}),
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+/** 深拷贝工作流并隔离外部持久化键（任务表 tableName、智能体会话 ID），确保不同数据流数据互不串台 */
+function cloneWorkflowIsolated(source: SerializedWorkflow, nextName: string): SerializedWorkflow {
+  const copy: SerializedWorkflow = JSON.parse(JSON.stringify(source))
+  copy.name = nextName
+  const stamp = Date.now().toString(36)
+  for (const node of copy.nodes ?? []) {
+    const widgets = node.data?.widgets
+    if (!widgets) continue
+    if (node.data.kind === 'task-list') {
+      widgets.tableName = `task-${stamp}-${Math.random().toString(36).slice(2, 6)}`
+    }
+    if (typeof widgets.sessionsJson === 'string' && widgets.sessionsJson.trim().startsWith('[')) {
+      try {
+        const list = JSON.parse(widgets.sessionsJson) as Array<{ id?: string; [k: string]: unknown }>
+        if (Array.isArray(list) && list.length > 0) {
+          const idMap = new Map<string, string>()
+          const nextList = list.map((s, idx) => {
+            const oldId = String(s.id ?? '')
+            const newId = `sess-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+            if (oldId) idMap.set(oldId, newId)
+            return { ...s, id: newId }
+          })
+          widgets.sessionsJson = JSON.stringify(nextList)
+          const oldActive = String(widgets.activeSessionId ?? '')
+          if (oldActive && idMap.has(oldActive)) {
+            widgets.activeSessionId = idMap.get(oldActive)!
+          }
+        }
+      } catch {
+        /* ignore malformed sessionsJson */
+      }
+    }
+  }
+  return copy
 }
 
 /**
@@ -50,6 +99,11 @@ export const useProjectStore = defineStore('projects', () => {
   let persistTimer: ReturnType<typeof setTimeout> | null = null
 
   const active = computed(() => projects.value.find((item) => item.id === activeId.value) ?? null)
+  const rootProjects = computed(() => projects.value.filter((item) => !item.parentId))
+
+  function dataflowsOf(parentId: string): ProjectRecord[] {
+    return projects.value.filter((item) => item.parentId === parentId)
+  }
 
   function writeLocalCache(payload: PersistedProjects) {
     try {
@@ -200,9 +254,9 @@ export const useProjectStore = defineStore('projects', () => {
     const source = projects.value.find((item) => item.id === id)
     if (!source) return null
     flush()
-    const workflow: SerializedWorkflow = JSON.parse(JSON.stringify(source.workflow))
-    workflow.name = `${source.name} 副本`
-    const project = makeProject(workflow.name, workflow)
+    const nextName = `${source.name} 副本`
+    const workflow = cloneWorkflowIsolated(source.workflow, nextName)
+    const project = makeProject(workflow.name, workflow, source.parentId)
     projects.value = [project, ...projects.value]
     activeId.value = project.id
     useGraphStore().loadWorkflow(project.workflow)
@@ -211,14 +265,66 @@ export const useProjectStore = defineStore('projects', () => {
     return project
   }
 
+  /** 将指定工作流拷贝一份作为其子集「数据流」（数据完全独立） */
+  function createDataflow(parentId: string) {
+    const parent = projects.value.find((item) => item.id === parentId && !item.parentId)
+    if (!parent) return null
+    flush()
+    const existing = dataflowsOf(parent.id)
+    const nextIdx = existing.length + 1
+    let name = `数据流 ${nextIdx}`
+    let seq = nextIdx
+    while (existing.some((d) => d.name === name)) {
+      seq += 1
+      name = `数据流 ${seq}`
+    }
+    const workflow = cloneWorkflowIsolated(parent.workflow, name)
+    const dataflow = makeProject(name, workflow, parent.id)
+    projects.value = [...projects.value, dataflow]
+    activeId.value = dataflow.id
+    useGraphStore().loadWorkflow(dataflow.workflow)
+    useTabsStore().open(dataflow.id, dataflow.name)
+    persist()
+    return dataflow
+  }
+
+  /** 将数据流拷贝覆盖回其所属的父工作流（保留父工作流名称） */
+  function overwriteParentWorkflow(dataflowId: string): ProjectRecord | null {
+    const dataflow = projects.value.find((item) => item.id === dataflowId && Boolean(item.parentId))
+    if (!dataflow || !dataflow.parentId) return null
+    const parent = projects.value.find((item) => item.id === dataflow.parentId)
+    if (!parent || parent.locked) return null
+    flush()
+    const cloned = cloneWorkflowIsolated(dataflow.workflow, parent.name)
+    parent.workflow = cloned
+    parent.updatedAt = Date.now()
+    if (activeId.value === parent.id) {
+      useGraphStore().loadWorkflow(parent.workflow)
+    }
+    persist()
+    return parent
+  }
+
   function remove(id: string): boolean {
     const target = projects.value.find((item) => item.id === id)
     if (!target || target.locked) return false
 
-    const wasActive = activeId.value === id
+    const removeIds = new Set<string>([id])
+    if (!target.parentId) {
+      for (const child of projects.value) {
+        if (child.parentId === id && !child.locked) {
+          removeIds.add(child.id)
+        }
+      }
+    }
+
+    const wasActive = removeIds.has(activeId.value)
     const tabs = useTabsStore()
-    projects.value = projects.value.filter((item) => item.id !== id)
-    const nextKey = tabs.close(id)
+    projects.value = projects.value.filter((item) => !removeIds.has(item.id))
+    let nextKey: string | null = null
+    for (const rid of removeIds) {
+      nextKey = tabs.close(rid)
+    }
 
     if (projects.value.length === 0) {
       const workflow = emptyWorkflow('未命名流水线')
@@ -248,12 +354,13 @@ export const useProjectStore = defineStore('projects', () => {
   }
 
   function reorder(from: number, to: number) {
-    const list = projects.value
-    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return
-    const next = [...list]
-    const [moved] = next.splice(from, 1)
-    next.splice(to, 0, moved)
-    projects.value = next
+    const roots = projects.value.filter((item) => !item.parentId)
+    const children = projects.value.filter((item) => Boolean(item.parentId))
+    if (from < 0 || from >= roots.length || to < 0 || to >= roots.length || from === to) return
+    const nextRoots = [...roots]
+    const [moved] = nextRoots.splice(from, 1)
+    nextRoots.splice(to, 0, moved)
+    projects.value = [...nextRoots, ...children]
     persist()
   }
 
@@ -278,6 +385,8 @@ export const useProjectStore = defineStore('projects', () => {
 
   return {
     projects,
+    rootProjects,
+    dataflowsOf,
     activeId,
     active,
     ready,
@@ -288,6 +397,8 @@ export const useProjectStore = defineStore('projects', () => {
     select,
     create,
     duplicate,
+    createDataflow,
+    overwriteParentWorkflow,
     remove,
     toggleLock,
     reorder,
