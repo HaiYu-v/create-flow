@@ -172,9 +172,6 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '完整 JSON', type: 'TEXT' },
     ],
     widgets: [
-      { key: 'endpoint', label: 'API 地址', kind: 'text', default: 'https://api.typesafe.ai/v1/systemone', placeholder: 'https://api.typesafe.ai/v1/systemone' },
-      { key: 'apiKey', label: 'API Key', kind: 'text', default: '', placeholder: 'jv_live_... 或 {{TYPESAFE_API_KEY}}' },
-      { key: 'model', label: '模型', kind: 'text', default: 'jev-latest', placeholder: 'jev-latest' },
       { key: 'mode', label: '判断模式', kind: 'select', default: 'noul', options: ['noul', 'choice', 'score'] },
       { key: 'instructions', label: '判断问题', kind: 'textarea', rows: 2, default: '', placeholder: '例如：这条内容是否需要人工介入处理？' },
       { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.5, min: 0, max: 1, step: 0.05 },

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { ChevronDown, ChevronRight, KeyRound, Plus, Settings2, Trash2 } from '@lucide/vue'
+import { Plus, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import type { GraphNodeData } from '@/types/graph'
 
 type JevMode = 'noul' | 'choice' | 'score'
@@ -39,6 +40,7 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
 const credentials = useCredentialStore()
 const { updateNodeInternals } = useVueFlow()
 
@@ -48,14 +50,10 @@ const MODE_OPTIONS = [
   { label: '打分', value: 'score' },
 ]
 
-const apiExpanded = ref(false)
 const newLevelText = ref('')
 
 onMounted(() => {
   if (!credentials.loaded) void credentials.refresh()
-  if (!apiKey.value && !hasEnvCredential.value) {
-    apiExpanded.value = true
-  }
 })
 
 const mode = computed<JevMode>({
@@ -64,21 +62,6 @@ const mode = computed<JevMode>({
     return raw === 'choice' || raw === 'score' ? raw : 'noul'
   },
   set: (val) => graph.updateWidget(props.id, 'mode', val),
-})
-
-const endpoint = computed({
-  get: () => String(props.data.widgets?.endpoint ?? 'https://api.typesafe.ai/v1/systemone'),
-  set: (val: string) => graph.updateWidget(props.id, 'endpoint', val),
-})
-
-const apiKey = computed({
-  get: () => String(props.data.widgets?.apiKey ?? ''),
-  set: (val: string) => graph.updateWidget(props.id, 'apiKey', val),
-})
-
-const model = computed({
-  get: () => String(props.data.widgets?.model ?? 'jev-latest'),
-  set: (val: string) => graph.updateWidget(props.id, 'model', val),
 })
 
 const instructions = computed({
@@ -94,15 +77,10 @@ const threshold = computed({
   set: (val: number) => graph.updateWidget(props.id, 'threshold', Math.max(0, Math.min(1, val))),
 })
 
-const savedCredKeys = computed(() =>
-  Object.keys(credentials.previews).sort((a, b) => a.localeCompare(b)),
-)
-
-const hasEnvCredential = computed(
-  () => Boolean(credentials.previews.TYPESAFE_API_KEY || credentials.previews.JEV_API_KEY),
-)
-
-const hasApiKey = computed(() => Boolean(apiKey.value.trim()) || hasEnvCredential.value)
+const hasGlobalKey = computed(() => {
+  const env = settings.jevConfig.apiKeyEnv || 'TYPESAFE_API_KEY'
+  return Boolean(credentials.previewOf(env) || credentials.previewOf('TYPESAFE_API_KEY') || credentials.previewOf('JEV_API_KEY'))
+})
 
 const choiceOptions = computed<ChoiceOption[]>(() => {
   try {
@@ -170,11 +148,6 @@ function addScoreLevel() {
 function removeScoreLevel(idx: number) {
   if (scoreLevels.value.length <= 2) return
   saveScoreLevels(scoreLevels.value.filter((_, i) => i !== idx))
-}
-
-function applyCredentialRef(refName: string) {
-  if (!refName) return
-  apiKey.value = `{{${refName}}}`
 }
 
 const branchPorts = computed<BranchPort[]>(() => {
@@ -372,65 +345,12 @@ const scorePercent = computed<number | null>(() => {
           </div>
         </div>
 
-        <!-- API 配置折叠区 -->
-        <div class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1">
-          <button
-            type="button"
-            class="flex w-full items-center justify-between text-[10.5px] text-ui-300 transition hover:text-ui-100"
-            @click="apiExpanded = !apiExpanded"
-          >
-            <span class="flex items-center gap-1.5">
-              <span class="flex items-center justify-center">
-                <Settings2 :size="11" />
-              </span>
-              <span>Jev API 配置</span>
-              <span
-                class="size-1.5 rounded-full"
-                :class="hasApiKey ? 'bg-success' : 'bg-warn'"
-                :title="hasApiKey ? '已配置密钥' : '未配置 API Key'"
-              />
-            </span>
-            <span class="flex items-center justify-center text-ui-500">
-              <ChevronDown v-if="apiExpanded" :size="12" />
-              <ChevronRight v-else :size="12" />
-            </span>
-          </button>
-
-          <div v-if="apiExpanded" class="mt-1.5 flex flex-col gap-1.5">
-            <a-input
-              v-model:value="endpoint"
-              size="small"
-              placeholder="https://api.typesafe.ai/v1/systemone"
-            />
-            <div class="flex items-center gap-1">
-              <a-input-password
-                v-model:value="apiKey"
-                size="small"
-                class="min-w-0 flex-1"
-                placeholder="jv_live_... 或 {{TYPESAFE_API_KEY}}"
-              />
-              <a-select
-                v-if="savedCredKeys.length > 0"
-                size="small"
-                class="w-24 shrink-0"
-                :value="undefined"
-                placeholder="选密钥"
-                :options="savedCredKeys.map((k) => ({ label: k, value: k }))"
-                @change="(v: unknown) => applyCredentialRef(String(v ?? ''))"
-              >
-                <template #suffixIcon>
-                  <span class="flex items-center justify-center">
-                    <KeyRound :size="10" />
-                  </span>
-                </template>
-              </a-select>
-            </div>
-            <a-input
-              v-model:value="model"
-              size="small"
-              placeholder="模型，默认 jev-latest"
-            />
-          </div>
+        <!-- 未配置全局密钥提示 -->
+        <div
+          v-if="credentials.loaded && !hasGlobalKey"
+          class="rounded-lg bg-warn/10 px-2 py-1 text-[10px] text-warn"
+        >
+          请先在「设置 → 模型 → Jev 判断」配置 API Key
         </div>
 
         <!-- 最近判断结果 -->

@@ -14,6 +14,7 @@ import {
 import AcpSettings from './AcpSettings.vue'
 import CliSettings from './CliSettings.vue'
 import EmbeddingSettings from './EmbeddingSettings.vue'
+import JevSettings from './JevSettings.vue'
 import ModelPickerDialog from './ModelPickerDialog.vue'
 import TtsSettings from './TtsSettings.vue'
 import {
@@ -52,7 +53,7 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 type AddMode = 'catalog' | 'custom'
-type ModelTabId = 'api' | 'embedding' | 'cli' | 'acp' | 'tts'
+type ModelTabId = 'api' | 'embedding' | 'cli' | 'acp' | 'tts' | 'jev'
 
 const activeTab = ref<ModelTabId>('api')
 
@@ -1425,6 +1426,11 @@ function setProtocol(value: string) {
       <!-- Tab 5：语音 TTS -->
       <a-tab-pane key="tts" tab="语音 TTS">
         <TtsSettings />
+      </a-tab-pane>
+
+      <!-- Tab 6：Jev 判断 -->
+      <a-tab-pane key="jev" tab="Jev 判断">
+        <JevSettings />
       </a-tab-pane>
     </a-tabs>
 

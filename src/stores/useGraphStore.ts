@@ -211,6 +211,7 @@ export const useGraphStore = defineStore('graph', () => {
       ttsProviders: settings.ttsProviders,
       activeTts: settings.activeTts,
       siteSessions: settings.siteSessions,
+      jevConfig: settings.jevConfig,
     })
   })
 

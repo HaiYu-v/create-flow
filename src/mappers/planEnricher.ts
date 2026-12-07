@@ -34,6 +34,11 @@ export interface PlanEnrichSources {
     profileMode?: string
     profileDirectory?: string
   }>
+  jevConfig?: {
+    endpoint: string
+    model: string
+    apiKeyEnv: string
+  }
 }
 
 const MODEL_FIELD_MAP: Array<{
@@ -123,6 +128,12 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
       if (provider.baseURL) extra.ttsBaseURL = provider.baseURL
       if (provider.apiKeyEnv) extra.ttsApiKeyEnv = provider.apiKeyEnv
       if (provider.model) extra.ttsModel = provider.model
+    }
+
+    if (step.type === 'jev-judge' && sources.jevConfig) {
+      if (sources.jevConfig.endpoint) extra.jevEndpoint = sources.jevConfig.endpoint
+      if (sources.jevConfig.model) extra.jevModel = sources.jevConfig.model
+      if (sources.jevConfig.apiKeyEnv) extra.jevApiKeyEnv = sources.jevConfig.apiKeyEnv
     }
 
     for (const field of MODEL_FIELD_MAP) {

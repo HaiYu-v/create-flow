@@ -37,6 +37,13 @@ export interface EmbeddingProviderConfig {
   dimensions?: number
 }
 
+export interface JevConfig {
+  endpoint: string
+  model: string
+  /** 凭据引用名（只存引用，明文保存在系统密钥库） */
+  apiKeyEnv: string
+}
+
 const KEY = 'createflow.settings.v1'
 
 interface Persisted {
@@ -57,11 +64,32 @@ interface Persisted {
   defaultTtsId: string
   embeddingProviders: EmbeddingProviderConfig[]
   defaultEmbeddingId: string
+  jevConfig: JevConfig
   siteSessions: SiteSessionConfig[]
   /** Legacy fields (auto-migrated into ttsProviders) */
   ttsVoice?: string
   ttsRate?: string
   ttsPitch?: string
+}
+
+export function createDefaultJevConfig(overrides?: Partial<JevConfig>): JevConfig {
+  return {
+    endpoint: 'https://api.typesafe.ai/v1/systemone',
+    model: 'jev-latest',
+    apiKeyEnv: 'TYPESAFE_API_KEY',
+    ...overrides,
+  }
+}
+
+function normalizeJevConfig(raw?: unknown): JevConfig {
+  const defaults = createDefaultJevConfig()
+  if (!raw || typeof raw !== 'object') return defaults
+  const rec = raw as Partial<JevConfig>
+  return {
+    endpoint: typeof rec.endpoint === 'string' && rec.endpoint.trim() ? rec.endpoint.trim() : defaults.endpoint,
+    model: typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : defaults.model,
+    apiKeyEnv: typeof rec.apiKeyEnv === 'string' && rec.apiKeyEnv.trim() ? rec.apiKeyEnv.trim() : defaults.apiKeyEnv,
+  }
 }
 
 export function createDefaultLocalEmbedding(
@@ -230,6 +258,7 @@ function load(): Persisted {
     defaultTtsId: defaultList[0].id,
     embeddingProviders: defaultEmbeds,
     defaultEmbeddingId: defaultEmbeds[0].id,
+    jevConfig: createDefaultJevConfig(),
     siteSessions: [],
   }
   try {
@@ -264,6 +293,7 @@ function load(): Persisted {
       defaultTtsId,
       embeddingProviders,
       defaultEmbeddingId,
+      jevConfig: normalizeJevConfig(parsed.jevConfig),
       siteSessions: normalizeSiteSessions(parsed.siteSessions),
     }
   } catch {
@@ -299,6 +329,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const defaultTtsId = ref(initial.defaultTtsId)
   const embeddingProviders = ref<EmbeddingProviderConfig[]>(initial.embeddingProviders)
   const defaultEmbeddingId = ref(initial.defaultEmbeddingId)
+  const jevConfig = ref<JevConfig>(initial.jevConfig)
   const siteSessions = ref<SiteSessionConfig[]>(initial.siteSessions)
 
   const serverOnline = ref<boolean | null>(null)
@@ -364,6 +395,7 @@ export const useSettingsStore = defineStore('settings', () => {
       defaultTtsId: defaultTtsId.value,
       embeddingProviders: embeddingProviders.value.map((p) => ({ ...p })),
       defaultEmbeddingId: defaultEmbeddingId.value,
+      jevConfig: { ...jevConfig.value },
       siteSessions: siteSessions.value.map((s) => ({ ...s })),
     }
   }
@@ -419,12 +451,19 @@ export const useSettingsStore = defineStore('settings', () => {
             ? saved.defaultEmbeddingId
             : (list[0]?.id ?? '')
       }
+      if (saved.jevConfig && typeof saved.jevConfig === 'object') {
+        jevConfig.value = normalizeJevConfig(saved.jevConfig)
+      }
       if (Array.isArray(saved.siteSessions)) {
         siteSessions.value = normalizeSiteSessions(saved.siteSessions)
       }
     } finally {
       hydrating = false
     }
+  }
+
+  function saveJevConfig(next: Partial<JevConfig>) {
+    jevConfig.value = normalizeJevConfig({ ...jevConfig.value, ...next })
   }
 
   function saveTtsProvider(next: TtsProviderConfig) {
@@ -523,6 +562,7 @@ export const useSettingsStore = defineStore('settings', () => {
       defaultTtsId,
       embeddingProviders,
       defaultEmbeddingId,
+      jevConfig,
       siteSessions,
     ],
     () => {
@@ -577,6 +617,8 @@ export const useSettingsStore = defineStore('settings', () => {
     activeEmbedding,
     saveEmbeddingProvider,
     removeEmbeddingProvider,
+    jevConfig,
+    saveJevConfig,
     siteSessions,
     saveSiteSession,
     removeSiteSession,

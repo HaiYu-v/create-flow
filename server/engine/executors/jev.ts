@@ -9,24 +9,25 @@ interface ChoiceOption {
   description: string
 }
 
-function resolveJevApiKey(rawInput: string): string {
-  const trimmed = rawInput.trim()
+function resolveJevApiKey(apiKeyEnv: string, legacyRawInput: string): string {
+  const envKey = apiKeyEnv.trim()
+  if (envKey) {
+    const secret = resolveCredential(envKey)
+    if (secret) return secret
+  }
+  const trimmed = legacyRawInput.trim()
   if (trimmed) {
     const refMatch = /^\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}$/.exec(trimmed)
     if (refMatch) {
       const secret = resolveCredential(refMatch[1])
-      if (!secret) {
-        throw new Error(`未找到密钥凭据「${refMatch[1]}」，请先在「设置 → 密钥」中保存`)
-      }
-      return secret
+      if (secret) return secret
+    } else {
+      return resolveCredential(trimmed) ?? trimmed
     }
-    const asCred = resolveCredential(trimmed)
-    if (asCred) return asCred
-    return trimmed
   }
   const fallback = resolveCredential('TYPESAFE_API_KEY') ?? resolveCredential('JEV_API_KEY')
   if (!fallback) {
-    throw new Error('未配置 Jev API Key，请在节点「API 配置」中填写密钥或选择已存密钥')
+    throw new Error('未配置 Jev API Key，请前往「设置 → 模型 → Jev 判断」填写密钥')
   }
   return fallback
 }
@@ -105,9 +106,16 @@ function extractApiError(status: number, rawBody: string): string {
 
 export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs } = ctx
-  const endpoint = paramStr(step, 'endpoint', 'https://api.typesafe.ai/v1/systemone')
-  const model = paramStr(step, 'model', 'jev-latest')
-  const apiKey = resolveJevApiKey(paramStr(step, 'apiKey', ''))
+  const endpoint = paramStr(
+    step,
+    'jevEndpoint',
+    paramStr(step, 'endpoint', 'https://api.typesafe.ai/v1/systemone'),
+  )
+  const model = paramStr(step, 'jevModel', paramStr(step, 'model', 'jev-latest'))
+  const apiKey = resolveJevApiKey(
+    paramStr(step, 'jevApiKeyEnv', 'TYPESAFE_API_KEY'),
+    paramStr(step, 'apiKey', ''),
+  )
   const rawMode = paramStr(step, 'mode', 'noul').toLowerCase()
   const mode: JevMode = rawMode === 'choice' || rawMode === 'score' ? rawMode : 'noul'
   const instructions = paramStr(step, 'instructions', '')
