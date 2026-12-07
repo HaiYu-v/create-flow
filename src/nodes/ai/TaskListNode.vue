@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
   Copy,
@@ -111,6 +111,9 @@ const batchUpdating = ref(false)
 const batchDeleting = ref(false)
 const tasks = ref<TaskRecordItem[]>([])
 const selectedRowKeys = ref<string[]>([])
+const tableHostRef = ref<HTMLElement | null>(null)
+const tableScrollY = ref<number>(340)
+let tableHostObserver: ResizeObserver | null = null
 
 const rowSelection = computed(() =>
   locked.value
@@ -176,6 +179,23 @@ async function fetchTasks(silent = true, retryLeft = 2) {
 
 onMounted(() => {
   void fetchTasks(true)
+  const el = tableHostRef.value
+  if (el && typeof ResizeObserver !== 'undefined') {
+    const syncHeight = () => {
+      const h = el.clientHeight
+      if (h > 60) {
+        tableScrollY.value = Math.max(120, h - 30)
+      }
+    }
+    syncHeight()
+    tableHostObserver = new ResizeObserver(syncHeight)
+    tableHostObserver.observe(el)
+  }
+})
+
+onBeforeUnmount(() => {
+  tableHostObserver?.disconnect()
+  tableHostObserver = null
 })
 
 watch(
@@ -656,19 +676,20 @@ async function copyActiveJson() {
           </div>
         </div>
 
-        <!-- 中部：Ant Design 任务表格 -->
+        <!-- 中部：Ant Design 任务表格（高度自适应占满节点剩余空间） -->
         <div
-          class="task-ant-table nodrag nopan -mx-2.5 overflow-hidden rounded-md bg-ui-950/60"
+          ref="tableHostRef"
+          class="task-ant-table nodrag nopan -mx-2.5 flex min-h-[180px] flex-1 flex-col overflow-hidden rounded-md bg-ui-950/60"
           @mousedown.stop
           @wheel.stop
         >
-          <a-spin :spinning="loading">
+          <a-spin :spinning="loading" class="flex min-h-0 flex-1 flex-col">
             <a-table
               :columns="columns"
               :data-source="tasks"
               :row-selection="rowSelection"
               :pagination="false"
-              :scroll="{ y: 340 }"
+              :scroll="{ y: data.height ? tableScrollY : 340 }"
               row-key="id"
               size="small"
               table-layout="fixed"
@@ -1019,9 +1040,20 @@ async function copyActiveJson() {
 </template>
 
 <style scoped>
+.task-ant-table :deep(.ant-spin-nested-loading),
+.task-ant-table :deep(.ant-spin-container),
+.task-ant-table :deep(.ant-table-wrapper) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
 .task-ant-table :deep(.ant-table) {
   background: transparent;
   font-size: 10.5px;
+  flex: 1;
+  min-height: 0;
 }
 .task-ant-table :deep(.ant-table-thead > tr > th) {
   padding: 5px 8px;
