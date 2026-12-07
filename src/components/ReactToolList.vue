@@ -5,6 +5,7 @@ import {
   Bot,
   Braces,
   Database,
+  Eye,
   Film,
   Globe,
   ImagePlus,
@@ -150,19 +151,25 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
                 <span class="truncate font-medium text-ui-100" :title="t.name">{{ t.name }}</span>
               </div>
-              <div class="flex shrink-0 items-center gap-1.5">
-                <label
+              <div class="flex shrink-0 items-center gap-1">
+                <button
                   v-if="supportsReadOnlyToggle(t.kind) && setToolReadOnly"
-                  class="flex cursor-pointer items-center gap-1 text-[9.5px] text-ui-300"
-                  title="开启后当前智能体仅可读取该工具数据，不可新增、修改或删除"
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded-md transition"
+                  :class="
+                    isToolReadOnly?.(t.id)
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    isToolReadOnly?.(t.id)
+                      ? '只读已开启（仅可读取，点击取消）'
+                      : '设为只读（仅可读取，禁止修改）'
+                  "
+                  @click.stop="setToolReadOnly(t.id, !isToolReadOnly?.(t.id))"
                 >
-                  <span>只读</span>
-                  <a-switch
-                    size="small"
-                    :checked="Boolean(isToolReadOnly?.(t.id))"
-                    @update:checked="(val: boolean | string | number) => setToolReadOnly?.(t.id, Boolean(val))"
-                  />
-                </label>
+                  <Eye :size="12" />
+                </button>
                 <span
                   v-else-if="t.locked"
                   class="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-warn"
