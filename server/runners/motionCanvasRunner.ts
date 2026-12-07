@@ -372,11 +372,14 @@ import {
   waitFor,
 } from '@motion-canvas/core';
 import DefaultPlugin from '@motion-canvas/core/lib/plugin/DefaultPlugin';
-import { Img, makeScene2D, Node as McNode, Rect, Txt } from '@motion-canvas/2d';
+import { Gradient, Img, makeScene2D, Node as McNode, Rect, Txt } from '@motion-canvas/2d';
 import { __setActiveTimeline, atCue, atTime, atTrigger } from './timeline';
 (globalThis as any).atCue = atCue;
 (globalThis as any).atTime = atTime;
 (globalThis as any).atTrigger = atTrigger;
+if (!(globalThis as any).Gradient) {
+  (globalThis as any).Gradient = Gradient;
+}
 if (typeof (McNode.prototype as any).scaleX !== 'function') {
   (McNode.prototype as any).scaleX = function (...args: any[]) { return this.scale.x(...args); };
 }

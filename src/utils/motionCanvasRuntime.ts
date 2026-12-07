@@ -16,8 +16,13 @@ import {
 } from '@motion-canvas/core'
 import DefaultPlugin from '@motion-canvas/core/lib/plugin/DefaultPlugin'
 import * as mc2d from '@motion-canvas/2d'
-import { makeScene2D, type View2D } from '@motion-canvas/2d'
+import { Gradient, makeScene2D, type View2D } from '@motion-canvas/2d'
 import * as mcJsxRuntime from '@motion-canvas/2d/lib/jsx-runtime'
+
+// 兜底挂载 Gradient，避免 AI 生成的 TSX 代码使用 new Gradient(...) 但漏写 import 时报 Gradient is not defined
+if (typeof globalThis !== 'undefined' && !(globalThis as Record<string, unknown>).Gradient) {
+  ;(globalThis as Record<string, unknown>).Gradient = Gradient
+}
 
 export interface CanvasLineAudio {
   text: string

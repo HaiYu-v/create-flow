@@ -351,6 +351,14 @@ onBeforeUnmount(() => {
     <!-- Motion Canvas 实时渲染画布（仅在首次出帧或悬停播放时挂载） -->
     <div v-show="!isHtmlShot" ref="stageRef" class="relative z-[1] h-full w-full" />
 
+    <!-- 尚未生成画面代码时的占位提示 -->
+    <div
+      v-if="!isHtmlShot && !props.code.trim() && !loading && !errorMsg"
+      class="pointer-events-none absolute inset-0 flex items-center justify-center text-[9.5px] text-ui-500"
+    >
+      待生成画面
+    </div>
+
     <!-- 加载态 -->
     <div
       v-if="loading && !errorMsg"
