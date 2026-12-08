@@ -239,6 +239,8 @@ const {
   setToolReadOnly,
   canCreateTask,
   setCanCreateTask,
+  canManageJson,
+  setCanManageJson,
   statusLabel,
 } = useReactNode(
   () => props.id,
@@ -279,6 +281,8 @@ async function copyLog() {
         :set-tool-read-only="setToolReadOnly"
         :can-create-task="canCreateTask"
         :set-can-create-task="setCanCreateTask"
+        :can-manage-json="canManageJson"
+        :set-can-manage-json="setCanManageJson"
       />
     </template>
 

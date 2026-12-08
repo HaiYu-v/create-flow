@@ -13,6 +13,7 @@ import {
   Lock,
   MessageSquare,
   ScrollText,
+  SlidersHorizontal,
   Terminal,
   Volume2,
   Webhook,
@@ -31,6 +32,8 @@ const props = withDefaults(
     setToolReadOnly?: (toolNodeId: string, readOnly: boolean) => void
     canCreateTask?: (toolNodeId: string) => boolean
     setCanCreateTask?: (toolNodeId: string, allow: boolean) => void
+    canManageJson?: (toolNodeId: string) => boolean
+    setCanManageJson?: (toolNodeId: string, allow: boolean) => void
     emptyText?: string
   }>(),
   {
@@ -192,6 +195,25 @@ function onNoteUpdate(toolId: string, value: string) {
                 >
                   <ListPlus :size="10.5" />
                   <span>创建</span>
+                </button>
+                <button
+                  v-if="t.kind === 'json-preview' && setCanManageJson"
+                  type="button"
+                  class="flex h-5 items-center justify-center gap-0.5 rounded-md px-1.5 text-[9.5px] transition"
+                  :class="
+                    canManageJson?.(t.id) && !isToolReadOnly?.(t.id)
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-[var(--overlay-soft)] text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    canManageJson?.(t.id) && !isToolReadOnly?.(t.id)
+                      ? '已开启「管理」权限（可修改、删除、清空与覆写；点击关闭后仅允许预览和新增）'
+                      : '未开启「管理」权限（当前仅允许预览和新增；点击开启修改与删除权限）'
+                  "
+                  @click.stop="setCanManageJson(t.id, !(canManageJson?.(t.id) && !isToolReadOnly?.(t.id)))"
+                >
+                  <SlidersHorizontal :size="10" />
+                  <span>管理</span>
                 </button>
                 <button
                   v-if="supportsReadOnlyToggle(t.kind) && setToolReadOnly"

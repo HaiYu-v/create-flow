@@ -76,6 +76,7 @@ export class ReactAgentRunner {
     name: string
     locked: boolean
     readOnly?: boolean
+    canManage: boolean
     usageNote?: string
     visualConfig: string
     content: string
@@ -322,11 +323,13 @@ export class ReactAgentRunner {
             /* ignore */
           }
         }
+        const isReadOnly = t.readOnly === true
         this.jsonPreviewTools.push({
           nodeId: t.nodeId,
           name: t.name,
           locked: t.locked === true || cfgLocked,
-          readOnly: t.readOnly === true,
+          readOnly: isReadOnly,
+          canManage: !isReadOnly && t.canManageJson === true,
           usageNote: t.usageNote?.trim() || undefined,
           visualConfig: rawCfg,
           content: String(t.content ?? '').trim(),
@@ -816,6 +819,7 @@ export class ReactAgentRunner {
     name: string
     locked: boolean
     readOnly?: boolean
+    canManage: boolean
     usageNote?: string
     visualConfig: string
     content: string
@@ -836,15 +840,26 @@ export class ReactAgentRunner {
     if (j.readOnly) {
       const roLines = [
         `### JSON 预览 · ${j.name}`,
-        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**只读（仅可读取，禁止修改或清空）**`,
+        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**只读（仅可读取，禁止新增、修改或删除）**`,
         `- **调用**：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
       ]
       if (j.usageNote) roLines.push(`- **使用备注**：${j.usageNote}`)
       return roLines.join('\n')
     }
+    if (!j.canManage) {
+      const appendOnlyLines = [
+        `### JSON 预览 · ${j.name}`,
+        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**仅允许预览与新增（未开启「管理」权限，禁止修改、删除、清空或覆写）**`,
+        `- **可用工具**：`,
+        `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+        `  - 增量新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
+      ]
+      if (j.usageNote) appendOnlyLines.push(`- **使用备注**：${j.usageNote}`)
+      return appendOnlyLines.join('\n')
+    }
     const details = [
       `### JSON 预览 · ${j.name}`,
-      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；${j.locked ? '已锁定表格配置（仅可维护数据，不可修改列配置）' : '未锁定（可维护数据与表格列配置）'}`,
+      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；已开启「管理」权限，${j.locked ? '表格列配置已锁定（可增删改数据，不可修改列配置）' : '可增删改数据与修改表格列配置'}`,
       `- **增量操作工具（优先使用，避免每次全量覆盖旧数据）**：`,
       `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
       `  - 新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,

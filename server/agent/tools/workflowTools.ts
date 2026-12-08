@@ -120,11 +120,12 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     }
 
     const hasWritableJsonPreview = host.jsonPreviewTools.some((j) => !j.readOnly)
+    const hasManageableJsonPreview = host.jsonPreviewTools.some((j) => !j.readOnly && j.canManage)
 
-    if (hasWritableJsonPreview) {
+    if (hasManageableJsonPreview) {
       tools.show_json_preview = tool({
         description:
-          '将结构化 JSON 数据推送到已连入的「JSON 预览」节点进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）；若该节点未锁定，也可通过 visualConfig 一并配置表格列字段。',
+          '将结构化 JSON 数据全量覆写推送到已开启「管理」权限的「JSON 预览」节点进行可视化表格/树形展示。data 必须是严格合法的 JSON 字符串（推荐对象数组 [...] 或包含数组字段的对象 {...}）；若该节点未锁定，也可通过 visualConfig 一并配置表格列字段。',
         inputSchema: z.object({
           previewName: z.string().optional().describe('JSON 预览节点名称；仅连接 1 个时可省略'),
           data: z.string().describe('严格合法的 JSON 字符串（数组或对象）'),
@@ -137,6 +138,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
           if (target.readOnly) {
             return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+          }
+          if (!target.canManage) {
+            return { ok: false, error: `JSON 预览「${target.name}」未开启「管理」权限，当前仅允许预览和新增记录（请使用 add_json_preview_items）` }
           }
         const parsed = extractStrictJson(data)
         if (!parsed.ok) {
@@ -195,6 +199,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
         if (target.readOnly) {
           return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
+        if (!target.canManage) {
+          return { ok: false, error: `JSON 预览「${target.name}」未开启「管理」权限，无法修改表格配置` }
         }
         if (target.locked) {
           return {
@@ -363,7 +370,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         return { ok: true, previewName: target.name, added: toAdd.length, total: next.length }
       },
     })
+    }
 
+    if (hasManageableJsonPreview) {
     tools.update_json_preview_item = tool({
       description:
         '修改「JSON 预览」节点中的指定记录（保留其余数据）。可按 1-based 序号 `index` 定位，或按字段匹配 `matchField` + `matchValue` 定位。',
@@ -382,6 +391,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
         if (target.readOnly) {
           return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
+        if (!target.canManage) {
+          return { ok: false, error: `JSON 预览「${target.name}」未开启「管理」权限，当前仅允许预览和新增记录` }
         }
         let patchObj: unknown = patch
         if (typeof patch === 'string') {
@@ -437,6 +449,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (target.readOnly) {
           return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
         }
+        if (!target.canManage) {
+          return { ok: false, error: `JSON 预览「${target.name}」未开启「管理」权限，当前仅允许预览和新增记录` }
+        }
         const { list, setList } = getArrayContainer(target)
         const idxSet = new Set((indices ?? []).map((n) => n - 1))
         let deleted = 0
@@ -476,6 +491,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (!target) return { ok: false, error: '未找到 JSON 预览节点' }
         if (target.readOnly) {
           return { ok: false, error: `JSON 预览「${target.name}」已设为只读，仅可读取不可修改` }
+        }
+        if (!target.canManage) {
+          return { ok: false, error: `JSON 预览「${target.name}」未开启「管理」权限，禁止清空数据` }
         }
         const { setList } = getArrayContainer(target)
         saveJsonContainer(target, setList([]))

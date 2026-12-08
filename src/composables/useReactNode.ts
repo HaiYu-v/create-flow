@@ -322,6 +322,42 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolCanCreateTask', JSON.stringify(next))
   }
 
+  const toolCanManageJsonMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets.toolCanManageJson
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function canManageJson(toolNodeId: string): boolean {
+    return toolCanManageJsonMap.value[toolNodeId] === true
+  }
+
+  function setCanManageJson(toolNodeId: string, allow: boolean) {
+    const next = { ...toolCanManageJsonMap.value }
+    if (allow) {
+      next[toolNodeId] = true
+      // 开启管理权限时，若同时处于只读则自动取消只读
+      if (toolReadOnlyMap.value[toolNodeId]) {
+        setToolReadOnly(toolNodeId, false)
+      }
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolCanManageJson', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -337,5 +373,7 @@ export function useReactNode(
     setToolReadOnly,
     canCreateTask,
     setCanCreateTask,
+    canManageJson,
+    setCanManageJson,
   }
 }

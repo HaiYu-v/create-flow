@@ -19,6 +19,8 @@ export interface AgentToolEntry {
   readOnly?: boolean
   /** 任务列表工具是否允许创建任务（默认 false，仅允许查询和修改） */
   canCreateTask?: boolean
+  /** JSON 预览工具是否允许管理（修改/删除/清空/覆写；默认 false，仅允许预览和新增） */
+  canManageJson?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -173,6 +175,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
       } catch {
         toolCanCreateTaskMap = {}
+      }
+    }
+
+    let toolCanManageJsonMap: Record<string, boolean> = {}
+    const rawToolCanManageJson = agentNode.data.widgets?.toolCanManageJson
+    if (typeof rawToolCanManageJson === 'string' && rawToolCanManageJson.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolCanManageJson) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) toolCanManageJsonMap[k] = true
+          }
+        }
+      } catch {
+        toolCanManageJsonMap = {}
       }
     }
 
@@ -384,6 +401,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true || configLocked,
           ...(toolReadOnly ? { readOnly: true } : {}),
+          canManageJson: !toolReadOnly && toolCanManageJsonMap[src.id] === true,
           visualConfig: rawVisualConfig,
           content: curJsonContent,
           forwardedInputs: {},

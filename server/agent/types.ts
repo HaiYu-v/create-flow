@@ -88,6 +88,8 @@ export interface AgentToolRecord {
   readOnly?: boolean
   /** 任务列表工具是否开启「创建任务」权限（默认 false，未开启时仅允许查询和修改任务） */
   canCreateTask?: boolean
+  /** JSON 预览工具是否开启「管理」权限（默认 false，未开启时仅允许预览和新增记录） */
+  canManageJson?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -259,6 +261,7 @@ export interface AgentToolHost {
     name: string
     locked: boolean
     readOnly?: boolean
+    canManage: boolean
     usageNote?: string
     visualConfig: string
     content: string

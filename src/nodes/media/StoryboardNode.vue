@@ -106,6 +106,8 @@ const {
   setToolReadOnly,
   canCreateTask,
   setCanCreateTask,
+  canManageJson,
+  setCanManageJson,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -998,6 +1000,8 @@ async function generateShotAudio(index: number) {
         :set-tool-read-only="setToolReadOnly"
         :can-create-task="canCreateTask"
         :set-can-create-task="setCanCreateTask"
+        :can-manage-json="canManageJson"
+        :set-can-manage-json="setCanManageJson"
         empty-text="暂未连入工具（将「生图」「生成语音」「记忆」等顶部工具口连入本节点顶部「工具」）"
       />
     </template>
