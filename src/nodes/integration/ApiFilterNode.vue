@@ -5,10 +5,8 @@ import {
   Sparkles,
   X,
 } from '@lucide/vue'
-import BaseNode from '@/nodes/core/BaseNode.vue'
+import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
-import { useReactNode } from '@/composables/useReactNode'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -32,12 +30,8 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-// Inherit shared ReAct node behavior (model, maxSteps, connectedTools, toolBadgeClass, toolNotes)
-const { textModelGroups, model, maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
-  () => props.id,
-  () => props.data,
-  { toolHandles: ['apiTool', 'tools', 'data'], defaultMaxSteps: 200, preferOnlineModel: true },
-)
+const textModelGroups = computed(() => models.groupedModelsFor('text'))
+const model = computed(() => String(props.data.widgets.model ?? ''))
 
 const { visualConfig } = useVisualConfigSync(
   () => props.id,
@@ -187,18 +181,22 @@ async function submitAiPreviewConfig() {
 </script>
 
 <template>
-  <BaseNode :id="id" :data="data" :selected="selected">
-    <template #header-actions>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        empty-text="暂未连入工具（将「API 请求」「记忆」「Python」等顶部工具口连入本节点顶部）"
-      />
+  <!-- 继承 AgentNodeShell：自动复用顶部工具浮窗、模型选择与连入输入标签 -->
+  <AgentNodeShell
+    :id="id"
+    :data="data"
+    :selected="selected"
+    :show-model-label="true"
+    model-label="判断模型"
+    :show-parallel-toggle="false"
+    :show-connected-inputs="false"
+    empty-tools-text="暂未连入工具（将「API 请求」「记忆」「Python」等顶部工具口连入本节点顶部）"
+  >
+    <!-- 右上角扩展操作：AI 表格预览配置 -->
+    <template #header-actions-extra>
       <button
         type="button"
-        class="nodrag nopan grid size-5 place-items-center rounded-md transition disabled:cursor-wait"
+        class="nodrag nopan flex size-5 items-center justify-center rounded-md transition disabled:cursor-wait"
         :class="
           aiLoading
             ? 'bg-violet-500/20 text-violet-300'
@@ -215,86 +213,57 @@ async function submitAiPreviewConfig() {
       </button>
     </template>
 
-    <template #widgets>
-      <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 模型 + 最多保留 + 最大轮次 -->
-        <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_56px_52px] gap-1">
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">判断模型</div>
-            <select
-              v-model="model"
-              class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px]"
-              @mousedown.stop
-            >
-              <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
-              <optgroup
-                v-for="group in textModelGroups"
-                :key="group.id"
-                :label="group.name"
-              >
-                <option v-for="m in group.models" :key="m.id" :value="m.id">
-                  {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">保留上限</div>
-            <input
-              type="number"
-              min="0"
-              max="500"
-              step="1"
-              :value="maxKeep"
-              title="0 表示不限条数"
-              class="nodrag nopan field mono h-[24px] w-full px-1 text-center text-[10px]"
-              @mousedown.stop
-              @change="maxKeep = Number(($event.target as HTMLInputElement).value)"
-            />
-          </div>
-          <div>
-            <div class="mb-0.5 text-[9px] text-ui-500">最大轮次</div>
-            <input
-              type="number"
-              min="2"
-              max="50"
-              step="1"
-              :value="maxSteps"
-              title="ReAct 最大工具调用步数"
-              class="nodrag nopan field mono h-[24px] w-full px-1 text-center text-[10px]"
-              @mousedown.stop
-              @change="maxSteps = Number(($event.target as HTMLInputElement).value)"
-            />
-          </div>
-        </div>
+    <!-- 模型行右侧扩展：保留上限 + 最大轮次 -->
+    <template #model-row-extra="{ maxSteps, setMaxSteps }">
+      <a-input-number
+        v-model:value="maxKeep"
+        :min="0"
+        :max="500"
+        size="small"
+        :style="{ width: '54px' }"
+        class="mono shrink-0"
+        title="保留上限（0 表示不限条数）"
+      />
+      <a-input-number
+        :value="maxSteps"
+        :min="2"
+        :max="500"
+        size="small"
+        :style="{ width: '54px' }"
+        class="mono shrink-0"
+        title="ReAct 最大工具调用步数"
+        @update:value="(v: unknown) => setMaxSteps(Number(v) || 200)"
+      />
+    </template>
 
-        <!-- API 调用与分页说明 -->
-        <div class="shrink-0">
-          <div class="mb-0.5 text-[9px] text-ui-500">API 调用说明（分页参数 / 停止条件）</div>
-          <textarea
-            v-model="apiDoc"
-            rows="3"
-            class="nodrag nopan field field-compact !h-auto min-h-[58px] w-full resize-y px-2 py-1 text-[10px] leading-[1.45]"
-            placeholder="例如：分页参数为 page（从 1 开始）或 cursor（取上一页 data.cursor），has_more 为 false 或收满 15 条即停止…"
-            spellcheck="false"
-            @mousedown.stop
-            @wheel.stop
-          />
-        </div>
-
-        <!-- 复用拆出的通用 JSON 预览组件 -->
-        <JsonPreviewPanel
-          v-if="previewText"
-          ref="panelRef"
-          :text="previewText"
-          :visual-config="visualConfig"
-          :fill-height="Boolean(data.height)"
-          default-height-class="h-[260px]"
-          @update:visual-config="visualConfig = $event"
+    <!-- API 调用说明 + JSON 预览面板 -->
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
+      <div class="shrink-0">
+        <div class="mb-0.5 text-[9px] text-ui-500">API 调用说明（分页参数 / 停止条件）</div>
+        <textarea
+          v-model="apiDoc"
+          rows="3"
+          class="nodrag nopan field field-compact h-auto min-h-[58px] w-full resize-y px-2 py-1 text-[10px] leading-[1.45]"
+          placeholder="例如：分页参数为 page（从 1 开始）或 cursor（取上一页 data.cursor），has_more 为 false 或收满 15 条即停止…"
+          spellcheck="false"
+          @mousedown.stop
+          @wheel.stop
         />
       </div>
 
-      <!-- AI 表格预览配置弹窗 -->
+      <!-- 复用拆出的通用 JSON 预览组件 -->
+      <JsonPreviewPanel
+        v-if="previewText"
+        ref="panelRef"
+        :text="previewText"
+        :visual-config="visualConfig"
+        :fill-height="Boolean(data.height)"
+        default-height-class="h-[260px]"
+        @update:visual-config="visualConfig = $event"
+      />
+    </div>
+
+    <!-- AI 表格预览配置弹窗 -->
       <Teleport to="body">
         <div
           v-if="aiModalOpen"
@@ -391,6 +360,5 @@ async function submitAiPreviewConfig() {
           </div>
         </div>
       </Teleport>
-    </template>
-  </BaseNode>
+  </AgentNodeShell>
 </template>

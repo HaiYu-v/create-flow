@@ -1,5 +1,4 @@
 import { NODE_DEFS } from '@/data/nodeDefs'
-import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode, NodeKind } from '@/types/graph'
 import type { PlanLink, PlanStep } from '@/types/plan'
@@ -54,20 +53,28 @@ const PURE_DATA_KINDS = new Set<NodeKind>([
   'prompt-template',
 ])
 
-const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
-  agent: new Set(['tools']),
-  'chat-agent': new Set(['tools']),
-  'api-filter': new Set(['apiTool', 'tools', 'data']),
-  'data-filter': new Set(['tools']),
-  storyboard: new Set(['tools']),
-  'canvas-storyboard': new Set(['tools']),
-  ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, new Set(['tools'])])),
+/**
+ * 动态获取节点的工具输入口集合：
+ * 自动读取 `NODE_DEFS[kind]` 中所有 `type === 'TOOL'` 的输入口与 `extraToolHandles`，
+ * 新增基于 `defineAgentNode` 的 ReAct 派生节点无需在此处手工登记。
+ */
+function getReactToolHandles(kind: NodeKind): Set<string> | null {
+  const def = NODE_DEFS[kind]
+  if (!def) return null
+  const handles = new Set<string>()
+  for (const port of def.inputs) {
+    if (port.type === 'TOOL') handles.add(port.id)
+  }
+  for (const extra of def.extraToolHandles ?? []) {
+    handles.add(extra)
+  }
+  return handles.size > 0 ? handles : null
 }
 
 function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
   const target = byId.get(edge.target)
   if (!target) return false
-  const handles = REACT_NODE_TOOL_HANDLES[target.data.kind]
+  const handles = getReactToolHandles(target.data.kind)
   if (!handles || !edge.targetHandle) return false
   if (handles.has(edge.targetHandle)) return true
   if (
@@ -80,7 +87,7 @@ function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
 }
 
 /**
- * Shared ReAct tool extractor for `ReAct` (`agent`) and derived ReAct nodes (`api-filter`).
+ * Shared ReAct tool extractor for `ReAct` (`agent`) and all derived Agent/ReAct nodes.
  */
 export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): AgentToolExtraction {
   const byId = new Map(execNodes.map((n) => [n.id, n]))
@@ -88,9 +95,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
   const agentToolOwnedNodeIds = new Set<string>()
   const toolsByAgent = new Map<string, AgentToolEntry[]>()
 
-  const reactNodes = execNodes.filter((n) => Boolean(REACT_NODE_TOOL_HANDLES[n.data.kind]))
+  const reactNodes = execNodes.filter((n) => Boolean(getReactToolHandles(n.data.kind)))
   for (const agentNode of reactNodes) {
-    const allowedHandles = REACT_NODE_TOOL_HANDLES[agentNode.data.kind]!
+    const allowedHandles = getReactToolHandles(agentNode.data.kind)!
     const incoming = edges.filter(
       (e) => e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle)),
     )

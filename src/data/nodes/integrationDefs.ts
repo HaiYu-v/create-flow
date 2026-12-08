@@ -8,6 +8,7 @@ import {
 } from '@lucide/vue'
 import { WechatIcon } from '@/components/icons/PlatformIcons'
 import type { NodeDefinition } from '@/types/graph'
+import { defineAgentNode } from './agentBaseDef'
 
 export const INTEGRATION_NODE_DEFS = {
   'api-request': {
@@ -41,7 +42,7 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'extractPath', label: '提取路径', kind: 'text', default: '', placeholder: '可选，如 data.url 或 choices.0.message.content' },
     ],
   },
-  'api-filter': {
+  'api-filter': defineAgentNode({
     kind: 'api-filter',
     title: '筛选 API 数据',
     typeName: 'ApiFilter',
@@ -49,6 +50,7 @@ export const INTEGRATION_NODE_DEFS = {
     icon: Filter,
     description: 'ReAct 智能数据筛选节点：把连入的 API 请求组件作为工具自主调用（支持多页翻页），按外部输入的筛选要求保留符合条件的数据。',
     width: 348,
+    extraToolHandles: ['apiTool', 'tools', 'data'],
     inputs: [
       { id: 'apiTool', label: 'API 工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'criteria', label: '筛选要求', type: 'TEXT' },
@@ -64,7 +66,7 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
     ],
-  },
+  }),
   'wechat-ilink': {
     kind: 'wechat-ilink',
     title: '微信接入',
@@ -251,7 +253,7 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 5, max: 300, step: 5 },
     ],
   },
-  'data-filter': {
+  'data-filter': defineAgentNode({
     kind: 'data-filter',
     title: '数据过滤',
     typeName: 'DataFilter',
@@ -260,8 +262,8 @@ export const INTEGRATION_NODE_DEFS = {
     description:
       '基于 ReAct 智能体的数据过滤节点：顶部可连入「Python 脚本」「Jev 判断」等工具，自主编排硬过滤与多模态视觉质检，输出通过与淘汰两路数据。',
     width: 344,
+    defaultParallelTools: true,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', placement: 'top', optional: true, multiple: true },
       { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
@@ -270,8 +272,6 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '详情', type: 'TEXT' },
     ],
     widgets: [
-      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'parallelTools', label: '并发工具', kind: 'toggle', default: true },
       {
         key: 'filterPrompt',
         label: '过滤要求',
@@ -281,8 +281,6 @@ export const INTEGRATION_NODE_DEFS = {
         placeholder: '例如：先用 Python 脚本筛掉宽度小于 1080px 或重复的图片，再用 Jev 判断按无水印和清晰度打分，保留最高分的前 3 条。',
       },
       { key: 'maxKeep', label: '最多保留', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
-      { key: 'toolNotes', label: '工具备注', kind: 'text', default: '{}' },
-      { key: 'toolReadOnly', label: '只读工具', kind: 'text', default: '{}' },
     ],
-  },
+  }),
 } satisfies Record<string, NodeDefinition>

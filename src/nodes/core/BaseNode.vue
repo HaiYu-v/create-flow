@@ -57,7 +57,13 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'json-preview': { w: 300, h: 200 },
 }
 
-const minBounds = computed(() => MIN_SIZE[props.data.kind] ?? { w: Math.min(def.value.width, 200), h: 96 })
+const minBounds = computed(
+  () =>
+    MIN_SIZE[props.data.kind] ??
+    (def.value.isAgentBased
+      ? { w: 300, h: 210 }
+      : { w: Math.min(def.value.width, 200), h: 96 }),
+)
 const contentMinH = ref(0)
 
 function measureContentMinHeight(): number {

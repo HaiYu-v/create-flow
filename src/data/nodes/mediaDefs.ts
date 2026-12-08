@@ -9,6 +9,7 @@ import {
   Scissors,
 } from '@lucide/vue'
 import type { NodeDefinition } from '@/types/graph'
+import { defineAgentNode } from './agentBaseDef'
 
 export const MEDIA_NODE_DEFS = {
   storyboard: {
@@ -172,7 +173,7 @@ export const MEDIA_NODE_DEFS = {
       { key: 'metaJson', label: '元信息', kind: 'text', default: '' },
     ],
   },
-  'video-download': {
+  'video-download': defineAgentNode({
     kind: 'video-download',
     title: '视频下载',
     typeName: 'VideoDownload',
@@ -182,7 +183,6 @@ export const MEDIA_NODE_DEFS = {
     width: 340,
     inputs: [
       { id: 'url', label: '链接', type: 'TEXT', optional: true },
-      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
     ],
     outputs: [
       { id: 'VIDEO', label: '视频', type: 'VIDEO' },
@@ -190,11 +190,10 @@ export const MEDIA_NODE_DEFS = {
     ],
     widgets: [
       { key: 'url', label: '视频链接', kind: 'text', default: '', placeholder: '粘贴视频网页链接或直链（连入「链接」端口时优先使用上游）' },
-      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'maxSteps', label: '最大步数', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'quality', label: '画质偏好', kind: 'select', default: 'best', options: ['best', '1080p', '720p'] },
     ],
-  },
+  }),
   'video-editor': {
     kind: 'video-editor',
     title: '视频剪辑',

@@ -1,0 +1,89 @@
+import type { NodeDefinition, PortDef, WidgetDef } from '@/types/graph'
+
+/** 所有智能体 / ReAct 派生节点共用的顶部「工具」输入口（支持多连线） */
+export const AGENT_TOOL_INPUT_PORT: PortDef = {
+  id: 'tools',
+  label: '工具',
+  type: 'TOOL',
+  optional: true,
+  multiple: true,
+  placement: 'top',
+}
+
+/** 所有智能体 / ReAct 派生节点共用的顶部「智能体工具」输出口（可作为子智能体挂载给上级智能体） */
+export const AGENT_TOOL_OUTPUT_PORT: PortDef = {
+  id: 'AGENT_TOOL',
+  label: '智能体工具',
+  type: 'TOOL',
+  placement: 'top',
+}
+
+/** 所有智能体 / ReAct 派生节点共用的基础配置项 */
+export const AGENT_BASE_WIDGETS: WidgetDef[] = [
+  { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
+  { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
+  { key: 'toolNotes', label: '工具备注', kind: 'text', default: '{}' },
+  { key: 'toolReadOnly', label: '只读工具', kind: 'text', default: '{}' },
+]
+
+export interface AgentNodeDefSpec extends Omit<NodeDefinition, 'isAgentBased'> {
+  /** 是否默认继承顶部「智能体工具」输出口（默认 true） */
+  asAgentTool?: boolean
+  /** 是否默认继承顶部「工具」输入口（默认 true；若 inputs 中已声明自定义 TOOL 输入口则不重复添加） */
+  acceptTools?: boolean
+  /** 覆盖默认的并发工具开关初始值（默认 false） */
+  defaultParallelTools?: boolean
+}
+
+/**
+ * 定义基于智能体 / ReAct 的派生节点。
+ * 自动继承：
+ * 1. 顶部多连线「工具」输入口（tools）
+ * 2. 顶部「智能体工具」输出口（AGENT_TOOL，可被其他智能体作为子工具调用）
+ * 3. 通用智能体配置（model / parallelTools / toolNotes / toolReadOnly）
+ * 4. isAgentBased: true 标记（供前端工具映射、连线输入标签、最小缩放尺寸等自动识别）
+ */
+export function defineAgentNode(spec: AgentNodeDefSpec): NodeDefinition {
+  const { asAgentTool = true, acceptTools = true, defaultParallelTools, ...rest } = spec
+
+  // 1. 继承顶部工具输入口
+  const hasToolInput = rest.inputs.some((p) => p.type === 'TOOL')
+  const inputs: PortDef[] =
+    acceptTools && !hasToolInput ? [AGENT_TOOL_INPUT_PORT, ...rest.inputs] : [...rest.inputs]
+
+  // 2. 继承顶部智能体工具输出口
+  const hasAgentToolOutput = rest.outputs.some((p) => p.id === AGENT_TOOL_OUTPUT_PORT.id)
+  const outputs: PortDef[] =
+    asAgentTool && !hasAgentToolOutput
+      ? [AGENT_TOOL_OUTPUT_PORT, ...rest.outputs]
+      : [...rest.outputs]
+
+  // 3. 合并基础智能体 widgets（子类同名 key 可覆盖默认值/标签，其余追加在后）
+  const baseWidgets: WidgetDef[] = AGENT_BASE_WIDGETS.map((w) =>
+    w.key === 'parallelTools' && defaultParallelTools !== undefined
+      ? { ...w, default: defaultParallelTools }
+      : { ...w },
+  )
+  const overrideMap = new Map<string, WidgetDef>()
+  const extraWidgets: WidgetDef[] = []
+  const baseKeys = new Set(baseWidgets.map((w) => w.key))
+  for (const w of rest.widgets) {
+    if (baseKeys.has(w.key)) {
+      overrideMap.set(w.key, w)
+    } else {
+      extraWidgets.push(w)
+    }
+  }
+  const widgets: WidgetDef[] = [
+    ...baseWidgets.map((w) => overrideMap.get(w.key) ?? w),
+    ...extraWidgets,
+  ]
+
+  return {
+    ...rest,
+    inputs,
+    outputs,
+    widgets,
+    isAgentBased: true,
+  }
+}

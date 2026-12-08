@@ -13,6 +13,7 @@ import {
   Volume2,
 } from '@lucide/vue'
 import type { NodeDefinition } from '@/types/graph'
+import { defineAgentNode } from './agentBaseDef'
 
 export const AI_NODE_DEFS = {
   'text-to-image': {
@@ -147,7 +148,7 @@ export const AI_NODE_DEFS = {
       { key: 'pitch', label: '音调', kind: 'select', default: '', options: [] },
     ],
   },
-  agent: {
+  agent: defineAgentNode({
     kind: 'agent',
     title: 'ReAct',
     typeName: 'Agent',
@@ -156,21 +157,17 @@ export const AI_NODE_DEFS = {
     description: '通用 ReAct 循环节点：支持同时连入多个文本、图片、视频、音频或文件作为多元输入，并挂载任意工具/技能自主推理执行。',
     width: 312,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
-      { id: 'AGENT_TOOL', label: '智能体工具', type: 'TOOL', placement: 'top' },
       { id: 'TEXT', label: '输出', type: 'TEXT' },
       { id: 'OUT', label: '结果', type: 'MEDIA' },
     ],
     widgets: [
-      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
       { key: 'systemPrompt', label: '系统提示词', kind: 'textarea', rows: 2, default: '', placeholder: '可选：写入系统消息的提示词…' },
     ],
-  },
-  'chat-agent': {
+  }),
+  'chat-agent': defineAgentNode({
     kind: 'chat-agent',
     title: '智能体',
     typeName: 'SmartAgent',
@@ -179,19 +176,14 @@ export const AI_NODE_DEFS = {
     description: '基于 ReAct 的多轮对话智能体：内置对话框，每次对话触发 ReAct 工具循环，支持多会话切换、清空与 AI 压缩聊天记录；可连入记忆、Python、API、Ego、JSON 预览等工具。',
     width: 440,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
-    outputs: [
-      { id: 'AGENT_TOOL', label: '智能体工具', type: 'TOOL', placement: 'top' },
-    ],
+    outputs: [],
     widgets: [
-      { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
     ],
-  },
+  }),
   'agent-memory': {
     kind: 'agent-memory',
     title: '记忆',

@@ -132,6 +132,10 @@ export interface NodeDefinition {
   outputs: PortDef[]
   widgets: WidgetDef[]
   width: number
+  /** Whether this node inherits from the base Agent/ReAct architecture (tools port, AGENT_TOOL port, shared widgets). */
+  isAgentBased?: boolean
+  /** Extra legacy input handle IDs accepted as tool ports in addition to `type === 'TOOL'` inputs. */
+  extraToolHandles?: string[]
 }
 
 export type StepExecutor = 'auto' | 'agent'

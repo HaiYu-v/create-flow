@@ -34,7 +34,21 @@ export function useReactNode(
 ) {
   const graph = useGraphStore()
   const models = useModelStore()
-  const toolHandles = new Set(options.toolHandles ?? ['tools'])
+  const toolHandles = computed(() => {
+    if (options.toolHandles && options.toolHandles.length > 0) {
+      return new Set(options.toolHandles)
+    }
+    const def = NODE_DEFS[getData().kind]
+    const handles = new Set<string>()
+    for (const port of def?.inputs ?? []) {
+      if (port.type === 'TOOL') handles.add(port.id)
+    }
+    for (const extra of def?.extraToolHandles ?? []) {
+      handles.add(extra)
+    }
+    if (handles.size === 0) handles.add('tools')
+    return handles
+  })
   const defaultMaxSteps = options.defaultMaxSteps ?? 200
   const preferOnlineModel = options.preferOnlineModel ?? true
 
@@ -75,7 +89,7 @@ export function useReactNode(
     const id = getId()
     const list: ConnectedReactTool[] = []
     for (const edge of graph.edges) {
-      if (edge.target !== id || !edge.targetHandle || !toolHandles.has(edge.targetHandle)) continue
+      if (edge.target !== id || !edge.targetHandle || !toolHandles.value.has(edge.targetHandle)) continue
       const src = graph.nodes.find((n) => n.id === edge.source)
       if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
       let isLocked = src.data.locked === true
@@ -102,12 +116,24 @@ export function useReactNode(
 
   const connectedInputs = computed(() => {
     const id = getId()
+    const def = NODE_DEFS[getData().kind]
+    const dataInputIds = new Set(
+      (def?.inputs ?? [])
+        .filter((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')
+        .map((p) => p.id),
+    )
     return graph.edges
-      .filter((e) => e.target === id && e.targetHandle === 'prompt')
+      .filter(
+        (e) =>
+          e.target === id &&
+          Boolean(e.targetHandle) &&
+          dataInputIds.has(e.targetHandle!) &&
+          !toolHandles.value.has(e.targetHandle!),
+      )
       .map((e) => {
         const src = graph.nodes.find((n) => n.id === e.source)
-        const def = src ? NODE_DEFS[src.data.kind] : undefined
-        const outPort = def?.outputs.find((o) => o.id === e.sourceHandle) ?? def?.outputs[0]
+        const srcDef = src ? NODE_DEFS[src.data.kind] : undefined
+        const outPort = srcDef?.outputs.find((o) => o.id === e.sourceHandle) ?? srcDef?.outputs[0]
         const portType: PortType = outPort?.type ?? 'MEDIA'
         return {
           id: e.id,
@@ -128,6 +154,8 @@ export function useReactNode(
   function toolBadgeClass(kind: NodeKind): string {
     if (kind === 'agent') return 'bg-violet-500/15 text-violet-300'
     if (kind === 'chat-agent') return 'bg-indigo-500/15 text-indigo-300'
+    if (NODE_DEFS[kind]?.isAgentBased) return 'bg-violet-500/15 text-violet-300'
+    if (kind === 'jev-judge') return 'bg-emerald-500/15 text-emerald-300'
     if (kind === 'text-to-image') return 'bg-fuchsia-500/15 text-fuchsia-300'
     if (kind === 'text-to-audio') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {

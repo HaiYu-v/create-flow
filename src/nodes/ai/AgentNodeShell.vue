@@ -13,15 +13,24 @@ const props = withDefaults(
     data: GraphNodeData
     selected?: boolean
     showModelLabel?: boolean
+    modelLabel?: string
+    showParallelToggle?: boolean
+    showConnectedInputs?: boolean
+    toolHandles?: string[]
+    emptyToolsText?: string
   }>(),
   {
     showModelLabel: false,
+    modelLabel: '执行模型',
+    showParallelToggle: true,
+    showConnectedInputs: true,
   },
 )
 
 const {
   textModelGroups,
   model,
+  maxSteps,
   connectedTools,
   connectedInputs,
   statusLabel,
@@ -33,7 +42,10 @@ const {
 } = useReactNode(
   () => props.id,
   () => props.data,
-  { toolHandles: ['tools'], preferOnlineModel: true },
+  {
+    ...(props.toolHandles ? { toolHandles: props.toolHandles } : {}),
+    preferOnlineModel: true,
+  },
 )
 const graph = useGraphStore()
 const parallelTools = computed({
@@ -64,6 +76,7 @@ const modelSelectOptions = computed(() =>
         :set-tool-note="setToolNote"
         :is-tool-read-only="isToolReadOnly"
         :set-tool-read-only="setToolReadOnly"
+        :empty-text="emptyToolsText"
       >
         <template #header-extra>
           <slot name="header-extra" />
@@ -73,11 +86,11 @@ const modelSelectOptions = computed(() =>
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-1.5">
-        <!-- 执行模型选择 + 并发开关 -->
+        <!-- 执行模型选择 + 并发开关 / 子类扩展控制 -->
         <div class="shrink-0">
           <div v-if="showModelLabel" class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
             <Bot :size="9" />
-            <span>执行模型</span>
+            <span>{{ modelLabel }}</span>
           </div>
           <div class="nodrag nopan flex items-center gap-1.5" @mousedown.stop>
             <a-select
@@ -91,7 +104,13 @@ const modelSelectOptions = computed(() =>
               class="min-w-0 flex-1"
               @update:value="(v: unknown) => (model = String(v ?? ''))"
             />
+            <slot
+              name="model-row-extra"
+              :max-steps="maxSteps"
+              :set-max-steps="(v: number) => (maxSteps = v)"
+            />
             <label
+              v-if="showParallelToggle"
               class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
               title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
             >
@@ -103,7 +122,7 @@ const modelSelectOptions = computed(() =>
 
         <!-- 已连入的多元输入标签（文本 / 图片 / 视频 / 音频 / 文件） -->
         <div
-          v-if="connectedInputs.length > 0"
+          v-if="showConnectedInputs && connectedInputs.length > 0"
           class="flex shrink-0 flex-wrap items-center gap-1"
         >
           <span
@@ -134,8 +153,14 @@ const modelSelectOptions = computed(() =>
           </span>
         </div>
 
-        <!-- 主体内容插槽（智能体多轮对话面板 / ReAct 单轮执行日志） -->
-        <slot :model="model" :status-label="statusLabel" />
+        <!-- 主体内容插槽（智能体多轮对话面板 / ReAct 单轮执行日志 / 派生节点主体） -->
+        <slot
+          :model="model"
+          :max-steps="maxSteps"
+          :text-model-groups="textModelGroups"
+          :status-label="statusLabel"
+          :connected-tools="connectedTools"
+        />
       </div>
     </template>
   </BaseNode>
