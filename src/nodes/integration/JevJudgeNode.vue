@@ -1,18 +1,38 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { Plus, Trash2 } from '@lucide/vue'
+import { Plus, Sparkles, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import type { GraphNodeData } from '@/types/graph'
 
-type JevMode = 'noul' | 'choice' | 'score'
+type JevMode = 'noul' | 'choice' | 'score' | 'multi'
 
 interface ChoiceOption {
   key: string
   description: string
+}
+
+interface MultiQuestionItem {
+  key: string
+  label: string
+  type: 'noul' | 'choice' | 'score'
+  instructions: string
+  threshold?: number
+  required?: boolean
+  criteria?: ChoiceOption[]
+  levels?: string[]
+  passValues?: string[]
+}
+
+interface JevDimensionPreview {
+  key: string
+  label: string
+  passed: boolean
+  winner: string
+  probability?: number
 }
 
 interface JevResultPreview {
@@ -20,10 +40,16 @@ interface JevResultPreview {
   winner: string
   label?: string
   passed?: boolean
+  batch?: boolean
+  total?: number
+  passedCount?: number
+  failedCount?: number
+  mediaCount?: number
   probability?: number
   threshold?: number
   confidence?: number
   probabilities?: Record<string, number>
+  dimensions?: JevDimensionPreview[]
 }
 
 interface BranchPort {
@@ -48,6 +74,54 @@ const MODE_OPTIONS = [
   { label: '是非', value: 'noul' },
   { label: '单选', value: 'choice' },
   { label: '打分', value: 'score' },
+  { label: '多维', value: 'multi' },
+]
+
+const DIM_TYPE_OPTIONS = [
+  { label: '是非', value: 'noul' },
+  { label: '打分', value: 'score' },
+  { label: '单选', value: 'choice' },
+]
+
+const DOCUMENTARY_PRESET: MultiQuestionItem[] = [
+  {
+    key: 'no_watermark',
+    label: '无水印',
+    type: 'noul',
+    instructions: '画面中是否没有平台水印、大面积字幕遮挡、拼图边框或二维码？',
+    threshold: 0.65,
+    required: true,
+  },
+  {
+    key: 'clarity',
+    label: '清晰度',
+    type: 'score',
+    instructions: '评估画面的清晰度、对焦和构图质量（排除模糊、严重压缩伪影或主体被截断的图）。',
+    levels: ['low', 'medium', 'high'],
+    passValues: ['medium', 'high'],
+    required: true,
+  },
+  {
+    key: 'relevance',
+    label: '主题贴合',
+    type: 'noul',
+    instructions: '画面主体是否与描述/标题中的主题高度贴合？',
+    threshold: 0.6,
+    required: true,
+  },
+  {
+    key: 'style',
+    label: '纪实质感',
+    type: 'choice',
+    instructions: '判断该素材的视觉风格类型。',
+    criteria: [
+      { key: 'documentary', description: '真实摄影或自然纪实画面，适合纪录片' },
+      { key: 'commercial', description: '电商白底图、宣传海报或商业广告图' },
+      { key: 'low_quality', description: '表情包、截图拼贴或廉价 AI 塑料感画面' },
+    ],
+    passValues: ['documentary'],
+    required: true,
+  },
 ]
 
 const newLevelText = ref('')
@@ -59,7 +133,7 @@ onMounted(() => {
 const mode = computed<JevMode>({
   get: () => {
     const raw = String(props.data.widgets?.mode ?? 'noul')
-    return raw === 'choice' || raw === 'score' ? raw : 'noul'
+    return raw === 'choice' || raw === 'score' || raw === 'multi' ? raw : 'noul'
   },
   set: (val) => graph.updateWidget(props.id, 'mode', val),
 })
@@ -155,8 +229,72 @@ function removeScoreLevel(idx: number) {
   saveScoreLevels(scoreLevels.value.filter((_, i) => i !== idx))
 }
 
+const multiQuestions = computed<MultiQuestionItem[]>(() => {
+  try {
+    const parsed = JSON.parse(String(props.data.widgets?.questionsJson ?? '[]')) as unknown
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map((raw, idx) => {
+        const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<MultiQuestionItem>
+        const t = obj.type === 'choice' || obj.type === 'score' ? obj.type : 'noul'
+        return {
+          key: String(obj.key ?? `dim_${idx + 1}`),
+          label: String(obj.label ?? obj.key ?? `维度 ${idx + 1}`),
+          type: t,
+          instructions: String(obj.instructions ?? ''),
+          threshold: typeof obj.threshold === 'number' ? obj.threshold : 0.6,
+          required: obj.required !== false,
+          criteria: Array.isArray(obj.criteria)
+            ? obj.criteria
+            : [
+                { key: 'yes', description: '符合要求' },
+                { key: 'no', description: '不符合要求' },
+              ],
+          levels: Array.isArray(obj.levels) && obj.levels.length >= 2 ? obj.levels : ['low', 'medium', 'high'],
+          passValues: Array.isArray(obj.passValues) ? obj.passValues : undefined,
+        }
+      })
+    }
+  } catch {
+    /* ignore */
+  }
+  return DOCUMENTARY_PRESET
+})
+
+function saveMultiQuestions(list: MultiQuestionItem[]) {
+  graph.updateWidget(props.id, 'questionsJson', JSON.stringify(list))
+}
+
+function updateMultiQuestion(idx: number, patch: Partial<MultiQuestionItem>) {
+  const next = multiQuestions.value.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+  saveMultiQuestions(next)
+}
+
+function addMultiQuestion() {
+  const idx = multiQuestions.value.length + 1
+  saveMultiQuestions([
+    ...multiQuestions.value,
+    {
+      key: `dim_${idx}`,
+      label: `维度 ${idx}`,
+      type: 'noul',
+      instructions: '',
+      threshold: 0.6,
+      required: true,
+    },
+  ])
+}
+
+function removeMultiQuestion(idx: number) {
+  if (multiQuestions.value.length <= 1) return
+  saveMultiQuestions(multiQuestions.value.filter((_, i) => i !== idx))
+}
+
+function applyDocumentaryPreset() {
+  saveMultiQuestions(DOCUMENTARY_PRESET.map((item) => ({ ...item })))
+}
+
 const branchPorts = computed<BranchPort[]>(() => {
-  if (mode.value === 'noul') {
+  if (mode.value === 'noul' || mode.value === 'multi') {
     return [
       { id: 'jev-branch-pass', label: '通过', key: 'pass', color: '#4ed17e' },
       { id: 'jev-branch-fail', label: '未通过', key: 'fail', color: '#f87171' },
@@ -204,7 +342,12 @@ const lastResult = computed<JevResultPreview | null>(() => {
 })
 
 function isBranchHit(branchKey: string): boolean {
-  return lastResult.value?.winner === branchKey
+  if (!lastResult.value) return false
+  if (lastResult.value.batch) {
+    if (branchKey === 'pass') return (lastResult.value.passedCount ?? 0) > 0
+    if (branchKey === 'fail') return (lastResult.value.failedCount ?? 0) > 0
+  }
+  return lastResult.value.winner === branchKey
 }
 
 const scorePercent = computed<number | null>(() => {
@@ -251,12 +394,13 @@ const scorePercent = computed<number | null>(() => {
           block
         />
 
-        <!-- 判断问题 -->
+        <!-- 单问题输入（非多维模式） -->
         <a-textarea
+          v-if="mode !== 'multi'"
           v-model:value="instructions"
           :auto-size="{ minRows: 2, maxRows: 4 }"
           size="small"
-          placeholder="输入判断问题，例如：这条内容是否需要人工处理？"
+          placeholder="输入判断问题，支持直接连入图片/视频/批量列表"
         />
 
         <!-- 是非模式：通过阈值 -->
@@ -319,7 +463,7 @@ const scorePercent = computed<number | null>(() => {
         </div>
 
         <!-- 打分模式：有序等级 -->
-        <div v-else class="flex flex-col gap-1.5">
+        <div v-else-if="mode === 'score'" class="flex flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-1">
             <a-tag
               v-for="(lvl, idx) in scoreLevels"
@@ -350,6 +494,83 @@ const scorePercent = computed<number | null>(() => {
           </div>
         </div>
 
+        <!-- 多维并行质检模式 -->
+        <div v-else class="flex flex-col gap-1.5">
+          <div class="flex max-h-[210px] flex-col gap-1.5 overflow-y-auto pr-0.5" @wheel.stop>
+            <div
+              v-for="(q, idx) in multiQuestions"
+              :key="`${q.key}-${idx}`"
+              class="flex flex-col gap-1 rounded-lg bg-[var(--overlay-faint)] p-1.5"
+            >
+              <div class="flex items-center gap-1">
+                <a-input
+                  :value="q.label"
+                  size="small"
+                  class="min-w-0 flex-1"
+                  placeholder="维度名"
+                  @update:value="(v: string) => updateMultiQuestion(idx, { label: v })"
+                />
+                <a-select
+                  :value="q.type"
+                  :options="DIM_TYPE_OPTIONS"
+                  size="small"
+                  class="w-[62px] shrink-0"
+                  @update:value="(v: 'noul' | 'choice' | 'score') => updateMultiQuestion(idx, { type: v })"
+                />
+                <button
+                  type="button"
+                  class="flex h-6 shrink-0 items-center justify-center rounded-md px-1.5 text-[10px] transition"
+                  :class="
+                    q.required !== false
+                      ? 'bg-accent/20 text-accent'
+                      : 'bg-[var(--overlay-hover)] text-ui-400'
+                  "
+                  title="开启后此项不达标直接判未通过"
+                  @click="updateMultiQuestion(idx, { required: q.required === false })"
+                >
+                  必过
+                </button>
+                <button
+                  type="button"
+                  class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-danger disabled:pointer-events-none disabled:opacity-30"
+                  :disabled="multiQuestions.length <= 1"
+                  title="删除维度"
+                  @click="removeMultiQuestion(idx)"
+                >
+                  <Trash2 :size="11" />
+                </button>
+              </div>
+              <a-textarea
+                :value="q.instructions"
+                :auto-size="{ minRows: 1, maxRows: 3 }"
+                size="small"
+                placeholder="输入该维度的判定标准"
+                @update:value="(v: string) => updateMultiQuestion(idx, { instructions: v })"
+              />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="flex h-6 flex-1 items-center justify-center gap-1 rounded-md bg-[var(--overlay-faint)] text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              @click="addMultiQuestion"
+            >
+              <Plus :size="11" />
+              <span>添加维度</span>
+            </button>
+            <button
+              type="button"
+              class="flex h-6 items-center justify-center gap-1 rounded-md bg-accent/15 px-2 text-[10.5px] text-accent transition hover:bg-accent/25"
+              title="一键填入纪录片素材 4 维质检模板"
+              @click="applyDocumentaryPreset"
+            >
+              <Sparkles :size="11" />
+              <span>素材质检模板</span>
+            </button>
+          </div>
+        </div>
+
         <!-- 未配置全局密钥提示 -->
         <div
           v-if="credentials.loaded && !hasGlobalKey"
@@ -361,14 +582,37 @@ const scorePercent = computed<number | null>(() => {
         <!-- 最近判断结果 -->
         <div
           v-if="lastResult"
-          class="flex items-center justify-between gap-2 rounded-lg bg-success/10 px-2 py-1 text-[10.5px]"
+          class="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-[10.5px]"
+          :class="lastResult.passed === false ? 'bg-danger/10' : 'bg-success/10'"
         >
-          <span class="truncate font-medium text-success">
-            {{ lastResult.label ?? lastResult.winner }}
-          </span>
-          <span v-if="scorePercent !== null" class="mono shrink-0 text-ui-300">
-            {{ scorePercent }}%
-          </span>
+          <div class="flex items-center justify-between gap-2">
+            <span
+              class="truncate font-medium"
+              :class="lastResult.passed === false ? 'text-danger' : 'text-success'"
+            >
+              {{ lastResult.label ?? lastResult.winner }}
+            </span>
+            <span v-if="scorePercent !== null" class="mono shrink-0 text-ui-300">
+              {{ scorePercent }}%
+            </span>
+          </div>
+          <div
+            v-if="lastResult.dimensions && lastResult.dimensions.length > 0"
+            class="flex flex-wrap gap-1"
+          >
+            <span
+              v-for="dim in lastResult.dimensions"
+              :key="dim.key"
+              class="rounded px-1.5 py-0.5 text-[9.5px]"
+              :class="
+                dim.passed
+                  ? 'bg-success/15 text-success'
+                  : 'bg-danger/15 text-danger'
+              "
+            >
+              {{ dim.label }}: {{ dim.winner }}
+            </span>
+          </div>
         </div>
       </div>
     </template>

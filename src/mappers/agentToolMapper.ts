@@ -7,7 +7,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -471,7 +471,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
                 ? 'video-read'
                 : src.data.kind === 'subtitle-asr'
                   ? 'subtitle-asr'
-                  : 'node'
+                  : src.data.kind === 'jev-judge'
+                    ? 'jev-judge'
+                    : 'node'
       entries.push({
         toolKind: resolvedToolKind,
         nodeId: src.id,

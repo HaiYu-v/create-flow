@@ -1,5 +1,11 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
+import {
+  readJevOptionsFromStep,
+  runJevSingleEvaluation,
+  type JevEvalOptions,
+  type JevMode,
+} from '../../engine/executors/jev'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
@@ -385,6 +391,151 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             timeLabel: res.outputs?.TIME_LABEL ?? `${timestampSec}s`,
             frameUrl: res.outputs?.FRAME_URL ?? '',
             detail: detail.slice(0, 12_000),
+          }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+  }
+
+  // 2.13 Jev Judge skill tool (multimodal single + batch quality evaluation)
+  if (host.jevJudgeTools.length > 0) {
+    const resolveJevTool = (toolName?: string) =>
+      (toolName ? host.jevJudgeTools.find((t) => t.name === toolName) : undefined) ??
+      host.jevJudgeTools[0]
+
+    tools.jev_judge = tool({
+      description:
+        '使用 Jev / Gemini Decisions API 对图片、视频（自动抽关键帧）或文本素材进行多模态结构化质量判断。支持单条评估（传 media/text）或批量列表评估（传 items），单次调用可同时返回多个质检维度的概率与通过结论。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('Jev 判断节点名称；仅连接 1 个时可省略'),
+        media: z
+          .union([z.string(), z.array(z.string())])
+          .optional()
+          .describe('单条评估时的图片/视频本地路径、/api/media/... 缓存路径或 URL（可传数组）'),
+        text: z
+          .string()
+          .optional()
+          .describe('单条评估时的附加文本说明、标题或待判断 JSON 字符串'),
+        items: z
+          .array(z.unknown())
+          .optional()
+          .describe('批量评估时的素材列表（如 [{ title, image, description, ... }] 或路径数组）'),
+        mode: z
+          .enum(['noul', 'choice', 'score', 'multi'])
+          .optional()
+          .describe('可选覆盖判断模式；默认使用节点自身配置'),
+        instructions: z
+          .string()
+          .optional()
+          .describe('可选覆盖单问题模式下的判断问题'),
+        threshold: z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .describe('可选覆盖通过阈值（0~1）'),
+        concurrency: z
+          .number()
+          .int()
+          .min(1)
+          .max(8)
+          .optional()
+          .describe('批量评估并发数（1~8，默认 3）'),
+      }),
+      execute: async ({ toolName, media, text, items, mode, instructions, threshold, concurrency }) => {
+        const target = resolveJevTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「Jev 判断」节点' }
+
+        try {
+          const baseOpts = readJevOptionsFromStep(target.step)
+          const opts: JevEvalOptions = {
+            ...baseOpts,
+            ...(mode ? { mode: mode as JevMode } : {}),
+            ...(instructions?.trim() ? { instructions: instructions.trim() } : {}),
+            ...(threshold !== undefined ? { threshold } : {}),
+          }
+
+          if (Array.isArray(items) && items.length > 0) {
+            const workers = Math.min(concurrency ?? 3, items.length)
+            host.pushLog(`[Jev 质检] 正在批量评估 ${items.length} 条素材…`)
+            const evals: Array<{ item: unknown; result?: Awaited<ReturnType<typeof runJevSingleEvaluation>>; error?: string }> =
+              new Array(items.length)
+            let nextIdx = 0
+            await Promise.all(
+              Array.from({ length: workers }, async () => {
+                while (true) {
+                  const idx = nextIdx++
+                  if (idx >= items.length) break
+                  const item = items[idx]
+                  const raw = typeof item === 'string' ? item : JSON.stringify(item)
+                  try {
+                    const result = await runJevSingleEvaluation(raw, opts)
+                    evals[idx] = { item, result }
+                  } catch (err) {
+                    evals[idx] = { item, error: err instanceof Error ? err.message : String(err) }
+                  }
+                }
+              }),
+            )
+            const passedItems: unknown[] = []
+            const failedItems: unknown[] = []
+            for (const e of evals) {
+              const jev = e.result
+                ? {
+                    passed: e.result.passed,
+                    winner: e.result.winner,
+                    label: e.result.label,
+                    probability: e.result.probability,
+                    confidence: e.result.confidence,
+                    dimensions: e.result.dimensions,
+                    mediaCount: e.result.mediaCount,
+                  }
+                : { passed: false, winner: 'error', error: e.error }
+              const enriched =
+                e.item && typeof e.item === 'object' && !Array.isArray(e.item)
+                  ? { ...(e.item as Record<string, unknown>), _jev: jev }
+                  : { value: e.item, _jev: jev }
+              if (e.result?.passed) passedItems.push(enriched)
+              else failedItems.push(enriched)
+            }
+            host.updateLastLog(
+              `[Jev 质检] 批量完成：通过 ${passedItems.length}/${items.length}`,
+            )
+            return {
+              ok: true,
+              batch: true,
+              total: items.length,
+              passedCount: passedItems.length,
+              failedCount: failedItems.length,
+              passedItems,
+              failedItems,
+            }
+          }
+
+          const mediaRefs = Array.isArray(media)
+            ? media.map((m) => m.trim()).filter(Boolean)
+            : typeof media === 'string' && media.trim()
+              ? [media.trim()]
+              : []
+          const rawText = (text ?? '').trim() || mediaRefs.join('\n')
+          if (!rawText && mediaRefs.length === 0) {
+            return { ok: false, error: '请提供 media（图片/视频路径）、text 或 items 参数' }
+          }
+
+          host.pushLog(`[Jev 质检] 正在评估素材${mediaRefs.length > 0 ? `（${mediaRefs.length} 个媒体）` : ''}…`)
+          const result = await runJevSingleEvaluation(rawText, opts, mediaRefs)
+          host.updateLastLog(`[Jev 质检] ${result.label}`)
+          return {
+            ok: true,
+            passed: result.passed,
+            winner: result.winner,
+            label: result.label,
+            probability: result.probability,
+            confidence: result.confidence,
+            dimensions: result.dimensions,
+            mediaCount: result.mediaCount,
           }
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) }

@@ -110,6 +110,12 @@ export class ReactAgentRunner {
     usageNote?: string
     step: PlanStep
   }> = []
+  protected readonly jevJudgeTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }> = []
   protected readonly systemPromptTools: Array<{
     nodeId: string
     name: string
@@ -357,6 +363,13 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           step: t.step,
         })
+      } else if (t.toolKind === 'jev-judge' && t.step) {
+        this.jevJudgeTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
       } else if (t.toolKind === 'api-request' && t.step) {
         this.apiTools.push({
           nodeId: t.nodeId,
@@ -494,6 +507,7 @@ export class ReactAgentRunner {
       skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
       subtitleAsrTools: this.subtitleAsrTools,
+      jevJudgeTools: this.jevJudgeTools,
       kbTools: this.kbTools,
       apiTools: this.apiTools,
       nodeTools: this.nodeTools,
@@ -986,6 +1000,19 @@ export class ReactAgentRunner {
         vr.usageNote ? `- **使用备注**：${vr.usageNote}` : '',
         `- **整体概览**：\`read_video_overview({ toolName: "${vr.name}", videoUrl?, prompt? })\` 获取带精确时间码的画面分析。`,
         `- **单帧精看**：\`inspect_video_frame({ toolName: "${vr.name}", videoUrl?, timestampSec, question? })\` 截取指定秒数高清满幅帧细看。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const jj of this.jevJudgeTools) {
+      const mode = String(jj.step.params?.mode ?? 'noul')
+      const instr = String(jj.step.params?.instructions ?? '').trim()
+      const details = [
+        `### Jev 多模态质检 · ${jj.name}`,
+        `- 对接 Jev / Gemini Decisions API（默认模式 \`${mode}\`，支持图片、本地视频自动抽帧、文本与批量素材列表并行评估）。`,
+        instr && mode !== 'multi' ? `- **默认判断问题**：${instr}` : '',
+        jj.usageNote ? `- **使用备注**：${jj.usageNote}` : '',
+        `- **单条判断**：\`jev_judge({ toolName: "${jj.name}", media?: "本地路径或URL", text?: "标题/说明/上下文", instructions?, mode? })\``,
+        `- **批量筛查**：\`jev_judge({ toolName: "${jj.name}", items: [{ title, image, description, ... }] })\` 返回通过/未通过分组与各维度概率。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
