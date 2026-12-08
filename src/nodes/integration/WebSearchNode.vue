@@ -19,6 +19,11 @@ const credentials = useCredentialStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
+const model = computed({
+  get: () => String(props.data.widgets?.model ?? 'deepseek-chat'),
+  set: (v: string) => graph.updateWidget(props.id, 'model', v),
+})
+
 const baseUrl = computed({
   get: () => String(props.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
   set: (v: string) => graph.updateWidget(props.id, 'baseUrl', v),
@@ -32,14 +37,9 @@ const apiKeyEnv = computed({
 const defaultCount = computed<number>({
   get: () => {
     const n = Number(props.data.widgets?.defaultCount ?? 10)
-    return Number.isFinite(n) && n >= 1 ? Math.min(50, Math.round(n)) : 10
+    return Number.isFinite(n) && n >= 1 ? Math.min(30, Math.round(n)) : 10
   },
-  set: (v) => graph.updateWidget(props.id, 'defaultCount', Math.max(1, Math.min(50, Math.round(Number(v) || 10)))),
-})
-
-const needContent = computed({
-  get: () => props.data.widgets?.needContent === true,
-  set: (v: boolean) => graph.updateWidget(props.id, 'needContent', v),
+  set: (v) => graph.updateWidget(props.id, 'defaultCount', Math.max(1, Math.min(30, Math.round(Number(v) || 10)))),
 })
 
 const query = computed({
@@ -50,6 +50,13 @@ const query = computed({
 const note = computed({
   get: () => String(props.data.widgets?.note ?? ''),
   set: (v: string) => graph.updateWidget(props.id, 'note', v),
+})
+
+const modelOptions = computed(() => {
+  const presets = ['deepseek-chat', 'deepseek-reasoner']
+  const set = new Set<string>(presets)
+  if (model.value.trim()) set.add(model.value.trim())
+  return Array.from(set).map((m) => ({ value: m }))
 })
 
 const credentialOptions = computed(() => {
@@ -75,10 +82,10 @@ async function handleQuickTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: q,
+        model: model.value,
         baseUrl: baseUrl.value,
         apiKeyEnv: apiKeyEnv.value,
         count: defaultCount.value,
-        needContent: needContent.value,
       }),
     })
     const data = (await res.json()) as {
@@ -87,6 +94,7 @@ async function handleQuickTest() {
       count?: number
       title?: string
       content?: string
+      answer?: string
       results?: Array<{ title?: string; url?: string }>
       error?: string
     }
@@ -94,10 +102,10 @@ async function handleQuickTest() {
       throw new Error(data.error || `HTTP ${res.status}`)
     }
     if (data.mode === 'fetch') {
-      testSummary.value = `抓取成功：${data.title || q}（${(data.content ?? '').length} 字）`
+      testSummary.value = `已读取：${data.title || q}（${(data.content ?? '').length} 字）`
     } else {
-      const firstTitle = data.results?.[0]?.title ? ` · ${data.results[0].title}` : ''
-      testSummary.value = `命中 ${data.count ?? 0} 条${firstTitle}`
+      const snippet = (data.answer ?? '').replace(/\s+/g, ' ').slice(0, 48)
+      testSummary.value = `来源 ${data.count ?? 0} 条${snippet ? ` · ${snippet}` : ''}`
     }
     toast.push('success', '联网测试成功', testSummary.value)
   } catch (err) {
@@ -111,11 +119,33 @@ async function handleQuickTest() {
 </script>
 
 <template>
-  <!-- DeepSeek Search / Fetch 联网搜索工具组件 -->
+  <!-- DeepSeek 模型内置联网工具组件（Responses API web_search，免独立搜索费） -->
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-1.5" @mousedown.stop>
-        <!-- DeepSeek API 密钥 + 返回条数 -->
+        <!-- DeepSeek 模型 + 来源条数 -->
+        <div class="flex items-center gap-1.5">
+          <a-auto-complete
+            v-model:value="model"
+            :options="modelOptions"
+            size="small"
+            class="min-w-0 flex-1"
+            placeholder="deepseek-chat"
+          />
+          <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="期望参考来源数（1~30）">
+            <span>来源</span>
+            <a-input-number
+              v-model:value="defaultCount"
+              :min="1"
+              :max="30"
+              size="small"
+              :style="{ width: '50px' }"
+              class="mono"
+            />
+          </div>
+        </div>
+
+        <!-- 密钥 + 接口地址 -->
         <div class="flex items-center gap-1.5">
           <a-select
             v-model:value="apiKeyEnv"
@@ -125,46 +155,23 @@ async function handleQuickTest() {
             class="min-w-0 flex-1"
             placeholder="选择密钥（DEEPSEEK_API_KEY）"
           />
-          <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="默认返回条数（1~50）">
-            <span>条数</span>
-            <a-input-number
-              v-model:value="defaultCount"
-              :min="1"
-              :max="50"
-              size="small"
-              :style="{ width: '50px' }"
-              class="mono"
-            />
-          </div>
         </div>
-
-        <!-- API 地址 + 是否拉取正文 -->
-        <div class="flex items-center gap-1.5">
-          <a-input
-            v-model:value="baseUrl"
-            size="small"
-            class="min-w-0 flex-1"
-            placeholder="https://api.deepseek.com"
-          >
-            <template #prefix>
-              <Globe :size="11" class="text-ui-500" />
-            </template>
-          </a-input>
-          <label
-            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
-            title="开启后 Search API 返回结果同时携带网页正文（need_content=true）"
-          >
-            <span>拉正文</span>
-            <a-switch v-model:checked="needContent" size="small" />
-          </label>
-        </div>
+        <a-input
+          v-model:value="baseUrl"
+          size="small"
+          placeholder="https://api.deepseek.com"
+        >
+          <template #prefix>
+            <Globe :size="11" class="text-ui-500" />
+          </template>
+        </a-input>
 
         <!-- 搜索词/网址 + 快捷测试 -->
         <div class="flex items-center gap-1">
           <a-input
             v-model:value="query"
             size="small"
-            placeholder="输入关键词或 https:// 网址测试…"
+            placeholder="输入问题、关键词或 https:// 网址测试…"
             @press-enter="handleQuickTest"
           />
           <a-button

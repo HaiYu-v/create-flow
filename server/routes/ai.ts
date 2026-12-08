@@ -94,14 +94,14 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  // --- DeepSeek Web Search / Fetch quick test endpoint ---
+  // --- DeepSeek Built-in Web Search / Fetch quick test endpoint ---
   if (req.method === 'POST' && pathname === '/api/web-search/test') {
     const body = (await readJsonBody(req)) as {
       query?: string
+      model?: string
       baseUrl?: string
       apiKeyEnv?: string
       count?: number
-      needContent?: boolean
     }
     try {
       const raw = String(body.query ?? '').trim()
@@ -112,6 +112,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       if (/^https?:\/\//i.test(raw)) {
         const fetched = await runWebFetch({
           url: raw,
+          model: body.model,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })
@@ -120,7 +121,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         const searched = await runWebSearch({
           query: raw,
           count: body.count,
-          needContent: body.needContent,
+          model: body.model,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })

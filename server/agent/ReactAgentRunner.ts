@@ -66,10 +66,10 @@ export class ReactAgentRunner {
     nodeId: string
     name: string
     usageNote?: string
+    model: string
     baseUrl: string
     apiKeyEnv: string
     defaultCount: number
-    needContent: boolean
     note: string
   }> = []
   protected readonly jsonPreviewTools: Array<{
@@ -304,13 +304,13 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
+          model: String(cfg?.model ?? '').trim() || 'deepseek-chat',
           baseUrl: String(cfg?.baseUrl ?? '').trim() || 'https://api.deepseek.com',
           apiKeyEnv: String(cfg?.apiKeyEnv ?? '').trim() || 'DEEPSEEK_API_KEY',
           defaultCount:
             typeof cfg?.defaultCount === 'number' && cfg.defaultCount >= 1
-              ? Math.min(50, Math.round(cfg.defaultCount))
+              ? Math.min(30, Math.round(cfg.defaultCount))
               : 10,
-          needContent: cfg?.needContent === true,
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'json-preview') {
@@ -948,10 +948,10 @@ export class ReactAgentRunner {
     for (const ws of this.webSearchTools) {
       const details = [
         `### 联网搜索 · ${ws.name}`,
-        `- 引擎：**DeepSeek Search / Fetch API**（默认返回 ${ws.defaultCount} 条结果）。`,
+        `- 引擎：**DeepSeek 模型内置联网**（\`${ws.model}\` · Responses API \`web_search\`，免独立搜索费）。`,
         ws.note ? `- **说明**：${ws.note}` : '',
         ws.usageNote ? `- **使用备注**：${ws.usageNote}` : '',
-        `- **调用**：\`web_search({ query, count?, ori_question?, need_content? })\`（支持 \`site:\` / \`-site:\` / 精确短语）与 \`web_fetch({ url })\`（抓取网页并转干净 Markdown）。`,
+        `- **调用**：\`web_search({ query, count?, ori_question? })\`（返回整理结果与引用来源）与 \`web_fetch({ url })\`（读取网页正文转 Markdown）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

@@ -100,10 +100,10 @@ export interface AgentToolRecord {
   timeoutSec?: number
   note?: string
   webSearchConfig?: {
+    model?: string
     baseUrl?: string
     apiKeyEnv?: string
     defaultCount?: number
-    needContent?: boolean
   }
   visualConfig?: string
   selectedAssets?: string
@@ -250,10 +250,10 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     usageNote?: string
+    model: string
     baseUrl: string
     apiKeyEnv: string
     defaultCount: number
-    needContent: boolean
     note: string
   }>
   readonly jsonPreviewTools: Array<{

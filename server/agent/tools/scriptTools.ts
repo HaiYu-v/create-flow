@@ -267,15 +267,14 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
 
     tools.web_search = tool({
       description:
-        '联网搜索实时网页信息（支持 site: / -site: / 引号精确短语），返回标题、URL、摘要、相关性得分与可选正文。',
+        '通过 DeepSeek 模型服务端内置联网搜索实时网页信息（免独立搜索费），返回整理后的回答与引用来源列表。',
       inputSchema: z.object({
-        query: z.string().min(1).max(200).describe('搜索关键词（建议简洁精准，支持 site: 等高级运算符）'),
-        count: z.number().int().min(1).max(50).optional().describe('返回结果条数（1~50）'),
-        ori_question: z.string().max(200).optional().describe('可选：用户原始提问，用于提升检索相关性'),
-        need_content: z.boolean().optional().describe('是否同时拉取网页正文（默认按节点配置）'),
+        query: z.string().min(1).max(200).describe('搜索关键词或问题'),
+        count: z.number().int().min(1).max(30).optional().describe('期望参考来源数量（1~30）'),
+        ori_question: z.string().max(200).optional().describe('可选：用户原始提问背景'),
         toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
       }),
-      execute: async ({ query, count, ori_question, need_content, toolName }) => {
+      execute: async ({ query, count, ori_question, toolName }) => {
         const cfg = resolveWs(toolName)
         host.pushLog(`[联网搜索] 搜索「${query}」…`)
         try {
@@ -283,11 +282,11 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             query,
             count: count ?? cfg.defaultCount,
             oriQuestion: ori_question,
-            needContent: need_content ?? cfg.needContent,
+            model: cfg.model,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
-          host.updateLastLog(`[联网搜索] 「${query}」命中 ${res.count} 条`)
+          host.updateLastLog(`[联网搜索] 「${query}」完成（${res.count} 条来源）`)
           return { ok: true, ...res }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
@@ -298,7 +297,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
 
     tools.web_fetch = tool({
-      description: '调用 DeepSeek Fetch API 抓取指定 URL 的网页正文并转换为干净的 Markdown。',
+      description: '通过 DeepSeek 模型服务端内置联网读取指定 URL 的网页正文并整理为 Markdown（免独立抓取费）。',
       inputSchema: z.object({
         url: z.string().url().describe('目标网页完整 URL（http:// 或 https://）'),
         toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
@@ -309,6 +308,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         try {
           const res = await runWebFetch({
             url,
+            model: cfg.model,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
@@ -318,6 +318,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             url: res.url,
             title: res.title,
             content: res.content.slice(0, 20_000),
+            sources: res.sources,
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
