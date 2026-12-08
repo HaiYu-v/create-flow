@@ -261,8 +261,8 @@ export const INTEGRATION_NODE_DEFS = {
       '基于 ReAct 智能体的数据过滤节点：顶部可连入「Python 脚本」「Jev 判断」等工具，自主编排硬过滤与多模态视觉质检，输出通过与淘汰两路数据。',
     width: 344,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', placement: 'top', optional: true },
-      { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true },
+      { id: 'tools', label: '工具', type: 'TOOL', placement: 'top', optional: true, multiple: true },
+      { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
       { id: 'PASSED', label: '通过', type: 'TEXT' },
