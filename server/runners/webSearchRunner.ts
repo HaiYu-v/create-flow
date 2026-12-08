@@ -43,9 +43,13 @@ export interface WebFetchResponse {
 const DEFAULT_DEEPSEEK_BASE = 'https://api.deepseek.com'
 const DEEPSEEK_WEB_SEARCH_MODEL = 'deepseek-flash'
 
-function normalizeBaseUrl(raw?: string): string {
-  const trimmed = (raw ?? '').trim().replace(/\/+$/, '')
-  return trimmed || DEFAULT_DEEPSEEK_BASE
+function normalizeAnthropicMessagesUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '') || DEFAULT_DEEPSEEK_BASE
+  if (trimmed.endsWith('/anthropic/v1/messages')) return trimmed
+  if (trimmed.endsWith('/anthropic/v1')) return `${trimmed}/messages`
+  if (trimmed.endsWith('/anthropic')) return `${trimmed}/v1/messages`
+  if (trimmed.endsWith('/v1')) return `${trimmed.slice(0, -3)}/anthropic/v1/messages`
+  return `${trimmed}/anthropic/v1/messages`
 }
 
 function resolveDeepSeekKey(apiKeyEnv?: string): string {
@@ -78,15 +82,17 @@ function extractDeepSeekError(status: number, raw: string): string {
   return `DeepSeek 内置联网请求失败 (${status})：${msg || `HTTP ${status}`}`
 }
 
-interface ParsedResponsesOutput {
+interface ParsedAnthropicWebOutput {
   answer: string
   sources: WebSearchResultItem[]
+  toolUsed: boolean
 }
 
-function parseResponsesPayload(data: Record<string, unknown>): ParsedResponsesOutput {
+function parseAnthropicWebPayload(data: Record<string, unknown>): ParsedAnthropicWebOutput {
   const textParts: string[] = []
   const sources: WebSearchResultItem[] = []
   const seenUrls = new Set<string>()
+  let toolUsed = false
 
   const pushSource = (item: Partial<WebSearchResultItem>) => {
     const url = String(item.url ?? '').trim()
@@ -101,84 +107,97 @@ function parseResponsesPayload(data: Record<string, unknown>): ParsedResponsesOu
     })
   }
 
-  const output = Array.isArray(data.output) ? data.output : []
-  for (const rawItem of output) {
-    if (!rawItem || typeof rawItem !== 'object') continue
-    const item = rawItem as Record<string, unknown>
+  const blocks = Array.isArray(data.content) ? data.content : []
+  for (const rawBlock of blocks) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue
+    const block = rawBlock as Record<string, unknown>
+    const bType = String(block.type ?? '')
 
-    // 1. 提取 web_search_call 中的来源列表
-    if (item.type === 'web_search_call' && item.action && typeof item.action === 'object') {
-      const action = item.action as { sources?: unknown[] }
-      if (Array.isArray(action.sources)) {
-        for (const s of action.sources) {
-          if (!s || typeof s !== 'object') continue
-          const src = s as Record<string, unknown>
+    if (bType === 'server_tool_use') {
+      toolUsed = true
+      continue
+    }
+
+    // 1. 提取 web_search_tool_result / read_url 结果块里的真实搜索条目
+    if (bType.endsWith('_tool_result') && Array.isArray(block.content)) {
+      toolUsed = true
+      for (const item of block.content) {
+        if (!item || typeof item !== 'object') continue
+        const rec = item as Record<string, unknown>
+        if (typeof rec.url === 'string' && rec.url.trim()) {
           pushSource({
-            title: String(src.title ?? ''),
-            url: String(src.url ?? ''),
-            snippet: String(src.snippet ?? ''),
-            site_name: typeof src.site_name === 'string' ? src.site_name : undefined,
-            published_at: typeof src.published_at === 'string' ? src.published_at : undefined,
+            title: typeof rec.title === 'string' ? rec.title : '',
+            url: rec.url,
+            snippet:
+              typeof rec.snippet === 'string'
+                ? rec.snippet
+                : typeof rec.content === 'string'
+                  ? rec.content.slice(0, 600)
+                  : '',
+            site_name: typeof rec.site_name === 'string' ? rec.site_name : undefined,
+            published_at:
+              typeof rec.published_at === 'string'
+                ? rec.published_at
+                : typeof rec.page_age === 'string'
+                  ? rec.page_age
+                  : undefined,
           })
         }
       }
+      continue
     }
 
-    // 2. 提取 message 文本与 url_citation 引用
-    if (item.type === 'message' && Array.isArray(item.content)) {
-      for (const rawBlock of item.content) {
-        if (!rawBlock || typeof rawBlock !== 'object') continue
-        const block = rawBlock as Record<string, unknown>
-        if (typeof block.text === 'string' && block.text.trim()) {
-          textParts.push(block.text.trim())
-        }
-        const annotations = Array.isArray(block.annotations)
-          ? block.annotations
-          : Array.isArray(block.citations)
-            ? block.citations
-            : []
-        for (const rawAnn of annotations) {
-          if (!rawAnn || typeof rawAnn !== 'object') continue
-          const ann = rawAnn as Record<string, unknown>
-          if (typeof ann.url === 'string' && ann.url.trim()) {
-            pushSource({
-              title: typeof ann.title === 'string' ? ann.title : '',
-              url: ann.url,
-              snippet: typeof ann.cited_text === 'string' ? ann.cited_text : '',
-            })
-          }
+    // 2. 提取最终文本回复及其 citations 引用
+    if (bType === 'text') {
+      if (typeof block.text === 'string' && block.text.trim()) {
+        textParts.push(block.text.trim())
+      }
+      const citations = Array.isArray(block.citations) ? block.citations : []
+      for (const rawCit of citations) {
+        if (!rawCit || typeof rawCit !== 'object') continue
+        const cit = rawCit as Record<string, unknown>
+        if (typeof cit.url === 'string' && cit.url.trim()) {
+          pushSource({
+            title: typeof cit.title === 'string' ? cit.title : '',
+            url: cit.url,
+            snippet: typeof cit.cited_text === 'string' ? cit.cited_text : '',
+          })
         }
       }
     }
   }
 
-  const topOutputText = typeof data.output_text === 'string' ? data.output_text.trim() : ''
-  const answer = textParts.join('\n\n').trim() || topOutputText
-  return { answer, sources }
+  return {
+    answer: textParts.join('\n\n').trim(),
+    sources,
+    toolUsed,
+  }
 }
 
-async function callDeepSeekResponsesWebSearch(opts: {
-  input: string
+async function callDeepSeekAnthropicWeb(opts: {
+  prompt: string
+  tools: Array<{ type: string; name: string }>
   baseUrl?: string
   apiKeyEnv?: string
   timeoutSec?: number
-}): Promise<{ model: string; parsed: ParsedResponsesOutput }> {
+}): Promise<{ model: string; parsed: ParsedAnthropicWebOutput }> {
   const model = DEEPSEEK_WEB_SEARCH_MODEL
   const timeoutMs = Math.max(10, Math.min(180, Number(opts.timeoutSec ?? 60) || 60)) * 1000
   const apiKey = resolveDeepSeekKey(opts.apiKeyEnv)
-  const base = normalizeBaseUrl(opts.baseUrl)
-  const endpoint = base.endsWith('/v1') ? `${base}/responses` : `${base}/v1/responses`
+  const endpoint = normalizeAnthropicMessagesUrl(opts.baseUrl)
 
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
       model,
-      tools: [{ type: 'web_search' }],
-      input: opts.input,
+      max_tokens: 4096,
+      tools: opts.tools,
+      messages: [{ role: 'user', content: opts.prompt }],
     }),
     signal: AbortSignal.timeout(timeoutMs),
   })
@@ -187,29 +206,36 @@ async function callDeepSeekResponsesWebSearch(opts: {
     throw new Error(extractDeepSeekError(res.status, raw))
   }
   const data = JSON.parse(raw) as Record<string, unknown>
-  return { model, parsed: parseResponsesPayload(data) }
+  return { model, parsed: parseAnthropicWebPayload(data) }
 }
 
-/** 调用 DeepSeek 模型内置联网搜索（POST /v1/responses + tools: [{ type: "web_search" }]，免独立搜索费） */
+/** 调用 DeepSeek Anthropic 协议内置联网搜索（deepseek_web_search，免独立搜索费） */
 export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResponse> {
   const query = req.query.trim()
   if (!query) throw new Error('搜索关键词不能为空')
   const count = Math.max(1, Math.min(30, Math.round(Number(req.count ?? 10) || 10)))
   const prompt = [
-    `请务必使用内置联网搜索工具检索以下关键词，并给出客观、准确、带来源信息的中文整理结果（尽量覆盖最多 ${count} 条高质量来源）：`,
+    `请务必调用 deepseek_web_search 工具实时检索以下关键词，并基于检索结果给出客观、准确的中文整理（不要凭记忆编造未检索到的信息）：`,
     `搜索词：${query}`,
     req.oriQuestion?.trim() ? `原始问题背景：${req.oriQuestion.trim()}` : '',
   ]
     .filter(Boolean)
     .join('\n')
 
-  const { model, parsed } = await callDeepSeekResponsesWebSearch({
-    input: prompt,
+  const { model, parsed } = await callDeepSeekAnthropicWeb({
+    prompt,
+    tools: [
+      { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+      { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+    ],
     baseUrl: req.baseUrl,
     apiKeyEnv: req.apiKeyEnv,
     timeoutSec: req.timeoutSec,
   })
   const results = parsed.sources.slice(0, count)
+  if (!parsed.toolUsed && results.length === 0) {
+    throw new Error(`DeepSeek 服务端未触发联网搜索工具，拒绝返回未验证内容（query: ${query}）`)
+  }
   return {
     model,
     query,
@@ -219,19 +245,26 @@ export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResp
   }
 }
 
-/** 调用 DeepSeek 模型内置联网读取指定网页内容（免独立抓取费） */
+/** 调用 DeepSeek Anthropic 协议内置网页读取（deepseek_read_url，免独立抓取费） */
 export async function runWebFetch(req: WebFetchRequest): Promise<WebFetchResponse> {
   const targetUrl = req.url.trim()
   if (!/^https?:\/\//i.test(targetUrl)) {
     throw new Error('请输入有效的 http:// 或 https:// 网址')
   }
-  const prompt = `请使用内置联网工具读取并提取以下网页的核心正文内容，以清晰简洁的 Markdown 格式输出（保留关键数据、事实与小标题，不要编造未出现的信息）：\n${targetUrl}`
-  const { model, parsed } = await callDeepSeekResponsesWebSearch({
-    input: prompt,
+  const prompt = `请务必调用 deepseek_read_url 工具真实读取以下网页，并将页面核心正文整理为清晰简洁的 Markdown（严禁凭记忆编造，若网页无法访问请如实说明）：\n${targetUrl}`
+  const { model, parsed } = await callDeepSeekAnthropicWeb({
+    prompt,
+    tools: [
+      { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+      { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+    ],
     baseUrl: req.baseUrl,
     apiKeyEnv: req.apiKeyEnv,
     timeoutSec: req.timeoutSec,
   })
+  if (!parsed.toolUsed && parsed.sources.length === 0) {
+    throw new Error(`DeepSeek 服务端未触发网页读取工具，拒绝返回未验证内容（${targetUrl}）`)
+  }
   const title = parsed.sources.find((s) => s.url === targetUrl)?.title || parsed.sources[0]?.title || targetUrl
   return {
     model,
