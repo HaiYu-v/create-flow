@@ -10,7 +10,7 @@ import {
 } from '../livePatchBus'
 import { deliverChildReportToParent } from '../helpers/chatHelper'
 
-interface BackgroundSubtaskResult {
+interface NodeTaskResult {
   ok: boolean
   outputs?: Record<string, string>
   imageUrl?: string
@@ -18,37 +18,6 @@ interface BackgroundSubtaskResult {
   audioUrl?: string
   text?: string
   error?: string
-}
-
-interface BackgroundSubtaskRecord {
-  taskId: string
-  ownerNodeId: string
-  toolName: string
-  nodeId: string
-  status: 'running' | 'done' | 'error'
-  startedAt: number
-  finishedAt?: number
-  result?: BackgroundSubtaskResult
-  promise: Promise<BackgroundSubtaskResult>
-}
-
-// 按父智能体节点 ID 持久化后台子任务记录（支持同轮并行汇合，也支持多轮对话跨轮查询/等待）
-const backgroundSubtasksByOwner = new Map<string, Map<string, BackgroundSubtaskRecord>>()
-
-function getOwnerBgTasks(ownerNodeId: string): Map<string, BackgroundSubtaskRecord> {
-  let map = backgroundSubtasksByOwner.get(ownerNodeId)
-  if (!map) {
-    map = new Map()
-    backgroundSubtasksByOwner.set(ownerNodeId, map)
-  }
-  // 清理超过 2 小时的已完成旧记录，避免内存堆积
-  const cutoff = Date.now() - 2 * 60 * 60 * 1000
-  for (const [id, rec] of map.entries()) {
-    if (rec.status !== 'running' && (rec.finishedAt ?? rec.startedAt) < cutoff) {
-      map.delete(id)
-    }
-  }
-  return map
 }
 
 export function registerWorkflowTools(host: AgentToolHost, tools: Record<string, Tool>) {
@@ -652,7 +621,6 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   const callableNodeTools = host.nodeTools.filter((t) => t.agentRelation !== 'peer')
   if (callableNodeTools.length > 0) {
     const ownerId = host.ctx.step.id || 'default'
-    const bgMap = getOwnerBgTasks(ownerId)
 
     const formatDispatchedSummary = (inputs?: Record<string, string>): string => {
       if (!inputs) return ''
@@ -671,9 +639,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       currentDepth: number,
       inputs: Record<string, string> | undefined,
       params: Record<string, string | number | boolean> | undefined,
-      isBackground: boolean,
-      taskId?: string,
-    ): Promise<BackgroundSubtaskResult> => {
+    ): Promise<NodeTaskResult> => {
       const safeEmit = (nodeId: string, key: string, value: string) => {
         broadcastLivePatches([{ nodeId, key, value }])
         try {
@@ -698,7 +664,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           : dispatchedText
         : ''
 
-      const trackRunning = isSubAgent || isBackground
+      const trackRunning = isSubAgent
       if (trackRunning) {
         markNodeTaskRunning(target.nodeId)
         try {
@@ -710,7 +676,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         safeEmit(
           target.nodeId,
           '__NODE_LOG__',
-          `[启动] 收到父节点「${host.ctx.step.title}」${isBackground ? '后台' : ''}委派任务${dispatchedPreview ? `：\n${dispatchedPreview}` : '…'}`,
+          `[启动] 收到父节点「${host.ctx.step.title}」委派任务${dispatchedPreview ? `：\n${dispatchedPreview}` : '…'}`,
         )
       }
       try {
@@ -739,7 +705,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const res = await host.ctx.runSubStep(
           callStep,
           { ...forwarded, ...(inputs ?? {}) },
-          `${host.ctx.runId}-${isBackground ? `bg-${taskId}` : 'tool'}`,
+          `${host.ctx.runId}-${isSubAgent ? `sub-${Date.now().toString(36)}` : 'tool'}`,
           trackRunning
             ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText)
             : undefined,
@@ -788,8 +754,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             host.generatedImageUrls.push(u)
           }
         }
-        if (isBackground) {
-          safeLog(`[后台子任务] 「${target.name}」(${taskId}) 执行完成`)
+        if (isSubAgent) {
+          safeLog(`[子智能体] 「${target.name}」执行完成`)
         } else {
           safeLog(`[工具] 执行「${target.name}」(完成)`, true)
         }
@@ -814,8 +780,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             }
           }
         }
-        if (isBackground) {
-          safeLog(`[后台子任务] 「${target.name}」(${taskId}) 失败：${msg}`)
+        if (isSubAgent) {
+          safeLog(`[子智能体] 「${target.name}」失败：${msg}`)
         }
         return { ok: false, error: msg }
       }
@@ -823,7 +789,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
 
     tools.call_node_tool = tool({
       description:
-        '调用已连入智能体的子智能体（通过「父节点」口挂入，完成后仅向你汇报结果）或其他工作流节点（如搜索作品、发布作品、文生图等）。支持同步等待（background=false，默认）或挂入后台异步执行（background=true，立即返回 taskId，稍后可用 get_background_task / wait_background_tasks 查看或等待结果）。',
+        '调用已连入智能体的子智能体（通过「父节点」口挂入）或其他工作流节点（如搜索作品、发布作品、文生图等）。调用子智能体时相当于向对方发送任务消息并立即返回，子智能体完成后会自动把结果发回你的对话并排队处理；调用普通工作流节点则直接执行并返回结果。',
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
@@ -831,12 +797,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
           .optional()
           .describe('可选：覆盖该节点的配置参数'),
-        background: z
-          .boolean()
-          .optional()
-          .describe('是否挂入后台异步执行：false(默认)=等待子任务完成并返回结果；true=立即返回 taskId 挂后台执行，你可继续处理其他事务或稍后汇合结果'),
       }),
-      execute: async ({ toolName, inputs, params, background }) => {
+      execute: async ({ toolName, inputs, params }) => {
         const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
         const isSubAgent = target.agentRelation === 'child' || isAgentBasedKind(target.nodeKind)
@@ -852,27 +814,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             : dispatchedSummary
           : ''
 
-        if (background === true) {
-          const taskId = `bg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        if (isSubAgent) {
           host.pushLog(
-            `${isSubAgent ? '[后台子任务]' : '[后台任务]'} 委派给「${target.name}」(${taskId})${logSnippet ? `：${logSnippet}` : ''}`,
+            `[子智能体] 向「${target.name}」发送任务消息${logSnippet ? `：${logSnippet}` : ''}`,
           )
-          const rec: BackgroundSubtaskRecord = {
-            taskId,
-            ownerNodeId: ownerId,
-            toolName: target.name,
-            nodeId: target.nodeId,
-            status: 'running',
-            startedAt: Date.now(),
-            promise: Promise.resolve({ ok: true }),
-          }
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
-          rec.promise = runNodeTask(target, isSubAgent, currentDepth, inputs, params, true, taskId).then((res) => {
-            rec.status = res.ok ? 'done' : 'error'
-            rec.finishedAt = Date.now()
-            rec.result = res
-            // 后台子智能体完成后，以「给父节点发消息」的方式把完成汇报写入父节点聊天记录并唤醒父节点
-            if (isSubAgent && ownerId && ownerId !== 'default') {
+          void runNodeTask(target, true, currentDepth, inputs, params).then((res) => {
+            // 子智能体完成后，以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
+            if (ownerId && ownerId !== 'default') {
               deliverChildReportToParent({
                 parentNodeId: ownerId,
                 parentSessionId: parentSid || undefined,
@@ -881,24 +830,20 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                 ok: res.ok,
               })
             }
-            return res
           })
-          bgMap.set(taskId, rec)
           return {
             ok: true,
-            background: true,
-            taskId,
             toolName: target.name,
-            status: 'running',
+            status: 'dispatched',
             ...(dispatchedSummary ? { dispatchedContent: dispatchedSummary } : {}),
-            hint: '已挂入后台执行；你可以继续其他操作、直接回复用户（请说明已派发给该子智能体的任务内容），或稍后调用 get_background_task / wait_background_tasks 查询与等待结果。',
+            hint: '已向该子智能体发送任务消息；它完成后会自动把结果发回你的对话并排队依次处理，你可以继续派发其他子智能体或先向用户说明当前进展。',
           }
         }
 
         host.pushLog(
-          `${isSubAgent ? '[子智能体]' : '[工具]'} 委派给「${target.name}」${logSnippet ? `：${logSnippet}` : '…'}`,
+          `[工具] 调用「${target.name}」${logSnippet ? `：${logSnippet}` : '…'}`,
         )
-        const res = await runNodeTask(target, isSubAgent, currentDepth, inputs, params, false)
+        const res = await runNodeTask(target, false, currentDepth, inputs, params)
         if (!res.ok) return { ok: false, error: res.error }
         return {
           ok: true,
@@ -908,80 +853,6 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           ...(res.audioUrl ? { audioUrl: res.audioUrl } : {}),
           text: res.text ?? '',
         }
-      },
-    })
-
-    tools.get_background_task = tool({
-      description:
-        '非阻塞查询挂在后台执行的子任务状态与结果；不传 taskId 时列出当前节点所有后台子任务概览。',
-      inputSchema: z.object({
-        taskId: z.string().optional().describe('可选：指定要查询的后台任务 taskId；省略则返回全部后台任务列表'),
-      }),
-      execute: async ({ taskId }) => {
-        if (taskId) {
-          const rec = bgMap.get(taskId)
-          if (!rec) return { ok: false, error: `未找到后台任务「${taskId}」` }
-          const elapsedSec = Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10
-          return {
-            ok: true,
-            taskId: rec.taskId,
-            toolName: rec.toolName,
-            status: rec.status,
-            elapsedSec,
-            ...(rec.result ? { result: rec.result } : {}),
-          }
-        }
-        const tasks = Array.from(bgMap.values()).map((rec) => ({
-          taskId: rec.taskId,
-          toolName: rec.toolName,
-          status: rec.status,
-          elapsedSec: Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10,
-          ...(rec.result?.error ? { error: rec.result.error } : {}),
-          ...(rec.result?.text ? { preview: rec.result.text.slice(0, 300) } : {}),
-        }))
-        return { ok: true, count: tasks.length, tasks }
-      },
-    })
-
-    tools.wait_background_tasks = tool({
-      description:
-        '等待一个或多个挂在后台的子任务完成并收集它们的完整结果；不传 taskIds 时等待当前所有运行中的后台子任务。',
-      inputSchema: z.object({
-        taskIds: z.array(z.string()).optional().describe('可选：要等待的后台任务 taskId 列表；省略则等待所有运行中的后台任务'),
-        timeoutSec: z
-          .number()
-          .min(1)
-          .max(600)
-          .optional()
-          .describe('可选：最长等待秒数（默认等待至全部完成）'),
-      }),
-      execute: async ({ taskIds, timeoutSec }) => {
-        const targets = taskIds?.length
-          ? taskIds.map((id) => bgMap.get(id)).filter((r): r is BackgroundSubtaskRecord => Boolean(r))
-          : Array.from(bgMap.values()).filter((r) => r.status === 'running')
-        if (targets.length === 0) {
-          return { ok: true, count: 0, results: [], message: '当前没有需要等待的后台子任务' }
-        }
-        host.pushLog(`[后台子任务] 等待 ${targets.length} 个后台任务完成…`)
-        const allPromise = Promise.all(targets.map((r) => r.promise))
-        if (timeoutSec && timeoutSec > 0) {
-          await Promise.race([
-            allPromise,
-            new Promise((resolve) => setTimeout(resolve, timeoutSec * 1000)),
-          ])
-        } else {
-          await allPromise
-        }
-        const results = targets.map((rec) => ({
-          taskId: rec.taskId,
-          toolName: rec.toolName,
-          status: rec.status,
-          elapsedSec: Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10,
-          ...(rec.result ?? {}),
-        }))
-        const doneCount = results.filter((r) => r.status !== 'running').length
-        host.updateLastLog(`[后台子任务] 等待结束：已完成 ${doneCount}/${results.length}`)
-        return { ok: true, count: results.length, completedCount: doneCount, results }
       },
     })
 
