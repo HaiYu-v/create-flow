@@ -8,16 +8,24 @@ import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import {
+  Copy,
+  FolderPlus,
   LayoutGrid,
   Map,
   Maximize2,
+  PanelRight,
   Plus,
   Redo2,
+  Search,
   Sparkles,
+  Trash2,
   Undo2,
   Workflow,
+  X,
 } from '@lucide/vue'
 import ActionBar from '@/components/ActionBar.vue'
+import CommandPalette from '@/components/CommandPalette.vue'
+import LoadingBar from '@/components/LoadingBar.vue'
 import SideNav from '@/components/SideNav.vue'
 import Inspector from '@/components/Inspector.vue'
 import JsonDialog from '@/components/JsonDialog.vue'
@@ -101,6 +109,7 @@ const flow = shallowRef<VueFlowStore | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
+const paletteOpen = ref(false)
 const activeView = ref<'canvas' | 'skills'>('canvas')
 /** 首运行：没确认过版本须知就先弹 */
 const welcomeOpen = ref(
@@ -270,6 +279,7 @@ useCanvasShortcuts({
   flow,
   settingsOpen,
   jsonOpen,
+  paletteOpen,
   menu,
   multiSelectedIds,
   copyToClipboard,
@@ -277,6 +287,27 @@ useCanvasShortcuts({
   requestDelete,
   requestDeleteMultiple,
 })
+
+function addNodeAtCenter(kind: NodeKind) {
+  const rect = canvas.value?.getBoundingClientRect()
+  const pos = projectPoint(
+    (rect?.left ?? 0) + (rect?.width ?? 800) / 2,
+    (rect?.top ?? 0) + (rect?.height ?? 600) / 2,
+  )
+  graph.captureHistorySnapshot()
+  const created = graph.addNode(kind, pos, true)
+  graph.requestFocus(created.id)
+}
+
+function groupSelectedNodes() {
+  if (multiSelectedIds.value.length < 2) return
+  graph.captureHistorySnapshot()
+  const grp = graph.groupNodes(multiSelectedIds.value)
+  if (grp) {
+    clearMultiSelection()
+    toast.push('success', '已创建节点组', grp.data.title)
+  }
+}
 
 function miniMapColor(node: { data?: { kind?: NodeKind } }) {
   const kind = node.data?.kind
@@ -381,6 +412,9 @@ const antdTheme = computed(() => {
 <template>
   <a-config-provider :locale="zhCN" :theme="antdTheme">
     <a-app class="h-screen">
+      <!-- 全局顶部加载进度条 -->
+      <LoadingBar />
+
       <div class="flex h-screen overflow-hidden bg-ui-950 text-ui-100">
         <!-- 左侧：导航与项目面板 -->
         <SideNav
@@ -491,12 +525,20 @@ const antdTheme = computed(() => {
                 </span>
               </div>
 
-              <!-- 画布右上工具条 -->
+              <!-- 画布右上浮动工具条 -->
               <div
-                class="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-lg border border-line bg-ui-850/95 p-0.5 shadow-float backdrop-blur"
+                class="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-xl bg-ui-850/90 p-1 shadow-float backdrop-blur-md"
               >
                 <button
-                  class="grid size-6 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
+                  class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-300 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  title="快捷命令面板 (Ctrl+K)"
+                  @click="paletteOpen = true"
+                >
+                  <Search :size="11" />
+                  <span class="mono text-[10px] text-ui-500">⌘K</span>
+                </button>
+                <button
+                  class="flex size-6 items-center justify-center rounded-lg text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
                   title="撤销 (Ctrl+Z)"
                   aria-label="撤销"
                   :disabled="!graph.canUndo"
@@ -505,7 +547,7 @@ const antdTheme = computed(() => {
                   <Undo2 :size="12" />
                 </button>
                 <button
-                  class="grid size-6 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
+                  class="flex size-6 items-center justify-center rounded-lg text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
                   title="重做 (Ctrl+Shift+Z / Ctrl+Y)"
                   aria-label="重做"
                   :disabled="!graph.canRedo"
@@ -514,7 +556,7 @@ const antdTheme = computed(() => {
                   <Redo2 :size="12" />
                 </button>
                 <button
-                  class="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-200 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                   title="添加节点"
                   @click="openAddMenu"
                 >
@@ -522,7 +564,7 @@ const antdTheme = computed(() => {
                   节点
                 </button>
                 <button
-                  class="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                   title="按 DAG 层级整理布局"
                   @click="tidy"
                 >
@@ -530,7 +572,7 @@ const antdTheme = computed(() => {
                   整理
                 </button>
                 <button
-                  class="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                   title="适应视图"
                   @click="fit"
                 >
@@ -538,14 +580,71 @@ const antdTheme = computed(() => {
                   适应
                 </button>
                 <button
-                  class="grid size-6 place-items-center rounded-md transition hover:bg-[var(--overlay-hover)]"
+                  class="flex size-6 items-center justify-center rounded-lg transition-colors hover:bg-[var(--overlay-hover)]"
                   :class="settings.showMinimap ? 'text-accent-hi' : 'text-ui-500'"
                   title="切换小地图"
                   @click="settings.showMinimap = !settings.showMinimap"
                 >
                   <Map :size="11" />
                 </button>
+                <button
+                  class="flex size-6 items-center justify-center rounded-lg transition-colors hover:bg-[var(--overlay-hover)]"
+                  :class="!settings.inspectorCollapsed ? 'text-accent-hi' : 'text-ui-500'"
+                  :title="settings.inspectorCollapsed ? '展开右侧属性栏' : '收起右侧属性栏'"
+                  @click="settings.toggleInspector()"
+                >
+                  <PanelRight :size="12" />
+                </button>
               </div>
+
+              <!-- 多选节点底部浮动批量操作条 -->
+              <Transition
+                enter-active-class="transition-[opacity,transform] duration-150 ease-out"
+                enter-from-class="opacity-0 translate-y-2"
+                leave-active-class="transition-[opacity,transform] duration-120 ease-out"
+                leave-to-class="opacity-0 translate-y-2"
+              >
+                <div
+                  v-if="multiSelectedIds.length > 1"
+                  class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-ui-850/95 px-2 py-1 shadow-float backdrop-blur-md"
+                >
+                  <span class="mono px-1.5 text-[11px] font-medium text-accent-hi">
+                    已选 {{ multiSelectedIds.length }} 项
+                  </span>
+                  <button
+                    type="button"
+                    class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-200 transition-colors hover:bg-[var(--overlay-hover)]"
+                    @click="groupSelectedNodes"
+                  >
+                    <FolderPlus :size="11" />
+                    <span>打组</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-200 transition-colors hover:bg-[var(--overlay-hover)]"
+                    @click="copyToClipboard(multiSelectedIds)"
+                  >
+                    <Copy :size="11" />
+                    <span>复制</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-danger transition-colors hover:bg-danger/15"
+                    @click="requestDeleteMultiple(multiSelectedIds)"
+                  >
+                    <Trash2 :size="11" />
+                    <span>删除</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="flex size-6 items-center justify-center rounded-lg text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    title="取消多选"
+                    @click="clearMultiSelection"
+                  >
+                    <X :size="11" />
+                  </button>
+                </div>
+              </Transition>
 
               <!-- 无打开流水线空态 -->
               <div
@@ -615,6 +714,13 @@ const antdTheme = computed(() => {
         </div>
 
         <!-- 全局弹窗与浮层 -->
+        <CommandPalette
+          v-model:open="paletteOpen"
+          @add-node="addNodeAtCenter"
+          @tidy="tidy"
+          @fit="fit"
+          @open-settings="settingsOpen = true"
+        />
         <JsonDialog :open="jsonOpen" @close="jsonOpen = false" />
         <SettingsModal v-model:open="settingsOpen" />
         <WelcomeDialog v-model:open="welcomeOpen" />

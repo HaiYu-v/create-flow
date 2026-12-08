@@ -317,11 +317,13 @@ const summary = computed(() => {
           <slot name="header-actions" />
 
           <button
-            class="nodrag nopan grid size-5 place-items-center rounded-md transition"
+            class="nodrag nopan flex size-5 items-center justify-center rounded-md transition-[opacity,background-color,color] duration-150"
             :class="
               locked
-                ? 'bg-warn/15 text-warn hover:bg-warn/25'
-                : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                ? 'bg-warn/15 text-warn opacity-100 hover:bg-warn/25'
+                : isSelected
+                  ? 'text-ui-400 opacity-100 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+                  : 'text-ui-500 opacity-0 group-hover:opacity-100 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
             "
             :title="locked ? '已锁定输出（点击解锁）' : '锁定输出（固定当前结果，不再重新生成）'"
             :aria-label="locked ? '解锁输出' : '锁定输出'"
@@ -333,7 +335,8 @@ const summary = computed(() => {
           </button>
 
           <button
-            class="nodrag nopan grid size-5 place-items-center rounded-md text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
+            class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-500 transition-[opacity,background-color,color] duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
+            :class="isSelected || running ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
             :title="locked ? '节点已锁定，请先解锁后再刷新' : '重新生成输出'"
             aria-label="重新生成输出"
             :disabled="task.status === 'running' || locked"

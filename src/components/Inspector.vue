@@ -7,6 +7,7 @@ import {
   Copy,
   HardDrive,
   Info,
+  PanelRightClose,
   Trash,
   TriangleExclamationPoint,
   Waypoints,
@@ -74,7 +75,7 @@ const issueCount = computed(() => graph.issueCount)
 const health = computed(() => {
   if (graph.nodes.length === 0) return { tone: 'idle' as const, label: '画布为空，先添加节点' }
   if (issueCount.value.errors > 0) {
-    return { tone: 'error' as const, label: ` 个必填输入未连接` }
+    return { tone: 'error' as const, label: `${issueCount.value.errors} 个必填输入未连接` }
   }
   return { tone: 'ok' as const, label: '校验通过，可以运行' }
 })
@@ -115,12 +116,16 @@ function duplicate() {
 </script>
 
 <template>
-  <aside class="flex w-[318px] shrink-0 flex-col bg-ui-900">
-    <!-- tabs -->
-    <div class="flex h-10 shrink-0 items-center gap-2 px-2.5">
+  <!-- 右侧属性检查器 -->
+  <aside
+    v-if="!settings.inspectorCollapsed"
+    class="flex w-[318px] shrink-0 flex-col bg-ui-900"
+  >
+    <!-- 顶部页签与收起按钮 -->
+    <div class="flex h-10 shrink-0 items-center gap-1.5 px-2.5">
       <div class="flex gap-0.5 rounded-lg bg-ui-950 p-0.5">
         <button
-          class="flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition"
+          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
           :class="tab === 'node' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'node'"
         >
@@ -128,7 +133,7 @@ function duplicate() {
           节点
         </button>
         <button
-          class="flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition"
+          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
           :class="tab === 'workflow' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'workflow'"
         >
@@ -136,7 +141,7 @@ function duplicate() {
           工作流
         </button>
         <button
-          class="flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition"
+          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
           :class="tab === 'cache' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'cache'"
         >
@@ -144,7 +149,17 @@ function duplicate() {
           缓存
         </button>
       </div>
-      <span class="mono ml-auto text-[10px] text-ui-600">ID {{ node?.id ?? '—' }}</span>
+      <span class="mono ml-auto text-[10px] text-ui-500">ID {{ node?.id ?? '—' }}</span>
+      <a-tooltip title="收起属性栏">
+        <button
+          type="button"
+          class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          aria-label="收起属性栏"
+          @click="settings.toggleInspector()"
+        >
+          <PanelRightClose :size="13" />
+        </button>
+      </a-tooltip>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto">

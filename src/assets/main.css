@@ -418,28 +418,30 @@
   box-shadow: none;
 }
 
-.vue-flow__handle {
-  width: 10px;
-  height: 10px;
-  min-width: 10px;
-  min-height: 10px;
-  z-index: 10;
-  border: 2px solid var(--color-ui-950);
-  background: var(--handle-color, var(--color-ui-400));
-  transition:
-    transform 0.12s ease,
-    box-shadow 0.12s ease;
-}
-.vue-flow__handle::after {
-  content: '';
-  position: absolute;
-  inset: -7px;
-  border-radius: 9999px;
-}
-.vue-flow__handle:hover {
-  transform: scale(1.3);
-  box-shadow: 0 0 0 4px rgb(255 255 255 / 0.14);
-}
+  .vue-flow__handle {
+    width: 10px;
+    height: 10px;
+    min-width: 10px;
+    min-height: 10px;
+    z-index: 10;
+    border: 2px solid var(--color-ui-950);
+    background: var(--handle-color, var(--color-ui-400));
+    transition:
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .vue-flow__handle::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+    border-radius: 9999px;
+  }
+  .vue-flow__handle:hover,
+  .vue-flow__handle.connectingfrom,
+  .vue-flow__handle.valid {
+    transform: scale(1.38);
+    box-shadow: 0 0 0 4px rgb(86 134 254 / 0.24);
+  }
 .vue-flow__handle-left {
   left: -5px;
 }
@@ -534,7 +536,7 @@
   }
 }
 .animate-rise {
-  animation: rise 0.16s ease-out both;
+  animation: rise 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes shimmer {
@@ -901,4 +903,14 @@ input[type='number'] {
     linear-gradient(#fff 0 0);
   mask-composite: exclude;
   animation: cf-node-glow-spin 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

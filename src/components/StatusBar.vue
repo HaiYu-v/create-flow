@@ -34,15 +34,16 @@ const dotClass = computed(() => {
 })
 
 const serverText = computed(() => {
-  if (settings.serverOnline === true) return 'ONLINE'
-  if (settings.serverOnline === false) return 'OFFLINE'
-  return 'REMOTE'
+  if (settings.serverOnline === true) return '服务在线'
+  if (settings.serverOnline === false) return '服务离线'
+  return '连接中'
 })
 const serverDot = computed(() => {
   if (settings.serverOnline === true) return 'bg-success'
   if (settings.serverOnline === false) return 'bg-danger'
   return 'bg-warn'
 })
+const errorLogCount = computed(() => task.logs.filter((l) => l.level === 'error').length)
 </script>
 
 <template>
@@ -73,16 +74,22 @@ const serverDot = computed(() => {
       <span class="mono text-ui-600">
         {{ graph.stats.nodes }} 节点 · {{ graph.stats.edges }} 连线
       </span>
-      <span class="flex items-center gap-1.5 text-ui-500">
+      <span class="flex items-center gap-1.5 text-ui-400">
         <span class="size-1.5 rounded-full" :class="serverDot" />
-        <span class="mono text-[9px] tracking-[0.06em]">{{ serverText }}</span>
+        <span class="text-[10.5px]">{{ serverText }}</span>
       </span>
       <button
-        class="flex items-center gap-1 rounded px-1 py-0.5 text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+        class="flex items-center justify-center gap-1 rounded-md px-1.5 py-0.5 text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
         @click="task.logOpen = !task.logOpen"
       >
         <Terminal :size="10" />
-        日志
+        <span>日志</span>
+        <span
+          v-if="errorLogCount > 0"
+          class="mono rounded bg-danger/20 px-1 text-[9.5px] font-medium text-danger"
+        >
+          {{ errorLogCount }}
+        </span>
         <ChevronUp
           :size="9"
           class="transition-transform"

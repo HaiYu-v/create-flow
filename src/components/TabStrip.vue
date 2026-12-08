@@ -147,33 +147,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- 顶部工作流标签栏（支持拖拽排序与中键关闭） -->
   <div ref="tabListRef" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2">
     <div
       v-for="tab in tabs.tabs"
       :key="tab.key"
       data-sortable-tab
       :data-locked="tab.locked ? 'true' : undefined"
-      class="group relative flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md border px-2 transition-colors"
+      class="group relative flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg px-2.5 transition-colors"
       :class="
         tab.key === tabs.activeKey
-          ? 'border-[var(--tab-active-border)] bg-[var(--tab-active-bg)] text-ui-100'
-          : 'border-transparent text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-200'
+          ? 'bg-[var(--tab-active-bg)] text-ui-100'
+          : 'text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-200'
       "
       :title="tab.title"
       @click="activate(tab.key)"
+      @auxclick.middle.prevent="closeTab(tab.key)"
       @contextmenu="onTabMenu($event, tab.key)"
     >
-      <Workflow
-        :size="11"
-        class="shrink-0"
-        :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
-      />
+      <span class="flex size-3.5 shrink-0 items-center justify-center">
+        <Workflow
+          :size="11"
+          :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
+        />
+      </span>
 
       <input
         v-if="renamingKey === tab.key"
         :ref="setRenameInput"
         v-model="renameValue"
-        class="h-5 w-[120px] rounded border border-line-strong bg-ui-900 px-1 text-[12px] text-ui-100 focus:border-accent/60 focus:outline-none"
+        class="h-5 w-[120px] rounded bg-ui-900 px-1.5 text-[12px] text-ui-100 focus:outline-none"
         spellcheck="false"
         @click.stop
         @keydown.enter.prevent="submitRename"
@@ -189,8 +192,13 @@ onBeforeUnmount(() => {
       </span>
 
       <button
-        class="grid size-4 shrink-0 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100"
-        :title="tab.locked ? '解锁标签' : '关闭标签'"
+        class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition-[opacity,background-color,color] hover:bg-[var(--overlay-strong)] hover:text-ui-100"
+        :class="
+          tab.locked || tab.key === tabs.activeKey
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100'
+        "
+        :title="tab.locked ? '解锁标签' : '关闭标签（或中键点击）'"
         @click.stop="tab.locked ? tabs.toggleLock(tab.key) : closeTab(tab.key)"
       >
         <Lock v-if="tab.locked" :size="9" />

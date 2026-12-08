@@ -25,6 +25,7 @@ export function useCanvasShortcuts(opts: {
   flow: ShallowRef<VueFlowStore | null>
   settingsOpen: Ref<boolean>
   jsonOpen: Ref<boolean>
+  paletteOpen?: Ref<boolean>
   menu: Ref<MenuState | null>
   multiSelectedIds: Ref<string[]>
   copyToClipboard: (ids: string[]) => void
@@ -58,7 +59,8 @@ export function useCanvasShortcuts(opts: {
       !opts.flow.value ||
       opts.settingsOpen.value ||
       confirm.open ||
-      opts.jsonOpen.value
+      opts.jsonOpen.value ||
+      opts.paletteOpen?.value
     ) {
       stopPanLoop()
       return
@@ -110,9 +112,16 @@ export function useCanvasShortcuts(opts: {
   function onKeydown(event: KeyboardEvent) {
     if (opts.settingsOpen.value) return
     if (confirm.open) return
-    if (opts.menu.value && event.key !== 'Escape') return
     const meta = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
+
+    if (meta && key === 'k' && opts.paletteOpen) {
+      event.preventDefault()
+      opts.paletteOpen.value = !opts.paletteOpen.value
+      return
+    }
+    if (opts.paletteOpen?.value) return
+    if (opts.menu.value && event.key !== 'Escape') return
 
     if (meta && key === 'enter') {
       event.preventDefault()

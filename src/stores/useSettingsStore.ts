@@ -82,6 +82,7 @@ interface Persisted {
   showGrid: boolean
   showMinimap: boolean
   panelCollapsed: boolean
+  inspectorCollapsed: boolean
   nodeFontSize: number
   agentSubtaskConcurrency: number
   autoCompactTokens: number
@@ -390,6 +391,7 @@ function load(): Persisted {
     showGrid: true,
     showMinimap: true,
     panelCollapsed: false,
+    inspectorCollapsed: false,
     nodeFontSize: 14,
     agentSubtaskConcurrency: 5,
     autoCompactTokens: 32000,
@@ -425,6 +427,7 @@ function load(): Persisted {
       showGrid: parsed.showGrid !== false,
       showMinimap: parsed.showMinimap !== false,
       panelCollapsed: parsed.panelCollapsed === true,
+      inspectorCollapsed: parsed.inspectorCollapsed === true,
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
       agentSubtaskConcurrency: clampSubtaskConcurrency(parsed.agentSubtaskConcurrency),
       autoCompactTokens: clampAutoCompactTokens(parsed.autoCompactTokens),
@@ -453,6 +456,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const showGrid = ref(initial.showGrid)
   const showMinimap = ref(initial.showMinimap)
   const panelCollapsed = ref(initial.panelCollapsed)
+  const inspectorCollapsed = ref(initial.inspectorCollapsed)
   const nodeFontSize = ref(initial.nodeFontSize)
   const agentSubtaskConcurrency = ref(initial.agentSubtaskConcurrency)
   const autoCompactTokens = ref(initial.autoCompactTokens)
@@ -527,6 +531,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showGrid: showGrid.value,
       showMinimap: showMinimap.value,
       panelCollapsed: panelCollapsed.value,
+      inspectorCollapsed: inspectorCollapsed.value,
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
       agentSubtaskConcurrency: clampSubtaskConcurrency(agentSubtaskConcurrency.value),
       autoCompactTokens: clampAutoCompactTokens(autoCompactTokens.value),
@@ -557,6 +562,7 @@ export const useSettingsStore = defineStore('settings', () => {
       if (typeof saved.showGrid === 'boolean') showGrid.value = saved.showGrid
       if (typeof saved.showMinimap === 'boolean') showMinimap.value = saved.showMinimap
       if (typeof saved.panelCollapsed === 'boolean') panelCollapsed.value = saved.panelCollapsed
+      if (typeof saved.inspectorCollapsed === 'boolean') inspectorCollapsed.value = saved.inspectorCollapsed
       if (typeof saved.nodeFontSize === 'number') {
         nodeFontSize.value = clampNodeFontSize(saved.nodeFontSize)
       }
@@ -718,6 +724,7 @@ export const useSettingsStore = defineStore('settings', () => {
       showGrid,
       showMinimap,
       panelCollapsed,
+      inspectorCollapsed,
       nodeFontSize,
       agentSubtaskConcurrency,
       autoCompactTokens,
@@ -750,6 +757,10 @@ export const useSettingsStore = defineStore('settings', () => {
     panelCollapsed.value = !panelCollapsed.value
   }
 
+  function toggleInspector() {
+    inspectorCollapsed.value = !inspectorCollapsed.value
+  }
+
   return {
     baseUrl,
     normalizedUrl,
@@ -759,6 +770,7 @@ export const useSettingsStore = defineStore('settings', () => {
     showGrid,
     showMinimap,
     panelCollapsed,
+    inspectorCollapsed,
     nodeFontSize,
     agentSubtaskConcurrency,
     autoCompactTokens,
@@ -801,6 +813,7 @@ export const useSettingsStore = defineStore('settings', () => {
     checking,
     hydrateFromDb,
     toggleCollapsed,
+    toggleInspector,
   }
 })
 
