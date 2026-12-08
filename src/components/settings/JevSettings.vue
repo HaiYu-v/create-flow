@@ -206,6 +206,7 @@ function cancelEditTemplate() {
 
 function applyDraftScale(n: 3 | 5 | 10) {
   if (!editingTpl.value) return
+  editingTpl.value.maxScore = n
   editingTpl.value.levels = [...SCORE_SCALES[n]]
   editingTpl.value.minScore = n === 3 ? 2 : n === 5 ? 3.5 : 7
 }
@@ -580,12 +581,22 @@ function templateSummary(tpl: JevJudgeTemplate): string {
 
         <!-- 打分模式：连续期望分 + 评分标准 + 及格分 -->
         <div v-else-if="editingTpl.mode !== 'multi'" class="space-y-2">
-          <div class="flex items-center justify-between">
-            <label class="text-[11px] text-ui-300">评分刻度（从低到高）</label>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <label class="text-[11px] text-ui-300">满分基准</label>
+              <a-input-number
+                v-model:value="editingTpl.maxScore"
+                :min="2"
+                :max="1000"
+                :step="1"
+                size="small"
+                class="mono w-16"
+              />
+            </div>
             <div class="flex items-center gap-1">
-              <a-button size="small" type="text" @click="applyDraftScale(3)">3分制</a-button>
-              <a-button size="small" type="text" @click="applyDraftScale(5)">5分制</a-button>
-              <a-button size="small" type="text" @click="applyDraftScale(10)">10分制</a-button>
+              <a-button size="small" type="text" @click="applyDraftScale(3)">3分</a-button>
+              <a-button size="small" type="text" @click="applyDraftScale(5)">5分</a-button>
+              <a-button size="small" type="text" @click="applyDraftScale(10)">10分</a-button>
               <a-button size="small" type="link" @click="addDraftLevel">加一档</a-button>
             </div>
           </div>
@@ -618,13 +629,13 @@ function templateSummary(tpl: JevJudgeTemplate): string {
             <span class="shrink-0 text-[11px] text-ui-400">及格分</span>
             <a-slider
               v-model:value="editingTpl.minScore"
-              :min="1"
-              :max="Math.max(2, editingTpl.levels?.length ?? 5)"
-              :step="0.1"
+              :min="0"
+              :max="Math.max(2, editingTpl.maxScore ?? editingTpl.levels?.length ?? 5)"
+              :step="(editingTpl.maxScore ?? 5) >= 20 ? 0.5 : 0.1"
               class="my-0 flex-1"
             />
-            <span class="mono w-14 shrink-0 text-right text-[11px] text-ui-200">
-              ≥ {{ (editingTpl.minScore ?? 3.5).toFixed(1) }} / {{ Math.max(2, editingTpl.levels?.length ?? 5) }}
+            <span class="mono w-16 shrink-0 text-right text-[11px] text-ui-200">
+              ≥ {{ editingTpl.minScore ?? 3.5 }} / {{ Math.max(2, editingTpl.maxScore ?? editingTpl.levels?.length ?? 5) }}
             </span>
           </div>
         </div>

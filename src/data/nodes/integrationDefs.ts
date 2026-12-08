@@ -175,8 +175,9 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'templateId', label: '模板', kind: 'text', default: '' },
       { key: 'mode', label: '判断模式', kind: 'select', default: 'score', options: ['score', 'choice', 'multi'] },
       { key: 'instructions', label: '判断问题', kind: 'textarea', rows: 2, default: '', placeholder: '例如：综合画质、构图与无水印程度为该素材打分' },
-      { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
-      { key: 'minScore', label: '及格分', kind: 'number', default: 3.5, min: 1, max: 10, step: 0.5 },
+      { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },
+      { key: 'maxScore', label: '满分基准', kind: 'number', default: 5, min: 2, max: 1000, step: 1 },
+      { key: 'minScore', label: '及格分', kind: 'number', default: 3.5, min: 0, max: 1000, step: 0.5 },
       { key: 'topK', label: 'Top N', kind: 'number', default: 0, min: 0, max: 100, step: 1 },
       {
         key: 'criteriaJson',

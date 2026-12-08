@@ -43,6 +43,7 @@ export interface JevTemplateQuestion {
   type: 'noul' | 'choice' | 'score'
   instructions: string
   threshold?: number
+  maxScore?: number
   minScore?: number
   weight?: number
   required?: boolean
@@ -57,6 +58,7 @@ export interface JevJudgeTemplate {
   mode: 'score' | 'choice' | 'multi' | 'noul'
   instructions?: string
   threshold?: number
+  maxScore?: number
   minScore?: number
   topK?: number
   criteria?: Array<{ key: string; description: string }>
@@ -200,7 +202,10 @@ function normalizeJevTemplates(raw?: unknown): JevJudgeTemplate[] {
       ...(typeof rec.threshold === 'number' && Number.isFinite(rec.threshold)
         ? { threshold: Math.max(0, Math.min(1, rec.threshold)) }
         : {}),
-      ...(typeof rec.minScore === 'number' && Number.isFinite(rec.minScore) && rec.minScore > 0
+      ...(typeof rec.maxScore === 'number' && Number.isFinite(rec.maxScore) && rec.maxScore >= 2
+        ? { maxScore: rec.maxScore }
+        : {}),
+      ...(typeof rec.minScore === 'number' && Number.isFinite(rec.minScore) && rec.minScore >= 0
         ? { minScore: rec.minScore }
         : {}),
       ...(typeof rec.topK === 'number' && Number.isFinite(rec.topK) && rec.topK >= 0

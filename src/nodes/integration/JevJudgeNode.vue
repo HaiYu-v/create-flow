@@ -156,17 +156,32 @@ const scoreLevels = computed<string[]>(() => {
   return SCORE_SCALES[5]
 })
 
-const scoreMax = computed(() => Math.max(2, scoreLevels.value.length))
+const scoreMax = computed<number>({
+  get: () => {
+    const raw = Number(props.data.widgets?.maxScore)
+    if (Number.isFinite(raw) && raw >= 2) return Math.min(1000, raw)
+    return Math.max(2, scoreLevels.value.length)
+  },
+  set: (val) => {
+    const prev = scoreMax.value || 5
+    const next = Math.max(2, Math.min(1000, Number(val) || 5))
+    graph.updateWidget(props.id, 'maxScore', next)
+    // 按原及格比例平滑缩放及格分，避免越界
+    const ratio = prev > 0 ? minScore.value / prev : 0.7
+    const scaled = Math.round(next * ratio * 10) / 10
+    graph.updateWidget(props.id, 'minScore', Math.max(0, Math.min(next, scaled)))
+  },
+})
 
 const minScore = computed<number>({
   get: () => {
     const n = Number(props.data.widgets?.minScore ?? 3.5)
     return Number.isFinite(n)
-      ? Math.max(1, Math.min(scoreMax.value, n))
-      : Math.min(3.5, scoreMax.value)
+      ? Math.max(0, Math.min(scoreMax.value, n))
+      : Math.round(scoreMax.value * 0.7 * 10) / 10
   },
   set: (val) =>
-    graph.updateWidget(props.id, 'minScore', Math.max(1, Math.min(scoreMax.value, val))),
+    graph.updateWidget(props.id, 'minScore', Math.max(0, Math.min(scoreMax.value, val))),
 })
 
 const topK = computed<number>({
@@ -218,9 +233,14 @@ const hasGlobalKey = computed(() => {
 })
 
 /* ---------- 打分分档行内编辑 ---------- */
-function applyQuickScale(n: 3 | 5 | 10) {
-  graph.updateWidget(props.id, 'levelsJson', JSON.stringify(SCORE_SCALES[n]))
-  graph.updateWidget(props.id, 'minScore', n === 3 ? 2 : n === 5 ? 3.5 : 7)
+function applyQuickScale(n: 5 | 10 | 100) {
+  graph.updateWidget(props.id, 'maxScore', n)
+  if (n === 5) {
+    graph.updateWidget(props.id, 'levelsJson', JSON.stringify(SCORE_SCALES[5]))
+    graph.updateWidget(props.id, 'minScore', 3.5)
+  } else {
+    graph.updateWidget(props.id, 'minScore', Math.round(n * 0.7))
+  }
 }
 
 function updateLevel(idx: number, val: string) {
@@ -299,6 +319,41 @@ function toggleDimPassValue(idx: number, key: string) {
   updateDim(idx, { passValues: next })
 }
 
+function updateDimChoice(
+  dimIdx: number,
+  optIdx: number,
+  field: 'key' | 'description',
+  val: string,
+) {
+  const q = multiQuestions.value[dimIdx]
+  if (!q) return
+  const list = [...(q.criteria ?? [])]
+  const oldKey = list[optIdx]?.key
+  list[optIdx] = { ...list[optIdx], [field]: val }
+  const patch: Partial<JevTemplateQuestion> = { criteria: list }
+  if (field === 'key' && oldKey && q.passValues?.includes(oldKey)) {
+    patch.passValues = q.passValues.map((k) => (k === oldKey ? val : k))
+  }
+  updateDim(dimIdx, patch)
+}
+
+function addDimChoice(dimIdx: number) {
+  const q = multiQuestions.value[dimIdx]
+  if (!q) return
+  const list = [...(q.criteria ?? [])]
+  list.push({ key: `选项${list.length + 1}`, description: '' })
+  updateDim(dimIdx, { criteria: list })
+}
+
+function removeDimChoice(dimIdx: number, optIdx: number) {
+  const q = multiQuestions.value[dimIdx]
+  if (!q || !q.criteria || q.criteria.length <= 2) return
+  const removedKey = q.criteria[optIdx]?.key
+  const nextCriteria = q.criteria.filter((_, i) => i !== optIdx)
+  const nextPass = (q.passValues ?? []).filter((k) => k !== removedKey)
+  updateDim(dimIdx, { criteria: nextCriteria, passValues: nextPass })
+}
+
 function addDim() {
   const idx = multiQuestions.value.length + 1
   const next: JevTemplateQuestion[] = [
@@ -328,6 +383,25 @@ function removeDim(idx: number) {
   }
 }
 
+function toggleDimExpand(idx: number) {
+  if (expandedDimIdx.value === idx) {
+    expandedDimIdx.value = null
+    return
+  }
+  const q = multiQuestions.value[idx]
+  if (q && q.type !== 'score' && (!q.criteria || q.criteria.length < 2)) {
+    updateDim(idx, {
+      type: 'choice',
+      criteria: [
+        { key: '通过', description: '符合要求' },
+        { key: '不通过', description: '不符合要求' },
+      ],
+      passValues: ['通过'],
+    })
+  }
+  expandedDimIdx.value = idx
+}
+
 /* ---------- 模板套用 & 存为模板 ---------- */
 function applyTemplate(tpl: JevJudgeTemplate) {
   const mappedMode: JevUiMode =
@@ -339,6 +413,11 @@ function applyTemplate(tpl: JevJudgeTemplate) {
   }
   if (typeof tpl.threshold === 'number') {
     graph.updateWidget(props.id, 'threshold', tpl.threshold)
+  }
+  if (typeof tpl.maxScore === 'number') {
+    graph.updateWidget(props.id, 'maxScore', tpl.maxScore)
+  } else if (Array.isArray(tpl.levels) && tpl.levels.length >= 2) {
+    graph.updateWidget(props.id, 'maxScore', tpl.levels.length)
   }
   if (typeof tpl.minScore === 'number') {
     graph.updateWidget(props.id, 'minScore', tpl.minScore)
@@ -371,6 +450,7 @@ function saveCurrentAsTemplate() {
     mode: mode.value,
     instructions: instructions.value,
     threshold: threshold.value,
+    maxScore: scoreMax.value,
     minScore: minScore.value,
     topK: topK.value,
     criteria: choiceOptions.value,
@@ -642,21 +722,32 @@ const resultPercent = computed(() => {
           />
 
           <div class="flex items-center justify-between gap-1.5">
-            <div class="flex items-center gap-0.5 rounded-lg bg-[var(--overlay-faint)] p-0.5">
-              <button
-                v-for="n in ([3, 5, 10] as const)"
-                :key="n"
-                type="button"
-                class="rounded-md px-1.5 py-0.5 text-[10px] transition-colors"
-                :class="
-                  scoreMax === n
-                    ? 'bg-accent/20 font-medium text-accent-hi'
-                    : 'text-ui-400 hover:text-ui-200'
-                "
-                @click="applyQuickScale(n)"
-              >
-                {{ n }}分
-              </button>
+            <div class="flex items-center gap-1">
+              <span class="text-[10.5px] text-ui-400">满分</span>
+              <a-input-number
+                v-model:value="scoreMax"
+                :min="2"
+                :max="1000"
+                :step="1"
+                size="small"
+                class="mono w-16"
+              />
+              <div class="flex items-center gap-0.5 rounded-lg bg-[var(--overlay-faint)] p-0.5">
+                <button
+                  v-for="n in ([5, 10, 100] as const)"
+                  :key="n"
+                  type="button"
+                  class="rounded-md px-1.5 py-0.5 text-[10px] transition-colors"
+                  :class="
+                    scoreMax === n
+                      ? 'bg-accent/20 font-medium text-accent-hi'
+                      : 'text-ui-400 hover:text-ui-200'
+                  "
+                  @click="applyQuickScale(n)"
+                >
+                  {{ n }}
+                </button>
+              </div>
             </div>
             <button
               type="button"
@@ -705,9 +796,15 @@ const resultPercent = computed(() => {
 
           <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1.5">
             <span class="shrink-0 text-[10.5px] text-ui-400">及格</span>
-            <a-slider v-model:value="minScore" :min="1" :max="scoreMax" :step="0.1" class="my-0 flex-1" />
-            <span class="mono w-10 shrink-0 text-right text-[11px] font-medium text-ui-100">
-              {{ minScore.toFixed(1) }}/{{ scoreMax }}
+            <a-slider
+              v-model:value="minScore"
+              :min="0"
+              :max="scoreMax"
+              :step="scoreMax >= 20 ? 0.5 : 0.1"
+              class="my-0 flex-1"
+            />
+            <span class="mono w-14 shrink-0 text-right text-[11px] font-medium text-ui-100">
+              {{ minScore }}/{{ scoreMax }}
             </span>
           </div>
         </template>
@@ -772,7 +869,7 @@ const resultPercent = computed(() => {
               <!-- 维度摘要行（点击就地展开） -->
               <div
                 class="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 transition-colors hover:bg-[var(--overlay-hover)]"
-                @click="expandedDimIdx = expandedDimIdx === idx ? null : idx"
+                @click="toggleDimExpand(idx)"
               >
                 <div class="flex min-w-0 items-center gap-1.5">
                   <span
@@ -833,30 +930,45 @@ const resultPercent = computed(() => {
                   @update:value="(v: string) => updateDim(idx, { instructions: v })"
                 />
 
-                <div class="flex items-center justify-between gap-2 text-[10.5px] text-ui-400">
-                  <div class="flex items-center gap-1">
-                    <span>权重</span>
-                    <a-input-number
-                      :value="q.weight ?? 1"
-                      :min="1"
-                      :max="10"
-                      size="small"
-                      class="w-12"
-                      @update:value="(v: number | null) => updateDim(idx, { weight: Number(v) || 1 })"
-                    />
-                  </div>
-                  <div v-if="q.type === 'score'" class="flex items-center gap-1">
-                    <span>及格</span>
-                    <a-input-number
-                      :value="q.minScore ?? 3.2"
-                      :min="1"
-                      :max="Math.max(2, (q.levels ?? []).length || 5)"
-                      :step="0.2"
-                      size="small"
-                      class="w-14"
-                      @update:value="(v: number | null) => updateDim(idx, { minScore: Number(v) || 3 })"
-                    />
-                  </div>
+                <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-ui-400">
+                  <a-tooltip title="计算综合总分时的占比权重，数值越大该维度影响越大">
+                    <div class="flex items-center gap-1">
+                      <span>权重</span>
+                      <a-input-number
+                        :value="q.weight ?? 1"
+                        :min="1"
+                        :max="10"
+                        size="small"
+                        class="w-12"
+                        @update:value="(v: number | null) => updateDim(idx, { weight: Number(v) || 1 })"
+                      />
+                    </div>
+                  </a-tooltip>
+                  <template v-if="q.type === 'score'">
+                    <div class="flex items-center gap-1">
+                      <span>满分</span>
+                      <a-input-number
+                        :value="q.maxScore ?? ((q.levels ?? []).length || 5)"
+                        :min="2"
+                        :max="1000"
+                        size="small"
+                        class="w-14"
+                        @update:value="(v: number | null) => updateDim(idx, { maxScore: Math.max(2, Number(v) || 5) })"
+                      />
+                    </div>
+                    <div class="flex items-center gap-1">
+                      <span>及格</span>
+                      <a-input-number
+                        :value="q.minScore ?? 3.2"
+                        :min="0"
+                        :max="q.maxScore ?? ((q.levels ?? []).length || 5)"
+                        :step="0.5"
+                        size="small"
+                        class="w-14"
+                        @update:value="(v: number | null) => updateDim(idx, { minScore: Math.max(0, Number(v) || 0) })"
+                      />
+                    </div>
+                  </template>
                   <button
                     type="button"
                     class="rounded-md px-1.5 py-0.5 text-[10px] transition-colors"
@@ -865,30 +977,63 @@ const resultPercent = computed(() => {
                         ? 'bg-accent/20 text-accent-hi'
                         : 'bg-[var(--overlay-faint)] text-ui-400'
                     "
+                    title="开启后该维度不达标直接淘汰"
                     @click="updateDim(idx, { required: q.required === false })"
                   >
                     {{ q.required !== false ? '必过' : '可选' }}
                   </button>
                 </div>
 
-                <div
-                  v-if="q.type !== 'score' && q.criteria && q.criteria.length > 0"
-                  class="flex flex-wrap items-center gap-1"
-                >
-                  <span class="text-[10px] text-ui-400">通过项：</span>
-                  <button
-                    v-for="opt in q.criteria"
-                    :key="opt.key"
-                    type="button"
-                    class="rounded px-1.5 py-0.5 text-[10px] transition-colors"
-                    :class="
-                      (q.passValues ?? []).includes(opt.key)
-                        ? 'bg-success/20 text-success'
-                        : 'bg-[var(--overlay-faint)] text-ui-400'
-                    "
-                    @click="toggleDimPassValue(idx, opt.key)"
+                <!-- 选项型维度：行内自定义选项 + 勾选算通过 -->
+                <div v-if="q.type !== 'score'" class="flex flex-col gap-1">
+                  <div
+                    v-for="(opt, optIdx) in q.criteria ?? []"
+                    :key="optIdx"
+                    class="flex items-center gap-1"
                   >
-                    {{ opt.key }}
+                    <button
+                      type="button"
+                      class="flex h-5 shrink-0 items-center justify-center rounded px-1 text-[9.5px] transition-colors"
+                      :class="
+                        (q.passValues ?? []).includes(opt.key)
+                          ? 'bg-success/20 text-success'
+                          : 'bg-[var(--overlay-faint)] text-ui-500'
+                      "
+                      title="点击切换该选项是否算作通过"
+                      @click="toggleDimPassValue(idx, opt.key)"
+                    >
+                      过
+                    </button>
+                    <a-input
+                      :value="opt.key"
+                      size="small"
+                      class="w-16 shrink-0"
+                      placeholder="选项"
+                      @update:value="(v: string) => updateDimChoice(idx, optIdx, 'key', v)"
+                    />
+                    <a-input
+                      :value="opt.description"
+                      size="small"
+                      class="min-w-0 flex-1"
+                      placeholder="说明"
+                      @update:value="(v: string) => updateDimChoice(idx, optIdx, 'description', v)"
+                    />
+                    <button
+                      type="button"
+                      class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
+                      :disabled="(q.criteria?.length ?? 0) <= 2"
+                      @click="removeDimChoice(idx, optIdx)"
+                    >
+                      <Trash2 :size="10" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="flex h-5 items-center justify-center gap-1 rounded bg-[var(--overlay-faint)] text-[10px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    @click="addDimChoice(idx)"
+                  >
+                    <Plus :size="10" />
+                    <span>添加选项</span>
                   </button>
                 </div>
               </div>

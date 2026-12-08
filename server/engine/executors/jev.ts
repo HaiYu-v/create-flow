@@ -20,6 +20,7 @@ export interface JevMultiQuestion {
   type: 'noul' | 'choice' | 'score'
   instructions: string
   threshold?: number
+  maxScore?: number
   minScore?: number
   weight?: number
   required?: boolean
@@ -77,6 +78,7 @@ export interface JevEvalOptions {
   mode: JevMode
   instructions?: string
   threshold?: number
+  maxScore?: number
   minScore?: number
   topK?: number
   choiceOptions?: ChoiceOption[]
@@ -220,7 +222,9 @@ export function parseMultiQuestions(raw: string): JevMultiQuestion[] {
         ? Math.max(0, Math.min(1, thresholdNum))
         : undefined
       const minScoreNum = Number(obj.minScore)
-      const minScore = Number.isFinite(minScoreNum) && minScoreNum > 0 ? minScoreNum : undefined
+      const minScore = Number.isFinite(minScoreNum) && minScoreNum >= 0 ? minScoreNum : undefined
+      const maxScoreNum = Number(obj.maxScore)
+      const maxScore = Number.isFinite(maxScoreNum) && maxScoreNum >= 2 ? maxScoreNum : undefined
       const weightNum = Number(obj.weight)
       const weight = Number.isFinite(weightNum) && weightNum > 0 ? weightNum : 1
       const required = obj.required === false ? false : true
@@ -245,6 +249,7 @@ export function parseMultiQuestions(raw: string): JevMultiQuestion[] {
         type,
         instructions,
         ...(threshold !== undefined ? { threshold } : {}),
+        ...(maxScore !== undefined ? { maxScore } : {}),
         ...(minScore !== undefined ? { minScore } : {}),
         weight,
         required,
@@ -586,16 +591,26 @@ function buildQuestionDef(q: JevMultiQuestion): Record<string, unknown> {
 }
 
 /**
- * 从 score 响应计算 1..N 的连续期望分值与 0..100 百分制分值
+ * 从 score 响应计算 0..targetMax 的连续期望分值与 0..100 百分制分值
+ * 支持任意自定义满分基准（如 5 / 10 / 21 / 30 / 100）
  */
 function computeContinuousScore(
   levels: string[],
   rawScore: unknown,
   probabilities?: Record<string, number>,
+  customMaxScore?: number,
 ): { expectedScore: number; maxScore: number; score100: number; bestLevel: string } {
-  const maxScore = Math.max(2, levels.length)
+  const levelCount = Math.max(2, levels.length)
+  const targetMax =
+    customMaxScore !== undefined && Number.isFinite(customMaxScore) && customMaxScore >= 2
+      ? round2(customMaxScore)
+      : levelCount
 
-  // 1. 优先用概率分布计算精确期望分（1 ~ maxScore）
+  let ratio = 0
+  let bestLevel = levels[0] ?? '1'
+
+  // 1. 优先用概率分布计算精确期望比例（0 ~ 1）
+  let usedProbs = false
   if (probabilities && Object.keys(probabilities).length > 0) {
     let weightedSum = 0
     let probSum = 0
@@ -605,7 +620,7 @@ function computeContinuousScore(
       const lvl = levels[i]
       const p = Number(probabilities[lvl] ?? probabilities[String(i)] ?? probabilities[String(i + 1)] ?? 0)
       if (Number.isFinite(p) && p >= 0) {
-        weightedSum += p * (i + 1)
+        weightedSum += p * (i / (levelCount - 1))
         probSum += p
         if (p > bestProb) {
           bestProb = p
@@ -614,49 +629,43 @@ function computeContinuousScore(
       }
     }
     if (probSum > 0.01) {
-      const expectedScore = round2(weightedSum / probSum)
-      const score100 = round1(((expectedScore - 1) / (maxScore - 1)) * 100)
-      return {
-        expectedScore,
-        maxScore,
-        score100: Math.max(0, Math.min(100, score100)),
-        bestLevel: levels[bestIdx] ?? String(bestIdx + 1),
-      }
+      ratio = Math.max(0, Math.min(1, weightedSum / probSum))
+      bestLevel = levels[bestIdx] ?? String(bestIdx + 1)
+      usedProbs = true
     }
   }
 
-  // 2. 其次用 API 返回的数值期望分（Gemini Decisions 通常返回 0..N-1 或 0..1 或 1..N）
-  if (typeof rawScore === 'number' && Number.isFinite(rawScore)) {
-    let expectedScore: number
-    if (rawScore >= 0 && rawScore <= maxScore - 1) {
-      // 0-based expected index -> 1..maxScore
-      expectedScore = round2(rawScore + 1)
-    } else if (rawScore > maxScore - 1 && rawScore <= maxScore) {
-      expectedScore = round2(rawScore)
+  // 2. 其次用 API 返回的数值期望分
+  if (!usedProbs && typeof rawScore === 'number' && Number.isFinite(rawScore)) {
+    if (rawScore >= 0 && rawScore <= levelCount - 1) {
+      ratio = rawScore / (levelCount - 1)
+    } else if (rawScore > levelCount - 1 && rawScore <= levelCount) {
+      ratio = (rawScore - 1) / (levelCount - 1)
     } else {
-      expectedScore = round2(Math.max(1, Math.min(maxScore, rawScore)))
+      ratio = Math.max(0, Math.min(1, rawScore / targetMax))
     }
-    const idx = Math.max(0, Math.min(maxScore - 1, Math.round(expectedScore) - 1))
-    const score100 = round1(((expectedScore - 1) / (maxScore - 1)) * 100)
-    return {
-      expectedScore,
-      maxScore,
-      score100: Math.max(0, Math.min(100, score100)),
-      bestLevel: levels[idx] ?? String(idx + 1),
-    }
+    const idx = Math.max(0, Math.min(levelCount - 1, Math.round(ratio * (levelCount - 1))))
+    bestLevel = levels[idx] ?? String(idx + 1)
+  } else if (!usedProbs) {
+    const strVal = String(rawScore ?? '').trim()
+    const idx = levels.indexOf(strVal)
+    const resolvedIdx = idx >= 0 ? idx : 0
+    ratio = resolvedIdx / (levelCount - 1)
+    bestLevel = levels[resolvedIdx] ?? strVal
   }
 
-  // 3. 字符串档位兜底
-  const strVal = String(rawScore ?? '').trim()
-  const idx = levels.indexOf(strVal)
-  const resolvedIdx = idx >= 0 ? idx : 0
-  const expectedScore = resolvedIdx + 1
-  const score100 = round1((resolvedIdx / (maxScore - 1)) * 100)
+  const score100 = round1(Math.max(0, Math.min(100, ratio * 100)))
+  // 若自定义满分与档位数一致（如 5 档 5 分制），保留 1..targetMax 习惯；否则按 0..targetMax 比例缩放
+  const expectedScore =
+    customMaxScore !== undefined && Math.abs(targetMax - levelCount) > 0.01
+      ? round1(ratio * targetMax)
+      : round2(1 + ratio * (targetMax - 1))
+
   return {
     expectedScore,
-    maxScore,
-    score100: Math.max(0, Math.min(100, score100)),
-    bestLevel: levels[resolvedIdx] ?? strVal,
+    maxScore: targetMax,
+    score100,
+    bestLevel,
   }
 }
 
@@ -665,6 +674,7 @@ function evaluateSingleAnswer(
   answer: Record<string, unknown>,
   defaultThreshold: number,
   defaultMinScore?: number,
+  defaultMaxScore?: number,
 ): JevDimensionResult {
   const label = q.label || q.key
   const required = q.required !== false
@@ -752,6 +762,7 @@ function evaluateSingleAnswer(
     levels,
     rawScore,
     probabilities,
+    q.maxScore ?? defaultMaxScore,
   )
 
   const resolvedMinScore =
@@ -796,6 +807,7 @@ export async function runJevSingleEvaluation(
     mode,
     instructions = '',
     threshold: rawTh = 0.6,
+    maxScore,
     minScore,
     choiceOptions = [],
     scoreLevels = [],
@@ -829,6 +841,7 @@ export async function runJevSingleEvaluation(
       type: mode,
       instructions: instructions.trim(),
       threshold,
+      ...(maxScore !== undefined ? { maxScore } : {}),
       ...(minScore !== undefined ? { minScore } : {}),
       weight: 1,
       required: true,
@@ -996,7 +1009,7 @@ export async function runJevSingleEvaluation(
   if (!answer || typeof answer !== 'object') {
     throw new Error('Jev API 返回缺少 answers 判断结果')
   }
-  const dim = evaluateSingleAnswer(singleQ, answer, threshold, minScore)
+  const dim = evaluateSingleAnswer(singleQ, answer, threshold, minScore, maxScore)
 
   let label = dim.winner
   if (mode === 'noul') {
@@ -1042,8 +1055,10 @@ export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOp
   const instructions = paramStr(step, 'instructions', '')
   const rawThreshold = Number(step.params?.threshold ?? 0.6)
   const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : 0.6
+  const rawMaxScore = Number(step.params?.maxScore)
+  const maxScore = Number.isFinite(rawMaxScore) && rawMaxScore >= 2 ? rawMaxScore : undefined
   const rawMinScore = Number(step.params?.minScore)
-  const minScore = Number.isFinite(rawMinScore) && rawMinScore > 0 ? rawMinScore : undefined
+  const minScore = Number.isFinite(rawMinScore) && rawMinScore >= 0 ? rawMinScore : undefined
   const rawTopK = Number(step.params?.topK ?? 0)
   const topK = Number.isFinite(rawTopK) && rawTopK > 0 ? Math.round(rawTopK) : 0
   const choiceOptions = parseChoiceOptions(paramStr(step, 'criteriaJson', '[]'))
@@ -1059,6 +1074,7 @@ export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOp
     mode,
     instructions,
     threshold,
+    maxScore,
     minScore,
     topK,
     choiceOptions,
