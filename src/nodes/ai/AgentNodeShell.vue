@@ -54,8 +54,9 @@ const modelSelectOptions = computed(() =>
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：已连接工具浮窗 -->
+    <!-- 头部右上角：扩展操作 + 已连接工具浮窗 -->
     <template #header-actions>
+      <slot name="header-actions-extra" />
       <ReactToolList
         :tools="connectedTools"
         :tool-badge-class="toolBadgeClass"

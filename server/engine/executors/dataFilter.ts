@@ -1,346 +1,172 @@
-import { listPythonScriptsInDir, runPythonScript } from '../../runners/pythonScriptRunner'
-import type { PlanStep } from '../../../src/types/plan'
-import type { AutoExecuteResult, ExecutorContext, NodeExecutor } from '../llmClient'
-import { paramStr } from '../llmClient'
+import { parseBoundAgentTools } from '../../agent/index'
 import {
-  readJevOptionsFromStep,
-  runJevBatchEvaluation,
-  type JevEvalOptions,
-  type JevMode,
-} from './jev'
+  collectStepMultimodalInputs,
+  paramStr,
+  type AutoExecuteResult,
+  type ExecutorContext,
+  type NodeExecutor,
+} from '../llmClient'
+import { runSmartAgentPipelineTurn } from './agent'
 
-type FilterEngine = 'python' | 'jev' | 'hybrid'
-
-interface BoundFilterTool {
-  toolKind: string
-  nodeId: string
-  name: string
-  scriptsDir?: string
-  scripts?: string
-  step?: PlanStep
+interface ParsedFilterReply {
+  passed: unknown[]
+  rejected: unknown[]
+  summary?: string
 }
 
-function parseBoundTools(step: PlanStep): BoundFilterTool[] {
-  const raw = paramStr(step, 'agentToolsJson', '')
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? (parsed as BoundFilterTool[]) : []
-  } catch {
-    return []
-  }
-}
+function tryExtractFilterJson(rawText: string): ParsedFilterReply | null {
+  const trimmed = rawText.trim()
+  if (!trimmed) return null
 
-async function resolvePythonCodeFromBoundTools(
-  boundTools: BoundFilterTool[],
-  selectedScriptName: string,
-  fallbackCode: string,
-): Promise<{ code: string; dir?: string; nodeId?: string }> {
-  const pyTool = boundTools.find((t) => t.toolKind === 'python-scripts')
-  if (!pyTool) return { code: fallbackCode }
-
-  const wantName = selectedScriptName.trim()
-  // 1. 优先从磁盘脚本目录读取
-  try {
-    const { scripts: diskScripts } = await listPythonScriptsInDir(pyTool.scriptsDir, pyTool.nodeId)
-    if (diskScripts.length > 0) {
-      const matched =
-        (wantName ? diskScripts.find((s) => s.name === wantName || s.id === wantName) : undefined) ??
-        diskScripts[0]
-      if (matched?.code?.trim()) {
-        return { code: matched.code, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  // 2. 兜底从节点内联 scripts JSON 读取
-  if (pyTool.scripts) {
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed
+  const firstBrace = candidate.indexOf('{')
+  const lastBrace = candidate.lastIndexOf('}')
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
     try {
-      const list = JSON.parse(pyTool.scripts) as Array<{ name?: string; code?: string }>
-      if (Array.isArray(list) && list.length > 0) {
-        const matched =
-          (wantName ? list.find((s) => s.name === wantName) : undefined) ?? list[0]
-        if (matched?.code?.trim()) {
-          return { code: matched.code, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
+      const obj = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>
+      if (Array.isArray(obj.passed)) {
+        return {
+          passed: obj.passed,
+          rejected: Array.isArray(obj.rejected) ? obj.rejected : [],
+          summary: typeof obj.summary === 'string' ? obj.summary.trim() : undefined,
         }
       }
     } catch {
       /* ignore */
     }
   }
-  return { code: fallbackCode, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
-}
 
-const PY_MARKER = '__CF_FILTER_RESULT__:'
-
-function parseInputItems(rawText: string): {
-  items: unknown[]
-  wasArray: boolean
-  wasLines: boolean
-} {
-  const trimmed = rawText.trim()
-  if (
-    (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-    (trimmed.startsWith('{') && trimmed.endsWith('}'))
-  ) {
+  const firstArr = candidate.indexOf('[')
+  const lastArr = candidate.lastIndexOf(']')
+  if (firstArr >= 0 && lastArr > firstArr) {
     try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (Array.isArray(parsed)) {
-        return { items: parsed, wasArray: true, wasLines: false }
+      const arr = JSON.parse(candidate.slice(firstArr, lastArr + 1)) as unknown
+      if (Array.isArray(arr)) {
+        return { passed: arr, rejected: [] }
       }
-      return { items: [parsed], wasArray: false, wasLines: false }
     } catch {
-      /* fallback to text */
+      /* ignore */
     }
   }
-  const lines = trimmed
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (lines.length > 1) {
-    return { items: lines, wasArray: false, wasLines: true }
-  }
-  return { items: trimmed ? [trimmed] : [], wasArray: false, wasLines: false }
+  return null
 }
 
-function formatItemList(items: unknown[], wasArray: boolean, wasLines: boolean): string {
-  if (wasArray) return JSON.stringify(items, null, 2)
-  if (wasLines) {
-    return items.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n')
-  }
-  if (items.length === 0) return ''
-  if (items.length === 1) {
-    const first = items[0]
-    return typeof first === 'string' ? first : JSON.stringify(first, null, 2)
-  }
-  return JSON.stringify(items, null, 2)
-}
-
-async function runPythonFilter(
-  items: unknown[],
-  userCode: string,
-  timeoutSec: number,
-  extraOpts?: { dir?: string; nodeId?: string },
-): Promise<{ passed: unknown[]; rejected: unknown[] }> {
-  const code = userCode.trim()
-  if (!code) {
-    return { passed: items, rejected: [] }
-  }
-
-  const wrapper = `import sys, json, os, re, math
-if hasattr(sys.stdin, "reconfigure"):
-    sys.stdin.reconfigure(encoding="utf-8")
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
-
-raw_in = sys.stdin.read()
-items = json.loads(raw_in) if raw_in.strip() else []
-
-${code}
-
-passed = []
-rejected = []
-
-if "filter_items" in globals() and callable(globals()["filter_items"]):
-    res = filter_items(items)
-    if isinstance(res, dict) and "passed" in res:
-        passed = list(res.get("passed") or [])
-        rejected = list(res.get("rejected") or [])
-    elif isinstance(res, list):
-        passed = res
-        passed_ids = {id(x) for x in passed}
-        rejected = [x for x in items if id(x) not in passed_ids]
-    else:
-        raise ValueError("filter_items 必须返回 list 或 {passed, rejected} 字典")
-elif "keep" in globals() and callable(globals()["keep"]):
-    for idx, it in enumerate(items):
-        r = keep(it, idx)
-        if isinstance(r, tuple) and len(r) >= 2:
-            ok, reason = bool(r[0]), str(r[1])
-        else:
-            ok, reason = bool(r), ""
-        if ok:
-            passed.append(it)
-        else:
-            if isinstance(it, dict):
-                copy_it = dict(it)
-                copy_it["_filterStage"] = "python"
-                if reason:
-                    copy_it["_filterReason"] = reason
-                rejected.append(copy_it)
-            else:
-                rejected.append(it)
-else:
-    raise ValueError("请定义 def keep(item, index): 或 def filter_items(items): 函数")
-
-print("${PY_MARKER}" + json.dumps({"passed": passed, "rejected": rejected}, ensure_ascii=False))
-`
-
-  const res = await runPythonScript(wrapper, {
-    stdin: JSON.stringify(items),
-    timeoutMs: Math.max(5, Math.min(300, timeoutSec)) * 1000,
-    ...(extraOpts?.dir ? { dir: extraOpts.dir } : {}),
-    ...(extraOpts?.nodeId ? { nodeId: extraOpts.nodeId } : {}),
-  })
-
-  if (!res.ok) {
-    const errText = (res.stderr || res.stdout || `退出码 ${res.exitCode}`).trim()
-    throw new Error(`Python 过滤脚本执行失败：${errText.slice(0, 600)}`)
-  }
-
-  const lines = res.stdout.split(/\r?\n/)
-  const markerLine = [...lines].reverse().find((l) => l.startsWith(PY_MARKER))
-  if (!markerLine) {
-    throw new Error('Python 过滤脚本未输出有效结果')
-  }
-  const parsed = JSON.parse(markerLine.slice(PY_MARKER.length)) as {
-    passed?: unknown[]
-    rejected?: unknown[]
-  }
-  return {
-    passed: Array.isArray(parsed.passed) ? parsed.passed : [],
-    rejected: Array.isArray(parsed.rejected) ? parsed.rejected : [],
-  }
-}
-
+/** 基于 ReAct 智能体的数据过滤执行器：可自主调用已连入的 Python 脚本、Jev 判断、JSON 预览等工具 */
 export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs } = ctx
-  const rawInput = (
-    resolvedInputs.data ??
-    Object.values(resolvedInputs).find((v) => typeof v === 'string' && v.trim().length > 0) ??
-    ''
-  ).trim()
+  const filterPrompt = paramStr(step, 'filterPrompt', '').trim()
+  const rawMaxKeep = Number(step.params?.maxKeep ?? 0)
+  const maxKeep = Number.isFinite(rawMaxKeep) && rawMaxKeep > 0 ? Math.round(rawMaxKeep) : 0
 
-  if (!rawInput) {
-    throw new Error('待过滤数据为空，请连接上游输入节点')
-  }
+  const boundTools = parseBoundAgentTools(step)
+  const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
 
-  const rawEngine = paramStr(step, 'engine', 'python').toLowerCase()
-  const engine: FilterEngine =
-    rawEngine === 'jev' || rawEngine === 'hybrid' ? rawEngine : 'python'
-  const timeoutSec = Math.max(5, Math.min(300, Number(step.params?.timeoutSec ?? 60) || 60))
-  const rawConcurrency = Number(step.params?.concurrency ?? 3)
-  const concurrency = Math.max(
-    1,
-    Math.min(8, Number.isFinite(rawConcurrency) ? Math.round(rawConcurrency) : 3),
-  )
+  const hasPyTool = boundTools.some((t) => t.toolKind === 'python-scripts')
+  const hasJevTool = boundTools.some((t) => t.toolKind === 'jev-judge')
 
-  const boundTools = parseBoundTools(step)
-  const selectedScriptName = paramStr(step, 'selectedScriptName', '')
-  const boundJevTool = boundTools.find((t) => t.toolKind === 'jev-judge' && t.step)
-
-  const resolveJevOptions = (): JevEvalOptions => {
-    const nodeTopK = Number(step.params?.topK ?? 0)
-    if (boundJevTool?.step) {
-      const fromTool = readJevOptionsFromStep(boundJevTool.step)
-      return {
-        ...fromTool,
-        ...(Number.isFinite(nodeTopK) && nodeTopK > 0 ? { topK: Math.round(nodeTopK) } : {}),
-      }
-    }
-    const jevModeRaw = paramStr(step, 'jevMode', 'score').toLowerCase()
-    const jevMode: JevMode =
-      jevModeRaw === 'choice' || jevModeRaw === 'multi' || jevModeRaw === 'noul'
-        ? jevModeRaw
-        : 'score'
-    const jevStep = {
-      ...step,
-      params: {
-        ...step.params,
-        mode: jevMode,
-      },
-    }
-    return readJevOptionsFromStep(jevStep)
-  }
-
-  const { items, wasArray, wasLines } = parseInputItems(rawInput)
-  const total = items.length
-
-  let passed: unknown[] = []
-  let rejected: unknown[] = []
-  let pyPassedCount: number | undefined
-
-  if (engine === 'python') {
-    const pyResolved = await resolvePythonCodeFromBoundTools(
-      boundTools,
-      selectedScriptName,
-      paramStr(step, 'pythonCode', ''),
+  const strategyHints: string[] = []
+  if (hasPyTool && hasJevTool) {
+    strategyHints.push(
+      '你同时连入了「Python 脚本」和「Jev 判断」工具：建议采用两层漏斗——先用 Python 脚本做快速硬指标过滤（如分辨率、文件完整性、字段非空、去重），再将初筛通过的候选列表传给 `jev_judge` 做多模态视觉/语义质量评估与按分排序。',
     )
-    const pyRes = await runPythonFilter(items, pyResolved.code, timeoutSec, {
-      dir: pyResolved.dir,
-      nodeId: pyResolved.nodeId,
-    })
-    passed = pyRes.passed
-    rejected = pyRes.rejected
+  } else if (hasPyTool) {
+    strategyHints.push(
+      '你连入了「Python 脚本」工具：请编写或运行 Python 脚本对输入数据执行精确筛选，保留原始数据结构。',
+    )
+  } else if (hasJevTool) {
+    strategyHints.push(
+      '你连入了「Jev 判断」工具：请调用 `jev_judge` 对候选数据（支持图片/视频自动抽帧与批量列表）进行质量打分与筛选。',
+    )
   } else {
-    const jevOpts = resolveJevOptions()
-
-    if (engine === 'jev') {
-      const batch = await runJevBatchEvaluation(items, jevOpts, concurrency)
-      passed = batch.passedItems
-      rejected = batch.failedItems
-    } else {
-      // hybrid: 先 Python 初筛，再 Jev 精筛
-      const pyResolved = await resolvePythonCodeFromBoundTools(
-        boundTools,
-        selectedScriptName,
-        paramStr(step, 'pythonCode', ''),
-      )
-      const pyRes = await runPythonFilter(items, pyResolved.code, timeoutSec, {
-        dir: pyResolved.dir,
-        nodeId: pyResolved.nodeId,
-      })
-      pyPassedCount = pyRes.passed.length
-      if (pyRes.passed.length > 0) {
-        const batch = await runJevBatchEvaluation(pyRes.passed, jevOpts, concurrency)
-        passed = batch.passedItems
-        rejected = [...pyRes.rejected, ...batch.failedItems]
-      } else {
-        passed = []
-        rejected = pyRes.rejected
-      }
-    }
+    strategyHints.push('未连入外部过滤工具，请直接根据过滤要求逐条分析输入数据并完成筛选。')
   }
 
-  const summary = {
-    engine,
+  const systemPromptExtra = [
+    '你是 CreateFlow 的「数据过滤」ReAct 智能体，负责按用户要求筛选出符合条件的数据并区分「通过」与「淘汰」。',
+    '',
+    '## 执行策略',
+    ...strategyHints.map((s) => `- ${s}`),
+    maxKeep > 0 ? `- **保留数量上限**：最终 passed 最多保留质量最高的 **${maxKeep}** 条，超出的放入 rejected。` : '',
+    '- 尽量保留每条原始数据的完整字段（如有评分/淘汰原因，可在对象上附带 `_jev` 或 `_filterReason` 字段）。',
+    '',
+    '## 最终输出格式（严格遵守）',
+    '完成所有工具调用后，你的最终回复**必须**是一个合法 JSON 对象（可用 ```json 围栏包裹），结构如下：',
+    '```json',
+    '{',
+    '  "passed": [ /* 符合要求的数据数组，按质量从高到低排列 */ ],',
+    '  "rejected": [ /* 被淘汰的数据数组 */ ],',
+    '  "summary": "一句简洁中文总结筛选过程与结果"',
+    '}',
+    '```',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const userPromptParts = [
+    filterPrompt ? `【过滤要求】\n${filterPrompt}` : '【过滤要求】\n请结合已连入的工具筛选出高质量、符合要求的数据。',
+    mm.prompt ? `【待过滤输入数据】\n${mm.prompt}` : '',
+  ].filter(Boolean)
+
+  const agentRes = await runSmartAgentPipelineTurn(ctx, {
+    singleTurn: true,
+    prompt: userPromptParts.join('\n\n'),
+    userImages: mm.userImages,
+    userVideos: mm.userVideos,
+    systemPromptExtra,
+    boundTools,
+  })
+
+  if (!agentRes.handled) return agentRes
+
+  const rawReply = String(agentRes.outputs?.TEXT ?? agentRes.outputs?.OUT ?? '').trim()
+  const parsed = tryExtractFilterJson(rawReply)
+
+  let passed = parsed?.passed ?? []
+  let rejected = parsed?.rejected ?? []
+  if (maxKeep > 0 && passed.length > maxKeep) {
+    rejected = [...passed.slice(maxKeep), ...rejected]
+    passed = passed.slice(0, maxKeep)
+  }
+
+  const total = passed.length + rejected.length
+  const summaryText =
+    parsed?.summary ||
+    (parsed ? `ReAct 过滤完成：通过 ${passed.length}/${total} 条` : 'ReAct 过滤完成')
+
+  const summaryPayload = {
+    engine: 'react',
     total,
-    ...(pyPassedCount !== undefined ? { pyPassedCount } : {}),
     passedCount: passed.length,
     rejectedCount: rejected.length,
+    summary: summaryText,
     passed,
     rejected,
+    ...(parsed ? {} : { rawReply }),
   }
 
   const outputs: Record<string, string> = {
-    JSON: JSON.stringify(summary, null, 2),
-  }
-  const inactivePorts: string[] = []
-  if (passed.length > 0) {
-    outputs.PASSED = formatItemList(passed, wasArray, wasLines)
-  } else {
-    outputs.PASSED = wasArray ? '[]' : ''
-    inactivePorts.push('PASSED')
-  }
-  if (rejected.length > 0) {
-    outputs.REJECTED = formatItemList(rejected, wasArray, wasLines)
-  } else {
-    outputs.REJECTED = wasArray ? '[]' : ''
-    inactivePorts.push('REJECTED')
+    ...(agentRes.outputs?.__SYNC_WIDGETS__
+      ? { __SYNC_WIDGETS__: agentRes.outputs.__SYNC_WIDGETS__ }
+      : {}),
+    PASSED: parsed ? JSON.stringify(passed, null, 2) : rawReply,
+    REJECTED: JSON.stringify(rejected, null, 2),
+    JSON: JSON.stringify(summaryPayload, null, 2),
+    TEXT: parsed ? JSON.stringify(passed, null, 2) : rawReply,
   }
 
-  const logMessage =
-    engine === 'hybrid'
-      ? `两层过滤完成：${total} → Py初筛 ${pyPassedCount ?? 0} → Jev精选 ${passed.length}`
-      : `${engine === 'python' ? 'Python' : 'Jev'} 过滤完成：通过 ${passed.length}/${total}`
+  const inactivePorts: string[] = []
+  if (parsed && passed.length === 0) inactivePorts.push('PASSED')
+  if (rejected.length === 0) inactivePorts.push('REJECTED')
 
   return {
     handled: true,
     outputs,
     inactivePorts,
     previewText: outputs.JSON,
-    logMessage,
+    logMessage: parsed
+      ? `ReAct 过滤完成：通过 ${passed.length}/${total}（${summaryText.slice(0, 60)}）`
+      : agentRes.logMessage ?? 'ReAct 过滤完成',
   }
 }
 

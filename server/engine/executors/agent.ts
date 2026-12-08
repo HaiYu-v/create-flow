@@ -112,7 +112,7 @@ async function execVectorKb(ctx: ExecutorContext): Promise<AutoExecuteResult> {
 }
 
 /** 统一 Pi / ACP 智能体执行入口：ReAct = 单轮智能体（singleTurn: true, history: []），智能体 = 多轮会话 */
-async function runSmartAgentPipelineTurn(
+export async function runSmartAgentPipelineTurn(
   ctx: ExecutorContext,
   opts: {
     singleTurn: boolean
