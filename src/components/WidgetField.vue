@@ -58,7 +58,7 @@ function onFile(event: Event) {
 <template>
   <!-- toggle (inline label + switch) -->
   <div v-if="widget.kind === 'toggle'" class="flex items-center justify-between gap-2 py-0.5">
-    <label class="text-[10.5px] text-ui-300">{{ widget.label }}</label>
+    <label class="text-[11px] text-ui-300">{{ widget.label }}</label>
     <SettingSwitch
       :model-value="Boolean(value)"
       :label="widget.label"
@@ -68,8 +68,8 @@ function onFile(event: Event) {
 
   <div v-else class="space-y-1.5" @mousedown.stop>
     <div class="flex items-center justify-between gap-2">
-      <label class="text-[10.5px] text-ui-300">{{ widget.label }}</label>
-      <span v-if="widget.kind === 'slider'" class="mono text-[10px] text-ui-100">
+      <label class="text-[11px] font-medium text-ui-300">{{ widget.label }}</label>
+      <span v-if="widget.kind === 'slider'" class="mono text-[10.5px] text-ui-200">
         {{ numeric }}
       </span>
     </div>
@@ -117,6 +117,7 @@ function onFile(event: Event) {
       class="nodrag nopan w-full"
       show-search
       option-filter-prop="label"
+      :popup-match-select-width="false"
       placeholder="未配置模型"
       :value="String(value ?? '') || undefined"
       :options="selectModelOptions"
@@ -128,6 +129,9 @@ function onFile(event: Event) {
       v-else-if="widget.kind === 'select'"
       size="small"
       class="nodrag nopan w-full"
+      :show-search="simpleSelectOptions.length > 5"
+      option-filter-prop="label"
+      :popup-match-select-width="false"
       :value="String(value ?? '')"
       :options="simpleSelectOptions"
       @update:value="(v: unknown) => update(String(v ?? ''))"
@@ -153,7 +157,7 @@ function onFile(event: Event) {
           <X :size="12" />
         </a-button>
       </div>
-      <div v-if="value" class="overflow-hidden rounded-lg border border-line">
+      <div v-if="value" class="overflow-hidden rounded-lg bg-[var(--overlay-faint)]">
         <img :src="String(value)" alt="已选图片" class="h-[76px] w-full object-cover" />
       </div>
     </div>
@@ -161,8 +165,8 @@ function onFile(event: Event) {
     <!-- textarea -->
     <a-textarea
       v-else-if="widget.kind === 'textarea'"
-      class="nodrag nopan w-full text-[11px]"
-      :rows="widget.rows ?? 4"
+      class="nodrag nopan w-full text-[11.5px]"
+      :auto-size="{ minRows: widget.rows ?? 3, maxRows: Math.max((widget.rows ?? 3) + 4, 8) }"
       :placeholder="widget.placeholder"
       :value="String(value ?? '')"
       spellcheck="false"
@@ -183,6 +187,9 @@ function onFile(event: Event) {
       v-else-if="widget.kind === 'number'"
       size="small"
       class="nodrag nopan mono w-full"
+      :min="widget.min"
+      :max="widget.max"
+      :step="widget.step"
       :placeholder="widget.placeholder"
       :value="numeric"
       @update:value="onNumberVal"
@@ -192,7 +199,8 @@ function onFile(event: Event) {
     <a-input
       v-else
       size="small"
-      class="nodrag nopan w-full text-[11px]"
+      class="nodrag nopan w-full text-[11.5px]"
+      allow-clear
       :placeholder="widget.placeholder"
       :value="String(value ?? '')"
       spellcheck="false"

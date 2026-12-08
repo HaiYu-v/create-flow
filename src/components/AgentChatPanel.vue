@@ -133,17 +133,16 @@ const {
           @keydown.esc.prevent="renamingSession = false"
           @blur="commitRenameSession"
         />
-        <select
+        <a-select
           v-else
-          v-model="activeSessionId"
+          v-model:value="activeSessionId"
           :disabled="sending || compacting"
-          class="nodrag nopan field h-[24px] w-full pl-2 pr-5 text-[10px] font-medium"
+          size="small"
+          :popup-match-select-width="false"
+          :options="sessions.map((s) => ({ label: `${s.title}（${s.messages.length}条）`, value: s.id }))"
+          class="nodrag nopan w-full"
           @mousedown.stop
-        >
-          <option v-for="s in sessions" :key="s.id" :value="s.id">
-            {{ s.title }}（{{ s.messages.length }}条）
-          </option>
-        </select>
+        />
       </div>
 
       <button

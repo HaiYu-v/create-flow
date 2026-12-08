@@ -281,26 +281,46 @@
     padding: 0 10px;
     border-radius: 8px;
     border: 1px solid var(--color-line);
-    background: var(--color-ui-850);
+    background-color: var(--color-ui-850);
     color: var(--color-ui-100);
     font-size: 12px;
     transition:
-      border-color 0.14s ease,
-      background-color 0.14s ease;
+      border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .field:hover {
+  .field:hover:not(:disabled) {
     border-color: var(--color-line-strong);
+    background-color: var(--color-ui-800);
   }
   .field:focus {
     outline: none;
-    border-color: rgb(86 134 254 / 0.65);
-    background: var(--color-ui-875);
+    border-color: rgb(86 134 254 / 0.7);
+    background-color: var(--color-ui-875);
+    box-shadow: 0 0 0 2px rgb(86 134 254 / 0.2);
   }
   .field::placeholder {
-    color: var(--color-ui-600);
+    color: var(--color-ui-500);
   }
   .field:disabled {
-    opacity: 0.5;
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  /* 原生 select 统一视觉（自定义圆润箭头 + 暗亮主题下拉选项） */
+  select.field {
+    appearance: none;
+    padding-right: 26px;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2381858c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 12px 12px;
+  }
+  select.field option,
+  select.field optgroup {
+    background-color: var(--color-ui-850);
+    color: var(--color-ui-100);
   }
 
   .chip {
@@ -366,6 +386,86 @@
 
 .ant-input-number {
   min-width: 0;
+}
+
+/* 表单输入框与下拉框统一圆角、轻背景与聚焦光晕 */
+.ant-input,
+.ant-input-affix-wrapper,
+.ant-input-number,
+.ant-select:not(.ant-select-borderless) .ant-select-selector {
+  transition:
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ant-select:not(.ant-select-disabled):not(.ant-select-borderless):hover .ant-select-selector,
+.ant-input:not(:disabled):hover,
+.ant-input-affix-wrapper:not(.ant-input-affix-wrapper-disabled):hover,
+.ant-input-number:not(.ant-input-number-disabled):hover {
+  border-color: var(--color-line-strong);
+}
+
+.ant-select-focused:not(.ant-select-borderless) .ant-select-selector,
+.ant-input:focus,
+.ant-input-affix-wrapper-focused,
+.ant-input-number-focused {
+  border-color: rgb(86 134 254 / 0.72);
+  box-shadow: 0 0 0 2px rgb(86 134 254 / 0.2);
+}
+
+.ant-select .ant-select-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ui-500);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease;
+}
+
+.ant-select-open .ant-select-arrow {
+  color: var(--color-accent-hi);
+  transform: rotate(180deg);
+}
+
+.ant-select-dropdown {
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(12px);
+}
+
+.ant-select-dropdown .ant-select-item {
+  border-radius: 6px;
+  margin-bottom: 1px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ant-select-dropdown .ant-select-item:last-child {
+  margin-bottom: 0;
+}
+
+.ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  font-weight: 500;
+  color: var(--color-accent-hi);
+}
+
+.ant-select-dropdown .ant-select-item-group {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--color-ui-500);
+  padding: 5px 10px 3px;
+}
+
+.ant-segmented {
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--overlay-soft);
+}
+
+.ant-segmented .ant-segmented-item {
+  border-radius: 6px;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 @layer components {

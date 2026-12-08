@@ -40,6 +40,16 @@ const parallelTools = computed({
   get: () => props.data.widgets?.parallelTools === true,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
 })
+
+const modelSelectOptions = computed(() =>
+  textModelGroups.value.map((group) => ({
+    label: group.name,
+    options: group.models.map((m) => ({
+      label: m.name || m.id,
+      value: m.id,
+    })),
+  })),
+)
 </script>
 
 <template>
@@ -69,18 +79,17 @@ const parallelTools = computed({
             <span>执行模型</span>
           </div>
           <div class="nodrag nopan flex items-center gap-1.5" @mousedown.stop>
-            <select
-              v-model="model"
-              class="field h-[23px] min-w-0 flex-1 px-1.5 text-[10px]"
-              title="执行模型"
-            >
-              <option v-if="textModelGroups.length === 0" value="">未配置模型</option>
-              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                <option v-for="m in group.models" :key="m.id" :value="m.id">
-                  {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
+            <a-select
+              :value="model || undefined"
+              :options="modelSelectOptions"
+              size="small"
+              show-search
+              option-filter-prop="label"
+              :popup-match-select-width="false"
+              placeholder="未配置模型"
+              class="min-w-0 flex-1"
+              @update:value="(v: unknown) => (model = String(v ?? ''))"
+            />
             <label
               class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
               title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"

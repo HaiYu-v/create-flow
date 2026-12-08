@@ -394,16 +394,45 @@ const antdTheme = computed(() => {
       ...(isDark
         ? {
             colorBgBase: '#1b1b1c',
-            colorBgContainer: '#1f1f21',
-            colorBgElevated: '#232324',
-            colorBorder: 'rgba(255, 255, 255, 0.1)',
-            colorBorderSecondary: 'rgba(255, 255, 255, 0.07)',
+            colorBgContainer: '#232324',
+            colorBgElevated: '#262628',
+            colorBorder: 'rgba(255, 255, 255, 0.09)',
+            colorBorderSecondary: 'rgba(255, 255, 255, 0.06)',
+            controlItemBgHover: 'rgba(255, 255, 255, 0.07)',
+            controlItemBgActive: 'rgba(86, 134, 254, 0.18)',
+            controlOutline: 'rgba(86, 134, 254, 0.22)',
+            controlOutlineWidth: 2,
           }
         : {
             colorBgBase: '#f4f4f5',
             colorBgContainer: '#ffffff',
             colorBgElevated: '#ffffff',
+            colorBorder: 'rgba(0, 0, 0, 0.1)',
+            colorBorderSecondary: 'rgba(0, 0, 0, 0.06)',
+            controlItemBgHover: 'rgba(0, 0, 0, 0.05)',
+            controlItemBgActive: 'rgba(59, 111, 224, 0.12)',
+            controlOutline: 'rgba(59, 111, 224, 0.18)',
+            controlOutlineWidth: 2,
           }),
+    },
+    components: {
+      Select: {
+        borderRadius: 8,
+        borderRadiusSM: 7,
+        optionPadding: '5px 10px',
+      },
+      Input: {
+        borderRadius: 8,
+        borderRadiusSM: 7,
+      },
+      InputNumber: {
+        borderRadius: 8,
+        borderRadiusSM: 7,
+      },
+      Segmented: {
+        borderRadius: 8,
+        borderRadiusSM: 7,
+      },
     },
   }
 })
