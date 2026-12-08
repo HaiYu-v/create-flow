@@ -15,6 +15,8 @@ export interface ConnectedReactTool {
   name: string
   kind: NodeKind
   locked: boolean
+  /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
+  relation?: 'peer' | 'child'
 }
 
 export interface UseReactNodeOptions {
@@ -87,14 +89,16 @@ export function useReactNode(
 
   const connectedTools = computed<ConnectedReactTool[]>(() => {
     const id = getId()
+    const selfIsAgent = NODE_DEFS[getData().kind]?.isAgentBased === true
     const list: ConnectedReactTool[] = []
-    for (const edge of graph.edges) {
-      if (edge.target !== id || !edge.targetHandle || !toolHandles.value.has(edge.targetHandle)) continue
-      const src = graph.nodes.find((n) => n.id === edge.source)
-      if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
-      let isLocked = src.data.locked === true
-      if (!isLocked && src.data.kind === 'json-preview') {
-        const rawCfg = String(src.data.widgets?.visualConfig ?? '')
+    const seen = new Set<string>()
+
+    const pushTool = (node: (typeof graph.nodes)[number], relation?: 'peer' | 'child') => {
+      if (PURE_DATA_KINDS.has(node.data.kind) || seen.has(node.id)) return
+      seen.add(node.id)
+      let isLocked = node.data.locked === true
+      if (!isLocked && node.data.kind === 'json-preview') {
+        const rawCfg = String(node.data.widgets?.visualConfig ?? '')
         if (rawCfg.trim()) {
           try {
             const parsed = JSON.parse(rawCfg) as { locked?: unknown }
@@ -105,11 +109,52 @@ export function useReactNode(
         }
       }
       list.push({
-        id: src.id,
-        name: src.data.title.trim() || src.id,
-        kind: src.data.kind,
+        id: node.id,
+        name: node.data.title.trim() || node.id,
+        kind: node.data.kind,
         locked: isLocked,
+        ...(relation ? { relation } : {}),
       })
+    }
+
+    for (const edge of graph.edges) {
+      // 1. 连入本节点工具口的边（可能是普通工具、子智能体「父节点」→「工具」，或平级「工具」↔「工具」）
+      if (edge.target === id && edge.targetHandle && toolHandles.value.has(edge.targetHandle)) {
+        const src = graph.nodes.find((n) => n.id === edge.source)
+        if (!src) continue
+        const srcDef = NODE_DEFS[src.data.kind]
+        const srcIsToolInput = Boolean(
+          edge.sourceHandle &&
+            srcDef?.inputs.some((p) => p.id === edge.sourceHandle && p.type === 'TOOL'),
+        )
+        const relation: 'peer' | 'child' | undefined =
+          selfIsAgent && srcDef?.isAgentBased
+            ? srcIsToolInput
+              ? 'peer'
+              : 'child'
+            : undefined
+        pushTool(src, relation)
+        continue
+      }
+
+      // 2. 本节点工具口主动连出到另一智能体工具口的互联边（tools ↔ tools）
+      if (
+        selfIsAgent &&
+        edge.source === id &&
+        edge.sourceHandle &&
+        toolHandles.value.has(edge.sourceHandle)
+      ) {
+        const dst = graph.nodes.find((n) => n.id === edge.target)
+        if (!dst) continue
+        const dstDef = NODE_DEFS[dst.data.kind]
+        const dstIsToolInput = Boolean(
+          edge.targetHandle &&
+            dstDef?.inputs.some((p) => p.id === edge.targetHandle && p.type === 'TOOL'),
+        )
+        if (dstDef?.isAgentBased && dstIsToolInput) {
+          pushTool(dst, 'peer')
+        }
+      }
     }
     return list
   })

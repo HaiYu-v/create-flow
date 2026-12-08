@@ -138,6 +138,7 @@ export class ReactAgentRunner {
     nodeId: string
     name: string
     nodeKind: string
+    agentRelation?: 'peer' | 'child'
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -385,6 +386,7 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           nodeKind: t.nodeKind,
+          ...(t.agentRelation ? { agentRelation: t.agentRelation } : {}),
           description: t.description,
           usageNote: t.usageNote?.trim() || undefined,
           inputPorts: t.inputPorts,
@@ -1041,9 +1043,17 @@ export class ReactAgentRunner {
     for (const a of this.apiTools) {
       lines.push(this.describeApiTool(a))
     }
+    const isChildRole = this.ctx.step.params?.__subAgentRole === 'child'
     for (const nt of this.nodeTools) {
+      if (nt.agentRelation === 'peer' && isChildRole) continue
+      const heading =
+        nt.agentRelation === 'peer'
+          ? `### 互联智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可相互发消息)`
+          : nt.agentRelation === 'child'
+            ? `### 子智能体 · ${nt.name} (\`${nt.nodeKind}\` · 仅向你汇报完成情况)`
+            : `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`
       const details = [
-        `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`,
+        heading,
         nt.description ? `> ${nt.description}` : '',
       ].filter(Boolean)
       if (nt.usageNote) details.push(`- **使用备注**：${nt.usageNote}`)
@@ -1092,7 +1102,17 @@ export class ReactAgentRunner {
           }
         }
       }
-      details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
+      if (nt.agentRelation === 'peer') {
+        details.push(
+          `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`,
+        )
+      } else if (nt.agentRelation === 'child') {
+        details.push(
+          `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（子智能体完成后会直接向你汇报结果）`,
+        )
+      } else {
+        details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
+      }
       lines.push(details.join('\n'))
     }
     return lines
@@ -1129,12 +1149,26 @@ export class ReactAgentRunner {
 
   protected builtTools: Record<string, Tool> = {}
 
+  protected get childAgentConstraintRule(): string {
+    if (this.ctx.step.params?.__subAgentRole !== 'child') return ''
+    const parentName = String(this.ctx.step.params?.__parentAgentName ?? '').trim() || '父节点'
+    return [
+      '【子智能体身份约束】',
+      `你当前作为父节点「${parentName}」的子智能体执行任务。`,
+      '你只能回复父节点的消息，专注完成父节点委派的任务，并在最终回复中清晰汇报任务完成情况、关键产出与遇到的异常（如有）；严禁向其他平级智能体发起对话。',
+    ].join('\n')
+  }
+
   protected async buildDefaultSystemPrompt(): Promise<string> {
     const inventoryLines = this.buildToolInventoryLines()
+    const extraPromptParts = [
+      this.ctx.systemPromptExtra?.trim() || '',
+      this.childAgentConstraintRule,
+    ].filter(Boolean)
     return buildPiSystemPrompt({
       tools: this.builtTools,
       promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
-      appendSystemPrompt: this.ctx.systemPromptExtra,
+      appendSystemPrompt: extraPromptParts.length > 0 ? extraPromptParts.join('\n\n') : undefined,
       cwd: process.cwd(),
       parallelTools: this.ctx.parallelTools === true,
       sections: {
@@ -1156,6 +1190,7 @@ export class ReactAgentRunner {
           override,
           parallelHint,
           this.ctx.systemPromptExtra?.trim() || '',
+          this.childAgentConstraintRule,
           this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
         ]
           .filter(Boolean)

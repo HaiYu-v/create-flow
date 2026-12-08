@@ -78,6 +78,8 @@ export interface AgentToolRecord {
   nodeId: string
   name: string
   nodeKind: string
+  /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
+  agentRelation?: 'peer' | 'child'
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -307,6 +309,7 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     nodeKind: string
+    agentRelation?: 'peer' | 'child'
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>

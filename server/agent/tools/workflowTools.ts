@@ -473,11 +473,80 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
 
 
-  // 4. Any other connected runnable workflow nodes
-  if (host.nodeTools.length > 0) {
+  const AGENT_BASED_KINDS = new Set(['agent', 'chat-agent', 'data-filter', 'api-filter', 'video-download'])
+  const isCurrentChildAgent = host.ctx.step.params?.__subAgentRole === 'child'
+
+  // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`
+  const peerAgentTools = isCurrentChildAgent
+    ? []
+    : host.nodeTools.filter((t) => t.agentRelation === 'peer')
+  if (peerAgentTools.length > 0) {
+    tools.send_agent_message = tool({
+      description:
+        '向通过顶部「工具」口互联的平级智能体发送消息并等待其回复（双方可相互发送消息协同完成任务）。',
+      inputSchema: z.object({
+        agentName: z.string().describe('目标互联智能体名称'),
+        message: z.string().describe('要发送给对方的消息内容或协作请求'),
+      }),
+      execute: async ({ agentName, message }) => {
+        const target = peerAgentTools.find((t) => t.name === agentName) ?? peerAgentTools[0]
+        if (!target) return { ok: false, error: `未找到互联智能体「${agentName}」` }
+        const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
+        if (currentDepth >= 5) {
+          return { ok: false, error: '智能体间消息往返超过最大深度（5 层），已中止以防死循环' }
+        }
+        const senderName = host.ctx.step.title || host.ctx.step.id
+        host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息…`)
+        host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
+        host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${message.slice(0, 120)}`)
+        try {
+          const forwarded = { ...host.getForwardedInputs(target.nodeId) }
+          const callStep: PlanStep = {
+            ...target.step,
+            params: {
+              ...target.step.params,
+              __subAgentDepth: currentDepth + 1,
+              __peerSenderName: senderName,
+            },
+          }
+          const promptKey = target.inputPorts?.find((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')?.id ?? 'prompt'
+          const res = await host.ctx.runSubStep(
+            callStep,
+            {
+              ...forwarded,
+              [promptKey]: `[来自互联智能体「${senderName}」的消息]\n\n${message}`,
+            },
+            `${host.ctx.runId}-peer`,
+            (fullText) => host.emitWidgetSync(target.nodeId, '__NODE_LOG__', fullText),
+          )
+          if (res.previewText) {
+            host.emitWidgetSync(target.nodeId, '__NODE_LOG__', res.previewText)
+          }
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+          const reply = (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.outputs?.JSON ?? res.previewText ?? '').trim()
+          host.updateLastLog(`[消息] 收到「${target.name}」回复（${reply.length} 字）`)
+          return {
+            ok: true,
+            from: target.name,
+            reply: reply.slice(0, 16_000),
+            outputs: res.outputs,
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
+          host.updateLastLog(`[消息] 向「${target.name}」发消息失败：${msg}`)
+          return { ok: false, error: msg }
+        }
+      },
+    })
+  }
+
+  // 4. Any other connected runnable workflow nodes (including child sub-agents via `父节点` → `工具`)
+  const callableNodeTools = host.nodeTools.filter((t) => t.agentRelation !== 'peer')
+  if (callableNodeTools.length > 0) {
     tools.call_node_tool = tool({
       description:
-        '调用已连入智能体的其他工作流节点（如 ReAct 子智能体、智能体、搜索作品、发布作品、文生图等），可传入 inputs（如 { prompt: "任务指令" }）或覆盖参数 params。',
+        '调用已连入智能体的子智能体（通过「父节点」口挂入，完成后仅向你汇报结果）或其他工作流节点（如搜索作品、发布作品、文生图等），可传入 inputs（如 { prompt: "任务指令" }）或覆盖参数 params。',
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
@@ -487,23 +556,25 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           .describe('可选：覆盖该节点的配置参数'),
       }),
       execute: async ({ toolName, inputs, params }) => {
-        const target = host.nodeTools.find((t) => t.name === toolName) ?? host.nodeTools[0]
+        const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
-        const isSubAgent = target.nodeKind === 'agent' || target.nodeKind === 'chat-agent'
+        const isSubAgent = target.agentRelation === 'child' || AGENT_BASED_KINDS.has(target.nodeKind)
         const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
         if (isSubAgent && currentDepth >= 5) {
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
         }
-        host.pushLog(`[工具] 执行「${target.name}」…`)
+        host.pushLog(isSubAgent ? `[子智能体] 委派任务给「${target.name}」…` : `[工具] 执行「${target.name}」…`)
         if (isSubAgent) {
           host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
-          host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[启动] 收到「${host.ctx.step.title}」调用指令…`)
+          host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[启动] 收到父节点「${host.ctx.step.title}」委派任务…`)
         }
         try {
           const forwarded = { ...host.getForwardedInputs(target.nodeId) }
           const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
           if (isSubAgent) {
             extraParams.__subAgentDepth = currentDepth + 1
+            extraParams.__subAgentRole = 'child'
+            extraParams.__parentAgentName = host.ctx.step.title || host.ctx.step.id
           }
           if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
             const existingBase = String(target.step.params?.basePrompt ?? '').trim()

@@ -10,10 +10,10 @@ export const AGENT_TOOL_INPUT_PORT: PortDef = {
   placement: 'top',
 }
 
-/** 所有智能体 / ReAct 派生节点共用的顶部「智能体工具」输出口（可作为子智能体挂载给上级智能体） */
+/** 所有智能体 / ReAct 派生节点共用的顶部「父节点」口（连入其他智能体的「工具」口后即作为其子智能体，仅向父节点汇报任务完成情况） */
 export const AGENT_TOOL_OUTPUT_PORT: PortDef = {
   id: 'AGENT_TOOL',
-  label: '智能体工具',
+  label: '父节点',
   type: 'TOOL',
   placement: 'top',
 }

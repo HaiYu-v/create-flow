@@ -75,6 +75,9 @@ onBeforeUnmount(() => {
 function kindLabel(kind: NodeKind): string {
   if (kind === 'agent') return 'ReAct'
   if (kind === 'chat-agent') return '智能体'
+  if (kind === 'data-filter') return '数据过滤'
+  if (kind === 'api-filter') return 'API 筛选'
+  if (kind === 'video-download') return '视频下载'
   if (kind === 'text-to-image') return '生图'
   if (kind === 'text-to-audio') return '语音'
   if (kind === 'agent-memory') return '记忆'
@@ -151,6 +154,20 @@ function onNoteUpdate(toolId: string, value: string) {
                   <span>{{ kindLabel(t.kind) }}</span>
                 </span>
                 <span class="truncate font-medium text-ui-100" :title="t.name">{{ t.name }}</span>
+                <span
+                  v-if="t.relation === 'peer'"
+                  class="shrink-0 rounded bg-sky-500/15 px-1 py-[1px] text-[8.5px] text-sky-300"
+                  title="工具口互联：可相互发送消息"
+                >
+                  互通
+                </span>
+                <span
+                  v-else-if="t.relation === 'child'"
+                  class="shrink-0 rounded bg-violet-500/15 px-1 py-[1px] text-[8.5px] text-violet-300"
+                  title="子智能体：接受本节点委派并仅向本节点汇报完成情况"
+                >
+                  子智能体
+                </span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <button

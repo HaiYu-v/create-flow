@@ -681,6 +681,48 @@ export const useGraphStore = defineStore('graph', () => {
       }
     }
 
+    // Case 1.5: Agent `tools` ↔ `tools` peer-to-peer connection (智能体工具口互联 = 相互发送消息)
+    const inA = findInputPort(nodeA, sourceHandle)
+    const inB = findInputPort(nodeB, targetHandle)
+    if (
+      inA?.type === 'TOOL' &&
+      inB?.type === 'TOOL' &&
+      NODE_DEFS[nodeA.data.kind]?.isAgentBased &&
+      NODE_DEFS[nodeB.data.kind]?.isAgentBased
+    ) {
+      captureHistorySnapshot()
+      // Deduplicate in both directions (A↔B)
+      edges.value = edges.value.filter(
+        (edge) =>
+          !(
+            (edge.source === nodeA.id &&
+              edge.sourceHandle === inA.id &&
+              edge.target === nodeB.id &&
+              edge.targetHandle === inB.id) ||
+            (edge.source === nodeB.id &&
+              edge.sourceHandle === inB.id &&
+              edge.target === nodeA.id &&
+              edge.targetHandle === inA.id)
+          ),
+      )
+      const id = `e-${nodeA.id}-${inA.id}-${nodeB.id}-${inB.id}`
+      edges.value = [
+        ...edges.value,
+        makeEdge(
+          id,
+          {
+            source: nodeA.id,
+            target: nodeB.id,
+            sourceHandle: inA.id,
+            targetHandle: inB.id,
+          },
+          'TOOL',
+        ),
+      ]
+      touch()
+      return { ok: true }
+    }
+
     // Case 2: Normal output → input connection (supports dragging from either end under Loose mode).
     let srcNode = nodeA
     let srcHandle = sourceHandle ?? ''
@@ -717,6 +759,12 @@ export const useGraphStore = defineStore('graph', () => {
     const edgePortType: PortType = sourceType !== 'MEDIA' ? sourceType : targetPort.type
 
     captureHistorySnapshot()
+    // 「父节点」(AGENT_TOOL) 连入上级智能体时，一个子智能体只归属一个父节点
+    if (srcHandle === 'AGENT_TOOL') {
+      edges.value = edges.value.filter(
+        (edge) => !(edge.source === srcNode.id && edge.sourceHandle === 'AGENT_TOOL'),
+      )
+    }
     if (targetPort.multiple) {
       // Multi-input port: keep existing links, only deduplicate identical source→target link.
       edges.value = edges.value.filter(

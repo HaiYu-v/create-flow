@@ -10,6 +10,8 @@ export interface AgentToolEntry {
   nodeId: string
   name: string
   nodeKind: NodeKind
+  /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
+  agentRelation?: 'peer' | 'child'
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -71,7 +73,26 @@ function getReactToolHandles(kind: NodeKind): Set<string> | null {
   return handles.size > 0 ? handles : null
 }
 
+/** 判断一条边是否为两个智能体顶部工具口双向互联（tools ↔ tools） */
+function isPeerToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
+  const src = byId.get(edge.source)
+  const dst = byId.get(edge.target)
+  if (!src || !dst) return false
+  if (!NODE_DEFS[src.data.kind]?.isAgentBased || !NODE_DEFS[dst.data.kind]?.isAgentBased) {
+    return false
+  }
+  const srcHandles = getReactToolHandles(src.data.kind)
+  const dstHandles = getReactToolHandles(dst.data.kind)
+  return Boolean(
+    edge.sourceHandle &&
+      edge.targetHandle &&
+      srcHandles?.has(edge.sourceHandle) &&
+      dstHandles?.has(edge.targetHandle),
+  )
+}
+
 function isReactToolEdge(byId: Map<string, FlowNode>, edge: FlowEdge): boolean {
+  if (isPeerToolEdge(byId, edge)) return true
   const target = byId.get(edge.target)
   if (!target) return false
   const handles = getReactToolHandles(target.data.kind)
@@ -99,7 +120,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
   for (const agentNode of reactNodes) {
     const allowedHandles = getReactToolHandles(agentNode.data.kind)!
     const incoming = edges.filter(
-      (e) => e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle)),
+      (e) =>
+        (e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle))) ||
+        (e.source === agentNode.id && isPeerToolEdge(byId, e)),
     )
     if (incoming.length === 0) continue
 
@@ -132,9 +155,19 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     }
 
     const entries: AgentToolEntry[] = []
+    const seenToolNodeIds = new Set<string>()
     for (const edge of incoming) {
-      const src = byId.get(edge.source)
-      if (!src || PURE_DATA_KINDS.has(src.data.kind)) continue
+      const peerEdge = isPeerToolEdge(byId, edge)
+      const src = peerEdge
+        ? byId.get(edge.source === agentNode.id ? edge.target : edge.source)
+        : byId.get(edge.source)
+      if (!src || PURE_DATA_KINDS.has(src.data.kind) || seenToolNodeIds.has(src.id)) continue
+      seenToolNodeIds.add(src.id)
+      const agentRelation: 'peer' | 'child' | undefined = peerEdge
+        ? 'peer'
+        : NODE_DEFS[agentNode.data.kind]?.isAgentBased && NODE_DEFS[src.data.kind]?.isAgentBased
+          ? 'child'
+          : undefined
       const usageNote = typeof toolNotesMap[src.id] === 'string' ? toolNotesMap[src.id].trim() || undefined : undefined
       const toolReadOnly = toolReadOnlyMap[src.id] === true
 
@@ -154,7 +187,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       const otherOutgoing = edges.some(
         (e) => e.source === src.id && !isReactToolEdge(byId, e),
       )
-      // 若双方通过工具口形成互连环路（如 ReAct ↔ 智能体），则不互相吞并，避免两个节点一起从顶层计划中消失
+      // 若双方通过工具口形成互连环路（含 tools ↔ tools 平级互联），则不互相吞并，避免节点从顶层计划消失
       const hasReverseToolPath = (fromId: string, targetId: string): boolean => {
         const seen = new Set<string>([fromId])
         const queue = [fromId]
@@ -171,7 +204,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
         return false
       }
-      if (!otherOutgoing && !hasReverseToolPath(agentNode.id, src.id)) {
+      if (!peerEdge && !otherOutgoing && !hasReverseToolPath(agentNode.id, src.id)) {
         agentToolOwnedNodeIds.add(src.id)
       }
 
@@ -487,6 +520,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeId: src.id,
         name,
         nodeKind: src.data.kind,
+        ...(agentRelation ? { agentRelation } : {}),
         ...(usageNote ? { usageNote } : {}),
         description: srcDef?.description,
         inputPorts: srcDef?.inputs
