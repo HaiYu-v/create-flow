@@ -9,6 +9,7 @@ import {
   type PiToolDef as Tool,
 } from './piRuntime'
 import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
+import { broadcastLivePatches } from './livePatchBus'
 import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
 import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
@@ -400,10 +401,17 @@ export class ReactAgentRunner {
   }
 
   protected emitWidgetSync(nodeId: string, key: string, value: string) {
-    this.pendingWidgetPatches.set(`${nodeId}:${key}`, { nodeId, key, value })
-    this.ctx.onStepOutputs?.({
-      __SYNC_WIDGETS__: JSON.stringify(Array.from(this.pendingWidgetPatches.values())),
-    })
+    const patch = { nodeId, key, value }
+    this.pendingWidgetPatches.set(`${nodeId}:${key}`, patch)
+    // 同步通过常驻 SSE 通道广播，确保后台子智能体写入 JSON 预览/记忆/任务表/分镜时前端实时生效
+    broadcastLivePatches([patch])
+    try {
+      this.ctx.onStepOutputs?.({
+        __SYNC_WIDGETS__: JSON.stringify(Array.from(this.pendingWidgetPatches.values())),
+      })
+    } catch {
+      /* ignore if parent SSE stream already closed */
+    }
   }
 
   protected getSyncOutputs(): Record<string, string> {
