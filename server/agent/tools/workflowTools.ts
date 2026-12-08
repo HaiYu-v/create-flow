@@ -2,7 +2,12 @@ import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { extractStrictJson, type AgentToolHost } from '../types'
-import { broadcastLivePatches } from '../livePatchBus'
+import {
+  broadcastLivePatches,
+  isNodeTaskRunning,
+  markNodeTaskRunning,
+  unmarkNodeTaskRunning,
+} from '../livePatchBus'
 
 interface BackgroundSubtaskResult {
   ok: boolean
@@ -548,6 +553,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
         const senderName = host.ctx.step.title || host.ctx.step.id
         host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息…`)
+        markNodeTaskRunning(target.nodeId)
+        host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '1')
         host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
         host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${message.slice(0, 120)}`)
         try {
@@ -568,12 +575,20 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
               [promptKey]: `[来自互联智能体「${senderName}」的消息]\n\n${message}`,
             },
             `${host.ctx.runId}-peer`,
-            (fullText) => host.emitWidgetSync(target.nodeId, '__NODE_LOG__', fullText),
+            (fullText) => {
+              broadcastLivePatches([{ nodeId: target.nodeId, key: '__NODE_LOG__', value: fullText }])
+              host.emitWidgetSync(target.nodeId, '__NODE_LOG__', fullText)
+            },
           )
           if (res.previewText) {
+            broadcastLivePatches([{ nodeId: target.nodeId, key: '__NODE_LOG__', value: res.previewText }])
             host.emitWidgetSync(target.nodeId, '__NODE_LOG__', res.previewText)
           }
-          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+          unmarkNodeTaskRunning(target.nodeId, 'done')
+          if (!isNodeTaskRunning(target.nodeId)) {
+            host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '0')
+            host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+          }
           const reply = (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.outputs?.JSON ?? res.previewText ?? '').trim()
           host.updateLastLog(`[消息] 收到「${target.name}」回复（${reply.length} 字）`)
           return {
@@ -584,7 +599,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
-          host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
+          unmarkNodeTaskRunning(target.nodeId, 'error', msg)
+          if (!isNodeTaskRunning(target.nodeId)) {
+            host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '0')
+            host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
+          }
           host.updateLastLog(`[消息] 向「${target.name}」发消息失败：${msg}`)
           return { ok: false, error: msg }
         }
@@ -619,9 +638,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       taskId?: string,
     ): Promise<BackgroundSubtaskResult> => {
       const safeEmit = (nodeId: string, key: string, value: string) => {
-        if (isBackground) {
-          broadcastLivePatches([{ nodeId, key, value }])
-        }
+        broadcastLivePatches([{ nodeId, key, value }])
         try {
           host.emitWidgetSync(nodeId, key, value)
         } catch {
@@ -644,11 +661,15 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           : dispatchedText
         : ''
 
-      if (isSubAgent || isBackground) {
-        if (isBackground) {
-          safeEmit(target.nodeId, '__BG_RUNNING__', '1')
+      const trackRunning = isSubAgent || isBackground
+      if (trackRunning) {
+        markNodeTaskRunning(target.nodeId)
+        try {
+          host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '1')
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
+        } catch {
+          /* ignore */
         }
-        safeEmit(target.nodeId, '__NODE_STATE__', 'running')
         safeEmit(
           target.nodeId,
           '__NODE_LOG__',
@@ -678,18 +699,23 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           callStep,
           { ...forwarded, ...(inputs ?? {}) },
           `${host.ctx.runId}-${isBackground ? `bg-${taskId}` : 'tool'}`,
-          isSubAgent || isBackground
+          trackRunning
             ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText)
             : undefined,
         )
-        if (isSubAgent || isBackground) {
+        if (trackRunning) {
           if (res.previewText) {
             safeEmit(target.nodeId, '__NODE_LOG__', res.previewText)
           }
-          if (isBackground) {
-            safeEmit(target.nodeId, '__BG_RUNNING__', '0')
+          unmarkNodeTaskRunning(target.nodeId, 'done')
+          if (!isNodeTaskRunning(target.nodeId)) {
+            try {
+              host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '0')
+              host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+            } catch {
+              /* ignore */
+            }
           }
-          safeEmit(target.nodeId, '__NODE_STATE__', 'done')
         }
         const txt = (
           isSubAgent
@@ -736,11 +762,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        if (isSubAgent || isBackground) {
-          if (isBackground) {
-            safeEmit(target.nodeId, '__BG_RUNNING__', '0')
+        if (trackRunning) {
+          unmarkNodeTaskRunning(target.nodeId, 'error', msg)
+          if (!isNodeTaskRunning(target.nodeId)) {
+            try {
+              host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '0')
+              host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
+            } catch {
+              /* ignore */
+            }
           }
-          safeEmit(target.nodeId, '__NODE_ERROR__', msg)
         }
         if (isBackground) {
           safeLog(`[后台子任务] 「${target.name}」(${taskId}) 失败：${msg}`)
@@ -785,17 +816,6 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           host.pushLog(
             `${isSubAgent ? '[后台子任务]' : '[后台任务]'} 委派给「${target.name}」(${taskId})${logSnippet ? `：${logSnippet}` : ''}`,
           )
-          // 立即先置运行中并广播，确保父节点本轮结束前画布即显示运行状态
-          broadcastLivePatches([
-            { nodeId: target.nodeId, key: '__BG_RUNNING__', value: '1' },
-            { nodeId: target.nodeId, key: '__NODE_STATE__', value: 'running' },
-          ])
-          try {
-            host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '1')
-            host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
-          } catch {
-            /* ignore */
-          }
           const rec: BackgroundSubtaskRecord = {
             taskId,
             ownerNodeId: ownerId,

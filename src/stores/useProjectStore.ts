@@ -7,6 +7,7 @@ import {
   saveStoredProject,
   saveStoredProjects,
 } from '@/services/workflowApi'
+import { bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTabsStore } from '@/stores/useTabsStore'
@@ -152,7 +153,16 @@ export const useProjectStore = defineStore('projects', () => {
           : saved.projects[0].id
         const current = active.value
         if (current) {
-          useGraphStore().loadWorkflow(current.workflow)
+          const graphStore = useGraphStore()
+          graphStore.loadWorkflow(current.workflow)
+          // 保留正在后台运行的子智能体运行光圈，避免项目重载时熄灭
+          if (bgRunningNodeIds.size > 0) {
+            for (const n of graphStore.nodes) {
+              if (bgRunningNodeIds.has(n.id)) {
+                n.data.state = 'running'
+              }
+            }
+          }
           const tabs = useTabsStore()
           tabs.reset()
           tabs.open(current.id, current.name)

@@ -36,14 +36,16 @@ export function applyNodeWidgetPatches(
     if (p.key === '__NODE_STATE__') {
       const st = p.value as GraphNodeData['state']
       if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
-        target.data.state = st
         if (st === 'running') {
+          target.data.state = 'running'
           target.data.error = undefined
           activeSubNodeIds?.add(target.id)
         } else {
+          // 若该节点仍有后台并发子任务在运行（__BG_RUNNING__ 尚未置 0），绝不允许旧快照提前熄灭运行光圈
+          if (bgRunningNodeIds.has(target.id)) continue
+          target.data.state = st
           if (st === 'done') target.data.error = undefined
           activeSubNodeIds?.delete(target.id)
-          bgRunningNodeIds.delete(target.id)
         }
       }
       continue
@@ -163,9 +165,9 @@ export function useLivePatchEvents(): void {
 
   const connect = (baseUrl: string) => {
     close()
-    if (!baseUrl) return
     try {
-      es = new EventSource(`${baseUrl}/api/agent/live-events`)
+      const root = baseUrl.replace(/\/+$/, '')
+      es = new EventSource(`${root}/api/agent/live-events`)
       es.onmessage = (ev) => {
         if (!ev.data) return
         try {
