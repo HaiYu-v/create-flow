@@ -165,7 +165,7 @@ export const INTEGRATION_NODE_DEFS = {
     category: 'input',
     icon: Globe,
     description:
-      '联网搜索与网页抓取工具（支持免费内置免 Key 引擎，及 DeepSeek 官方 Search / Fetch API）：连入任意智能体顶部「工具」口即可赋予 web_search 与 web_fetch 能力，也可独立运行。',
+      '基于 DeepSeek Search / Fetch API 的联网搜索与网页抓取工具：连入任意智能体顶部「工具」口即可赋予 web_search 与 web_fetch 能力，也可独立运行。',
     width: 304,
     inputs: [
       { id: 'query', label: '搜索词/网址', type: 'TEXT', optional: true },
@@ -175,7 +175,6 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '搜索结果', type: 'TEXT' },
     ],
     widgets: [
-      { key: 'provider', label: '搜索引擎', kind: 'select', default: 'free', options: ['free', 'deepseek'] },
       { key: 'baseUrl', label: 'API 地址', kind: 'text', default: 'https://api.deepseek.com' },
       { key: 'apiKeyEnv', label: '密钥名', kind: 'text', default: 'DEEPSEEK_API_KEY' },
       { key: 'defaultCount', label: '默认条数', kind: 'number', default: 10, min: 1, max: 50, step: 1 },

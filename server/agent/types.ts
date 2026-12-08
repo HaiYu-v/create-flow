@@ -100,7 +100,6 @@ export interface AgentToolRecord {
   timeoutSec?: number
   note?: string
   webSearchConfig?: {
-    provider: 'free' | 'deepseek'
     baseUrl?: string
     apiKeyEnv?: string
     defaultCount?: number
@@ -251,7 +250,6 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     usageNote?: string
-    provider: 'free' | 'deepseek'
     baseUrl: string
     apiKeyEnv: string
     defaultCount: number

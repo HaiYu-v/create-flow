@@ -1,4 +1,4 @@
-import { runWebFetch, runWebSearch, type WebSearchProvider } from '../../runners/webSearchRunner'
+import { runWebFetch, runWebSearch } from '../../runners/webSearchRunner'
 import { paramStr, type AutoExecuteResult, type ExecutorContext, type NodeExecutor } from '../llmClient'
 
 async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult> {
@@ -7,7 +7,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
   if (!rawInput) {
     throw new Error('请输入搜索关键词或要抓取的网页 URL')
   }
-  const provider: WebSearchProvider = paramStr(step, 'provider', 'free') === 'deepseek' ? 'deepseek' : 'free'
   const baseUrl = paramStr(step, 'baseUrl', 'https://api.deepseek.com')
   const apiKeyEnv = paramStr(step, 'apiKeyEnv', 'DEEPSEEK_API_KEY')
   const defaultCount = Number(step.params?.defaultCount ?? 10) || 10
@@ -16,7 +15,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
   if (/^https?:\/\//i.test(rawInput)) {
     const fetched = await runWebFetch({
       url: rawInput,
-      provider,
       baseUrl,
       apiKeyEnv,
     })
@@ -29,7 +27,7 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
         OUT: json,
       },
       previewText: fetched.content.slice(0, 2000),
-      logMessage: `已抓取网页「${fetched.title || rawInput}」（${fetched.content.length} 字）`,
+      logMessage: `DeepSeek Fetch 已抓取「${fetched.title || rawInput}」（${fetched.content.length} 字）`,
     }
   }
 
@@ -37,7 +35,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
     query: rawInput,
     count: defaultCount,
     needContent,
-    provider,
     baseUrl,
     apiKeyEnv,
   })
@@ -53,7 +50,7 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
       OUT: json,
     },
     previewText: json,
-    logMessage: `联网搜索「${rawInput}」命中 ${res.count} 条（${provider === 'deepseek' ? 'DeepSeek API' : '免费引擎'}）`,
+    logMessage: `DeepSeek Search「${rawInput}」命中 ${res.count} 条`,
   }
 }
 

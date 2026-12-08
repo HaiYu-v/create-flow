@@ -19,11 +19,6 @@ const credentials = useCredentialStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const provider = computed<'free' | 'deepseek'>({
-  get: () => (props.data.widgets?.provider === 'deepseek' ? 'deepseek' : 'free'),
-  set: (v) => graph.updateWidget(props.id, 'provider', v),
-})
-
 const baseUrl = computed({
   get: () => String(props.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
   set: (v: string) => graph.updateWidget(props.id, 'baseUrl', v),
@@ -66,11 +61,6 @@ const credentialOptions = computed(() => {
   return Array.from(names).map((name) => ({ label: name, value: name }))
 })
 
-const providerOptions = [
-  { label: '免费内置（免 Key）', value: 'free' },
-  { label: 'DeepSeek Search/Fetch API', value: 'deepseek' },
-]
-
 const testing = ref(false)
 const testSummary = ref('')
 
@@ -85,7 +75,6 @@ async function handleQuickTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: q,
-        provider: provider.value,
         baseUrl: baseUrl.value,
         apiKeyEnv: apiKeyEnv.value,
         count: defaultCount.value,
@@ -122,17 +111,19 @@ async function handleQuickTest() {
 </script>
 
 <template>
-  <!-- 联网搜索与网页抓取工具组件 -->
+  <!-- DeepSeek Search / Fetch 联网搜索工具组件 -->
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-1.5" @mousedown.stop>
-        <!-- 引擎模式切换 -->
+        <!-- DeepSeek API 密钥 + 返回条数 -->
         <div class="flex items-center gap-1.5">
           <a-select
-            v-model:value="provider"
-            :options="providerOptions"
+            v-model:value="apiKeyEnv"
+            :options="credentialOptions"
             size="small"
+            show-search
             class="min-w-0 flex-1"
+            placeholder="选择密钥（DEEPSEEK_API_KEY）"
           />
           <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="默认返回条数（1~50）">
             <span>条数</span>
@@ -147,35 +138,26 @@ async function handleQuickTest() {
           </div>
         </div>
 
-        <!-- DeepSeek API 专属配置 -->
-        <template v-if="provider === 'deepseek'">
-          <div class="flex items-center gap-1.5">
-            <a-select
-              v-model:value="apiKeyEnv"
-              :options="credentialOptions"
-              size="small"
-              show-search
-              class="min-w-0 flex-1"
-              placeholder="选择密钥（DEEPSEEK_API_KEY）"
-            />
-            <label
-              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
-              title="开启后 Search API 返回结果同时携带网页正文（need_content=true）"
-            >
-              <span>拉正文</span>
-              <a-switch v-model:checked="needContent" size="small" />
-            </label>
-          </div>
+        <!-- API 地址 + 是否拉取正文 -->
+        <div class="flex items-center gap-1.5">
           <a-input
             v-model:value="baseUrl"
             size="small"
+            class="min-w-0 flex-1"
             placeholder="https://api.deepseek.com"
           >
             <template #prefix>
               <Globe :size="11" class="text-ui-500" />
             </template>
           </a-input>
-        </template>
+          <label
+            class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
+            title="开启后 Search API 返回结果同时携带网页正文（need_content=true）"
+          >
+            <span>拉正文</span>
+            <a-switch v-model:checked="needContent" size="small" />
+          </label>
+        </div>
 
         <!-- 搜索词/网址 + 快捷测试 -->
         <div class="flex items-center gap-1">

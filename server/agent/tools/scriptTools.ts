@@ -284,7 +284,6 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             count: count ?? cfg.defaultCount,
             oriQuestion: ori_question,
             needContent: need_content ?? cfg.needContent,
-            provider: cfg.provider,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
@@ -299,7 +298,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
 
     tools.web_fetch = tool({
-      description: '抓取指定 URL 的网页正文并转换为干净的 Markdown，适合深度阅读搜索结果中的目标页面。',
+      description: '调用 DeepSeek Fetch API 抓取指定 URL 的网页正文并转换为干净的 Markdown。',
       inputSchema: z.object({
         url: z.string().url().describe('目标网页完整 URL（http:// 或 https://）'),
         toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
@@ -310,14 +309,12 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         try {
           const res = await runWebFetch({
             url,
-            provider: cfg.provider,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
           host.updateLastLog(`[网页抓取] 已读取「${res.title || url.slice(0, 40)}」（${res.content.length} 字）`)
           return {
             ok: true,
-            provider: res.provider,
             url: res.url,
             title: res.title,
             content: res.content.slice(0, 20_000),

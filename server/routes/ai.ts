@@ -16,7 +16,7 @@ import {
 } from '../agent/aiHelpers'
 import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
 import { subscribeLiveEvents } from '../agent/livePatchBus'
-import { runWebFetch, runWebSearch, type WebSearchProvider } from '../runners/webSearchRunner'
+import { runWebFetch, runWebSearch } from '../runners/webSearchRunner'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
@@ -94,11 +94,10 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  // --- Web Search / Fetch quick test endpoint ---
+  // --- DeepSeek Web Search / Fetch quick test endpoint ---
   if (req.method === 'POST' && pathname === '/api/web-search/test') {
     const body = (await readJsonBody(req)) as {
       query?: string
-      provider?: WebSearchProvider
       baseUrl?: string
       apiKeyEnv?: string
       count?: number
@@ -113,7 +112,6 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       if (/^https?:\/\//i.test(raw)) {
         const fetched = await runWebFetch({
           url: raw,
-          provider: body.provider,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })
@@ -123,7 +121,6 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
           query: raw,
           count: body.count,
           needContent: body.needContent,
-          provider: body.provider,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })

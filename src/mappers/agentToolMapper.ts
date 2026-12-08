@@ -31,7 +31,6 @@ export interface AgentToolEntry {
   timeoutSec?: number
   note?: string
   webSearchConfig?: {
-    provider: 'free' | 'deepseek'
     baseUrl?: string
     apiKeyEnv?: string
     defaultCount?: number
@@ -277,7 +276,6 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           note: String(src.data.widgets?.note ?? ''),
           webSearchConfig: {
-            provider: src.data.widgets?.provider === 'deepseek' ? 'deepseek' : 'free',
             baseUrl: String(src.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
             apiKeyEnv: String(src.data.widgets?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'),
             defaultCount: Number.isFinite(rawCount) && rawCount >= 1 ? Math.min(50, Math.round(rawCount)) : 10,
