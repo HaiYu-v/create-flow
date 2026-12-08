@@ -162,20 +162,20 @@ export const INTEGRATION_NODE_DEFS = {
     category: 'transform',
     icon: GitFork,
     description:
-      '对接 Jev / Gemini Decisions API，支持多媒体（图片/视频抽帧/文本/批量列表）是非、单选分流、连续打分与加权多维质检，支持按分排序取 Top N，也可作为 Agent 技能使用。',
-    width: 344,
+      '对接 Jev / Gemini Decisions API，支持多媒体（图片/视频抽帧/文本/批量列表）打分、选项分类与多维加权质检，支持按分排序取 Top N，也可作为 Agent 技能使用。',
+    width: 336,
     inputs: [
       { id: 'state', label: '多媒体输入', type: 'MEDIA', optional: true },
     ],
     outputs: [
-      { id: 'RESULT', label: '判断结论', type: 'TEXT' },
+      { id: 'RESULT', label: '结论', type: 'TEXT' },
       { id: 'SCORE', label: '分值', type: 'TEXT' },
       { id: 'JSON', label: '完整 JSON', type: 'TEXT' },
       { id: 'JEV_TOOL', label: 'Jev 技能', type: 'TOOL' },
     ],
     widgets: [
       { key: 'templateId', label: '模板', kind: 'text', default: '' },
-      { key: 'mode', label: '判断模式', kind: 'select', default: 'score', options: ['noul', 'choice', 'score', 'multi'] },
+      { key: 'mode', label: '判断模式', kind: 'select', default: 'score', options: ['score', 'choice', 'multi'] },
       { key: 'instructions', label: '判断问题', kind: 'textarea', rows: 2, default: '', placeholder: '例如：综合画质、构图与无水印程度为该素材打分' },
       { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
       { key: 'minScore', label: '及格分', kind: 'number', default: 3.5, min: 1, max: 10, step: 0.5 },

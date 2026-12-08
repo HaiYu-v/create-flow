@@ -110,23 +110,20 @@ async function save() {
 
 /* ---------- 模板管理 ---------- */
 function modeLabel(m: JevJudgeTemplate['mode']): string {
-  if (m === 'choice') return '单选'
-  if (m === 'score') return '打分'
+  if (m === 'choice') return '选项'
   if (m === 'multi') return '多维'
-  return '是非'
+  return '打分'
 }
 
 const MODE_OPTIONS = [
-  { label: '是非', value: 'noul' },
-  { label: '单选', value: 'choice' },
   { label: '打分', value: 'score' },
+  { label: '选项', value: 'choice' },
   { label: '多维', value: 'multi' },
 ]
 
 const DIM_TYPE_OPTIONS = [
-  { label: '是非', value: 'noul' },
   { label: '打分', value: 'score' },
-  { label: '单选', value: 'choice' },
+  { label: '选项', value: 'choice' },
 ]
 
 const templates = computed(() => settings.jevConfig.templates ?? [])
@@ -261,21 +258,18 @@ function removeDraftDimension(idx: number) {
   editingTpl.value.questions.splice(idx, 1)
 }
 
-function onDimensionTypeChange(q: JevTemplateQuestion, nextType: 'noul' | 'choice' | 'score') {
+function onDimensionTypeChange(q: JevTemplateQuestion, nextType: 'choice' | 'score') {
   q.type = nextType
   if (nextType === 'choice' && (!q.criteria || q.criteria.length < 2)) {
     q.criteria = [
-      { key: 'good', description: '符合要求' },
-      { key: 'bad', description: '不符合要求' },
+      { key: '通过', description: '符合要求' },
+      { key: '不通过', description: '不符合要求' },
     ]
-    q.passValues = ['good']
+    q.passValues = ['通过']
   }
   if (nextType === 'score' && (!q.levels || q.levels.length < 2)) {
     q.levels = [...SCORE_SCALES[5]]
     q.minScore = 3.2
-  }
-  if (nextType === 'noul' && typeof q.threshold !== 'number') {
-    q.threshold = 0.6
   }
 }
 
@@ -562,33 +556,15 @@ function templateSummary(tpl: JevJudgeTemplate): string {
           />
         </div>
 
-        <!-- 是非模式：阈值 -->
-        <div
-          v-if="editingTpl.mode === 'noul'"
-          class="flex items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2.5 py-1.5"
-        >
-          <span class="shrink-0 text-[11px] text-ui-400">通过阈值</span>
-          <a-slider
-            v-model:value="editingTpl.threshold"
-            :min="0"
-            :max="1"
-            :step="0.05"
-            class="my-0 flex-1"
-          />
-          <span class="mono w-9 shrink-0 text-right text-[11px] text-ui-200">
-            {{ Math.round((editingTpl.threshold ?? 0.5) * 100) }}%
-          </span>
-        </div>
-
-        <!-- 单选模式：选项 -->
-        <div v-else-if="editingTpl.mode === 'choice'" class="space-y-1.5">
+        <!-- 选项模式 -->
+        <div v-if="editingTpl.mode === 'choice'" class="space-y-1.5">
           <label class="text-[11px] text-ui-300">选项列表</label>
           <div
             v-for="(opt, idx) in editingTpl.criteria"
             :key="idx"
             class="flex items-center gap-1.5"
           >
-            <a-input v-model:value="opt.key" size="small" class="w-28 shrink-0" placeholder="选项 key" />
+            <a-input v-model:value="opt.key" size="small" class="w-28 shrink-0" placeholder="选项名" />
             <a-input v-model:value="opt.description" size="small" class="min-w-0 flex-1" placeholder="判定说明" />
             <button
               type="button"
@@ -603,7 +579,7 @@ function templateSummary(tpl: JevJudgeTemplate): string {
         </div>
 
         <!-- 打分模式：连续期望分 + 评分标准 + 及格分 -->
-        <div v-else-if="editingTpl.mode === 'score'" class="space-y-2">
+        <div v-else-if="editingTpl.mode !== 'multi'" class="space-y-2">
           <div class="flex items-center justify-between">
             <label class="text-[11px] text-ui-300">评分刻度（从低到高）</label>
             <div class="flex items-center gap-1">
@@ -682,21 +658,14 @@ function templateSummary(tpl: JevJudgeTemplate): string {
                 <a-input
                   v-model:value="q.label"
                   size="small"
-                  class="w-24 shrink-0"
-                  placeholder="维度名"
+                  class="min-w-[120px] flex-1"
+                  placeholder="维度名称"
                 />
-                <a-input
-                  v-model:value="q.key"
-                  size="small"
-                  class="w-24 shrink-0"
-                  placeholder="英文 key"
-                />
-                <a-select
-                  :value="q.type"
+                <a-segmented
+                  :value="q.type === 'score' ? 'score' : 'choice'"
                   :options="DIM_TYPE_OPTIONS"
                   size="small"
-                  class="w-20 shrink-0"
-                  @update:value="(v: 'noul' | 'choice' | 'score') => onDimensionTypeChange(q, v)"
+                  @update:value="(v: 'choice' | 'score') => onDimensionTypeChange(q, v)"
                 />
                 <div class="flex items-center gap-1 text-[10.5px] text-ui-400">
                   <span>权重</span>
@@ -714,7 +683,6 @@ function templateSummary(tpl: JevJudgeTemplate): string {
                 >
                   必过
                 </button>
-                <div class="flex-1" />
                 <button
                   type="button"
                   class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"

@@ -8,8 +8,10 @@ import {
 } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 
+export type JevUiMode = 'score' | 'choice' | 'multi'
+
 export interface JevRuleDraft {
-  mode: 'noul' | 'choice' | 'score' | 'multi'
+  mode: JevUiMode
   instructions: string
   threshold: number
   minScore: number
@@ -33,19 +35,17 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const MODE_OPTIONS = [
-  { label: '是非', value: 'noul' },
-  { label: '单选', value: 'choice' },
   { label: '打分', value: 'score' },
+  { label: '选项', value: 'choice' },
   { label: '多维', value: 'multi' },
 ]
 
 const DIM_TYPE_OPTIONS = [
-  { label: '是非', value: 'noul' },
   { label: '打分', value: 'score' },
-  { label: '单选', value: 'choice' },
+  { label: '选项', value: 'choice' },
 ]
 
-const SCORE_SCALES: Record<number, string[]> = {
+const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
   3: ['1分：不合格，无法使用', '2分：基本可用，略有瑕疵', '3分：优秀，强烈推荐'],
   5: [
     '1分：模糊、带水印或明显残缺',
@@ -84,8 +84,7 @@ function applyScalePreset(n: 3 | 5 | 10) {
 }
 
 function addLevel() {
-  const next = draft.value.levels.length + 1
-  draft.value.levels.push(`${next}分：`)
+  draft.value.levels.push(`${draft.value.levels.length + 1}分：`)
 }
 
 function removeLevel(idx: number) {
@@ -97,8 +96,7 @@ function removeLevel(idx: number) {
 }
 
 function addChoice() {
-  const next = draft.value.criteria.length + 1
-  draft.value.criteria.push({ key: `option_${next}`, description: '' })
+  draft.value.criteria.push({ key: `选项${draft.value.criteria.length + 1}`, description: '' })
 }
 
 function removeChoice(idx: number) {
@@ -107,13 +105,14 @@ function removeChoice(idx: number) {
 }
 
 function addDimension() {
-  const next = draft.value.questions.length + 1
+  const idx = draft.value.questions.length + 1
   draft.value.questions.push({
-    key: `dim_${next}`,
-    label: `维度 ${next}`,
-    type: 'noul',
+    key: `dim_${Date.now().toString(36)}_${idx}`,
+    label: `维度 ${idx}`,
+    type: 'score',
     instructions: '',
-    threshold: 0.6,
+    levels: [...SCORE_SCALES[5]],
+    minScore: 3.2,
     weight: 1,
     required: true,
   })
@@ -124,22 +123,33 @@ function removeDimension(idx: number) {
   draft.value.questions.splice(idx, 1)
 }
 
-function onDimTypeChange(q: JevTemplateQuestion, nextType: 'noul' | 'choice' | 'score') {
+function normalizedDimType(q: JevTemplateQuestion): 'score' | 'choice' {
+  return q.type === 'score' ? 'score' : 'choice'
+}
+
+function onDimTypeChange(q: JevTemplateQuestion, nextType: 'score' | 'choice') {
   q.type = nextType
   if (nextType === 'choice' && (!q.criteria || q.criteria.length < 2)) {
     q.criteria = [
-      { key: 'good', description: '符合要求' },
-      { key: 'bad', description: '不符合要求' },
+      { key: '通过', description: '符合要求' },
+      { key: '不通过', description: '不符合要求' },
     ]
-    q.passValues = ['good']
+    q.passValues = ['通过']
   }
   if (nextType === 'score' && (!q.levels || q.levels.length < 2)) {
     q.levels = [...SCORE_SCALES[5]]
     q.minScore = 3.2
   }
-  if (nextType === 'noul' && typeof q.threshold !== 'number') {
-    q.threshold = 0.6
-  }
+}
+
+function normalizeDraftForSave(): JevRuleDraft {
+  const copy = cloneDraft(draft.value)
+  copy.questions = copy.questions.map((q, idx) => ({
+    ...q,
+    key: q.key?.trim() || `dim_${idx + 1}`,
+    label: q.label?.trim() || `维度 ${idx + 1}`,
+  }))
+  return copy
 }
 
 function handleSaveAsTemplate() {
@@ -148,26 +158,27 @@ function handleSaveAsTemplate() {
     toast.push('warning', '请先输入模板名称')
     return
   }
+  const normalized = normalizeDraftForSave()
   const tpl: JevJudgeTemplate = {
     id: `tpl-${Date.now().toString(36)}`,
     name,
-    mode: draft.value.mode,
-    instructions: draft.value.instructions,
-    threshold: draft.value.threshold,
-    minScore: draft.value.minScore,
-    topK: draft.value.topK,
-    criteria: draft.value.criteria,
-    levels: draft.value.levels,
-    questions: draft.value.questions,
+    mode: normalized.mode,
+    instructions: normalized.instructions,
+    threshold: normalized.threshold,
+    minScore: normalized.minScore,
+    topK: normalized.topK,
+    criteria: normalized.criteria,
+    levels: normalized.levels,
+    questions: normalized.questions,
   }
   settings.saveJevTemplate(tpl)
   toast.push('success', `已保存为模板「${name}」`)
-  emit('save', cloneDraft(draft.value), tpl.id)
+  emit('save', normalized, tpl.id)
   emit('update:open', false)
 }
 
 function handleConfirm() {
-  emit('save', cloneDraft(draft.value))
+  emit('save', normalizeDraftForSave())
   emit('update:open', false)
 }
 </script>
@@ -176,23 +187,25 @@ function handleConfirm() {
   <!-- Jev 规则精细编辑弹窗 -->
   <a-modal
     :open="open"
-    title="编辑 Jev 判断规则"
-    :width="620"
+    title="编辑判断规则"
+    :width="580"
     :mask-closable="true"
     @cancel="emit('update:open', false)"
   >
-    <div class="flex max-h-[68vh] flex-col gap-3 overflow-y-auto pr-1">
+    <div class="flex max-h-[68vh] flex-col gap-3.5 overflow-y-auto pr-1">
       <!-- 模式切换 + 批量 Top N -->
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2.5">
         <a-segmented
           v-model:value="draft.mode"
           :options="MODE_OPTIONS"
-          size="small"
           class="flex-1"
           block
         />
-        <div class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1">
-          <span class="text-[11px] text-ui-400">批量 Top N</span>
+        <div
+          v-if="draft.mode !== 'choice'"
+          class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1"
+        >
+          <span class="text-[11.5px] text-ui-400">批量 Top</span>
           <a-input-number
             v-model:value="draft.topK"
             :min="0"
@@ -203,101 +216,52 @@ function handleConfirm() {
         </div>
       </div>
 
-      <!-- 非多维模式：判断问题 -->
-      <div v-if="draft.mode !== 'multi'" class="space-y-1">
-        <label class="text-[11.5px] text-ui-300">判断问题</label>
-        <a-textarea
-          v-model:value="draft.instructions"
-          :auto-size="{ minRows: 2, maxRows: 4 }"
-          size="small"
-          placeholder="输入清晰的判断或评分要求"
-        />
-      </div>
-
-      <!-- 是非模式 -->
-      <div
-        v-if="draft.mode === 'noul'"
-        class="flex items-center gap-3 rounded-xl bg-[var(--overlay-faint)] px-3 py-2"
-      >
-        <span class="shrink-0 text-[11.5px] text-ui-300">通过概率阈值</span>
-        <a-slider
-          v-model:value="draft.threshold"
-          :min="0"
-          :max="1"
-          :step="0.05"
-          class="my-0 flex-1"
-        />
-        <span class="mono w-10 shrink-0 text-right text-[12px] font-medium text-ui-100">
-          {{ Math.round(draft.threshold * 100) }}%
-        </span>
-      </div>
-
-      <!-- 单选模式：互斥分类分支 -->
-      <div v-else-if="draft.mode === 'choice'" class="space-y-1.5">
-        <div class="flex items-center justify-between">
-          <label class="text-[11.5px] text-ui-300">分类选项（每项对应一个路由分支）</label>
-          <a-button size="small" type="link" @click="addChoice">添加选项</a-button>
+      <!-- 打分模式 -->
+      <template v-if="draft.mode === 'score'">
+        <div class="space-y-1.5">
+          <label class="text-[12px] font-medium text-ui-200">评分要求</label>
+          <a-textarea
+            v-model:value="draft.instructions"
+            :auto-size="{ minRows: 2, maxRows: 4 }"
+            placeholder="例如：综合画面清晰度、构图与无水印程度为素材打分"
+          />
         </div>
-        <div class="flex flex-col gap-1.5">
-          <div
-            v-for="(opt, idx) in draft.criteria"
-            :key="idx"
-            class="flex items-center gap-1.5"
-          >
-            <a-input v-model:value="opt.key" size="small" class="w-32 shrink-0" placeholder="分支 key" />
-            <a-input v-model:value="opt.description" size="small" class="min-w-0 flex-1" placeholder="该分类的判定标准" />
-            <button
-              type="button"
-              class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
-              :disabled="draft.criteria.length <= 2"
-              @click="removeChoice(idx)"
-            >
-              <Trash2 :size="12" />
-            </button>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-[12px] font-medium text-ui-200">分档标准</label>
+            <div class="flex items-center gap-1">
+              <a-button size="small" type="text" @click="applyScalePreset(3)">3分制</a-button>
+              <a-button size="small" type="text" @click="applyScalePreset(5)">5分制</a-button>
+              <a-button size="small" type="text" @click="applyScalePreset(10)">10分制</a-button>
+              <a-button size="small" type="link" @click="addLevel">加一档</a-button>
+            </div>
           </div>
-        </div>
-      </div>
-
-      <!-- 打分模式：连续期望分 + 评分标准 + 及格线 -->
-      <div v-else-if="draft.mode === 'score'" class="space-y-2.5">
-        <div class="flex items-center justify-between">
-          <label class="text-[11.5px] text-ui-300">评分刻度（从低到高，返回连续期望分）</label>
-          <div class="flex items-center gap-1">
-            <a-button size="small" type="text" @click="applyScalePreset(3)">3分制</a-button>
-            <a-button size="small" type="text" @click="applyScalePreset(5)">5分制</a-button>
-            <a-button size="small" type="text" @click="applyScalePreset(10)">10分制</a-button>
-            <a-button size="small" type="link" @click="addLevel">加一档</a-button>
-          </div>
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <div
-            v-for="(_, idx) in draft.levels"
-            :key="idx"
-            class="flex items-center gap-1.5"
-          >
-            <span class="mono flex h-6 w-8 shrink-0 items-center justify-center rounded-md bg-accent/15 text-[11px] font-medium text-accent-hi">
-              {{ idx + 1 }}分
-            </span>
-            <a-input
-              v-model:value="draft.levels[idx]"
-              size="small"
-              class="min-w-0 flex-1"
-              :placeholder="`第 ${idx + 1} 档评分标准`"
-            />
-            <button
-              type="button"
-              class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
-              :disabled="draft.levels.length <= 2"
-              @click="removeLevel(idx)"
-            >
-              <Trash2 :size="12" />
-            </button>
+          <div class="flex flex-col gap-1.5">
+            <div v-for="(_, idx) in draft.levels" :key="idx" class="flex items-center gap-2">
+              <span class="mono flex h-6 w-9 shrink-0 items-center justify-center rounded-md bg-accent/15 text-[11px] font-medium text-accent-hi">
+                {{ idx + 1 }}分
+              </span>
+              <a-input
+                v-model:value="draft.levels[idx]"
+                size="small"
+                class="min-w-0 flex-1"
+                :placeholder="`第 ${idx + 1} 档的判定标准`"
+              />
+              <button
+                type="button"
+                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
+                :disabled="draft.levels.length <= 2"
+                @click="removeLevel(idx)"
+              >
+                <Trash2 :size="12" />
+              </button>
+            </div>
           </div>
         </div>
 
         <div class="flex items-center gap-3 rounded-xl bg-[var(--overlay-faint)] px-3 py-2">
-          <span class="shrink-0 text-[11.5px] text-ui-300">及格分</span>
+          <span class="shrink-0 text-[12px] text-ui-300">及格分</span>
           <a-slider
             v-model:value="draft.minScore"
             :min="1"
@@ -309,12 +273,55 @@ function handleConfirm() {
             ≥ {{ draft.minScore.toFixed(1) }} / {{ scoreMax }}
           </span>
         </div>
-      </div>
+      </template>
 
-      <!-- 多维模式：加权综合分 -->
-      <div v-else class="space-y-2.5">
+      <!-- 选项模式 -->
+      <template v-else-if="draft.mode === 'choice'">
+        <div class="space-y-1.5">
+          <label class="text-[12px] font-medium text-ui-200">判断问题</label>
+          <a-textarea
+            v-model:value="draft.instructions"
+            :auto-size="{ minRows: 2, maxRows: 4 }"
+            placeholder="例如：判断该素材属于哪类画面（2 项即为是非判断）"
+          />
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-[12px] font-medium text-ui-200">分支选项</label>
+            <a-button size="small" type="link" @click="addChoice">添加选项</a-button>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <div v-for="(opt, idx) in draft.criteria" :key="idx" class="flex items-center gap-2">
+              <a-input
+                v-model:value="opt.key"
+                size="small"
+                class="w-28 shrink-0"
+                placeholder="选项名"
+              />
+              <a-input
+                v-model:value="opt.description"
+                size="small"
+                class="min-w-0 flex-1"
+                placeholder="该选项的判定说明"
+              />
+              <button
+                type="button"
+                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
+                :disabled="draft.criteria.length <= 2"
+                @click="removeChoice(idx)"
+              >
+                <Trash2 :size="12" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- 多维模式 -->
+      <template v-else>
         <div class="flex items-center gap-3 rounded-xl bg-[var(--overlay-faint)] px-3 py-2">
-          <span class="shrink-0 text-[11.5px] text-ui-300">综合及格分</span>
+          <span class="shrink-0 text-[12px] text-ui-300">综合及格分</span>
           <a-slider
             v-model:value="draft.threshold"
             :min="0"
@@ -328,7 +335,7 @@ function handleConfirm() {
         </div>
 
         <div class="flex items-center justify-between">
-          <label class="text-[11.5px] text-ui-300">质检维度（单次请求并行评估）</label>
+          <label class="text-[12px] font-medium text-ui-200">评估维度</label>
           <a-button size="small" type="link" @click="addDimension">
             <template #icon>
               <span class="inline-flex items-center justify-center"><Plus :size="12" /></span>
@@ -341,31 +348,28 @@ function handleConfirm() {
           <div
             v-for="(q, idx) in draft.questions"
             :key="idx"
-            class="space-y-1.5 rounded-xl bg-[var(--overlay-faint)] p-2.5"
+            class="space-y-2 rounded-xl bg-[var(--overlay-faint)] p-2.5"
           >
-            <div class="flex flex-wrap items-center gap-1.5">
-              <a-input v-model:value="q.label" size="small" class="w-24 shrink-0" placeholder="维度名" />
-              <a-input v-model:value="q.key" size="small" class="w-28 shrink-0" placeholder="英文 key" />
-              <a-select
-                :value="q.type"
+            <div class="flex items-center gap-2">
+              <a-input
+                v-model:value="q.label"
+                size="small"
+                class="min-w-0 flex-1"
+                placeholder="维度名称（如：画质清晰度）"
+              />
+              <a-segmented
+                :value="normalizedDimType(q)"
                 :options="DIM_TYPE_OPTIONS"
                 size="small"
-                class="w-20 shrink-0"
-                @update:value="(v: 'noul' | 'choice' | 'score') => onDimTypeChange(q, v)"
+                @update:value="(v: 'score' | 'choice') => onDimTypeChange(q, v)"
               />
               <div class="flex items-center gap-1 text-[11px] text-ui-400">
                 <span>权重</span>
-                <a-input-number
-                  v-model:value="q.weight"
-                  :min="1"
-                  :max="10"
-                  size="small"
-                  class="w-14"
-                />
+                <a-input-number v-model:value="q.weight" :min="1" :max="10" size="small" class="w-14" />
               </div>
               <button
                 type="button"
-                class="flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[10.5px] transition"
+                class="flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[11px] transition-colors"
                 :class="
                   q.required !== false
                     ? 'bg-accent/20 text-accent-hi'
@@ -375,10 +379,9 @@ function handleConfirm() {
               >
                 必过
               </button>
-              <div class="flex-1" />
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
+                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
                 :disabled="draft.questions.length <= 1"
                 @click="removeDimension(idx)"
               >
@@ -393,7 +396,7 @@ function handleConfirm() {
               placeholder="输入该维度的判定或评分标准"
             />
 
-            <!-- 子维度补充：打分及格分 / 单选通过项 -->
+            <!-- 打分维度：及格分 -->
             <div v-if="q.type === 'score'" class="flex items-center gap-2 text-[11px] text-ui-400">
               <span>{{ (q.levels ?? []).length || 5 }}分制 · 及格分</span>
               <a-input-number
@@ -405,13 +408,15 @@ function handleConfirm() {
                 class="w-16"
               />
             </div>
-            <div v-else-if="q.type === 'choice' && q.criteria" class="flex flex-wrap items-center gap-1">
-              <span class="text-[10.5px] text-ui-400">通过项：</span>
+
+            <!-- 选项维度：通过项勾选 -->
+            <div v-else-if="q.criteria && q.criteria.length > 0" class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-ui-400">算作通过的选项：</span>
               <button
                 v-for="opt in q.criteria"
                 :key="opt.key"
                 type="button"
-                class="rounded-md px-1.5 py-0.5 text-[10.5px] transition"
+                class="rounded-md px-2 py-0.5 text-[11px] transition-colors"
                 :class="
                   (q.passValues ?? []).includes(opt.key)
                     ? 'bg-success/20 text-success'
@@ -428,7 +433,7 @@ function handleConfirm() {
             </div>
           </div>
         </div>
-      </div>
+      </template>
 
       <!-- 另存为模板快捷条 -->
       <div
@@ -439,10 +444,10 @@ function handleConfirm() {
           v-model:value="newTemplateName"
           size="small"
           class="flex-1"
-          placeholder="输入新模板名称，保存到全局模板库"
+          placeholder="输入模板名称，保存到全局模板库"
           @press-enter="handleSaveAsTemplate"
         />
-        <a-button size="small" type="primary" @click="handleSaveAsTemplate">确认保存</a-button>
+        <a-button size="small" type="primary" @click="handleSaveAsTemplate">保存</a-button>
         <a-button size="small" type="text" @click="saveAsTemplateOpen = false">取消</a-button>
       </div>
     </div>
@@ -457,7 +462,7 @@ function handleConfirm() {
         </a-button>
         <div class="flex items-center gap-2">
           <a-button size="small" @click="emit('update:open', false)">取消</a-button>
-          <a-button size="small" type="primary" @click="handleConfirm">应用规则</a-button>
+          <a-button size="small" type="primary" @click="handleConfirm">确定</a-button>
         </div>
       </div>
     </template>

@@ -54,7 +54,7 @@ export interface JevTemplateQuestion {
 export interface JevJudgeTemplate {
   id: string
   name: string
-  mode: 'noul' | 'choice' | 'score' | 'multi'
+  mode: 'score' | 'choice' | 'multi' | 'noul'
   instructions?: string
   threshold?: number
   minScore?: number
@@ -191,7 +191,7 @@ function normalizeJevTemplates(raw?: unknown): JevJudgeTemplate[] {
     seen.add(id)
     const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '未命名模板'
     const mode: JevJudgeTemplate['mode'] =
-      rec.mode === 'choice' || rec.mode === 'score' || rec.mode === 'multi' ? rec.mode : 'noul'
+      rec.mode === 'choice' || rec.mode === 'score' || rec.mode === 'multi' ? rec.mode : 'score'
     out.push({
       id,
       name,
