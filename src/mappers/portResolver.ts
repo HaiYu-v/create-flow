@@ -73,14 +73,43 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
   return def.outputs[0]?.id ?? 'OUT'
 }
 
+/** 判断一条连线是否为非数据流边（工具口 TOOL / 配置同步口 CONFIG），不参与 DAG 环路检测 */
+export function isNonDataFlowEdge(edge: FlowEdge, byId: Map<string, FlowNode>): boolean {
+  const th = edge.targetHandle ?? ''
+  const sh = edge.sourceHandle ?? ''
+  if (
+    th === 'VISUAL_CONFIG' ||
+    th === 'visualConfig' ||
+    sh === 'VISUAL_CONFIG' ||
+    sh === 'visualConfig'
+  ) {
+    return true
+  }
+  const src = byId.get(edge.source)
+  const dst = byId.get(edge.target)
+  if (src) {
+    const srcDef = NODE_DEFS[src.data.kind]
+    const outPort = sh ? srcDef?.outputs.find((p) => p.id === sh) : srcDef?.outputs[0]
+    if (outPort?.type === 'TOOL' || outPort?.type === 'CONFIG') return true
+  }
+  if (dst) {
+    const dstDef = NODE_DEFS[dst.data.kind]
+    const inPort = th ? dstDef?.inputs.find((p) => p.id === th) : dstDef?.inputs[0]
+    if (inPort?.type === 'TOOL' || inPort?.type === 'CONFIG') return true
+  }
+  return false
+}
+
 /** Kahn's algorithm — returns a stable execution order plus any nodes stuck in a cycle. */
 export function topologicalOrder(nodes: FlowNode[], edges: FlowEdge[]) {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
   const ids = nodes.map((node) => node.id)
   const indegree = new Map<string, number>(ids.map((id) => [id, 0]))
   const outgoing = new Map<string, string[]>(ids.map((id) => [id, []]))
 
   for (const edge of edges) {
     if (!indegree.has(edge.source) || !indegree.has(edge.target)) continue
+    if (isNonDataFlowEdge(edge, byId)) continue
     indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1)
     outgoing.get(edge.source)?.push(edge.target)
   }

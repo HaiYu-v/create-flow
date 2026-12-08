@@ -2,6 +2,7 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import type { ExecutionPlan, PlanStep } from '@/types/plan'
 import type { FlowEdge, FlowNode, ValidationIssue } from '@/types/graph'
 import {
+  isNonDataFlowEdge,
   isStoryboardLoopHandle,
   outputPortId,
   resolvePortType,
@@ -52,13 +53,15 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     ...loopOwnedNodeIds,
     ...agentToolOwnedNodeIds,
   ])
+  const execById = new Map(execNodes.map((n) => [n.id, n]))
   const outerNodes = execNodes.filter((n) => !ownedIds.has(n.id))
   const outerEdges = edges.filter(
     (e) =>
       !loopEdgeIds.has(e.id) &&
       !agentToolEdgeIds.has(e.id) &&
       !ownedIds.has(e.source) &&
-      !ownedIds.has(e.target),
+      !ownedIds.has(e.target) &&
+      !isNonDataFlowEdge(e, execById),
   )
   const { order } = topologicalOrder(outerNodes, outerEdges)
   const byId = new Map(outerNodes.map((node) => [node.id, node]))
@@ -110,24 +113,15 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       if (shotAudioLoops) step.params.shotAudioLoops = JSON.stringify(shotAudioLoops)
     }
 
-    if (
-      node.data.kind === 'agent' ||
-      node.data.kind === 'chat-agent' ||
-      node.data.kind === 'api-filter' ||
-      node.data.kind === 'storyboard' ||
-      node.data.kind === 'canvas-storyboard' ||
-      node.data.kind === 'video-download'
-    ) {
-      const tools = toolsByAgent.get(node.id)
-      if (tools && tools.length > 0) {
-        step.params.agentToolsJson = JSON.stringify(
-          tools.map(({ forwardedInputs: _f, ...rest }) => rest),
-        )
-        for (const t of tools) {
-          for (const [k, link] of Object.entries(t.forwardedInputs)) {
-            if (byId.has(link[0])) {
-              step.inputs[`__agentTool__${t.nodeId}__${k}`] = link
-            }
+    const tools = toolsByAgent.get(node.id)
+    if (tools && tools.length > 0) {
+      step.params.agentToolsJson = JSON.stringify(
+        tools.map(({ forwardedInputs: _f, ...rest }) => rest),
+      )
+      for (const t of tools) {
+        for (const [k, link] of Object.entries(t.forwardedInputs)) {
+          if (byId.has(link[0])) {
+            step.inputs[`__agentTool__${t.nodeId}__${k}`] = link
           }
         }
       }
@@ -156,13 +150,15 @@ export function validateGraph(nodes: FlowNode[], edges: FlowEdge[]): ValidationI
   const { agentToolEdgeIds, agentToolOwnedNodeIds } = extractAgentTools(execNodes, edges)
   const ownedIds = new Set<string>([...loopOwnedNodeIds, ...agentToolOwnedNodeIds])
 
+  const execById = new Map(execNodes.map((n) => [n.id, n]))
   const outerNodes = execNodes.filter((n) => !ownedIds.has(n.id))
   const outerEdges = edges.filter(
     (e) =>
       !loopEdgeIds.has(e.id) &&
       !agentToolEdgeIds.has(e.id) &&
       !ownedIds.has(e.source) &&
-      !ownedIds.has(e.target),
+      !ownedIds.has(e.target) &&
+      !isNonDataFlowEdge(e, execById),
   )
 
   const { cycle } = topologicalOrder(outerNodes, outerEdges)
