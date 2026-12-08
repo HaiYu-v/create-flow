@@ -176,11 +176,17 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
   if (parsed && passed.length === 0) inactivePorts.push('PASSED')
   if (rejected.length === 0) inactivePorts.push('REJECTED')
 
+  const traceLog = String(agentRes.previewText ?? '').trim()
+  const resultLine = parsed
+    ? `[过滤结果] 通过 ${passed.length}/${total} · 淘汰 ${rejected.length}${summaryText ? ` — ${summaryText}` : ''}`
+    : ''
+  const finalPreviewText = [traceLog, resultLine].filter(Boolean).join('\n') || outputs.JSON
+
   return {
     handled: true,
     outputs,
     inactivePorts,
-    previewText: outputs.JSON,
+    previewText: finalPreviewText,
     logMessage: parsed
       ? `ReAct 过滤完成：通过 ${passed.length}/${total}（${summaryText.slice(0, 60)}）`
       : agentRes.logMessage ?? 'ReAct 过滤完成',

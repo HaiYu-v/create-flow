@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Bot, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { Bot, Check, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import { useReactNode } from '@/composables/useReactNode'
@@ -16,6 +16,9 @@ const props = withDefaults(
     modelLabel?: string
     showParallelToggle?: boolean
     showConnectedInputs?: boolean
+    showExecutionLog?: boolean
+    executionLogPlaceholder?: string
+    executionLogHeightClass?: string
     toolHandles?: string[]
     emptyToolsText?: string
   }>(),
@@ -24,6 +27,9 @@ const props = withDefaults(
     modelLabel: '执行模型',
     showParallelToggle: true,
     showConnectedInputs: true,
+    showExecutionLog: false,
+    executionLogPlaceholder: '等待输入并运行…',
+    executionLogHeightClass: 'h-[168px]',
   },
 )
 
@@ -62,6 +68,24 @@ const modelSelectOptions = computed(() =>
     })),
   })),
 )
+
+const executionLog = computed(() => props.data.previewText ?? '')
+const copiedLog = ref(false)
+let copyLogTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyExecutionLog() {
+  if (!executionLog.value) return
+  try {
+    await navigator.clipboard.writeText(executionLog.value)
+    copiedLog.value = true
+    if (copyLogTimer) clearTimeout(copyLogTimer)
+    copyLogTimer = setTimeout(() => {
+      copiedLog.value = false
+    }, 1400)
+  } catch {
+    /* ignore */
+  }
+}
 </script>
 
 <template>
@@ -153,7 +177,7 @@ const modelSelectOptions = computed(() =>
           </span>
         </div>
 
-        <!-- 主体内容插槽（智能体多轮对话面板 / ReAct 单轮执行日志 / 派生节点主体） -->
+        <!-- 主体内容插槽（智能体多轮对话面板 / 派生节点配置区） -->
         <slot
           :model="model"
           :max-steps="maxSteps"
@@ -161,6 +185,44 @@ const modelSelectOptions = computed(() =>
           :status-label="statusLabel"
           :connected-tools="connectedTools"
         />
+
+        <!-- 通用 ReAct 执行流程面板（所有继承节点可一键启用，高度随组件拉伸） -->
+        <div
+          v-if="showExecutionLog"
+          class="nodrag nopan flex flex-col overflow-hidden rounded-lg border border-line bg-ui-950/95"
+          :class="data.height ? 'min-h-[96px] flex-1' : executionLogHeightClass"
+          @mousedown.stop
+          @wheel.stop
+        >
+          <div class="flex shrink-0 items-center justify-between border-b border-line bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400">
+            <span class="mono">执行流程 · {{ statusLabel }}</span>
+            <button
+              v-if="executionLog"
+              type="button"
+              class="flex size-4 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              :title="copiedLog ? '已复制' : '复制执行流程'"
+              @click.stop="copyExecutionLog"
+            >
+              <Check v-if="copiedLog" :size="9.5" class="text-emerald-400" />
+              <Copy v-else :size="9.5" />
+            </button>
+          </div>
+          <div class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
+            <pre
+              v-if="executionLog"
+              class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-200"
+            >{{ executionLog }}</pre>
+            <div
+              v-else-if="data.error"
+              class="text-[9.5px] leading-relaxed text-danger"
+            >
+              {{ data.error }}
+            </div>
+            <div v-else class="flex h-full items-center justify-center text-[9.5px] text-ui-600">
+              {{ executionLogPlaceholder }}
+            </div>
+          </div>
+        </div>
       </div>
     </template>
   </BaseNode>
