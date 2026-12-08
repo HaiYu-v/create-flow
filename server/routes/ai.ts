@@ -1,6 +1,7 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
   generateApiRequestConfig,
+  generateDataFilterConfig,
   generateJevRuleConfig,
   generateJsonVisualConfig,
   previewAgentSystemPrompt,
@@ -9,6 +10,7 @@ import {
   runCompactChatHistory,
   type ApiNodeAgentRequest,
   type ApiRequestConfigAiRequest,
+  type DataFilterAiRequest,
   type JevRuleAiRequest,
   type JsonVisualConfigRequest,
 } from '../agent/aiHelpers'
@@ -59,6 +61,18 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     const input = (await readJsonBody(req)) as JevRuleAiRequest
     try {
       const config = await generateJevRuleConfig(input)
+      sendJson(res, 200, { config })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI Data Filter Config ---
+  if (req.method === 'POST' && pathname === '/api/ai/data-filter-config') {
+    const input = (await readJsonBody(req)) as DataFilterAiRequest
+    try {
+      const config = await generateDataFilterConfig(input)
       sendJson(res, 200, { config })
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })

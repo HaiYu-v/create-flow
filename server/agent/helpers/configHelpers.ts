@@ -903,3 +903,128 @@ ${modeHint}
   }
 }
 
+export interface DataFilterAiRequest {
+  prompt: string
+  engine?: 'auto' | 'python' | 'jev' | 'hybrid'
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+  }
+}
+
+export interface DataFilterAiResult {
+  engine: 'python' | 'jev' | 'hybrid'
+  pythonCode?: string
+  jev?: JevRuleAiResult & { maxScore?: number }
+}
+
+/** 一句话让 AI 同时生成数据过滤的 Python 脚本和/或 Jev 多模态筛选规则 */
+export async function generateDataFilterConfig(
+  req: DataFilterAiRequest,
+): Promise<DataFilterAiResult> {
+  const userPrompt = (req.prompt ?? '').trim()
+  if (!userPrompt) {
+    throw new Error('请输入过滤需求')
+  }
+  const mc = req.modelConfig
+  if (!mc?.model) {
+    throw new Error('请先在「设置 → 模型」配置一个可用的文本模型')
+  }
+
+  const engineHint =
+    req.engine && req.engine !== 'auto'
+      ? `用户已指定过滤方式为 "${req.engine}"。`
+      : '请自动选择最合适的 engine：纯字段/正则/分辨率/文件大小/去重用 "python"；纯主观语义/视觉画质判断用 "jev"；同时包含硬指标（如分辨率/去重）和主观视觉质量（如无水印/清晰度/质感）用 "hybrid"。'
+
+  const systemPrompt = `你是 CreateFlow「数据过滤」节点的智能配置助手。请根据用户需求输出严格合法的 JSON 对象（不要输出 Markdown 围栏或多余解释）。
+
+${engineHint}
+
+JSON 格式：
+{
+  "engine": "python" | "jev" | "hybrid",
+  "pythonCode": "当 engine 为 python 或 hybrid 时提供：完整的 Python 代码，定义 def keep(item, index): 返回 True 保留，返回 (False, '原因') 淘汰；可直接用 os/re/json/math/PIL.Image",
+  "jev": {
+    "mode": "score" | "choice" | "multi",
+    "instructions": "评分或判断要求",
+    "maxScore": 5,
+    "minScore": 3.5,
+    "threshold": 0.7,
+    "topK": 0,
+    "levels": ["1分：...", "2分：...", "3分：...", "4分：...", "5分：..."],
+    "criteria": [{ "key": "选项名", "description": "说明" }],
+    "questions": [
+      {
+        "key": "dim_1",
+        "label": "中文维度名",
+        "type": "score" | "choice",
+        "instructions": "判定标准",
+        "weight": 1,
+        "required": true,
+        "maxScore": 5,
+        "minScore": 3.2,
+        "levels": ["1分：...", ..., "5分：..."],
+        "criteria": [{ "key": "通过", "description": "..." }, { "key": "不通过", "description": "..." }],
+        "passValues": ["通过"]
+      }
+    ]
+  }
+}
+
+注意：
+- engine 为 "python" 时省略 jev；为 "jev" 时省略 pythonCode；为 "hybrid" 时两者都提供。
+- Python 代码中要做好 isinstance(item, dict) 兼容，避免 KeyError。`
+
+  const syntheticStep: PlanStep = {
+    id: 'data-filter-ai',
+    type: 'text-to-text',
+    title: 'AI 生成数据过滤配置',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 3000,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+    },
+  }
+
+  const res = await callAiText(
+    `${systemPrompt}\n\n用户需求：${userPrompt}`,
+    undefined,
+    syntheticStep,
+    `data-filter-ai-${Date.now()}`,
+  )
+  if (!res.handled) {
+    throw new Error(res.reason || '所选模型缺少 API Key 或无法调用，请检查模型设置')
+  }
+  const rawText = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+  const jsonMatch = /\{[\s\S]*\}/.exec(rawText)
+  if (!jsonMatch) {
+    throw new Error('AI 未返回有效的 JSON 配置，请重试')
+  }
+  const parsed = JSON.parse(jsonMatch[0]) as Partial<DataFilterAiResult>
+  const engine: 'python' | 'jev' | 'hybrid' =
+    parsed.engine === 'python' || parsed.engine === 'jev' || parsed.engine === 'hybrid'
+      ? parsed.engine
+      : req.engine && req.engine !== 'auto'
+        ? req.engine
+        : 'hybrid'
+
+  return {
+    engine,
+    ...(typeof parsed.pythonCode === 'string' && parsed.pythonCode.trim()
+      ? { pythonCode: parsed.pythonCode }
+      : {}),
+    ...(parsed.jev && typeof parsed.jev === 'object' ? { jev: parsed.jev } : {}),
+  }
+}
+

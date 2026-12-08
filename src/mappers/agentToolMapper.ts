@@ -58,6 +58,7 @@ const REACT_NODE_TOOL_HANDLES: Partial<Record<NodeKind, Set<string>>> = {
   agent: new Set(['tools']),
   'chat-agent': new Set(['tools']),
   'api-filter': new Set(['apiTool', 'tools', 'data']),
+  'data-filter': new Set(['tools']),
   storyboard: new Set(['tools']),
   'canvas-storyboard': new Set(['tools']),
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, new Set(['tools'])])),

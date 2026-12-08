@@ -261,6 +261,7 @@ export const INTEGRATION_NODE_DEFS = {
       '支持 Python 脚本、Jev 多模态质检或「先 Py 初筛 + 后 Jev 精筛」两层漏斗，从列表或单条数据中筛选出符合要求的数据。',
     width: 368,
     inputs: [
+      { id: 'tools', label: '工具', type: 'TOOL', placement: 'top', optional: true },
       { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true },
     ],
     outputs: [
@@ -270,6 +271,7 @@ export const INTEGRATION_NODE_DEFS = {
     ],
     widgets: [
       { key: 'engine', label: '过滤方式', kind: 'select', default: 'python', options: ['python', 'jev', 'hybrid'] },
+      { key: 'selectedScriptName', label: '已连脚本', kind: 'text', default: '' },
       {
         key: 'pythonCode',
         label: 'Python 过滤脚本',

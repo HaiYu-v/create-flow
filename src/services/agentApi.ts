@@ -84,6 +84,42 @@ export async function aiGenerateJevRule(
   return data.config
 }
 
+export interface DataFilterAiConfig {
+  engine: 'python' | 'jev' | 'hybrid'
+  pythonCode?: string
+  jev?: JevRuleAiConfig & { maxScore?: number }
+}
+
+export async function aiGenerateDataFilterConfig(
+  baseUrl: string,
+  payload: {
+    prompt: string
+    engine?: 'auto' | 'python' | 'jev' | 'hybrid'
+    modelConfig: {
+      model: string
+      modelProvider?: string
+      modelProtocol?: string
+      apiBaseUrl?: string
+      apiKeyEnv?: string
+      cliConfig?: string
+    }
+  },
+): Promise<DataFilterAiConfig> {
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/ai/data-filter-config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = (await resp.json().catch(() => ({}))) as {
+    config?: DataFilterAiConfig
+    error?: string
+  }
+  if (!resp.ok || !data.config) {
+    throw new Error(data.error || `生成过滤配置失败 (${resp.status})`)
+  }
+  return data.config
+}
+
 export async function compactAgentSession(
   baseUrl: string,
   payload: Record<string, unknown>,

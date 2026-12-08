@@ -1,13 +1,76 @@
-import { runPythonScript } from '../../runners/pythonScriptRunner'
+import { listPythonScriptsInDir, runPythonScript } from '../../runners/pythonScriptRunner'
+import type { PlanStep } from '../../../src/types/plan'
 import type { AutoExecuteResult, ExecutorContext, NodeExecutor } from '../llmClient'
 import { paramStr } from '../llmClient'
 import {
   readJevOptionsFromStep,
   runJevBatchEvaluation,
+  type JevEvalOptions,
   type JevMode,
 } from './jev'
 
 type FilterEngine = 'python' | 'jev' | 'hybrid'
+
+interface BoundFilterTool {
+  toolKind: string
+  nodeId: string
+  name: string
+  scriptsDir?: string
+  scripts?: string
+  step?: PlanStep
+}
+
+function parseBoundTools(step: PlanStep): BoundFilterTool[] {
+  const raw = paramStr(step, 'agentToolsJson', '')
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? (parsed as BoundFilterTool[]) : []
+  } catch {
+    return []
+  }
+}
+
+async function resolvePythonCodeFromBoundTools(
+  boundTools: BoundFilterTool[],
+  selectedScriptName: string,
+  fallbackCode: string,
+): Promise<{ code: string; dir?: string; nodeId?: string }> {
+  const pyTool = boundTools.find((t) => t.toolKind === 'python-scripts')
+  if (!pyTool) return { code: fallbackCode }
+
+  const wantName = selectedScriptName.trim()
+  // 1. 优先从磁盘脚本目录读取
+  try {
+    const { scripts: diskScripts } = await listPythonScriptsInDir(pyTool.scriptsDir, pyTool.nodeId)
+    if (diskScripts.length > 0) {
+      const matched =
+        (wantName ? diskScripts.find((s) => s.name === wantName || s.id === wantName) : undefined) ??
+        diskScripts[0]
+      if (matched?.code?.trim()) {
+        return { code: matched.code, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  // 2. 兜底从节点内联 scripts JSON 读取
+  if (pyTool.scripts) {
+    try {
+      const list = JSON.parse(pyTool.scripts) as Array<{ name?: string; code?: string }>
+      if (Array.isArray(list) && list.length > 0) {
+        const matched =
+          (wantName ? list.find((s) => s.name === wantName) : undefined) ?? list[0]
+        if (matched?.code?.trim()) {
+          return { code: matched.code, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { code: fallbackCode, dir: pyTool.scriptsDir, nodeId: pyTool.nodeId }
+}
 
 const PY_MARKER = '__CF_FILTER_RESULT__:'
 
@@ -58,6 +121,7 @@ async function runPythonFilter(
   items: unknown[],
   userCode: string,
   timeoutSec: number,
+  extraOpts?: { dir?: string; nodeId?: string },
 ): Promise<{ passed: unknown[]; rejected: unknown[] }> {
   const code = userCode.trim()
   if (!code) {
@@ -116,6 +180,8 @@ print("${PY_MARKER}" + json.dumps({"passed": passed, "rejected": rejected}, ensu
   const res = await runPythonScript(wrapper, {
     stdin: JSON.stringify(items),
     timeoutMs: Math.max(5, Math.min(300, timeoutSec)) * 1000,
+    ...(extraOpts?.dir ? { dir: extraOpts.dir } : {}),
+    ...(extraOpts?.nodeId ? { nodeId: extraOpts.nodeId } : {}),
   })
 
   if (!res.ok) {
@@ -160,20 +226,19 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
     Math.min(8, Number.isFinite(rawConcurrency) ? Math.round(rawConcurrency) : 3),
   )
 
-  const { items, wasArray, wasLines } = parseInputItems(rawInput)
-  const total = items.length
+  const boundTools = parseBoundTools(step)
+  const selectedScriptName = paramStr(step, 'selectedScriptName', '')
+  const boundJevTool = boundTools.find((t) => t.toolKind === 'jev-judge' && t.step)
 
-  let passed: unknown[] = []
-  let rejected: unknown[] = []
-  let pyPassedCount: number | undefined
-
-  if (engine === 'python') {
-    const pyCode = paramStr(step, 'pythonCode', '')
-    const pyRes = await runPythonFilter(items, pyCode, timeoutSec)
-    passed = pyRes.passed
-    rejected = pyRes.rejected
-  } else {
-    // 复用 Jev 选项读取（把 jevMode 映射为 mode）
+  const resolveJevOptions = (): JevEvalOptions => {
+    const nodeTopK = Number(step.params?.topK ?? 0)
+    if (boundJevTool?.step) {
+      const fromTool = readJevOptionsFromStep(boundJevTool.step)
+      return {
+        ...fromTool,
+        ...(Number.isFinite(nodeTopK) && nodeTopK > 0 ? { topK: Math.round(nodeTopK) } : {}),
+      }
+    }
     const jevModeRaw = paramStr(step, 'jevMode', 'score').toLowerCase()
     const jevMode: JevMode =
       jevModeRaw === 'choice' || jevModeRaw === 'multi' || jevModeRaw === 'noul'
@@ -186,7 +251,30 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
         mode: jevMode,
       },
     }
-    const jevOpts = readJevOptionsFromStep(jevStep)
+    return readJevOptionsFromStep(jevStep)
+  }
+
+  const { items, wasArray, wasLines } = parseInputItems(rawInput)
+  const total = items.length
+
+  let passed: unknown[] = []
+  let rejected: unknown[] = []
+  let pyPassedCount: number | undefined
+
+  if (engine === 'python') {
+    const pyResolved = await resolvePythonCodeFromBoundTools(
+      boundTools,
+      selectedScriptName,
+      paramStr(step, 'pythonCode', ''),
+    )
+    const pyRes = await runPythonFilter(items, pyResolved.code, timeoutSec, {
+      dir: pyResolved.dir,
+      nodeId: pyResolved.nodeId,
+    })
+    passed = pyRes.passed
+    rejected = pyRes.rejected
+  } else {
+    const jevOpts = resolveJevOptions()
 
     if (engine === 'jev') {
       const batch = await runJevBatchEvaluation(items, jevOpts, concurrency)
@@ -194,8 +282,15 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
       rejected = batch.failedItems
     } else {
       // hybrid: 先 Python 初筛，再 Jev 精筛
-      const pyCode = paramStr(step, 'pythonCode', '')
-      const pyRes = await runPythonFilter(items, pyCode, timeoutSec)
+      const pyResolved = await resolvePythonCodeFromBoundTools(
+        boundTools,
+        selectedScriptName,
+        paramStr(step, 'pythonCode', ''),
+      )
+      const pyRes = await runPythonFilter(items, pyResolved.code, timeoutSec, {
+        dir: pyResolved.dir,
+        nodeId: pyResolved.nodeId,
+      })
       pyPassedCount = pyRes.passed.length
       if (pyRes.passed.length > 0) {
         const batch = await runJevBatchEvaluation(pyRes.passed, jevOpts, concurrency)
