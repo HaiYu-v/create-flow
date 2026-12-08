@@ -15,6 +15,7 @@ import {
   type JsonVisualConfigRequest,
 } from '../agent/aiHelpers'
 import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
+import { subscribeLiveEvents } from '../agent/livePatchBus'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
@@ -89,6 +90,12 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }
+    return true
+  }
+
+  // --- Global Live Widget Patch Stream (SSE for background subtasks) ---
+  if (req.method === 'GET' && pathname === '/api/agent/live-events') {
+    subscribeLiveEvents(req, res)
     return true
   }
 

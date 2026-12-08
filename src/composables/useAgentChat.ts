@@ -12,12 +12,12 @@ import {
   streamAgentChatTurn,
 } from '@/services/agentApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
+import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
-import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 
 export interface ChatAttachmentItem {
   id: string
@@ -90,6 +90,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       selfNode.data.error = selfTarget === 'error' ? selfError : undefined
     }
     for (const subId of activeSubNodeIds) {
+      if (bgRunningNodeIds.has(subId)) continue
       const sub = graph.nodes.find((n) => n.id === subId)
       if (sub && sub.data.state === 'running') {
         sub.data.state = 'idle'
@@ -99,55 +100,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   function applyLivePatches(patches: Array<{ nodeId: string; key: string; value: string }>) {
-    for (const p of patches) {
-      if (!p?.nodeId || !p.key) continue
-      const target = graph.nodes.find((n) => n.id === p.nodeId)
-      if (!target) continue
-      if (p.key === '__NODE_STATE__') {
-        const st = p.value as GraphNodeData['state']
-        if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
-          target.data.state = st
-          if (st === 'running') {
-            target.data.error = undefined
-            activeSubNodeIds.add(target.id)
-          } else if (st === 'done') {
-            target.data.error = undefined
-            activeSubNodeIds.delete(target.id)
-          } else {
-            activeSubNodeIds.delete(target.id)
-          }
-        }
-        continue
-      }
-      if (p.key === '__NODE_LOG__') {
-        target.data.previewText = p.value
-        continue
-      }
-      if (p.key === '__NODE_ERROR__') {
-        target.data.state = 'error'
-        target.data.error = p.value
-        continue
-      }
-      if (p.key === '__PREVIEW_TEXT__') {
-        target.data.previewText = p.value
-        target.data.outputs = {
-          ...(target.data.outputs ?? {}),
-          JSON: p.value,
-          OUT: p.value,
-          TEXT: p.value,
-        }
-        target.data.state = 'done'
-        graph.dirty = true
-        continue
-      }
-      if (target.data.locked === true) continue
-      if (p.key === 'visualConfig') {
-        if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
-        syncConnectedVisualConfig(graph, p.nodeId, p.value)
-        continue
-      }
-      graph.updateWidget(p.nodeId, p.key, p.value)
-    }
+    applyNodeWidgetPatches(graph, patches, activeSubNodeIds)
   }
 
   const upstreamInputs = computed<UpstreamInputPayload[]>(() =>

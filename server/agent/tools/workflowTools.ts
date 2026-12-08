@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { extractStrictJson, type AgentToolHost } from '../types'
+import { broadcastLivePatches } from '../livePatchBus'
 
 interface BackgroundSubtaskResult {
   ok: boolean
@@ -597,6 +598,17 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     const ownerId = host.ctx.step.id || 'default'
     const bgMap = getOwnerBgTasks(ownerId)
 
+    const formatDispatchedSummary = (inputs?: Record<string, string>): string => {
+      if (!inputs) return ''
+      if (typeof inputs.prompt === 'string' && inputs.prompt.trim()) {
+        return inputs.prompt.trim()
+      }
+      const pairs = Object.entries(inputs)
+        .filter(([, v]) => typeof v === 'string' && v.trim())
+        .map(([k, v]) => `${k}: ${v.trim()}`)
+      return pairs.join('\n')
+    }
+
     const runNodeTask = async (
       target: (typeof callableNodeTools)[number],
       isSubAgent: boolean,
@@ -607,6 +619,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       taskId?: string,
     ): Promise<BackgroundSubtaskResult> => {
       const safeEmit = (nodeId: string, key: string, value: string) => {
+        if (isBackground) {
+          broadcastLivePatches([{ nodeId, key, value }])
+        }
         try {
           host.emitWidgetSync(nodeId, key, value)
         } catch {
@@ -622,12 +637,22 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
       }
 
-      if (isSubAgent) {
+      const dispatchedText = formatDispatchedSummary(inputs)
+      const dispatchedPreview = dispatchedText
+        ? dispatchedText.length > 260
+          ? `${dispatchedText.slice(0, 260)}…`
+          : dispatchedText
+        : ''
+
+      if (isSubAgent || isBackground) {
+        if (isBackground) {
+          safeEmit(target.nodeId, '__BG_RUNNING__', '1')
+        }
         safeEmit(target.nodeId, '__NODE_STATE__', 'running')
         safeEmit(
           target.nodeId,
           '__NODE_LOG__',
-          `[启动] 收到父节点「${host.ctx.step.title}」${isBackground ? '后台' : ''}委派任务…`,
+          `[启动] 收到父节点「${host.ctx.step.title}」${isBackground ? '后台' : ''}委派任务${dispatchedPreview ? `：\n${dispatchedPreview}` : '…'}`,
         )
       }
       try {
@@ -653,11 +678,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           callStep,
           { ...forwarded, ...(inputs ?? {}) },
           `${host.ctx.runId}-${isBackground ? `bg-${taskId}` : 'tool'}`,
-          isSubAgent ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText) : undefined,
+          isSubAgent || isBackground
+            ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText)
+            : undefined,
         )
-        if (isSubAgent) {
+        if (isSubAgent || isBackground) {
           if (res.previewText) {
             safeEmit(target.nodeId, '__NODE_LOG__', res.previewText)
+          }
+          if (isBackground) {
+            safeEmit(target.nodeId, '__BG_RUNNING__', '0')
           }
           safeEmit(target.nodeId, '__NODE_STATE__', 'done')
         }
@@ -706,7 +736,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        if (isSubAgent) {
+        if (isSubAgent || isBackground) {
+          if (isBackground) {
+            safeEmit(target.nodeId, '__BG_RUNNING__', '0')
+          }
           safeEmit(target.nodeId, '__NODE_ERROR__', msg)
         }
         if (isBackground) {
@@ -740,13 +773,29 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
         }
 
+        const dispatchedSummary = formatDispatchedSummary(inputs)
+        const logSnippet = dispatchedSummary
+          ? dispatchedSummary.length > 200
+            ? `${dispatchedSummary.slice(0, 200)}…`
+            : dispatchedSummary
+          : ''
+
         if (background === true) {
           const taskId = `bg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
           host.pushLog(
-            isSubAgent
-              ? `[后台子任务] 已委派「${target.name}」挂后台执行（${taskId}）`
-              : `[后台任务] 已启动「${target.name}」挂后台执行（${taskId}）`,
+            `${isSubAgent ? '[后台子任务]' : '[后台任务]'} 委派给「${target.name}」(${taskId})${logSnippet ? `：${logSnippet}` : ''}`,
           )
+          // 立即先置运行中并广播，确保父节点本轮结束前画布即显示运行状态
+          broadcastLivePatches([
+            { nodeId: target.nodeId, key: '__BG_RUNNING__', value: '1' },
+            { nodeId: target.nodeId, key: '__NODE_STATE__', value: 'running' },
+          ])
+          try {
+            host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '1')
+            host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
+          } catch {
+            /* ignore */
+          }
           const rec: BackgroundSubtaskRecord = {
             taskId,
             ownerNodeId: ownerId,
@@ -769,11 +818,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             taskId,
             toolName: target.name,
             status: 'running',
-            hint: '已挂入后台执行；你可以继续其他操作、直接回复用户，或稍后调用 get_background_task / wait_background_tasks 查询与等待结果。',
+            ...(dispatchedSummary ? { dispatchedContent: dispatchedSummary } : {}),
+            hint: '已挂入后台执行；你可以继续其他操作、直接回复用户（请说明已派发给该子智能体的任务内容），或稍后调用 get_background_task / wait_background_tasks 查询与等待结果。',
           }
         }
 
-        host.pushLog(isSubAgent ? `[子智能体] 委派任务给「${target.name}」…` : `[工具] 执行「${target.name}」…`)
+        host.pushLog(
+          `${isSubAgent ? '[子智能体]' : '[工具]'} 委派给「${target.name}」${logSnippet ? `：${logSnippet}` : '…'}`,
+        )
         const res = await runNodeTask(target, isSubAgent, currentDepth, inputs, params, false)
         if (!res.ok) return { ok: false, error: res.error }
         return {

@@ -44,6 +44,7 @@ import { useCanvasActions } from '@/composables/useCanvasActions'
 import { useCanvasContextMenu } from '@/composables/useCanvasContextMenu'
 import { useCanvasDropImport } from '@/composables/useCanvasDropImport'
 import { useCanvasShortcuts } from '@/composables/useCanvasShortcuts'
+import { useLivePatchEvents } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -62,6 +63,7 @@ const projects = useProjectStore()
 const media = useMediaStore()
 const settings = useSettingsStore()
 const tabs = useTabsStore()
+useLivePatchEvents()
 
 projects.init()
 

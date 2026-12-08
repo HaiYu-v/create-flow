@@ -7,6 +7,7 @@ import {
   parseBoundAgentTools,
   type ChatTurnMessage,
 } from '../../agent/index'
+import { broadcastLivePatches } from '../../agent/livePatchBus'
 import { searchKb, type EmbedConfig } from '../../storage/vectorStore'
 import {
   buildLanguageModel,
@@ -281,7 +282,6 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     : { id: `sess-${now.toString(36)}`, title: '默认会话', messages: [] }
 
   const syncSessions = (nextMsgs: StoredSession['messages']) => {
-    if (!ctx.onStepOutputs) return
     const updatedSession: StoredSession = { ...baseSession, messages: nextMsgs }
     const nextSessions = activeSession
       ? sessions.map((s) => (s.id === updatedSession.id ? updatedSession : s))
@@ -292,12 +292,24 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         ? [{ nodeId: step.id, key: 'activeSessionId', value: updatedSession.id }]
         : []),
     ]
-    ctx.onStepOutputs({ __SYNC_WIDGETS__: JSON.stringify(patches) })
+    broadcastLivePatches(patches)
+    try {
+      ctx.onStepOutputs?.({ __SYNC_WIDGETS__: JSON.stringify(patches) })
+    } catch {
+      /* ignore if parent SSE stream already closed */
+    }
   }
+
+  const isChildRole = step.params?.__subAgentRole === 'child'
+  const parentName = String(step.params?.__parentAgentName ?? '').trim()
+  const userBubbleText =
+    isChildRole && parentName && !mm.prompt.startsWith('[')
+      ? `[父节点「${parentName}」委派任务]\n\n${mm.prompt}`
+      : mm.prompt
 
   const msgsWithUser: StoredSession['messages'] = [
     ...baseSession.messages,
-    { id: `msg-${now}-u`, role: 'user', content: mm.prompt },
+    { id: `msg-${now}-u`, role: 'user', content: userBubbleText },
   ]
   syncSessions(msgsWithUser)
 
