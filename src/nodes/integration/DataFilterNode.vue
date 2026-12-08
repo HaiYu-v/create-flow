@@ -1,0 +1,401 @@
+<script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { Code2, Layers, Sparkles } from '@lucide/vue'
+import BaseNode from '@/nodes/core/BaseNode.vue'
+import { useCredentialStore } from '@/stores/useCredentialStore'
+import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore, type JevJudgeTemplate } from '@/stores/useSettingsStore'
+import type { GraphNodeData } from '@/types/graph'
+
+type FilterEngine = 'python' | 'jev' | 'hybrid'
+
+interface FilterResultPreview {
+  engine: FilterEngine
+  total: number
+  pyPassedCount?: number
+  passedCount: number
+  rejectedCount: number
+}
+
+const props = defineProps<{
+  id: string
+  data: GraphNodeData
+  selected?: boolean
+}>()
+
+const graph = useGraphStore()
+const settings = useSettingsStore()
+const credentials = useCredentialStore()
+
+onMounted(() => {
+  if (!credentials.loaded) void credentials.refresh()
+})
+
+const ENGINE_OPTIONS = [
+  { label: 'Python', value: 'python' },
+  { label: 'Jev', value: 'jev' },
+  { label: 'Py + Jev', value: 'hybrid' },
+]
+
+const PY_PRESETS = [
+  {
+    id: 'img-size',
+    label: '图片尺寸 ≥ 1080',
+    code: `from PIL import Image
+
+def keep(item, index):
+    path = item.get("image") or item.get("path") if isinstance(item, dict) else str(item)
+    if not path or not os.path.exists(path):
+        return False, "文件不存在"
+    try:
+        with Image.open(path) as im:
+            w, h = im.size
+            if w < 1080:
+                return False, f"宽度不足({w}x{h})"
+            return True
+    except Exception as e:
+        return False, str(e)
+`,
+  },
+  {
+    id: 'dedup',
+    label: '非空与去重',
+    code: `seen = set()
+
+def keep(item, index):
+    key = item.get("sourceUrl") or item.get("image") or item.get("title") if isinstance(item, dict) else str(item)
+    if not key or key in seen:
+        return False, "空值或重复"
+    seen.add(key)
+    return True
+`,
+  },
+] as const
+
+const engine = computed<FilterEngine>({
+  get: () => {
+    const raw = String(props.data.widgets?.engine ?? 'python')
+    return raw === 'jev' || raw === 'hybrid' ? raw : 'python'
+  },
+  set: (val) => graph.updateWidget(props.id, 'engine', val),
+})
+
+const pythonCode = computed({
+  get: () => String(props.data.widgets?.pythonCode ?? ''),
+  set: (val: string) => graph.updateWidget(props.id, 'pythonCode', val),
+})
+
+const jevModel = computed<string>({
+  get: () => String(props.data.widgets?.model ?? '').trim(),
+  set: (val) => graph.updateWidget(props.id, 'model', val ?? ''),
+})
+
+const jevModelOptions = computed(() => {
+  const globalModel = settings.jevConfig.model || 'gemini-decision-1'
+  return [
+    { value: '', label: `全局默认（${globalModel}）` },
+    { value: 'gemini-decision-1', label: 'gemini-decision-1 (Gemini Decisions)' },
+    { value: 'jev-latest', label: 'jev-latest (TypeSafe AI)' },
+  ]
+})
+
+const templates = computed<JevJudgeTemplate[]>(() => settings.jevConfig.templates ?? [])
+const activeTemplateId = computed(() => String(props.data.widgets?.jevTemplateId ?? '').trim())
+const activeTemplate = computed(() =>
+  activeTemplateId.value ? templates.value.find((t) => t.id === activeTemplateId.value) ?? null : null,
+)
+
+const jevMode = computed(() => {
+  const raw = String(props.data.widgets?.jevMode ?? 'score')
+  return raw === 'choice' || raw === 'multi' ? raw : 'score'
+})
+
+const instructions = computed({
+  get: () => String(props.data.widgets?.instructions ?? ''),
+  set: (val: string) => graph.updateWidget(props.id, 'instructions', val),
+})
+
+const maxScore = computed<number>({
+  get: () => {
+    const n = Number(props.data.widgets?.maxScore ?? 5)
+    return Number.isFinite(n) && n >= 2 ? Math.min(1000, n) : 5
+  },
+  set: (val) => {
+    const next = Math.max(2, Math.min(1000, Number(val) || 5))
+    graph.updateWidget(props.id, 'maxScore', next)
+    if (minScore.value > next) graph.updateWidget(props.id, 'minScore', Math.round(next * 0.7 * 10) / 10)
+  },
+})
+
+const minScore = computed<number>({
+  get: () => {
+    const n = Number(props.data.widgets?.minScore ?? 3.5)
+    return Number.isFinite(n) ? Math.max(0, Math.min(maxScore.value, n)) : 3.5
+  },
+  set: (val) => graph.updateWidget(props.id, 'minScore', Math.max(0, Math.min(maxScore.value, val))),
+})
+
+const threshold = computed<number>({
+  get: () => {
+    const n = Number(props.data.widgets?.threshold ?? 0.7)
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.7
+  },
+  set: (val) => graph.updateWidget(props.id, 'threshold', Math.max(0, Math.min(1, val))),
+})
+
+const topK = computed<number>({
+  get: () => {
+    const n = Number(props.data.widgets?.topK ?? 0)
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0
+  },
+  set: (val) => graph.updateWidget(props.id, 'topK', Math.max(0, Math.round(Number(val) || 0))),
+})
+
+const hasGlobalJevKey = computed(() => {
+  const env = settings.jevConfig.apiKeyEnv || 'GEMINI_DECISION_API_KEY'
+  return Boolean(
+    credentials.previewOf(env) ||
+      credentials.previewOf('GEMINI_DECISION_API_KEY') ||
+      credentials.previewOf('TYPESAFE_API_KEY') ||
+      credentials.previewOf('JEV_API_KEY'),
+  )
+})
+
+function applyTemplate(tpl: JevJudgeTemplate) {
+  const mappedMode = tpl.mode === 'choice' || tpl.mode === 'multi' ? tpl.mode : 'score'
+  graph.updateWidget(props.id, 'jevTemplateId', tpl.id)
+  graph.updateWidget(props.id, 'jevMode', mappedMode)
+  if (typeof tpl.instructions === 'string') {
+    graph.updateWidget(props.id, 'instructions', tpl.instructions)
+  }
+  if (typeof tpl.maxScore === 'number') {
+    graph.updateWidget(props.id, 'maxScore', tpl.maxScore)
+  } else if (Array.isArray(tpl.levels) && tpl.levels.length >= 2) {
+    graph.updateWidget(props.id, 'maxScore', tpl.levels.length)
+  }
+  if (typeof tpl.minScore === 'number') {
+    graph.updateWidget(props.id, 'minScore', tpl.minScore)
+  }
+  if (typeof tpl.threshold === 'number') {
+    graph.updateWidget(props.id, 'threshold', tpl.threshold)
+  }
+  if (typeof tpl.topK === 'number') {
+    graph.updateWidget(props.id, 'topK', tpl.topK)
+  }
+  if (Array.isArray(tpl.criteria)) {
+    graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(tpl.criteria))
+  }
+  if (Array.isArray(tpl.levels)) {
+    graph.updateWidget(props.id, 'levelsJson', JSON.stringify(tpl.levels))
+  }
+  if (Array.isArray(tpl.questions)) {
+    graph.updateWidget(props.id, 'questionsJson', JSON.stringify(tpl.questions))
+  }
+}
+
+const lastResult = computed<FilterResultPreview | null>(() => {
+  const raw = props.data.outputs?.JSON ?? props.data.previewText ?? ''
+  if (!raw.trim()) return null
+  try {
+    const parsed = JSON.parse(raw) as Partial<FilterResultPreview>
+    if (parsed && typeof parsed === 'object' && typeof parsed.total === 'number') {
+      return parsed as FilterResultPreview
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+})
+
+const multiDimCount = computed(() => {
+  try {
+    const parsed = JSON.parse(String(props.data.widgets?.questionsJson ?? '[]')) as unknown
+    return Array.isArray(parsed) ? parsed.length : 0
+  } catch {
+    return 0
+  }
+})
+</script>
+
+<template>
+  <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 节点主体：Python / Jev / Py+Jev 两层漏斗过滤 -->
+    <template #widgets>
+      <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
+        <!-- 过滤方式切换 -->
+        <a-segmented
+          v-model:value="engine"
+          :options="ENGINE_OPTIONS"
+          size="small"
+          block
+        />
+
+        <!-- Python 过滤脚本区 -->
+        <div
+          v-if="engine === 'python' || engine === 'hybrid'"
+          class="flex flex-col gap-1.5 rounded-lg bg-[var(--overlay-faint)] p-2"
+        >
+          <div class="flex items-center justify-between gap-1">
+            <span class="flex items-center gap-1 text-[10.5px] font-medium text-ui-300">
+              <Code2 :size="11" class="text-accent-hi" />
+              <span>{{ engine === 'hybrid' ? '第 1 层 · Python 硬过滤' : 'Python 过滤函数' }}</span>
+            </span>
+            <div class="flex items-center gap-1">
+              <button
+                v-for="p in PY_PRESETS"
+                :key="p.id"
+                type="button"
+                class="rounded px-1.5 py-0.5 text-[9.5px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                @click="pythonCode = p.code"
+              >
+                {{ p.label }}
+              </button>
+            </div>
+          </div>
+
+          <a-textarea
+            v-model:value="pythonCode"
+            :auto-size="{ minRows: 4, maxRows: 10 }"
+            size="small"
+            class="mono field-compact text-[11px]"
+            spellcheck="false"
+            placeholder="def keep(item, index): return True"
+          />
+        </div>
+
+        <!-- Jev 筛选配置区 -->
+        <div
+          v-if="engine === 'jev' || engine === 'hybrid'"
+          class="flex flex-col gap-1.5 rounded-lg bg-[var(--overlay-faint)] p-2"
+        >
+          <div class="flex items-center justify-between gap-1">
+            <span class="flex items-center gap-1 text-[10.5px] font-medium text-ui-300">
+              <Sparkles :size="11" class="text-violet-300" />
+              <span>{{ engine === 'hybrid' ? '第 2 层 · Jev 视觉精筛' : 'Jev 筛选规则' }}</span>
+            </span>
+
+            <a-dropdown :trigger="['click']" placement="bottomRight">
+              <button
+                type="button"
+                class="flex h-5 items-center gap-1 rounded-md px-1.5 text-[10px] transition-colors"
+                :class="
+                  activeTemplate
+                    ? 'bg-accent/15 text-accent-hi'
+                    : 'bg-[var(--overlay-soft)] text-ui-400 hover:text-ui-100'
+                "
+              >
+                <Layers :size="10" />
+                <span class="max-w-[96px] truncate">{{ activeTemplate?.name ?? '套用模板' }}</span>
+              </button>
+              <template #overlay>
+                <a-menu>
+                  <a-menu-item v-for="tpl in templates" :key="tpl.id" @click="applyTemplate(tpl)">
+                    {{ tpl.name }}
+                  </a-menu-item>
+                </a-menu>
+              </template>
+            </a-dropdown>
+          </div>
+
+          <a-select
+            v-model:value="jevModel"
+            :options="jevModelOptions"
+            size="small"
+            :popup-match-select-width="false"
+            class="w-full"
+          />
+
+          <a-textarea
+            v-if="jevMode !== 'multi'"
+            v-model:value="instructions"
+            :auto-size="{ minRows: 1, maxRows: 3 }"
+            size="small"
+            placeholder="输入筛选条件或评分要求…"
+          />
+          <div v-else class="text-[10.5px] text-ui-400">
+            已套用多维质检模板（共 {{ multiDimCount }} 维度）
+          </div>
+
+          <!-- 打分 / 多维及格线 + Top N -->
+          <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] text-ui-400">
+            <template v-if="jevMode === 'score'">
+              <div class="flex items-center gap-1">
+                <span>满分</span>
+                <a-input-number
+                  v-model:value="maxScore"
+                  :min="2"
+                  :max="1000"
+                  size="small"
+                  :style="{ width: '54px' }"
+                  class="mono"
+                />
+              </div>
+              <div class="flex items-center gap-1">
+                <span>及格</span>
+                <a-input-number
+                  v-model:value="minScore"
+                  :min="0"
+                  :max="maxScore"
+                  :step="0.5"
+                  size="small"
+                  :style="{ width: '54px' }"
+                  class="mono"
+                />
+              </div>
+            </template>
+            <div v-else-if="jevMode === 'multi'" class="flex items-center gap-1">
+              <span>及格分</span>
+              <a-input-number
+                :value="Math.round(threshold * 100)"
+                :min="0"
+                :max="100"
+                :step="5"
+                size="small"
+                :style="{ width: '56px' }"
+                class="mono"
+                @update:value="(v: number | null) => (threshold = (Number(v) || 0) / 100)"
+              />
+            </div>
+
+            <div class="flex items-center gap-1">
+              <span>Top</span>
+              <a-input-number
+                v-model:value="topK"
+                :min="0"
+                :max="100"
+                size="small"
+                :style="{ width: '52px' }"
+                class="mono"
+              />
+            </div>
+          </div>
+
+          <div
+            v-if="credentials.loaded && !hasGlobalJevKey"
+            class="rounded-md bg-warn/10 px-2 py-1 text-[10px] text-warn"
+          >
+            请先在「设置 → 模型 → Jev 判断」配置 API Key
+          </div>
+        </div>
+
+        <!-- 最近过滤结果统计 -->
+        <div
+          v-if="lastResult"
+          class="flex items-center justify-between gap-2 rounded-lg bg-success/10 px-2.5 py-1.5 text-[11px]"
+        >
+          <span class="font-medium text-success">
+            <template v-if="lastResult.engine === 'hybrid'">
+              {{ lastResult.total }} → Py {{ lastResult.pyPassedCount ?? 0 }} → 通过 {{ lastResult.passedCount }}
+            </template>
+            <template v-else>
+              通过 {{ lastResult.passedCount }} / {{ lastResult.total }}
+            </template>
+          </span>
+          <span class="mono text-[10.5px] text-ui-400">
+            淘汰 {{ lastResult.rejectedCount }}
+          </span>
+        </div>
+      </div>
+    </template>
+  </BaseNode>
+</template>

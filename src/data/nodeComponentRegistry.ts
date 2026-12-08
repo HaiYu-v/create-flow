@@ -5,6 +5,7 @@ import ApiFilterNode from '@/nodes/integration/ApiFilterNode.vue'
 import ApiRequestNode from '@/nodes/integration/ApiRequestNode.vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import CanvasStoryboardNode from '@/nodes/media/CanvasStoryboardNode.vue'
+import DataFilterNode from '@/nodes/integration/DataFilterNode.vue'
 import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
 import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
 import GitRepoNode from '@/nodes/integration/GitRepoNode.vue'
@@ -77,6 +78,7 @@ export const canvasNodeTypes = {
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
   'jev-judge': markRaw(JevJudgeNode),
+  'data-filter': markRaw(DataFilterNode),
   'ego-skill': markRaw(EgoSkillNode),
   agent: markRaw(AgentNode),
   'chat-agent': markRaw(SmartAgentNode),

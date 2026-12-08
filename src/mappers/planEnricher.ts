@@ -130,7 +130,7 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
       if (provider.model) extra.ttsModel = provider.model
     }
 
-    if (step.type === 'jev-judge' && sources.jevConfig) {
+    if ((step.type === 'jev-judge' || step.type === 'data-filter') && sources.jevConfig) {
       const nodeModel = typeof step.params.model === 'string' ? step.params.model.trim() : ''
       const effectiveModel = nodeModel || sources.jevConfig.model
       if (effectiveModel) extra.jevModel = effectiveModel

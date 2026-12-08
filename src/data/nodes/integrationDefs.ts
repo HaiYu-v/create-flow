@@ -251,4 +251,52 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 5, max: 300, step: 5 },
     ],
   },
+  'data-filter': {
+    kind: 'data-filter',
+    title: '数据过滤',
+    typeName: 'DataFilter',
+    category: 'transform',
+    icon: Filter,
+    description:
+      '支持 Python 脚本、Jev 多模态质检或「先 Py 初筛 + 后 Jev 精筛」两层漏斗，从列表或单条数据中筛选出符合要求的数据。',
+    width: 368,
+    inputs: [
+      { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true },
+    ],
+    outputs: [
+      { id: 'PASSED', label: '通过', type: 'TEXT' },
+      { id: 'REJECTED', label: '淘汰', type: 'TEXT' },
+      { id: 'JSON', label: '详情', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'engine', label: '过滤方式', kind: 'select', default: 'python', options: ['python', 'jev', 'hybrid'] },
+      {
+        key: 'pythonCode',
+        label: 'Python 过滤脚本',
+        kind: 'textarea',
+        rows: 6,
+        default:
+          'def keep(item, index):\n    # 返回 True 保留，False 淘汰\n    return bool(item)\n',
+      },
+      { key: 'jevTemplateId', label: 'Jev 模板', kind: 'text', default: '' },
+      { key: 'model', label: 'Jev 模型', kind: 'text', default: '' },
+      { key: 'jevMode', label: 'Jev 模式', kind: 'select', default: 'score', options: ['score', 'choice', 'multi'] },
+      {
+        key: 'instructions',
+        label: 'Jev 筛选要求',
+        kind: 'textarea',
+        rows: 2,
+        default: '综合画面清晰度、无水印与主题贴合度进行评分',
+      },
+      { key: 'maxScore', label: '满分基准', kind: 'number', default: 5, min: 2, max: 1000, step: 1 },
+      { key: 'minScore', label: '及格分', kind: 'number', default: 3.5, min: 0, max: 1000, step: 0.5 },
+      { key: 'threshold', label: '多维及格分', kind: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },
+      { key: 'topK', label: 'Top N', kind: 'number', default: 0, min: 0, max: 100, step: 1 },
+      { key: 'criteriaJson', label: '选项配置', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'levelsJson', label: '分档标准', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'questionsJson', label: '多维配置', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'concurrency', label: '并发数', kind: 'number', default: 3, min: 1, max: 8, step: 1 },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 60, min: 5, max: 300, step: 5 },
+    ],
+  },
 } satisfies Record<string, NodeDefinition>

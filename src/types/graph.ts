@@ -59,6 +59,7 @@ export type NodeKind =
   | 'api-request'
   | 'api-filter'
   | 'jev-judge'
+  | 'data-filter'
   | 'wechat-ilink'
   | 'ego-skill'
   | 'agent'
