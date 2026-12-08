@@ -175,7 +175,6 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '搜索结果', type: 'TEXT' },
     ],
     widgets: [
-      { key: 'model', label: 'DeepSeek 模型', kind: 'text', default: 'deepseek-chat' },
       { key: 'baseUrl', label: 'API 地址', kind: 'text', default: 'https://api.deepseek.com' },
       { key: 'apiKeyEnv', label: '密钥名', kind: 'text', default: 'DEEPSEEK_API_KEY' },
       { key: 'defaultCount', label: '参考来源数', kind: 'number', default: 10, min: 1, max: 30, step: 1 },

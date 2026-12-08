@@ -19,11 +19,6 @@ const credentials = useCredentialStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const model = computed({
-  get: () => String(props.data.widgets?.model ?? 'deepseek-chat'),
-  set: (v: string) => graph.updateWidget(props.id, 'model', v),
-})
-
 const baseUrl = computed({
   get: () => String(props.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
   set: (v: string) => graph.updateWidget(props.id, 'baseUrl', v),
@@ -52,13 +47,6 @@ const note = computed({
   set: (v: string) => graph.updateWidget(props.id, 'note', v),
 })
 
-const modelOptions = computed(() => {
-  const presets = ['deepseek-chat', 'deepseek-reasoner']
-  const set = new Set<string>(presets)
-  if (model.value.trim()) set.add(model.value.trim())
-  return Array.from(set).map((m) => ({ value: m }))
-})
-
 const credentialOptions = computed(() => {
   const names = new Set<string>(['DEEPSEEK_API_KEY'])
   for (const name of Object.keys(credentials.previews)) {
@@ -82,7 +70,6 @@ async function handleQuickTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: q,
-        model: model.value,
         baseUrl: baseUrl.value,
         apiKeyEnv: apiKeyEnv.value,
         count: defaultCount.value,
@@ -123,14 +110,15 @@ async function handleQuickTest() {
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-1.5" @mousedown.stop>
-        <!-- DeepSeek 模型 + 来源条数 -->
+        <!-- DeepSeek 密钥 + 参考来源条数 -->
         <div class="flex items-center gap-1.5">
-          <a-auto-complete
-            v-model:value="model"
-            :options="modelOptions"
+          <a-select
+            v-model:value="apiKeyEnv"
+            :options="credentialOptions"
             size="small"
+            show-search
             class="min-w-0 flex-1"
-            placeholder="deepseek-chat"
+            placeholder="选择密钥（DEEPSEEK_API_KEY）"
           />
           <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="期望参考来源数（1~30）">
             <span>来源</span>
@@ -145,17 +133,7 @@ async function handleQuickTest() {
           </div>
         </div>
 
-        <!-- 密钥 + 接口地址 -->
-        <div class="flex items-center gap-1.5">
-          <a-select
-            v-model:value="apiKeyEnv"
-            :options="credentialOptions"
-            size="small"
-            show-search
-            class="min-w-0 flex-1"
-            placeholder="选择密钥（DEEPSEEK_API_KEY）"
-          />
-        </div>
+        <!-- 接口地址 -->
         <a-input
           v-model:value="baseUrl"
           size="small"

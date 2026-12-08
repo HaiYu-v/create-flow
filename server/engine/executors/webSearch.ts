@@ -7,7 +7,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
   if (!rawInput) {
     throw new Error('请输入搜索关键词或要读取的网页 URL')
   }
-  const model = paramStr(step, 'model', 'deepseek-chat')
   const baseUrl = paramStr(step, 'baseUrl', 'https://api.deepseek.com')
   const apiKeyEnv = paramStr(step, 'apiKeyEnv', 'DEEPSEEK_API_KEY')
   const defaultCount = Number(step.params?.defaultCount ?? 10) || 10
@@ -15,7 +14,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
   if (/^https?:\/\//i.test(rawInput)) {
     const fetched = await runWebFetch({
       url: rawInput,
-      model,
       baseUrl,
       apiKeyEnv,
     })
@@ -35,7 +33,6 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
   const res = await runWebSearch({
     query: rawInput,
     count: defaultCount,
-    model,
     baseUrl,
     apiKeyEnv,
   })

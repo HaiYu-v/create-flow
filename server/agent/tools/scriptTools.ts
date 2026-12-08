@@ -282,7 +282,6 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             query,
             count: count ?? cfg.defaultCount,
             oriQuestion: ori_question,
-            model: cfg.model,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
@@ -308,7 +307,6 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         try {
           const res = await runWebFetch({
             url,
-            model: cfg.model,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })

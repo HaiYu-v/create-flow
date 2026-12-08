@@ -31,7 +31,6 @@ export interface AgentToolEntry {
   timeoutSec?: number
   note?: string
   webSearchConfig?: {
-    model?: string
     baseUrl?: string
     apiKeyEnv?: string
     defaultCount?: number
@@ -276,7 +275,6 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           note: String(src.data.widgets?.note ?? ''),
           webSearchConfig: {
-            model: String(src.data.widgets?.model ?? 'deepseek-chat'),
             baseUrl: String(src.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
             apiKeyEnv: String(src.data.widgets?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'),
             defaultCount: Number.isFinite(rawCount) && rawCount >= 1 ? Math.min(30, Math.round(rawCount)) : 10,

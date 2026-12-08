@@ -98,7 +98,6 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
   if (req.method === 'POST' && pathname === '/api/web-search/test') {
     const body = (await readJsonBody(req)) as {
       query?: string
-      model?: string
       baseUrl?: string
       apiKeyEnv?: string
       count?: number
@@ -112,7 +111,6 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       if (/^https?:\/\//i.test(raw)) {
         const fetched = await runWebFetch({
           url: raw,
-          model: body.model,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })
@@ -121,7 +119,6 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         const searched = await runWebSearch({
           query: raw,
           count: body.count,
-          model: body.model,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
         })

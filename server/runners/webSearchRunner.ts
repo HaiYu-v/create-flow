@@ -12,7 +12,6 @@ export interface WebSearchRequest {
   query: string
   count?: number
   oriQuestion?: string
-  model?: string
   baseUrl?: string
   apiKeyEnv?: string
   timeoutSec?: number
@@ -28,7 +27,6 @@ export interface WebSearchResponse {
 
 export interface WebFetchRequest {
   url: string
-  model?: string
   baseUrl?: string
   apiKeyEnv?: string
   timeoutSec?: number
@@ -43,7 +41,7 @@ export interface WebFetchResponse {
 }
 
 const DEFAULT_DEEPSEEK_BASE = 'https://api.deepseek.com'
-const DEFAULT_DEEPSEEK_MODEL = 'deepseek-chat'
+const DEEPSEEK_WEB_SEARCH_MODEL = 'deepseek-flash'
 
 function normalizeBaseUrl(raw?: string): string {
   const trimmed = (raw ?? '').trim().replace(/\/+$/, '')
@@ -161,12 +159,11 @@ function parseResponsesPayload(data: Record<string, unknown>): ParsedResponsesOu
 
 async function callDeepSeekResponsesWebSearch(opts: {
   input: string
-  model?: string
   baseUrl?: string
   apiKeyEnv?: string
   timeoutSec?: number
 }): Promise<{ model: string; parsed: ParsedResponsesOutput }> {
-  const model = (opts.model ?? '').trim() || DEFAULT_DEEPSEEK_MODEL
+  const model = DEEPSEEK_WEB_SEARCH_MODEL
   const timeoutMs = Math.max(10, Math.min(180, Number(opts.timeoutSec ?? 60) || 60)) * 1000
   const apiKey = resolveDeepSeekKey(opts.apiKeyEnv)
   const base = normalizeBaseUrl(opts.baseUrl)
@@ -208,7 +205,6 @@ export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResp
 
   const { model, parsed } = await callDeepSeekResponsesWebSearch({
     input: prompt,
-    model: req.model,
     baseUrl: req.baseUrl,
     apiKeyEnv: req.apiKeyEnv,
     timeoutSec: req.timeoutSec,
@@ -232,7 +228,6 @@ export async function runWebFetch(req: WebFetchRequest): Promise<WebFetchRespons
   const prompt = `请使用内置联网工具读取并提取以下网页的核心正文内容，以清晰简洁的 Markdown 格式输出（保留关键数据、事实与小标题，不要编造未出现的信息）：\n${targetUrl}`
   const { model, parsed } = await callDeepSeekResponsesWebSearch({
     input: prompt,
-    model: req.model,
     baseUrl: req.baseUrl,
     apiKeyEnv: req.apiKeyEnv,
     timeoutSec: req.timeoutSec,
