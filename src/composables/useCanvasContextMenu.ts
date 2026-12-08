@@ -314,13 +314,14 @@ export function useCanvasContextMenu(opts: {
         'video-read',
         'subtitle-asr',
         'python-scripts',
+        'shell-cli',
         'git-repo',
         'ego-skill',
       ]
       const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
       const previewKinds: NodeKind[] = ['preview', 'json-preview']
       const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
-      const specialKinds = new Set<NodeKind>(['storyboard', 'canvas-storyboard', 'video-editor', 'video-download'])
+      const specialKinds = new Set<NodeKind>(['storyboard', 'canvas-storyboard', 'video-editor', 'video-download', 'douyin-cli'])
       const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
       const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
       const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))

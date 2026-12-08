@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getDouyinStatus, runDouyinReadCommand } from '../../runners/douyinCliRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from '../../runners/egoBrowserRunner'
+import { runShellCommand } from '../../runners/shellCliRunner'
 import { resolveMediaDir } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
@@ -229,6 +230,33 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
   }
 
+
+  // 2.4b Shell CLI tool (run local terminal commands)
+  if (host.shellTools.length > 0) {
+    const defaultShell = host.shellTools[0]
+    const mediaDir = resolveMediaDir()
+    const effectiveDefaultCwd = defaultShell.cwd || mediaDir
+    tools.run_shell_command = tool({
+      description: `在本机命令行（${defaultShell.shell === 'auto' ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : defaultShell.shell}）中执行命令并返回 stdout / stderr / exitCode。默认工作目录为「${effectiveDefaultCwd}」（已注入环境变量 CREATEFLOW_MEDIA_DIR=${mediaDir}）。适合调用 ffmpeg、git、python、文件处理、CLI 工具等。`,
+      inputSchema: z.object({
+        command: z.string().describe('要执行的命令行字符串'),
+        cwd: z.string().optional().describe('可选：覆盖本次命令的工作目录（留空使用默认工作目录）'),
+        summary: z.string().optional().describe('可选：本条命令的简短中文说明，用于实时执行日志展示'),
+      }),
+      execute: async ({ command, cwd, summary }) => {
+        const label = summary?.trim() || command.trim().slice(0, 48)
+        host.pushLog(`[命令行] ${label}…`)
+        const res = await runShellCommand({
+          command,
+          cwd: cwd?.trim() || defaultShell.cwd || undefined,
+          shell: defaultShell.shell,
+          timeoutMs: defaultShell.timeoutMs,
+        })
+        host.updateLastLog(`[命令行] ${label} (${res.ok ? '成功' : `失败 exit=${res.exitCode ?? 'err'}`})`)
+        return res
+      },
+    })
+  }
 
   // 2.5 Ego browser skill tool (lazy-loaded guide to avoid bloating system prompt)
   if (host.egoSkills.length > 0) {

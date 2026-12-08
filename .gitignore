@@ -1,9 +1,7 @@
 node_modules
-src-tauri/target
-docs/**
-dist/**
+src-tauri/target/
+dist/
 resources/
-python-scripts/**
-.cache_shots/**
-video-shots/**
+python-scripts/
+video-shots/
 

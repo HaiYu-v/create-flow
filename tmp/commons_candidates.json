@@ -1,0 +1,822 @@
+{
+ "Sega logo": [
+  {
+   "title": "File:SEGA Saturn logo.png",
+   "mime": "image/png",
+   "w": 1986,
+   "h": 409,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/SEGA_Saturn_logo.png/1920px-SEGA_Saturn_logo.png",
+   "page": "https://commons.wikimedia.org/wiki/File:SEGA_Saturn_logo.png",
+   "lic": "Public domain",
+   "desc": "The logo of the Sega Saturn."
+  },
+  {
+   "title": "File:SEGA logo.svg",
+   "mime": "image/svg+xml",
+   "w": 300,
+   "h": 100,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/13/SEGA_logo.svg/1920px-SEGA_logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:SEGA_logo.svg",
+   "lic": "Public domain",
+   "desc": "Logo of Sega Corporation."
+  },
+  {
+   "title": "File:SEGA logo (no R mark).svg",
+   "mime": "image/svg+xml",
+   "w": 300,
+   "h": 100,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/51/SEGA_logo_%28no_R_mark%29.svg/1920px-SEGA_logo_%28no_R_mark%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:SEGA_logo_(no_R_mark).svg",
+   "lic": "Public domain",
+   "desc": "Logo of Sega Corporation. Source: www.keaneideas.com/keane_portfolio.pdf"
+  },
+  {
+   "title": "File:SEGA logo JPN.svg",
+   "mime": "image/svg+xml",
+   "w": 300,
+   "h": 100,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c7/SEGA_logo_JPN.svg/1920px-SEGA_logo_JPN.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:SEGA_logo_JPN.svg",
+   "lic": "Public domain",
+   "desc": "株式会社セガのロゴマーク"
+  },
+  {
+   "title": "File:Sega 32X logo.png",
+   "mime": "image/png",
+   "w": 280,
+   "h": 92,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/6/6c/Sega_32X_logo.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_32X_logo.png",
+   "lic": "Public domain",
+   "desc": "Sega 32X logo"
+  },
+  {
+   "title": "File:Sega CD Logo (USA).svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 74,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f6/Sega_CD_Logo_%28USA%29.svg/1920px-Sega_CD_Logo_%28USA%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_CD_Logo_(USA).svg",
+   "lic": "Public domain",
+   "desc": "Sega CD logo drawn in Adobe Illustrator from high resolution scans. Crafted with extreme care."
+  },
+  {
+   "title": "File:Sega Sammy Holdings logo (2004-2018).svg",
+   "mime": "image/svg+xml",
+   "w": 1009,
+   "h": 205,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/94/Sega_Sammy_Holdings_logo_%282004-2018%29.svg/1920px-Sega_Sammy_Holdings_logo_%282004-2018%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Sammy_Holdings_logo_(2004-2018).svg",
+   "lic": "Public domain",
+   "desc": "The former Sega Sammy Holdings used from 2004 to 2018."
+  },
+  {
+   "title": "File:Sega Saturn USA logo.svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 80,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b9/Sega_Saturn_USA_logo.svg/1920px-Sega_Saturn_USA_logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Saturn_USA_logo.svg",
+   "lic": "Public domain",
+   "desc": "Sega Saturn logo drawn in Adobe Illustrator from high resolution box art scan. This took over 40 hours to draw. The original vector PDF and other image sizes are available via the "
+  }
+ ],
+ "Sega Saturn console": [
+  {
+   "title": "File:Sega-Saturn-Console-Set-Mk1.png",
+   "mime": "image/png",
+   "w": 4120,
+   "h": 2280,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/20/Sega-Saturn-Console-Set-Mk1.png/1920px-Sega-Saturn-Console-Set-Mk1.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega-Saturn-Console-Set-Mk1.png",
+   "lic": "Public domain",
+   "desc": "The first generation of the US Sega Saturn video game console shown with the first generation Sega Saturn controller."
+  },
+  {
+   "title": "File:Sega-Saturn-Console-Set-Mk2.jpg",
+   "mime": "image/jpeg",
+   "w": 4780,
+   "h": 2600,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/be/Sega-Saturn-Console-Set-Mk2.jpg/1920px-Sega-Saturn-Console-Set-Mk2.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega-Saturn-Console-Set-Mk2.jpg",
+   "lic": "CC BY-SA 3.0",
+   "desc": "A US Sega Saturn console, shown with type 2 controller."
+  },
+  {
+   "title": "File:Sega-Saturn-JP-Mk2-Console-Set.png",
+   "mime": "image/png",
+   "w": 4100,
+   "h": 2280,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2d/Sega-Saturn-JP-Mk2-Console-Set.png/1920px-Sega-Saturn-JP-Mk2-Console-Set.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega-Saturn-JP-Mk2-Console-Set.png",
+   "lic": "Public domain",
+   "desc": "A Japanese Sega Saturn. This is the second version of the hardware that is white and has round power and reset buttons."
+  },
+  {
+   "title": "File:Sega-Saturn-Mk-II-NA-BR.jpg",
+   "mime": "image/jpeg",
+   "w": 3980,
+   "h": 1880,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f3/Sega-Saturn-Mk-II-NA-BR.jpg/1920px-Sega-Saturn-Mk-II-NA-BR.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega-Saturn-Mk-II-NA-BR.jpg",
+   "lic": "Public domain",
+   "desc": "The back of a Model 2 Sega Saturn console, US model.  Shown with expansion door removed, which has space for a card and is where you replace the CR2032 battery the system uses for "
+  },
+  {
+   "title": "File:Sega Saturn (Japan) (Black Planet).svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 106,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Sega_Saturn_%28Japan%29_%28Black_Planet%29.svg/1920px-Sega_Saturn_%28Japan%29_%28Black_Planet%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Saturn_(Japan)_(Black_Planet).svg",
+   "lic": "Public domain",
+   "desc": "Sega Saturn Japanese logo with black, line-work planet drawn in Adobe Illustrator from a high resolution box art scan. Crafted with extreme care."
+  },
+  {
+   "title": "File:Sega Saturn Black Logo.svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 63,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/78/Sega_Saturn_Black_Logo.svg/1920px-Sega_Saturn_Black_Logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Saturn_Black_Logo.svg",
+   "lic": "Public domain",
+   "desc": "Sega Saturn black logo drawn in Adobe Illustrator from high resolution box art scan. Crafted with extreme care."
+  },
+  {
+   "title": "File:Sega Saturn Japanese logo with blue planet.svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 106,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/Sega_Saturn_Japanese_logo_with_blue_planet.svg/1920px-Sega_Saturn_Japanese_logo_with_blue_planet.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Saturn_Japanese_logo_with_blue_planet.svg",
+   "lic": "Public domain",
+   "desc": "Sega Saturn Japanese logo with blue planet drawn in Adobe Illustrator from a high resolution box art scan. Crafted with extreme care."
+  },
+  {
+   "title": "File:Sega Saturn USA logo.svg",
+   "mime": "image/svg+xml",
+   "w": 512,
+   "h": 80,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b9/Sega_Saturn_USA_logo.svg/1920px-Sega_Saturn_USA_logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Sega_Saturn_USA_logo.svg",
+   "lic": "Public domain",
+   "desc": "Sega Saturn logo drawn in Adobe Illustrator from high resolution box art scan. This took over 40 hours to draw. The original vector PDF and other image sizes are available via the "
+  }
+ ],
+ "DirectX logo": [
+  {
+   "title": "File:DirectX 12 Ultimate.png",
+   "mime": "image/png",
+   "w": 487,
+   "h": 484,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/6/67/DirectX_12_Ultimate.png",
+   "page": "https://commons.wikimedia.org/wiki/File:DirectX_12_Ultimate.png",
+   "lic": "Public domain",
+   "desc": "Microsoft DirectX XII Ultimate logo"
+  },
+  {
+   "title": "File:Directx-12-logo-100251209-orig.jpg",
+   "mime": "image/jpeg",
+   "w": 750,
+   "h": 420,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/8/8b/Directx-12-logo-100251209-orig.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Directx-12-logo-100251209-orig.jpg",
+   "lic": "Public domain",
+   "desc": "DirectX 12"
+  },
+  {
+   "title": "File:Microsoft-DirectX-10-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 1050,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Microsoft-DirectX-10-Logo-wordmark.svg/1920px-Microsoft-DirectX-10-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-10-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX 10-API."
+  },
+  {
+   "title": "File:Microsoft-DirectX-11-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 1050,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3f/Microsoft-DirectX-11-Logo-wordmark.svg/1920px-Microsoft-DirectX-11-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-11-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX 10-API"
+  },
+  {
+   "title": "File:Microsoft-DirectX-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 850,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7f/Microsoft-DirectX-Logo-wordmark.svg/1920px-Microsoft-DirectX-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX-API"
+  },
+  {
+   "title": "File:Microsoft XNA logo.svg",
+   "mime": "image/svg+xml",
+   "w": 570,
+   "h": 220,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d5/Microsoft_XNA_logo.svg/1920px-Microsoft_XNA_logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft_XNA_logo.svg",
+   "lic": "Public domain",
+   "desc": "A Microsoft XNA logo."
+  },
+  {
+   "title": "File:Slimdx-logo.svg",
+   "mime": "image/svg+xml",
+   "w": 704,
+   "h": 710,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/99/Slimdx-logo.svg/1920px-Slimdx-logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Slimdx-logo.svg",
+   "lic": "Public domain",
+   "desc": "Logo for the SlimDX project."
+  },
+  {
+   "title": "File:WiX logo (2016).svg",
+   "mime": "image/svg+xml",
+   "w": 315,
+   "h": 200,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b3/WiX_logo_%282016%29.svg/1920px-WiX_logo_%282016%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:WiX_logo_(2016).svg",
+   "lic": "MS-RL",
+   "desc": "WiX logo, in effect since 16 January 2016"
+  }
+ ],
+ "Microsoft DirectX": [
+  {
+   "title": "File:D3D Alpha-Blending.jpg",
+   "mime": "image/jpeg",
+   "w": 131,
+   "h": 131,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/4/42/D3D_Alpha-Blending.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:D3D_Alpha-Blending.jpg",
+   "lic": "Public domain",
+   "desc": "Alpha-Blending technique demonstration"
+  },
+  {
+   "title": "File:D3D Pipeline.svg",
+   "mime": "image/svg+xml",
+   "w": 750,
+   "h": 1300,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/D3D_Pipeline.svg/1920px-D3D_Pipeline.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:D3D_Pipeline.svg",
+   "lic": "CC BY-SA 3.0",
+   "desc": "Direct3D version 10 Graphics Pipeline"
+  },
+  {
+   "title": "File:D3D Primitives.png",
+   "mime": "image/png",
+   "w": 458,
+   "h": 349,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/5/59/D3D_Primitives.png",
+   "page": "https://commons.wikimedia.org/wiki/File:D3D_Primitives.png",
+   "lic": "Public domain",
+   "desc": "Druhy grafických primitiv renderovaných pomocí Direct3D"
+  },
+  {
+   "title": "File:DirectX 12 Ultimate.png",
+   "mime": "image/png",
+   "w": 487,
+   "h": 484,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/6/67/DirectX_12_Ultimate.png",
+   "page": "https://commons.wikimedia.org/wiki/File:DirectX_12_Ultimate.png",
+   "lic": "Public domain",
+   "desc": "Microsoft DirectX XII Ultimate logo"
+  },
+  {
+   "title": "File:Microsoft-DirectX-10-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 1050,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Microsoft-DirectX-10-Logo-wordmark.svg/1920px-Microsoft-DirectX-10-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-10-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX 10-API."
+  },
+  {
+   "title": "File:Microsoft-DirectX-11-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 1050,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3f/Microsoft-DirectX-11-Logo-wordmark.svg/1920px-Microsoft-DirectX-11-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-11-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX 10-API"
+  },
+  {
+   "title": "File:Microsoft-DirectX-Logo-wordmark.svg",
+   "mime": "image/svg+xml",
+   "w": 850,
+   "h": 350,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7f/Microsoft-DirectX-Logo-wordmark.svg/1920px-Microsoft-DirectX-Logo-wordmark.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Microsoft-DirectX-Logo-wordmark.svg",
+   "lic": "Public domain",
+   "desc": "The wordmark of Microsoft's DirectX-API"
+  },
+  {
+   "title": "File:PAX 2006 - Alex St. John (499213943).jpg",
+   "mime": "image/jpeg",
+   "w": 2592,
+   "h": 1944,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/95/PAX_2006_-_Alex_St._John_%28499213943%29.jpg/1920px-PAX_2006_-_Alex_St._John_%28499213943%29.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:PAX_2006_-_Alex_St._John_(499213943).jpg",
+   "lic": "CC BY 2.0",
+   "desc": "A photo of Alex St. John. Taken at PAX 2006."
+  }
+ ],
+ "empty office cubicle": [
+  {
+   "title": "File:26 0028769 Rohr Collection Image (54699966570).jpg",
+   "mime": "image/jpeg",
+   "w": 800,
+   "h": 544,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/8/8c/26_0028769_Rohr_Collection_Image_%2854699966570%29.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:26_0028769_Rohr_Collection_Image_(54699966570).jpg",
+   "lic": "Public domain",
+   "desc": "89711519 --Empty Office Space with Cubicles 1973---- Digitization of this image made possible by a generous grant from the NHPRC: NHPRC and the San Diego Air and Space Museum"
+  },
+  {
+   "title": "File:EXAMINING THE ABUSIVE AND DEADLY USE OF SECLUSION AND RESTRAINT IN SCHOOLS (IA gov.gpo.fdsys.CHRG-111hhrg49597).pdf",
+   "mime": "application/pdf",
+   "w": 1275,
+   "h": 1650,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6e/EXAMINING_THE_ABUSIVE_AND_DEADLY_USE_OF_SECLUSION_AND_RESTRAINT_IN_SCHOOLS_%28IA_gov.gpo.fdsys.CHRG-111hhrg49597%29.pdf/page1-960px-EXAMINING_THE_ABUSIVE_AND_DEADLY_USE_OF_SECLUSION_AND_RESTRAINT_IN_SCHOOLS_%28IA_gov.gpo.fdsys.CHRG-111hhrg49597%29.pdf.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:EXAMINING_THE_ABUSIVE_AND_DEADLY_USE_OF_SECLUSION_AND_RESTRAINT_IN_SCHOOLS_(IA_gov.gpo.fdsys.CHRG-111hhrg49597).pdf",
+   "lic": "Public domain",
+   "desc": "Government Publishing OfficeU.S. CongressHouse of RepresentativesCommittee on Education and LaborEXAMINING THE ABUSIVE AND DEADLY USE OF SECLUSION AND RESTRAINT IN SCHOOLSDate(s) H"
+  },
+  {
+   "title": "File:Empty Office.jpg",
+   "mime": "image/jpeg",
+   "w": 1600,
+   "h": 1200,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/e/ed/Empty_Office.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Empty_Office.jpg",
+   "lic": "CC BY 2.0",
+   "desc": "Empty Office"
+  },
+  {
+   "title": "File:Engineer update - USACE-p16021coll8-2087.pdf",
+   "mime": "application/pdf",
+   "w": 1575,
+   "h": 2025,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Engineer_update_-_USACE-p16021coll8-2087.pdf/page1-1280px-Engineer_update_-_USACE-p16021coll8-2087.pdf.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Engineer_update_-_USACE-p16021coll8-2087.pdf",
+   "lic": "Public domain",
+   "desc": ""
+  },
+  {
+   "title": "File:Engineer update - USACE-p16021coll8-2126.pdf",
+   "mime": "application/pdf",
+   "w": 1616,
+   "h": 2045,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Engineer_update_-_USACE-p16021coll8-2126.pdf/page1-1280px-Engineer_update_-_USACE-p16021coll8-2126.pdf.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Engineer_update_-_USACE-p16021coll8-2126.pdf",
+   "lic": "Public domain",
+   "desc": ""
+  },
+  {
+   "title": "File:Engineer update - USACE-p16021coll8-2147.pdf",
+   "mime": "application/pdf",
+   "w": 1625,
+   "h": 2068,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Engineer_update_-_USACE-p16021coll8-2147.pdf/page1-1280px-Engineer_update_-_USACE-p16021coll8-2147.pdf.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Engineer_update_-_USACE-p16021coll8-2147.pdf",
+   "lic": "Public domain",
+   "desc": ""
+  },
+  {
+   "title": "File:News brief - USACE-p16021coll8-193.pdf",
+   "mime": "application/pdf",
+   "w": 1275,
+   "h": 1650,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f1/News_brief_-_USACE-p16021coll8-193.pdf/page1-960px-News_brief_-_USACE-p16021coll8-193.pdf.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:News_brief_-_USACE-p16021coll8-193.pdf",
+   "lic": "Public domain",
+   "desc": ""
+  },
+  {
+   "title": "File:Saturated Reflection (242630649).jpeg",
+   "mime": "image/jpeg",
+   "w": 1380,
+   "h": 2048,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/d/d6/Saturated_Reflection_%28242630649%29.jpeg",
+   "page": "https://commons.wikimedia.org/wiki/File:Saturated_Reflection_(242630649).jpeg",
+   "lic": "CC BY 3.0",
+   "desc": "500px provided description: Contrary to usual, this photo was taken with the Iphone. I could not lose the image. \n\nIn the middle of the gray concrete there is a clear blue sky colo"
+  }
+ ],
+ "abandoned office interior": [
+  {
+   "title": "File:202609 Yongda Coal Mine Office Ruins 02.jpg",
+   "mime": "image/jpeg",
+   "w": 6120,
+   "h": 4080,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/39/202609_Yongda_Coal_Mine_Office_Ruins_02.jpg/1920px-202609_Yongda_Coal_Mine_Office_Ruins_02.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:202609_Yongda_Coal_Mine_Office_Ruins_02.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Northeast view of the abandoned buildings interior at Yongda Coal Mine Office Ruins in Sanxia, New Taipei"
+  },
+  {
+   "title": "File:202609 Yongda Coal Mine Office Ruins 03.jpg",
+   "mime": "image/jpeg",
+   "w": 6000,
+   "h": 4000,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/88/202609_Yongda_Coal_Mine_Office_Ruins_03.jpg/1920px-202609_Yongda_Coal_Mine_Office_Ruins_03.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:202609_Yongda_Coal_Mine_Office_Ruins_03.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Southwest view of the abandoned buildings interior at Yongda Coal Mine Office Ruins in Sanxia, New Taipei"
+  },
+  {
+   "title": "File:Abandoned interiors in Hermanninranta, Helsinki, Finland, 2021.jpg",
+   "mime": "image/jpeg",
+   "w": 12000,
+   "h": 9000,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021.jpg/1920px-Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Abandoned_interiors_in_Hermanninranta,_Helsinki,_Finland,_2021.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Abandoned building, a former office."
+  },
+  {
+   "title": "File:Abandoned interiors in Hermanninranta, Helsinki, Finland, 2021 - 02.jpg",
+   "mime": "image/jpeg",
+   "w": 4000,
+   "h": 2252,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/79/Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_02.jpg/1920px-Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_02.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Abandoned_interiors_in_Hermanninranta,_Helsinki,_Finland,_2021_-_02.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Abandoned building, a former office."
+  },
+  {
+   "title": "File:Abandoned interiors in Hermanninranta, Helsinki, Finland, 2021 - 03.jpg",
+   "mime": "image/jpeg",
+   "w": 4000,
+   "h": 2252,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c3/Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_03.jpg/1920px-Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_03.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Abandoned_interiors_in_Hermanninranta,_Helsinki,_Finland,_2021_-_03.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Abandoned building, a former office."
+  },
+  {
+   "title": "File:Abandoned interiors in Hermanninranta, Helsinki, Finland, 2021 - 04.jpg",
+   "mime": "image/jpeg",
+   "w": 6000,
+   "h": 4000,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/82/Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_04.jpg/1920px-Abandoned_interiors_in_Hermanninranta%2C_Helsinki%2C_Finland%2C_2021_-_04.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Abandoned_interiors_in_Hermanninranta,_Helsinki,_Finland,_2021_-_04.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Abandoned building, a former office."
+  },
+  {
+   "title": "File:Interior of abandoned building in Hermanninranta, Sörnäinen, Helsinki, 2021 July.jpg",
+   "mime": "image/jpeg",
+   "w": 5000,
+   "h": 3333,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/41/Interior_of_abandoned_building_in_Hermanninranta%2C_S%C3%B6rn%C3%A4inen%2C_Helsinki%2C_2021_July.jpg/1920px-Interior_of_abandoned_building_in_Hermanninranta%2C_S%C3%B6rn%C3%A4inen%2C_Helsinki%2C_2021_July.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Interior_of_abandoned_building_in_Hermanninranta,_S%C3%B6rn%C3%A4inen,_Helsinki,_2021_July.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Interior of an abandoned building in Hermanninranta, Sörnäinen, Helsinki in 2021 July."
+  },
+  {
+   "title": "File:Interior of abandoned building in Hermanninranta, Sörnäinen, Helsinki, 2021 July - 3.jpg",
+   "mime": "image/jpeg",
+   "w": 5000,
+   "h": 3333,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Interior_of_abandoned_building_in_Hermanninranta%2C_S%C3%B6rn%C3%A4inen%2C_Helsinki%2C_2021_July_-_3.jpg/1920px-Interior_of_abandoned_building_in_Hermanninranta%2C_S%C3%B6rn%C3%A4inen%2C_Helsinki%2C_2021_July_-_3.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Interior_of_abandoned_building_in_Hermanninranta,_S%C3%B6rn%C3%A4inen,_Helsinki,_2021_July_-_3.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Interior of an abandoned building in Hermanninranta, Sörnäinen, Helsinki in 2021 July."
+  }
+ ],
+ "newspaper stack": [
+  {
+   "title": "File:(Stack of Newspapers) - DPLA - 0b25c96090a717cc43076ab977d3be51.jpg",
+   "mime": "image/jpeg",
+   "w": 1500,
+   "h": 2250,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/b/b8/%28Stack_of_Newspapers%29_-_DPLA_-_0b25c96090a717cc43076ab977d3be51.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:(Stack_of_Newspapers)_-_DPLA_-_0b25c96090a717cc43076ab977d3be51.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Photograph of several stacks of newspapers, the Calvert Tribune.; 1 photograph : digital, col."
+  },
+  {
+   "title": "File:ASC Leiden - Library - South African newspaper stack of Die Burger - 2012.jpg",
+   "mime": "image/jpeg",
+   "w": 2272,
+   "h": 1704,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/ASC_Leiden_-_Library_-_South_African_newspaper_stack_of_Die_Burger_-_2012.jpg/1920px-ASC_Leiden_-_Library_-_South_African_newspaper_stack_of_Die_Burger_-_2012.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:ASC_Leiden_-_Library_-_South_African_newspaper_stack_of_Die_Burger_-_2012.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Library stack of copies of the South African newspaper Die Burger, 2012. Newspaper stack."
+  },
+  {
+   "title": "File:A stack of newspapers.jpg",
+   "mime": "image/jpeg",
+   "w": 800,
+   "h": 600,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/1/10/A_stack_of_newspapers.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:A_stack_of_newspapers.jpg",
+   "lic": "CC BY-SA 2.0",
+   "desc": "LA Times"
+  },
+  {
+   "title": "File:A stack of newspapers (cropped).jpg",
+   "mime": "image/jpeg",
+   "w": 250,
+   "h": 129,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/c/c1/A_stack_of_newspapers_%28cropped%29.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:A_stack_of_newspapers_(cropped).jpg",
+   "lic": "CC BY-SA 2.0",
+   "desc": "LA Times"
+  },
+  {
+   "title": "File:Interior view of newspaper delivery room showing man taking stack of newspapers from machine) - World-Telegram photo LCCN95506971.tif",
+   "mime": "image/tiff",
+   "w": 4096,
+   "h": 3262,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Interior_view_of_newspaper_delivery_room_showing_man_taking_stack_of_newspapers_from_machine%29_-_World-Telegram_photo_LCCN95506971.tif/lossy-page1-1920px-Interior_view_of_newspaper_delivery_room_showing_man_taking_stack_of_newspapers_from_machine%29_-_World-Telegram_photo_LCCN95506971.tif.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Interior_view_of_newspaper_delivery_room_showing_man_taking_stack_of_newspapers_from_machine)_-_World-Telegram_photo_LCCN95506971.tif",
+   "lic": "Public domain",
+   "desc": "Title: Interior view of newspaper delivery room showing man taking stack of newspapers from machine] / World-Telegram photo\nAbstract/medium: 1 photographic print."
+  },
+  {
+   "title": "File:Newspaper Cones 2009 (3890107375).jpg",
+   "mime": "image/jpeg",
+   "w": 3648,
+   "h": 2736,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Newspaper_Cones_2009_%283890107375%29.jpg/1920px-Newspaper_Cones_2009_%283890107375%29.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Newspaper_Cones_2009_(3890107375).jpg",
+   "lic": "CC BY-SA 2.0",
+   "desc": "Uploaded through Desktop Flickr Organizer."
+  },
+  {
+   "title": "File:Newspaper Stack (8582618448).jpg",
+   "mime": "image/jpeg",
+   "w": 4288,
+   "h": 2848,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/eb/Newspaper_Stack_%288582618448%29.jpg/1920px-Newspaper_Stack_%288582618448%29.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Newspaper_Stack_(8582618448).jpg",
+   "lic": "CC BY 2.0",
+   "desc": "Newspaper Stack"
+  },
+  {
+   "title": "File:Newspaper stack.jpg",
+   "mime": "image/jpeg",
+   "w": 450,
+   "h": 600,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/6/6e/Newspaper_stack.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Newspaper_stack.jpg",
+   "lic": "CC BY-SA 3.0",
+   "desc": "global immigrant news"
+  }
+ ],
+ "NVIDIA headquarters": [
+  {
+   "title": "File:2788-2888 San Tomas Expwy.jpg",
+   "mime": "image/jpeg",
+   "w": 4914,
+   "h": 3306,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/75/2788-2888_San_Tomas_Expwy.jpg/1920px-2788-2888_San_Tomas_Expwy.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:2788-2888_San_Tomas_Expwy.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "NVIDIA headquarters at 2788-2888 San Tomas Expressway in Santa Clara, California."
+  },
+  {
+   "title": "File:Director Lê Nguyễn Thiên Nga and NVIDIA Founder and CEO Jensen Huang.jpg",
+   "mime": "image/jpeg",
+   "w": 7728,
+   "h": 4344,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Director_L%C3%AA_Nguy%E1%BB%85n_Thi%C3%AAn_Nga_and_NVIDIA_Founder_and_CEO_Jensen_Huang.jpg/1920px-Director_L%C3%AA_Nguy%E1%BB%85n_Thi%C3%AAn_Nga_and_NVIDIA_Founder_and_CEO_Jensen_Huang.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Director_L%C3%AA_Nguy%E1%BB%85n_Thi%C3%AAn_Nga_and_NVIDIA_Founder_and_CEO_Jensen_Huang.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Institute Director Lê Nguyễn Thiên Nga with NVIDIA Founder and CEO Jensen Huang at NVIDIA Headquarters."
+  },
+  {
+   "title": "File:NVIDIA Headquarters.jpg",
+   "mime": "image/jpeg",
+   "w": 4662,
+   "h": 2852,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/NVIDIA_Headquarters.jpg/1920px-NVIDIA_Headquarters.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:NVIDIA_Headquarters.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Nvidia headquarters in Santa Clara, California. Photographed by user Coolcaesar on August 4, 2018."
+  },
+  {
+   "title": "File:Nvdia Endeavor Grand Opening entry.jpg",
+   "mime": "image/jpeg",
+   "w": 4608,
+   "h": 3456,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e2/Nvdia_Endeavor_Grand_Opening_entry.jpg/1920px-Nvdia_Endeavor_Grand_Opening_entry.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvdia_Endeavor_Grand_Opening_entry.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Landscaped approach to Nvidia's Endeavor at the headquarters in Santa Clara. Daniel Prostak"
+  },
+  {
+   "title": "File:Nvdia Endeavor Grand Opening entry lawn.jpg",
+   "mime": "image/jpeg",
+   "w": 4608,
+   "h": 3456,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/44/Nvdia_Endeavor_Grand_Opening_entry_lawn.jpg/1920px-Nvdia_Endeavor_Grand_Opening_entry_lawn.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvdia_Endeavor_Grand_Opening_entry_lawn.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Landscaped approach to Nvidia's Endeavor at the headquarters in Santa Clara. Daniel Prostak"
+  },
+  {
+   "title": "File:Nvidia HQ.jpg",
+   "mime": "image/jpeg",
+   "w": 2048,
+   "h": 1536,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/cc/Nvidia_HQ.jpg/1920px-Nvidia_HQ.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvidia_HQ.jpg",
+   "lic": "CC BY 2.0",
+   "desc": "View of the NVIDIA headquarters from 2005."
+  },
+  {
+   "title": "File:Nvidia campus aerial.jpg",
+   "mime": "image/jpeg",
+   "w": 825,
+   "h": 1025,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/d/d3/Nvidia_campus_aerial.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvidia_campus_aerial.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Aerial view of the new Nvidia headquarters building and surrounding campus and area in Santa Clara, California.  Apple Park is visible in the distance."
+  },
+  {
+   "title": "File:San Tomas Expressway at Nvidia.jpg",
+   "mime": "image/jpeg",
+   "w": 4324,
+   "h": 1609,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e2/San_Tomas_Expressway_at_Nvidia.jpg/1920px-San_Tomas_Expressway_at_Nvidia.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:San_Tomas_Expressway_at_Nvidia.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "San Tomas Expressway at Nvidia campus in Santa Clara, California, looking from east side to west, with pedestrian bridge overhead and the inevitable vehicle motion artifacts"
+  }
+ ],
+ "Nvidia RIVA 128": [
+  {
+   "title": "File:Elsa Victory Erazor-AGP-4 - Nvidia RIVA 128-7094.jpg",
+   "mime": "image/jpeg",
+   "w": 2452,
+   "h": 2452,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a3/Elsa_Victory_Erazor-AGP-4_-_Nvidia_RIVA_128-7094.jpg/1920px-Elsa_Victory_Erazor-AGP-4_-_Nvidia_RIVA_128-7094.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Elsa_Victory_Erazor-AGP-4_-_Nvidia_RIVA_128-7094.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Elsa Victory Erazor-AGP-4 - Nvidia RIVA 128"
+  },
+  {
+   "title": "File:NVidia Riva 128.jpg",
+   "mime": "image/jpeg",
+   "w": 1000,
+   "h": 719,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/f/f8/NVidia_Riva_128.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:NVidia_Riva_128.jpg",
+   "lic": "CC BY-SA 2.5",
+   "desc": "This image shows Diamond graphic card with NVidia Riva 128 chip, built in 1997."
+  },
+  {
+   "title": "File:Package bottom - NVIDIA RIVA 128 - John McMaster.jpg",
+   "mime": "image/jpeg",
+   "w": 536,
+   "h": 496,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Package_bottom_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Package_bottom_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Circuit by NVIDIA"
+  },
+  {
+   "title": "File:Package open - NVIDIA RIVA 128 - John McMaster.jpg",
+   "mime": "image/jpeg",
+   "w": 1140,
+   "h": 944,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/9/93/Package_open_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Package_open_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Circuit by NVIDIA"
+  },
+  {
+   "title": "File:Package top - NVIDIA RIVA 128 - John McMaster.jpg",
+   "mime": "image/jpeg",
+   "w": 596,
+   "h": 500,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/9/9f/Package_top_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Package_top_-_NVIDIA_RIVA_128_-_John_McMaster.jpg",
+   "lic": "CC BY 4.0",
+   "desc": "Circuit by NVIDIA"
+  },
+  {
+   "title": "File:RIVA 128ZX GPU.jpg",
+   "mime": "image/jpeg",
+   "w": 1600,
+   "h": 1200,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/a/a7/RIVA_128ZX_GPU.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:RIVA_128ZX_GPU.jpg",
+   "lic": "Public domain",
+   "desc": "NVIDIA RIVA 128ZX GPU"
+  },
+  {
+   "title": "File:RIVA 128 GPU.jpg",
+   "mime": "image/jpeg",
+   "w": 1600,
+   "h": 1200,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/8/85/RIVA_128_GPU.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:RIVA_128_GPU.jpg",
+   "lic": "Public domain",
+   "desc": "NVIDIA RIVA 128 GPU"
+  },
+  {
+   "title": "File:RIVA 128 NV GPU.jpg",
+   "mime": "image/jpeg",
+   "w": 1600,
+   "h": 1200,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/b/b3/RIVA_128_NV_GPU.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:RIVA_128_NV_GPU.jpg",
+   "lic": "Public domain",
+   "desc": "NVIDIA RIVA 128 GPU"
+  }
+ ],
+ "NVIDIA logo": [
+  {
+   "title": "File:CeBIT 2005 Nvidia Stand.jpg",
+   "mime": "image/jpeg",
+   "w": 2560,
+   "h": 1920,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/CeBIT_2005_Nvidia_Stand.jpg/1920px-CeBIT_2005_Nvidia_Stand.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:CeBIT_2005_Nvidia_Stand.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "CeBIT 2005 Nvidia Stand"
+  },
+  {
+   "title": "File:Logo-nvidia-transparent-PNG.png",
+   "mime": "image/png",
+   "w": 600,
+   "h": 450,
+   "thumb": "https://upload.wikimedia.org/wikipedia/commons/8/8e/Logo-nvidia-transparent-PNG.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Logo-nvidia-transparent-PNG.png",
+   "lic": "CC0",
+   "desc": "Nvidia"
+  },
+  {
+   "title": "File:NVIDIA ASCII logo.webp",
+   "mime": "image/webp",
+   "w": 3827,
+   "h": 2406,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e7/NVIDIA_ASCII_logo.webp/1920px-NVIDIA_ASCII_logo.webp",
+   "page": "https://commons.wikimedia.org/wiki/File:NVIDIA_ASCII_logo.webp",
+   "lic": "Public domain",
+   "desc": "NVIDIA ASCII logo"
+  },
+  {
+   "title": "File:NVIDIA Headquarters.jpg",
+   "mime": "image/jpeg",
+   "w": 4662,
+   "h": 2852,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/NVIDIA_Headquarters.jpg/1920px-NVIDIA_Headquarters.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:NVIDIA_Headquarters.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Nvidia headquarters in Santa Clara, California. Photographed by user Coolcaesar on August 4, 2018."
+  },
+  {
+   "title": "File:NVIDIA logo.svg",
+   "mime": "image/svg+xml",
+   "w": 656,
+   "h": 120,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a4/NVIDIA_logo.svg/1920px-NVIDIA_logo.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:NVIDIA_logo.svg",
+   "lic": "Apache License 2.0",
+   "desc": "Nvidia logo"
+  },
+  {
+   "title": "File:NVIDIA logo white.svg",
+   "mime": "image/svg+xml",
+   "w": 656,
+   "h": 120,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f1/NVIDIA_logo_white.svg/1920px-NVIDIA_logo_white.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:NVIDIA_logo_white.svg",
+   "lic": "Apache License 2.0",
+   "desc": "Nvidia logo with white text"
+  },
+  {
+   "title": "File:Nvidia SLI GTX280.jpg",
+   "mime": "image/jpeg",
+   "w": 1932,
+   "h": 1464,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/Nvidia_SLI_GTX280.jpg/1920px-Nvidia_SLI_GTX280.jpg",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvidia_SLI_GTX280.jpg",
+   "lic": "CC BY-SA 4.0",
+   "desc": "Nvidia SLI GTX280"
+  },
+  {
+   "title": "File:Nvidia Wordmark Logo (Old).svg",
+   "mime": "image/svg+xml",
+   "w": 1000,
+   "h": 166,
+   "thumb": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/30/Nvidia_Wordmark_Logo_%28Old%29.svg/1920px-Nvidia_Wordmark_Logo_%28Old%29.svg.png",
+   "page": "https://commons.wikimedia.org/wiki/File:Nvidia_Wordmark_Logo_(Old).svg",
+   "lic": "Public domain",
+   "desc": "Old Wordmark of \"Nvidia\" (text only). Used 1993–2006."
+  }
+ ]
+}
