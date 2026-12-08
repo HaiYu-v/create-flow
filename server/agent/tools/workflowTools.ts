@@ -3,6 +3,47 @@ import type { PlanStep } from '../../../src/types/plan'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { extractStrictJson, type AgentToolHost } from '../types'
 
+interface BackgroundSubtaskResult {
+  ok: boolean
+  outputs?: Record<string, string>
+  imageUrl?: string
+  imageUrls?: string[]
+  audioUrl?: string
+  text?: string
+  error?: string
+}
+
+interface BackgroundSubtaskRecord {
+  taskId: string
+  ownerNodeId: string
+  toolName: string
+  nodeId: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  finishedAt?: number
+  result?: BackgroundSubtaskResult
+  promise: Promise<BackgroundSubtaskResult>
+}
+
+// 按父智能体节点 ID 持久化后台子任务记录（支持同轮并行汇合，也支持多轮对话跨轮查询/等待）
+const backgroundSubtasksByOwner = new Map<string, Map<string, BackgroundSubtaskRecord>>()
+
+function getOwnerBgTasks(ownerNodeId: string): Map<string, BackgroundSubtaskRecord> {
+  let map = backgroundSubtasksByOwner.get(ownerNodeId)
+  if (!map) {
+    map = new Map()
+    backgroundSubtasksByOwner.set(ownerNodeId, map)
+  }
+  // 清理超过 2 小时的已完成旧记录，避免内存堆积
+  const cutoff = Date.now() - 2 * 60 * 60 * 1000
+  for (const [id, rec] of map.entries()) {
+    if (rec.status !== 'running' && (rec.finishedAt ?? rec.startedAt) < cutoff) {
+      map.delete(id)
+    }
+  }
+  return map
+}
+
 export function registerWorkflowTools(host: AgentToolHost, tools: Record<string, Tool>) {
   // 2.6 JSON Preview tools (push structured JSON data & configure table columns)
   if (host.jsonPreviewTools.length > 0) {
@@ -553,9 +594,131 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   // 4. Any other connected runnable workflow nodes (including child sub-agents via `父节点` → `工具`)
   const callableNodeTools = host.nodeTools.filter((t) => t.agentRelation !== 'peer')
   if (callableNodeTools.length > 0) {
+    const ownerId = host.ctx.step.id || 'default'
+    const bgMap = getOwnerBgTasks(ownerId)
+
+    const runNodeTask = async (
+      target: (typeof callableNodeTools)[number],
+      isSubAgent: boolean,
+      currentDepth: number,
+      inputs: Record<string, string> | undefined,
+      params: Record<string, string | number | boolean> | undefined,
+      isBackground: boolean,
+      taskId?: string,
+    ): Promise<BackgroundSubtaskResult> => {
+      const safeEmit = (nodeId: string, key: string, value: string) => {
+        try {
+          host.emitWidgetSync(nodeId, key, value)
+        } catch {
+          /* ignore if parent stream already closed */
+        }
+      }
+      const safeLog = (line: string, updateLast = false) => {
+        try {
+          if (updateLast) host.updateLastLog(line)
+          else host.pushLog(line)
+        } catch {
+          /* ignore if parent stream already closed */
+        }
+      }
+
+      if (isSubAgent) {
+        safeEmit(target.nodeId, '__NODE_STATE__', 'running')
+        safeEmit(
+          target.nodeId,
+          '__NODE_LOG__',
+          `[启动] 收到父节点「${host.ctx.step.title}」${isBackground ? '后台' : ''}委派任务…`,
+        )
+      }
+      try {
+        const forwarded = { ...host.getForwardedInputs(target.nodeId) }
+        const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
+        if (isSubAgent) {
+          extraParams.__subAgentDepth = currentDepth + 1
+          extraParams.__subAgentRole = 'child'
+          extraParams.__parentAgentName = host.ctx.step.title || host.ctx.step.id
+        }
+        if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
+          const existingBase = String(target.step.params?.basePrompt ?? '').trim()
+          const fwd = forwarded.prompt.trim()
+          extraParams.basePrompt =
+            existingBase && !existingBase.includes(fwd) ? `${existingBase}\n${fwd}` : existingBase || fwd
+          delete forwarded.prompt
+        }
+        const callStep: PlanStep = {
+          ...target.step,
+          params: { ...target.step.params, ...extraParams },
+        }
+        const res = await host.ctx.runSubStep(
+          callStep,
+          { ...forwarded, ...(inputs ?? {}) },
+          `${host.ctx.runId}-${isBackground ? `bg-${taskId}` : 'tool'}`,
+          isSubAgent ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText) : undefined,
+        )
+        if (isSubAgent) {
+          if (res.previewText) {
+            safeEmit(target.nodeId, '__NODE_LOG__', res.previewText)
+          }
+          safeEmit(target.nodeId, '__NODE_STATE__', 'done')
+        }
+        const txt = (
+          isSubAgent
+            ? (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
+            : (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '')
+        ).trim()
+        const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
+        const audioUrl = res.outputs?.AUDIO || undefined
+        const imageUrls: string[] = []
+        if (res.outputs?.IMAGES) {
+          try {
+            const parsed = JSON.parse(res.outputs.IMAGES) as unknown
+            if (Array.isArray(parsed)) {
+              for (const u of parsed) {
+                if (typeof u === 'string' && u.trim() && !imageUrls.includes(u.trim())) {
+                  imageUrls.push(u.trim())
+                }
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        if (imageUrl && !imageUrls.includes(imageUrl)) {
+          imageUrls.unshift(imageUrl)
+        }
+        for (const u of imageUrls) {
+          if (!host.generatedImageUrls.includes(u)) {
+            host.generatedImageUrls.push(u)
+          }
+        }
+        if (isBackground) {
+          safeLog(`[后台子任务] 「${target.name}」(${taskId}) 执行完成`)
+        } else {
+          safeLog(`[工具] 执行「${target.name}」(完成)`, true)
+        }
+        return {
+          ok: true,
+          outputs: res.outputs,
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(imageUrls.length > 1 ? { imageUrls } : {}),
+          ...(audioUrl ? { audioUrl } : {}),
+          text: txt.slice(0, 16_000),
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (isSubAgent) {
+          safeEmit(target.nodeId, '__NODE_ERROR__', msg)
+        }
+        if (isBackground) {
+          safeLog(`[后台子任务] 「${target.name}」(${taskId}) 失败：${msg}`)
+        }
+        return { ok: false, error: msg }
+      }
+    }
+
     tools.call_node_tool = tool({
       description:
-        '调用已连入智能体的子智能体（通过「父节点」口挂入，完成后仅向你汇报结果）或其他工作流节点（如搜索作品、发布作品、文生图等），可传入 inputs（如 { prompt: "任务指令" }）或覆盖参数 params。',
+        '调用已连入智能体的子智能体（通过「父节点」口挂入，完成后仅向你汇报结果）或其他工作流节点（如搜索作品、发布作品、文生图等）。支持同步等待（background=false，默认）或挂入后台异步执行（background=true，立即返回 taskId，稍后可用 get_background_task / wait_background_tasks 查看或等待结果）。',
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
@@ -563,8 +726,12 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
           .optional()
           .describe('可选：覆盖该节点的配置参数'),
+        background: z
+          .boolean()
+          .optional()
+          .describe('是否挂入后台异步执行：false(默认)=等待子任务完成并返回结果；true=立即返回 taskId 挂后台执行，你可继续处理其他事务或稍后汇合结果'),
       }),
-      execute: async ({ toolName, inputs, params }) => {
+      execute: async ({ toolName, inputs, params, background }) => {
         const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
         const isSubAgent = target.agentRelation === 'child' || isAgentBasedKind(target.nodeKind)
@@ -572,90 +739,125 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (isSubAgent && currentDepth >= 5) {
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
         }
-        host.pushLog(isSubAgent ? `[子智能体] 委派任务给「${target.name}」…` : `[工具] 执行「${target.name}」…`)
-        if (isSubAgent) {
-          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
-          host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[启动] 收到父节点「${host.ctx.step.title}」委派任务…`)
-        }
-        try {
-          const forwarded = { ...host.getForwardedInputs(target.nodeId) }
-          const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
-          if (isSubAgent) {
-            extraParams.__subAgentDepth = currentDepth + 1
-            extraParams.__subAgentRole = 'child'
-            extraParams.__parentAgentName = host.ctx.step.title || host.ctx.step.id
-          }
-          if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
-            const existingBase = String(target.step.params?.basePrompt ?? '').trim()
-            const fwd = forwarded.prompt.trim()
-            extraParams.basePrompt =
-              existingBase && !existingBase.includes(fwd) ? `${existingBase}\n${fwd}` : existingBase || fwd
-            delete forwarded.prompt
-          }
-          const callStep: PlanStep = {
-            ...target.step,
-            params: { ...target.step.params, ...extraParams },
-          }
-          const res = await host.ctx.runSubStep(
-            callStep,
-            { ...forwarded, ...(inputs ?? {}) },
-            `${host.ctx.runId}-tool`,
+
+        if (background === true) {
+          const taskId = `bg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+          host.pushLog(
             isSubAgent
-              ? (fullText) => host.emitWidgetSync(target.nodeId, '__NODE_LOG__', fullText)
-              : undefined,
+              ? `[后台子任务] 已委派「${target.name}」挂后台执行（${taskId}）`
+              : `[后台任务] 已启动「${target.name}」挂后台执行（${taskId}）`,
           )
-          if (isSubAgent) {
-            if (res.previewText) {
-              host.emitWidgetSync(target.nodeId, '__NODE_LOG__', res.previewText)
-            }
-            host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
+          const rec: BackgroundSubtaskRecord = {
+            taskId,
+            ownerNodeId: ownerId,
+            toolName: target.name,
+            nodeId: target.nodeId,
+            status: 'running',
+            startedAt: Date.now(),
+            promise: Promise.resolve({ ok: true }),
           }
-          const txt = (
-            isSubAgent
-              ? (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
-              : (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '')
-          ).trim()
-          const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
-          const audioUrl = res.outputs?.AUDIO || undefined
-          const imageUrls: string[] = []
-          if (res.outputs?.IMAGES) {
-            try {
-              const parsed = JSON.parse(res.outputs.IMAGES) as unknown
-              if (Array.isArray(parsed)) {
-                for (const u of parsed) {
-                  if (typeof u === 'string' && u.trim() && !imageUrls.includes(u.trim())) {
-                    imageUrls.push(u.trim())
-                  }
-                }
-              }
-            } catch {
-              /* ignore */
-            }
-          }
-          if (imageUrl && !imageUrls.includes(imageUrl)) {
-            imageUrls.unshift(imageUrl)
-          }
-          for (const u of imageUrls) {
-            if (!host.generatedImageUrls.includes(u)) {
-              host.generatedImageUrls.push(u)
-            }
-          }
-          host.updateLastLog(`[工具] 执行「${target.name}」(完成)`)
+          rec.promise = runNodeTask(target, isSubAgent, currentDepth, inputs, params, true, taskId).then((res) => {
+            rec.status = res.ok ? 'done' : 'error'
+            rec.finishedAt = Date.now()
+            rec.result = res
+            return res
+          })
+          bgMap.set(taskId, rec)
           return {
             ok: true,
-            outputs: res.outputs,
-            ...(imageUrl ? { imageUrl, previewHint: `请在回复中使用 ![生成图片](${imageUrl}) 直接展示给用户预览` } : {}),
-            ...(imageUrls.length > 1 ? { imageUrls } : {}),
-            ...(audioUrl ? { audioUrl } : {}),
-            text: txt.slice(0, 16_000),
+            background: true,
+            taskId,
+            toolName: target.name,
+            status: 'running',
+            hint: '已挂入后台执行；你可以继续其他操作、直接回复用户，或稍后调用 get_background_task / wait_background_tasks 查询与等待结果。',
           }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          if (isSubAgent) {
-            host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
-          }
-          return { ok: false, error: msg }
         }
+
+        host.pushLog(isSubAgent ? `[子智能体] 委派任务给「${target.name}」…` : `[工具] 执行「${target.name}」…`)
+        const res = await runNodeTask(target, isSubAgent, currentDepth, inputs, params, false)
+        if (!res.ok) return { ok: false, error: res.error }
+        return {
+          ok: true,
+          outputs: res.outputs,
+          ...(res.imageUrl ? { imageUrl: res.imageUrl, previewHint: `请在回复中使用 ![生成图片](${res.imageUrl}) 直接展示给用户预览` } : {}),
+          ...(res.imageUrls && res.imageUrls.length > 1 ? { imageUrls: res.imageUrls } : {}),
+          ...(res.audioUrl ? { audioUrl: res.audioUrl } : {}),
+          text: res.text ?? '',
+        }
+      },
+    })
+
+    tools.get_background_task = tool({
+      description:
+        '非阻塞查询挂在后台执行的子任务状态与结果；不传 taskId 时列出当前节点所有后台子任务概览。',
+      inputSchema: z.object({
+        taskId: z.string().optional().describe('可选：指定要查询的后台任务 taskId；省略则返回全部后台任务列表'),
+      }),
+      execute: async ({ taskId }) => {
+        if (taskId) {
+          const rec = bgMap.get(taskId)
+          if (!rec) return { ok: false, error: `未找到后台任务「${taskId}」` }
+          const elapsedSec = Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10
+          return {
+            ok: true,
+            taskId: rec.taskId,
+            toolName: rec.toolName,
+            status: rec.status,
+            elapsedSec,
+            ...(rec.result ? { result: rec.result } : {}),
+          }
+        }
+        const tasks = Array.from(bgMap.values()).map((rec) => ({
+          taskId: rec.taskId,
+          toolName: rec.toolName,
+          status: rec.status,
+          elapsedSec: Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10,
+          ...(rec.result?.error ? { error: rec.result.error } : {}),
+          ...(rec.result?.text ? { preview: rec.result.text.slice(0, 300) } : {}),
+        }))
+        return { ok: true, count: tasks.length, tasks }
+      },
+    })
+
+    tools.wait_background_tasks = tool({
+      description:
+        '等待一个或多个挂在后台的子任务完成并收集它们的完整结果；不传 taskIds 时等待当前所有运行中的后台子任务。',
+      inputSchema: z.object({
+        taskIds: z.array(z.string()).optional().describe('可选：要等待的后台任务 taskId 列表；省略则等待所有运行中的后台任务'),
+        timeoutSec: z
+          .number()
+          .min(1)
+          .max(600)
+          .optional()
+          .describe('可选：最长等待秒数（默认等待至全部完成）'),
+      }),
+      execute: async ({ taskIds, timeoutSec }) => {
+        const targets = taskIds?.length
+          ? taskIds.map((id) => bgMap.get(id)).filter((r): r is BackgroundSubtaskRecord => Boolean(r))
+          : Array.from(bgMap.values()).filter((r) => r.status === 'running')
+        if (targets.length === 0) {
+          return { ok: true, count: 0, results: [], message: '当前没有需要等待的后台子任务' }
+        }
+        host.pushLog(`[后台子任务] 等待 ${targets.length} 个后台任务完成…`)
+        const allPromise = Promise.all(targets.map((r) => r.promise))
+        if (timeoutSec && timeoutSec > 0) {
+          await Promise.race([
+            allPromise,
+            new Promise((resolve) => setTimeout(resolve, timeoutSec * 1000)),
+          ])
+        } else {
+          await allPromise
+        }
+        const results = targets.map((rec) => ({
+          taskId: rec.taskId,
+          toolName: rec.toolName,
+          status: rec.status,
+          elapsedSec: Math.round(((rec.finishedAt ?? Date.now()) - rec.startedAt) / 100) / 10,
+          ...(rec.result ?? {}),
+        }))
+        const doneCount = results.filter((r) => r.status !== 'running').length
+        host.updateLastLog(`[后台子任务] 等待结束：已完成 ${doneCount}/${results.length}`)
+        return { ok: true, count: results.length, completedCount: doneCount, results }
       },
     })
 

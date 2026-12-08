@@ -1121,10 +1121,10 @@ export class ReactAgentRunner {
         )
       } else if (nt.agentRelation === 'child') {
         details.push(
-          `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（子智能体完成后会直接向你汇报结果）`,
+          `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" }, background?: false | true })\`（默认 \`background: false\` 同步等待汇报；设为 \`background: true\` 可挂后台执行并立即返回 \`taskId\`，后续用 \`get_background_task\` 查状态或 \`wait_background_tasks\` 等待结果）`,
         )
       } else {
-        details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
+        details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params?, background? })\``)
       }
       lines.push(details.join('\n'))
     }
