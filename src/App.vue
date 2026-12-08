@@ -289,14 +289,16 @@ useCanvasShortcuts({
 })
 
 function addNodeAtCenter(kind: NodeKind) {
+  if (!NODE_DEFS[kind]) return
+  if (activeView.value !== 'canvas') activeView.value = 'canvas'
   const rect = canvas.value?.getBoundingClientRect()
   const pos = projectPoint(
     (rect?.left ?? 0) + (rect?.width ?? 800) / 2,
     (rect?.top ?? 0) + (rect?.height ?? 600) / 2,
   )
-  graph.captureHistorySnapshot()
-  const created = graph.addNode(kind, pos, true)
-  graph.requestFocus(created.id)
+  const created = graph.addNode(kind, { x: pos.x - 160, y: pos.y - 60 }, true)
+  toast.push('success', '已添加节点', NODE_DEFS[kind].title)
+  void nextTick(() => graph.requestFocus(created.id))
 }
 
 function groupSelectedNodes() {

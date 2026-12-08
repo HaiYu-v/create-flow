@@ -34,10 +34,34 @@ const activeLeafMenu = ref<{
   left: number
   top: number
 } | null>(null)
+const rootQuery = ref('')
+const rootSearchInput = ref<HTMLInputElement | null>(null)
 const subQuery = ref('')
 const subSearchInput = ref<HTMLInputElement | null>(null)
 let subCloseTimer: ReturnType<typeof setTimeout> | null = null
 let leafCloseTimer: ReturnType<typeof setTimeout> | null = null
+
+const hasAddMenu = computed(() => props.items.some((i) => i.id === 'add-header'))
+
+function collectLeafAddItems(list: MenuItem[], q: string, out: MenuItem[]) {
+  for (const item of list) {
+    if (item.separator || item.divider || item.header) continue
+    if (item.children?.length) {
+      collectLeafAddItems(item.children, q, out)
+    } else if (item.id.startsWith('add:')) {
+      const hay = `${item.label ?? ''} ${item.id}`.toLowerCase()
+      if (hay.includes(q)) out.push(item)
+    }
+  }
+}
+
+const displayedRootItems = computed(() => {
+  const q = rootQuery.value.trim().toLowerCase()
+  if (!hasAddMenu.value || !q) return props.items
+  const matched: MenuItem[] = []
+  collectLeafAddItems(props.items, q, matched)
+  return matched
+})
 
 const filteredSubItems = computed(() => {
   const sub = activeSubmenu.value
@@ -170,6 +194,7 @@ watch(
     clearLeafCloseTimer()
     activeSubmenu.value = null
     activeLeafMenu.value = null
+    rootQuery.value = ''
     if (!open) return
     left.value = props.x
     top.value = props.y
@@ -187,6 +212,9 @@ watch(
     }
     left.value = Math.max(margin, nextLeft)
     top.value = Math.max(margin, nextTop)
+    if (hasAddMenu.value) {
+      rootSearchInput.value?.focus()
+    }
   },
   { immediate: true },
 )
@@ -248,7 +276,28 @@ function choose(item: MenuItem) {
       :style="{ left: `${left}px`, top: `${top}px` }"
       @contextmenu.prevent
     >
-      <template v-for="(item, index) in items" :key="item.id || `sep-${index}`">
+      <!-- 右键画布顶层快捷搜索（支持全局搜所有节点） -->
+      <div v-if="hasAddMenu" class="relative mb-1 px-0.5 pt-0.5">
+        <Search
+          :size="11"
+          class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ui-500"
+        />
+        <input
+          ref="rootSearchInput"
+          v-model="rootQuery"
+          type="text"
+          class="field h-7 w-full pl-6 pr-2 text-[11px]"
+          placeholder="搜索全部节点…"
+          spellcheck="false"
+          @mousedown.stop
+          @click.stop
+          @keydown.enter.prevent="
+            !$event.isComposing && displayedRootItems[0] && choose(displayedRootItems[0])
+          "
+        />
+      </div>
+
+      <template v-for="(item, index) in displayedRootItems" :key="item.id || `sep-${index}`">
         <div v-if="item.divider" class="mx-1.5 my-1.5 h-px bg-line" />
         <div v-else-if="item.separator" class="my-1.5" />
 
@@ -284,6 +333,12 @@ function choose(item: MenuItem) {
           </span>
         </button>
       </template>
+      <div
+        v-if="hasAddMenu && rootQuery.trim() && displayedRootItems.length === 0"
+        class="px-2 py-3 text-center text-[10.5px] text-ui-500"
+      >
+        无匹配节点
+      </div>
     </div>
 
     <div

@@ -89,7 +89,7 @@ const allItems = computed<PaletteItem[]>(() => {
       id: `add:${def.kind}`,
       group: '添加节点',
       label: def.title,
-      hint: cat.label,
+      hint: `${cat.label} · ${def.kind}`,
       icon: def.icon ?? Plus,
       accent: cat.accent,
       run: () => emit('add-node', def.kind),
@@ -181,11 +181,12 @@ function close() {
 
 function execute(item: PaletteItem | undefined) {
   if (!item) return
-  close()
   item.run()
+  close()
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     close()
@@ -266,7 +267,7 @@ function onKeydown(event: KeyboardEvent) {
                   : 'text-ui-300 hover:bg-[var(--overlay-hover)]'
               "
               @mouseenter="activeIdx = idx"
-              @click="execute(item)"
+              @mousedown.prevent="execute(item)"
             >
               <span
                 class="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--overlay-soft)]"
