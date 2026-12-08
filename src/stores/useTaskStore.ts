@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { collectCachedOutputs } from '@/mappers/workflowMapper'
+import { applyNodeWidgetPatches } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -16,7 +17,6 @@ import {
   resolveShotDurationSec,
   type CanvasShotItem,
 } from '@/utils/motionCanvasRuntime'
-import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 
 export type TaskStatus = 'idle' | 'running' | 'success' | 'error'
 export type LogLevel = 'info' | 'ok' | 'warn' | 'error' | 'run'
@@ -159,49 +159,16 @@ export const useTaskStore = defineStore('task', () => {
                 value?: string | number | boolean
               }>
               if (Array.isArray(patches)) {
-                for (const p of patches) {
-                  if (!p?.nodeId || !p.key || p.value === undefined) continue
-                  const target = graph.nodes.find((item) => item.id === p.nodeId)
-                  if (!target) continue
-                  if (p.key === '__NODE_STATE__') {
-                    const st = String(p.value) as 'running' | 'done' | 'error' | 'idle' | 'waiting'
-                    if (st === 'running' || st === 'done' || st === 'error' || st === 'idle' || st === 'waiting') {
-                      target.data.state = st
-                      if (st === 'running' || st === 'done') target.data.error = undefined
-                    }
-                    continue
-                  }
-                  if (p.key === '__NODE_LOG__') {
-                    target.data.previewText = String(p.value)
-                    continue
-                  }
-                  if (p.key === '__NODE_ERROR__') {
-                    target.data.state = 'error'
-                    target.data.error = String(p.value)
-                    continue
-                  }
-                  if (p.key === '__PREVIEW_TEXT__') {
-                    const txt = String(p.value)
-                    target.data.previewText = txt
-                    target.data.outputs = {
-                      ...(target.data.outputs ?? {}),
-                      JSON: txt,
-                      OUT: txt,
-                      TEXT: txt,
-                    }
-                    target.data.state = 'done'
-                    graph.dirty = true
-                    continue
-                  }
-                  if (target.data.locked === true) continue
-                  if (p.key === 'visualConfig') {
-                    if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
-                    syncConnectedVisualConfig(graph, target.id, String(p.value))
-                    continue
-                  }
-                  target.data.widgets = { ...target.data.widgets, [p.key]: p.value }
-                  graph.dirty = true
-                }
+                applyNodeWidgetPatches(
+                  graph,
+                  patches
+                    .filter((p) => Boolean(p?.nodeId && p.key && p.value !== undefined))
+                    .map((p) => ({
+                      nodeId: String(p.nodeId),
+                      key: String(p.key),
+                      value: String(p.value),
+                    })),
+                )
               }
             } catch {
               /* ignore malformed sync payload */

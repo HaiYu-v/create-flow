@@ -275,23 +275,20 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     content: m.content,
   }))
 
-  // 实时把收到的调用消息推送到智能体聊天气泡，方便在画布直接观测
+  // 实时以增量消息的方式写入智能体聊天记录（与用户手动输入一段话完全一致的保存逻辑，且不会覆盖已有会话）
   const now = Date.now()
-  const baseSession: StoredSession = activeSession
-    ? { ...activeSession, messages: [...(activeSession.messages ?? [])] }
-    : { id: `sess-${now.toString(36)}`, title: '默认会话', messages: [] }
+  const turnUid = `${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const userMsgId = `msg-${turnUid}-u`
+  const assistantMsgId = `msg-${turnUid}-a`
 
-  const syncSessions = (nextMsgs: StoredSession['messages']) => {
-    const updatedSession: StoredSession = { ...baseSession, messages: nextMsgs }
-    const nextSessions = activeSession
-      ? sessions.map((s) => (s.id === updatedSession.id ? updatedSession : s))
-      : [...sessions, updatedSession]
-    const patches = [
-      { nodeId: step.id, key: 'sessionsJson', value: JSON.stringify(nextSessions) },
-      ...(!activeSession
-        ? [{ nodeId: step.id, key: 'activeSessionId', value: updatedSession.id }]
-        : []),
-    ]
+  const emitChatMsg = (msg: {
+    id: string
+    role: 'user' | 'assistant'
+    content: string
+    steps?: string[]
+    createdAt: number
+  }) => {
+    const patches = [{ nodeId: step.id, key: '__UPSERT_CHAT_MSG__', value: JSON.stringify(msg) }]
     broadcastLivePatches(patches)
     try {
       ctx.onStepOutputs?.({ __SYNC_WIDGETS__: JSON.stringify(patches) })
@@ -307,40 +304,76 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       ? `[父节点「${parentName}」委派任务]\n\n${mm.prompt}`
       : mm.prompt
 
-  const msgsWithUser: StoredSession['messages'] = [
-    ...baseSession.messages,
-    { id: `msg-${now}-u`, role: 'user', content: userBubbleText },
-  ]
-  syncSessions(msgsWithUser)
-
-  const res = await runSmartAgentPipelineTurn(ctx, {
-    singleTurn: false,
-    prompt: mm.prompt,
-    userImages: mm.userImages,
-    userVideos: mm.userVideos,
-    boundTools,
-    history,
-    summary: activeSession?.summary,
+  // 1. 立即写入用户消息气泡（展示派发的完整内容）
+  emitChatMsg({
+    id: userMsgId,
+    role: 'user',
+    content: userBubbleText,
+    createdAt: now,
   })
 
-  const replyText = String(res.outputs?.TEXT ?? res.outputs?.OUT ?? '').trim()
-  if (res.handled && replyText) {
+  // 2. 运行期间实时把步骤流写入助手气泡，结束后写入完整回复
+  let latestSteps: string[] = []
+  const wrappedCtx: ExecutorContext = {
+    ...ctx,
+    onStreamText: (fullText: string) => {
+      ctx.onStreamText?.(fullText)
+      const lines = fullText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+      if (lines.length > 0) {
+        latestSteps = lines
+        emitChatMsg({
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          steps: lines,
+          createdAt: now + 1,
+        })
+      }
+    },
+  }
+
+  try {
+    const res = await runSmartAgentPipelineTurn(wrappedCtx, {
+      singleTurn: false,
+      prompt: mm.prompt,
+      userImages: mm.userImages,
+      userVideos: mm.userVideos,
+      boundTools,
+      history,
+      summary: activeSession?.summary,
+    })
+
+    const replyText = String(res.outputs?.TEXT ?? res.outputs?.OUT ?? '').trim()
     const stepsLog = String(res.previewText ?? '')
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean)
-    syncSessions([
-      ...msgsWithUser,
-      {
-        id: `msg-${Date.now()}-a`,
+    const finalSteps = stepsLog.length > 0 ? stepsLog : latestSteps
+    if (res.handled && (replyText || finalSteps.length > 0)) {
+      emitChatMsg({
+        id: assistantMsgId,
         role: 'assistant',
-        content: replyText,
-        ...(stepsLog.length > 0 ? { steps: stepsLog } : {}),
-      },
-    ])
-  }
+        content: replyText || '（已完成）',
+        ...(finalSteps.length > 0 ? { steps: finalSteps } : {}),
+        createdAt: Date.now(),
+      })
+    }
 
-  return res
+    return res
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    emitChatMsg({
+      id: assistantMsgId,
+      role: 'assistant',
+      content: `执行失败：${msg}`,
+      ...(latestSteps.length > 0 ? { steps: latestSteps } : {}),
+      createdAt: Date.now(),
+    })
+    throw err
+  }
 }
 
 export const agentExecutors: Record<string, NodeExecutor> = {

@@ -62,6 +62,69 @@ export function applyNodeWidgetPatches(
       continue
     }
 
+    if (p.key === '__UPSERT_CHAT_MSG__') {
+      try {
+        const msg = JSON.parse(p.value) as {
+          id?: string
+          role?: 'user' | 'assistant'
+          content?: string
+          steps?: string[]
+          createdAt?: number
+        }
+        if (!msg?.id || (msg.role !== 'user' && msg.role !== 'assistant')) continue
+        interface StoredSess {
+          id: string
+          title: string
+          summary?: string
+          messages: Array<Record<string, unknown>>
+          createdAt: number
+        }
+        let sessions: StoredSess[] = []
+        const rawSessions = String(target.data.widgets?.sessionsJson ?? '')
+        if (rawSessions.trim()) {
+          try {
+            const parsed = JSON.parse(rawSessions) as unknown
+            if (Array.isArray(parsed)) sessions = parsed as StoredSess[]
+          } catch {
+            sessions = []
+          }
+        }
+        let activeId = String(target.data.widgets?.activeSessionId ?? '')
+        if (sessions.length === 0) {
+          const defId = `sess-${Date.now().toString(36)}`
+          sessions = [{ id: defId, title: '会话 1', messages: [], createdAt: Date.now() }]
+          activeId = defId
+          graph.updateWidget(p.nodeId, 'activeSessionId', defId)
+        }
+        const targetIdx = Math.max(
+          0,
+          sessions.findIndex((s) => s.id === activeId),
+        )
+        const sess = sessions[targetIdx]
+        const nextMsgs = Array.isArray(sess.messages) ? [...sess.messages] : []
+        const normalizedMsg = {
+          id: msg.id,
+          role: msg.role,
+          content: typeof msg.content === 'string' ? msg.content : '',
+          ...(Array.isArray(msg.steps) && msg.steps.length > 0 ? { steps: msg.steps } : {}),
+          createdAt: typeof msg.createdAt === 'number' ? msg.createdAt : Date.now(),
+        }
+        const existIdx = nextMsgs.findIndex((m) => m && typeof m === 'object' && m.id === msg.id)
+        if (existIdx >= 0) {
+          nextMsgs[existIdx] = normalizedMsg
+        } else {
+          nextMsgs.push(normalizedMsg)
+        }
+        const nextSessions = sessions.map((s, idx) =>
+          idx === targetIdx ? { ...s, messages: nextMsgs } : s,
+        )
+        graph.updateWidget(p.nodeId, 'sessionsJson', JSON.stringify(nextSessions))
+      } catch {
+        /* ignore malformed chat msg patch */
+      }
+      continue
+    }
+
     if (p.key === '__PREVIEW_TEXT__') {
       target.data.previewText = p.value
       target.data.outputs = {
