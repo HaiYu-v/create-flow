@@ -595,8 +595,8 @@ function handleShotTypeChange(idx: number, nextType: CanvasShotType) {
     patch.animated = patch.imageEffect !== 'none'
   } else if (nextType === 'video') {
     patch.animated = true
-  } else if (nextType === 'html' && !row.htmlCode && !row.code.trim()) {
-    patch.htmlCode = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#0b0f19;color:#fff;font-family:sans-serif;font-size:48px;font-weight:700;">\n  ${row.name || 'HTML 分镜'}\n</div>`
+  } else if (nextType === 'canvas' && !row.code.trim()) {
+    // 保留空代码占位，等待 AI 生成或手动编辑
   }
   updateRow(idx, patch)
 }
@@ -644,7 +644,7 @@ function parseRawItems(raw: unknown): CanvasShotItem[] {
             }
             const rawShotType = String(x.shotType ?? '').trim()
             const shotType: CanvasShotType | undefined =
-              rawShotType === 'image' || rawShotType === 'video' || rawShotType === 'html' || rawShotType === 'canvas'
+              rawShotType === 'image' || rawShotType === 'video' || rawShotType === 'canvas'
                 ? rawShotType
                 : undefined
             const rawImgEff = String(x.imageEffect ?? '').trim()
@@ -1898,7 +1898,6 @@ async function handleRenderVideo() {
                       <option value="canvas">Canvas 动画</option>
                       <option value="image">图片</option>
                       <option value="video">视频</option>
-                      <option value="html">HTML</option>
                     </select>
                   </div>
                   <!-- 图片类型：推拉/平移动效 + 上传素材 -->

@@ -663,7 +663,7 @@ export default makeScene2D(function* (view) {
 
       tools.set_canvas_shots = tool({
         description:
-          '批量写入或重置分镜-canvas 的全部帧列表（支持为每帧自主选择最合适的分镜类型 shotType: canvas / html / image / video；字幕单独存为 subtitle 字段；支持设置 animated 动画/静态帧、durationSec 跟随字幕时长、分镜描述与对应素材/代码）。',
+          '批量写入或重置分镜-canvas 的全部帧列表（支持为每帧自主选择最合适的分镜类型 shotType: canvas / image / video；字幕单独存为 subtitle 字段；支持设置 animated 动画/静态帧、durationSec 跟随字幕时长、分镜描述与对应素材/代码）。',
         inputSchema: z.object({
           shots: z
             .array(
@@ -671,9 +671,9 @@ export default makeScene2D(function* (view) {
                 id: z.string().optional(),
                 name: z.string().describe('帧名称'),
                 shotType: z
-                  .enum(['canvas', 'image', 'video', 'html'])
+                  .enum(['canvas', 'image', 'video'])
                   .optional()
-                  .describe('分镜类型：canvas(Motion Canvas 动画，适合动态图表/几何/多步卡点动效)、html(HTML界面，适合网页/App/终端/表格/复杂图文排版卡片)、image(图片+推拉平移动效)、video(视频片段)'),
+                  .describe('分镜类型：canvas(Motion Canvas 动画，适合动态图表/几何/多步卡点动效)、image(图片+推拉平移动效)、video(视频片段)'),
                 mediaUrl: z.string().optional().describe('shotType 为 image/video 时的素材 URL'),
                 imageEffect: z
                   .enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right'])
@@ -682,7 +682,6 @@ export default makeScene2D(function* (view) {
                 keepAudio: z.boolean().optional().describe('shotType 为 video 时是否保留原声'),
                 trimStartSec: z.number().min(0).optional().describe('shotType 为 video 时的裁剪起始秒数'),
                 trimEndSec: z.number().min(0).optional().describe('shotType 为 video 时的裁剪结束秒数'),
-                htmlCode: z.string().optional().describe('shotType 为 html 时的 HTML/CSS/JS 源码'),
                 subtitle: z.string().optional().describe('该帧对应的单条字幕文本（独立字幕列）'),
                 desc: z.string().optional().describe('画面与动效描述'),
                 animated: z.boolean().optional().describe('是否播放动画：true=动画帧，false=静态帧（不播动画，静止展示满字幕时长）'),
@@ -706,7 +705,6 @@ export default makeScene2D(function* (view) {
             const mergedAttrs = mergeExtraAttrs(existing?.attrs, raw.attrs)
             const shotType = raw.shotType ?? existing?.shotType ?? 'canvas'
             const mediaUrl = (raw.mediaUrl ?? existing?.mediaUrl ?? '').trim() || undefined
-            const htmlCode = (raw.htmlCode ?? existing?.htmlCode ?? '').trim() || undefined
 
             let finalCode = existing?.lockCode ? existing.code : (raw.code?.trim() ?? existing?.code?.trim() ?? '')
             if (shotType === 'canvas' && finalCode) {
@@ -734,7 +732,6 @@ export default makeScene2D(function* (view) {
               ...(raw.keepAudio ?? existing?.keepAudio ? { keepAudio: true } : {}),
               ...(raw.trimStartSec ?? existing?.trimStartSec ? { trimStartSec: raw.trimStartSec ?? existing?.trimStartSec } : {}),
               ...(raw.trimEndSec ?? existing?.trimEndSec ? { trimEndSec: raw.trimEndSec ?? existing?.trimEndSec } : {}),
-              ...(htmlCode ? { htmlCode } : {}),
               subtitle: subText,
               desc: (raw.desc ?? '').trim(),
               ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
@@ -753,13 +750,13 @@ export default makeScene2D(function* (view) {
 
       tools.add_canvas_shot = tool({
         description:
-          '在分镜-canvas 中新增一帧（支持自主选择分镜类型 shotType: canvas / html / image / video，以及字幕、动效、时长与对应素材/代码）。',
+          '在分镜-canvas 中新增一帧（支持自主选择分镜类型 shotType: canvas / image / video，以及字幕、动效、时长与对应素材/代码）。',
         inputSchema: z.object({
           name: z.string().describe('帧名称'),
           shotType: z
-            .enum(['canvas', 'image', 'video', 'html'])
+            .enum(['canvas', 'image', 'video'])
             .optional()
-            .describe('分镜类型：canvas(默认) / html / image / video'),
+            .describe('分镜类型：canvas(默认) / image / video'),
           mediaUrl: z.string().optional().describe('image/video 分镜的素材 URL'),
           imageEffect: z
             .enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right'])
@@ -768,7 +765,6 @@ export default makeScene2D(function* (view) {
           keepAudio: z.boolean().optional().describe('video 分镜是否保留原声'),
           trimStartSec: z.number().min(0).optional().describe('video 分镜裁剪起始秒数'),
           trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
-          htmlCode: z.string().optional().describe('html 分镜的 HTML/CSS/JS 源码'),
           subtitle: z.string().optional().describe('该帧对应的字幕文本（独立字幕列）'),
           desc: z.string().optional().describe('画面描述'),
           animated: z.boolean().optional().describe('是否播放动画（false=静态帧）'),
@@ -785,7 +781,6 @@ export default makeScene2D(function* (view) {
           keepAudio,
           trimStartSec,
           trimEndSec,
-          htmlCode,
           subtitle,
           desc,
           animated,
@@ -818,7 +813,6 @@ export default makeScene2D(function* (view) {
             ...(keepAudio ? { keepAudio: true } : {}),
             ...(trimStartSec && trimStartSec > 0 ? { trimStartSec } : {}),
             ...(trimEndSec && trimEndSec > 0 ? { trimEndSec } : {}),
-            ...(htmlCode?.trim() ? { htmlCode: htmlCode.trim() } : {}),
             subtitle: subText,
             desc: (desc ?? '').trim(),
             ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
@@ -843,13 +837,12 @@ export default makeScene2D(function* (view) {
         inputSchema: z.object({
           index: z.number().int().min(1).describe('帧序号（从 1 开始）'),
           name: z.string().optional().describe('更新帧名称'),
-          shotType: z.enum(['canvas', 'image', 'video', 'html']).optional().describe('分镜类型：canvas(默认) / image(图片+动效) / video(视频片段) / html(HTML界面)'),
+          shotType: z.enum(['canvas', 'image', 'video']).optional().describe('分镜类型：canvas(默认) / image(图片+动效) / video(视频片段)'),
           mediaUrl: z.string().optional().describe('image/video 分镜的素材 URL'),
           imageEffect: z.enum(['none', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right']).optional().describe('image 分镜的推拉/平移动效'),
           keepAudio: z.boolean().optional().describe('video 分镜是否保留原声'),
           trimStartSec: z.number().min(0).optional().describe('video 分镜裁剪起始秒数'),
           trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
-          htmlCode: z.string().optional().describe('html 分镜的 HTML/CSS/JS 源码'),
           subtitle: z.string().optional().describe('更新独立字幕文本'),
           desc: z.string().optional().describe('更新分镜描述'),
           animated: z.boolean().optional().describe('切换动画帧(true) / 静态帧(false)'),
@@ -886,7 +879,7 @@ export default makeScene2D(function* (view) {
           attrs: z.record(z.string(), z.string()).optional().describe('更新或新增其他额外属性键值对'),
           code: z.string().optional().describe('更新后的完整 Motion Canvas 2D TSX 画面代码'),
         }),
-        execute: async ({ index, name, shotType, mediaUrl, imageEffect, keepAudio, trimStartSec, trimEndSec, htmlCode, subtitle, desc, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
+        execute: async ({ index, name, shotType, mediaUrl, imageEffect, keepAudio, trimStartSec, trimEndSec, subtitle, desc, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
           const target = this.workingCanvasShots[index - 1]
           if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
           if (shotType !== undefined) target.shotType = shotType
@@ -895,7 +888,6 @@ export default makeScene2D(function* (view) {
           if (keepAudio !== undefined) target.keepAudio = keepAudio
           if (trimStartSec !== undefined) target.trimStartSec = trimStartSec > 0 ? trimStartSec : undefined
           if (trimEndSec !== undefined) target.trimEndSec = trimEndSec > 0 ? trimEndSec : undefined
-          if (htmlCode !== undefined) target.htmlCode = htmlCode
           if (code !== undefined) {
             if (target.lockCode) return { ok: false, error: `第 #${index} 帧代码已锁定，不可修改` }
             try {
@@ -1316,11 +1308,11 @@ export default makeScene2D(function* (view) {
     const csbBlock = csb
       ? `<canvas_storyboard>\n${[
           `- 当前挂载在「分镜-canvas」节点（画布 ${csb.width}×${csb.height} @ ${csb.fps}fps，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
-          '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `html`（HTML 界面）：复杂 UI/网页/App/终端/代码/聊天气泡模拟、对比表格、信息卡片、海报式图文排版（直接写完整 HTML+CSS 到 `htmlCode`，尺寸适配 ${csb.width}×${csb.height}，无需套 `makeScene2D`）；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
+          '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
           '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
           '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
           '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚。',
-          '- **先规划、按需生成画面代码**：如果用户只是让你拆解/规划分镜表（没有明确要求立刻生成动画或画面代码），调用 `set_canvas_shots` / `add_canvas_shot` 时只需填写 `name`、`shotType`、`subtitle`、`desc`、`durationSec`，**不要擅自生成动画 `code`**（留空即可）；等用户确认分镜或明确要求生成画面/动画时再补充 `code` 或 `htmlCode`。',
+          '- **先规划、按需生成画面代码**：如果用户只是让你拆解/规划分镜表（没有明确要求立刻生成动画或画面代码），调用 `set_canvas_shots` / `add_canvas_shot` 时只需填写 `name`、`shotType`、`subtitle`、`desc`、`durationSec`，**不要擅自生成动画 `code`**（留空即可）；等用户确认分镜或明确要求生成画面/动画时再补充 `code`。',
           '- 编写规范：每个 `canvas` 分镜的画面 `code` 必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d`（含 `Gradient` 等）、`@motion-canvas/core` 与 `@createflow/timeline` 导入，画布中心为 `(0, 0)`；单轴缩放请用 `node().scale.x(...)` / `node().scale.y(...)`（不要用 `scaleX`/`scaleY`）；`useTime()` 返回 `number` 而不是信号函数，若需在属性回调里响应式读取当前时间请写 `const time = () => useTime()` 或直接调用 `useTime()`。',
           csb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${csb.prompt.trim()}` : '',
           csb.script?.trim() ? `### 已连入的原始文案\n\n${csb.script.trim()}` : '',
