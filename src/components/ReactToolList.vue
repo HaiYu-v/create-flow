@@ -9,6 +9,7 @@ import {
   Film,
   Globe,
   ImagePlus,
+  ListPlus,
   Lock,
   MessageSquare,
   ScrollText,
@@ -28,6 +29,8 @@ const props = withDefaults(
     setToolNote: (toolNodeId: string, note: string) => void
     isToolReadOnly?: (toolNodeId: string) => boolean
     setToolReadOnly?: (toolNodeId: string, readOnly: boolean) => void
+    canCreateTask?: (toolNodeId: string) => boolean
+    setCanCreateTask?: (toolNodeId: string, allow: boolean) => void
     emptyText?: string
   }>(),
   {
@@ -170,6 +173,25 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
+                <button
+                  v-if="t.kind === 'task-list' && setCanCreateTask && !t.locked"
+                  type="button"
+                  class="flex h-5 items-center justify-center gap-0.5 rounded-md px-1.5 text-[9.5px] transition"
+                  :class="
+                    canCreateTask?.(t.id) && !isToolReadOnly?.(t.id)
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-[var(--overlay-soft)] text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    canCreateTask?.(t.id) && !isToolReadOnly?.(t.id)
+                      ? '已开启「创建任务」权限（点击关闭，仅允许修改任务）'
+                      : '未开启「创建任务」权限（当前仅可修改任务，点击开启创建权限）'
+                  "
+                  @click.stop="setCanCreateTask(t.id, !(canCreateTask?.(t.id) && !isToolReadOnly?.(t.id)))"
+                >
+                  <ListPlus :size="10.5" />
+                  <span>创建</span>
+                </button>
                 <button
                   v-if="supportsReadOnlyToggle(t.kind) && setToolReadOnly"
                   type="button"

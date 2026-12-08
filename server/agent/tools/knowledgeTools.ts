@@ -281,10 +281,10 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
       },
     })
 
-    if (host.taskListTools.some((t) => !t.locked)) {
+    if (host.taskListTools.some((t) => !t.locked && t.canCreateTask)) {
     tools.batch_create_tasks = tool({
       description:
-        '向已连入「任务列表」中批量新增任务（1~200 条单事务原子写入；无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
+        '向已开启「创建任务」权限的「任务列表」中批量新增任务（1~200 条单事务原子写入；无 opening 时 deadline 默认 创建时间+24h；有 opening 时默认 opening+24h）。',
       inputSchema: z.object({
         tableName: z.string().optional().describe('默认任务列表组件名；仅连接 1 个时可省略'),
         tasks: z
@@ -314,6 +314,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可新增任务` }
         }
+        if (target && !target.canCreateTask) {
+          return { ok: false, error: `任务列表「${target.name}」未开启「创建任务」权限，仅允许查询和修改任务` }
+        }
         const tbl = target?.tableName ?? tableName ?? '任务列表'
         const items = createTasksBatch(tasks.map((t) => ({ ...t, table_name: tbl })))
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
@@ -321,7 +324,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         return { ok: true, count: items.length, tasks: items }
       },
     })
+    }
 
+    if (host.taskListTools.some((t) => !t.locked)) {
     tools.batch_update_tasks = tool({
       description:
         '批量修改任务（支持 items 逐条传不同字段修改，或传 ids + patch 统一批量改状态/数据，单事务原子写入）。',
@@ -380,8 +385,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
       },
     })
 
+    if (host.taskListTools.some((t) => !t.locked && t.canCreateTask)) {
     tools.batch_delete_tasks = tool({
-      description: '按任务 id 列表批量删除任务（单事务原子删除）。',
+      description: '按任务 id 列表批量删除任务（单事务原子删除，仅对已开启「创建任务」权限的任务列表可用）。',
       inputSchema: z.object({
         tableName: z.string().optional(),
         ids: z.array(z.string()).min(1).max(200).describe('待删除的任务 id 数组'),
@@ -391,12 +397,16 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可删除任务` }
         }
+        if (target && !target.canCreateTask) {
+          return { ok: false, error: `任务列表「${target.name}」未开启「创建任务」权限，仅允许查询和修改任务` }
+        }
         const res = deleteTasksBatch(ids)
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
         host.pushLog(`[任务列表] 批量删除 ${res.deleted} 条任务`)
         return { ok: true, ...res }
       },
     })
+    }
     }
   }
 

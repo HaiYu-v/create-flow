@@ -82,6 +82,7 @@ export class ReactAgentRunner {
     name: string
     tableName: string
     locked: boolean
+    canCreateTask: boolean
     usageNote?: string
   }> = []
   protected readonly textTreeTools: Array<{
@@ -327,11 +328,13 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
         })
       } else if (t.toolKind === 'task-list') {
+        const isLocked = t.locked === true || t.readOnly === true
         this.taskListTools.push({
           nodeId: t.nodeId,
           name: t.name,
           tableName: String(t.taskTableName ?? '').trim() || t.name,
-          locked: t.locked === true || t.readOnly === true,
+          locked: isLocked,
+          canCreateTask: !isLocked && t.canCreateTask === true,
           usageNote: t.usageNote?.trim() || undefined,
         })
       } else if (t.toolKind === 'text-tree') {
@@ -930,11 +933,21 @@ export class ReactAgentRunner {
     for (const tl of this.taskListTools) {
       const curItems = listTasks({ tableName: tl.tableName })
       const pendingCount = curItems.filter((i) => i.state === 'pending').length
+      const permLabel = tl.locked
+        ? '已锁定 · 仅可查询'
+        : tl.canCreateTask
+          ? '已开启创建权限 · 可创建与增删改查'
+          : '仅可查询与修改（无创建任务权限，禁止创建新任务）'
+      const allowedCalls = tl.locked
+        ? ''
+        : tl.canCreateTask
+          ? ' / `batch_create_tasks` / `batch_update_tasks` / `batch_delete_tasks`'
+          : ' / `batch_update_tasks`'
       const details = [
         `### 任务列表 · ${tl.tableName}`,
-        `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${tl.locked ? '已锁定 · 仅可查询' : '可增删改查'}）。`,
+        `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${permLabel}）。`,
         tl.usageNote ? `- **使用备注**：${tl.usageNote}` : '',
-        `- **调用**：\`batch_query_tasks({ tableName: "${tl.tableName}", states?, ids?, date?, readyOnly? })\`${tl.locked ? '' : ' / `batch_create_tasks` / `batch_update_tasks` / `batch_delete_tasks`'}`,
+        `- **调用**：\`batch_query_tasks({ tableName: "${tl.tableName}", states?, ids?, date?, readyOnly? })\`${allowedCalls}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

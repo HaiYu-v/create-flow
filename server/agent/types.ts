@@ -86,6 +86,8 @@ export interface AgentToolRecord {
   locked?: boolean
   /** 在已连接工具里勾选「只读」后为 true（仅可读取，禁止修改） */
   readOnly?: boolean
+  /** 任务列表工具是否开启「创建任务」权限（默认 false，未开启时仅允许查询和修改任务） */
+  canCreateTask?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -259,6 +261,7 @@ export interface AgentToolHost {
     name: string
     tableName: string
     locked: boolean
+    canCreateTask: boolean
     usageNote?: string
   }>
   readonly textTreeTools: Array<{

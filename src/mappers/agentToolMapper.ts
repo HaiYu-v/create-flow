@@ -17,6 +17,8 @@ export interface AgentToolEntry {
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
   locked?: boolean
   readOnly?: boolean
+  /** 任务列表工具是否允许创建任务（默认 false，仅允许查询和修改） */
+  canCreateTask?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -151,6 +153,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
       } catch {
         toolReadOnlyMap = {}
+      }
+    }
+
+    let toolCanCreateTaskMap: Record<string, boolean> = {}
+    const rawToolCanCreateTask = agentNode.data.widgets?.toolCanCreateTask
+    if (typeof rawToolCanCreateTask === 'string' && rawToolCanCreateTask.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolCanCreateTask) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) toolCanCreateTaskMap[k] = true
+          }
+        }
+      } catch {
+        toolCanCreateTaskMap = {}
       }
     }
 
@@ -365,14 +382,17 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
 
       if (src.data.kind === 'task-list') {
+        const isLocked = src.data.locked === true || toolReadOnly
+        const allowCreate = !isLocked && toolCanCreateTaskMap[src.id] === true
         entries.push({
           toolKind: 'task-list',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          locked: src.data.locked === true || toolReadOnly,
+          locked: isLocked,
           ...(toolReadOnly ? { readOnly: true } : {}),
+          canCreateTask: allowCreate,
           taskTableName: String(src.data.widgets?.tableName ?? '').trim() || `task-${src.id}`,
           forwardedInputs: {},
         })

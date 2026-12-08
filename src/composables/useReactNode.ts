@@ -285,6 +285,42 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolReadOnly', JSON.stringify(next))
   }
 
+  const toolCanCreateTaskMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets.toolCanCreateTask
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function canCreateTask(toolNodeId: string): boolean {
+    return toolCanCreateTaskMap.value[toolNodeId] === true
+  }
+
+  function setCanCreateTask(toolNodeId: string, allow: boolean) {
+    const next = { ...toolCanCreateTaskMap.value }
+    if (allow) {
+      next[toolNodeId] = true
+      // 开启创建任务权限时，若同时处于只读则自动取消只读
+      if (toolReadOnlyMap.value[toolNodeId]) {
+        setToolReadOnly(toolNodeId, false)
+      }
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolCanCreateTask', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -298,5 +334,7 @@ export function useReactNode(
     setToolNote,
     isToolReadOnly,
     setToolReadOnly,
+    canCreateTask,
+    setCanCreateTask,
   }
 }
