@@ -276,14 +276,18 @@ const runningTrace = computed(() =>
 
     <!-- 过滤要求 + 保留上限 + 执行状态 -->
     <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
-      <a-textarea
-        v-model:value="filterPrompt"
-        :auto-size="{ minRows: 3, maxRows: 6 }"
-        size="small"
-        placeholder="输入过滤要求（顶部可连入 Python 脚本与 Jev 判断工具，ReAct 将自主编排筛选）"
-      />
+      <!-- 过滤要求输入框 -->
+      <div class="shrink-0" @wheel.stop>
+        <a-textarea
+          v-model:value="filterPrompt"
+          :auto-size="{ minRows: 3, maxRows: 6 }"
+          size="small"
+          placeholder="输入过滤要求（顶部可连入 Python 脚本与 Jev 判断工具，ReAct 将自主编排筛选）"
+        />
+      </div>
 
-      <div class="flex items-center justify-between px-0.5 text-[10.5px] text-ui-400">
+      <!-- 保留数量上限 -->
+      <div class="flex shrink-0 items-center justify-between px-0.5 text-[10.5px] text-ui-400">
         <span>最多保留（0 不限）</span>
         <a-input-number
           v-model:value="maxKeep"
@@ -295,28 +299,52 @@ const runningTrace = computed(() =>
         />
       </div>
 
-      <!-- ReAct 执行中实时日志 -->
+      <!-- ReAct 执行中实时日志（高度随组件拉伸） -->
       <div
         v-if="runningTrace"
-        class="mono max-h-[84px] overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--overlay-faint)] p-1.5 text-[10px] leading-relaxed text-ui-300"
+        class="mono min-h-[72px] flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--overlay-faint)] p-2 text-[10px] leading-relaxed text-ui-300"
+        :class="data.height ? '' : 'max-h-[120px]'"
+        @wheel.stop
       >
         {{ runningTrace }}
       </div>
 
-      <!-- 过滤结果统计 -->
+      <!-- 过滤结果统计与消息区（高度随组件拉伸） -->
       <div
         v-else-if="lastResult"
-        class="space-y-1 rounded-lg bg-success/10 px-2.5 py-1.5 text-[10.5px]"
+        class="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden rounded-lg px-2.5 py-1.5 text-[10.5px]"
+        :class="[
+          lastResult.passedCount > 0 ? 'bg-success/10' : 'bg-[var(--overlay-faint)]',
+          data.height ? 'min-h-[68px]' : '',
+        ]"
+        @wheel.stop
       >
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-medium text-success">
+        <div class="flex shrink-0 items-center justify-between gap-2">
+          <span
+            class="font-medium"
+            :class="lastResult.passedCount > 0 ? 'text-success' : 'text-ui-300'"
+          >
             通过 {{ lastResult.passedCount }} / {{ lastResult.total }}
           </span>
           <span class="mono text-ui-400">淘汰 {{ lastResult.rejectedCount }}</span>
         </div>
-        <p v-if="lastResult.summary" class="line-clamp-2 text-[10px] text-ui-300">
+        <div
+          v-if="lastResult.summary"
+          class="min-h-0 flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-ui-300"
+          :class="data.height ? '' : 'max-h-[72px]'"
+        >
           {{ lastResult.summary }}
-        </p>
+        </div>
+      </div>
+
+      <!-- 执行异常消息区（高度随组件拉伸） -->
+      <div
+        v-else-if="data.error"
+        class="min-h-[56px] flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-danger/10 px-2.5 py-1.5 text-[10px] leading-relaxed text-danger"
+        :class="data.height ? '' : 'max-h-[100px]'"
+        @wheel.stop
+      >
+        {{ data.error }}
       </div>
     </div>
   </AgentNodeShell>
