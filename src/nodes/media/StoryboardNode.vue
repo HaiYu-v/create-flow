@@ -96,7 +96,17 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 const { updateNodeInternals } = useVueFlow()
-const { maxSteps, connectedTools, toolBadgeClass, getToolNote, setToolNote } = useReactNode(
+const {
+  maxSteps,
+  connectedTools,
+  toolBadgeClass,
+  getToolNote,
+  setToolNote,
+  isToolReadOnly,
+  setToolReadOnly,
+  canCreateTask,
+  setCanCreateTask,
+} = useReactNode(
   () => props.id,
   () => props.data,
   { toolHandles: ['tools'], defaultMaxSteps: 200 },
@@ -984,6 +994,10 @@ async function generateShotAudio(index: number) {
         :tool-badge-class="toolBadgeClass"
         :get-tool-note="getToolNote"
         :set-tool-note="setToolNote"
+        :is-tool-read-only="isToolReadOnly"
+        :set-tool-read-only="setToolReadOnly"
+        :can-create-task="canCreateTask"
+        :set-can-create-task="setCanCreateTask"
         empty-text="暂未连入工具（将「生图」「生成语音」「记忆」等顶部工具口连入本节点顶部「工具」）"
       />
     </template>

@@ -473,7 +473,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
 
 
-  const AGENT_BASED_KINDS = new Set(['agent', 'chat-agent', 'data-filter', 'api-filter', 'video-download'])
+  const AGENT_BASED_KINDS = new Set([
+    'agent',
+    'chat-agent',
+    'data-filter',
+    'api-filter',
+    'video-download',
+    'storyboard',
+    'canvas-storyboard',
+  ])
+  const isAgentBasedKind = (kind: string) => AGENT_BASED_KINDS.has(kind) || kind.startsWith('publish-')
   const isCurrentChildAgent = host.ctx.step.params?.__subAgentRole === 'child'
 
   // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`
@@ -558,7 +567,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       execute: async ({ toolName, inputs, params }) => {
         const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
-        const isSubAgent = target.agentRelation === 'child' || AGENT_BASED_KINDS.has(target.nodeKind)
+        const isSubAgent = target.agentRelation === 'child' || isAgentBasedKind(target.nodeKind)
         const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
         if (isSubAgent && currentDepth >= 5) {
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }

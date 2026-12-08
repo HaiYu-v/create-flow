@@ -230,7 +230,17 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   }
 })
 
-const { connectedTools, toolBadgeClass, getToolNote, setToolNote, statusLabel } = useReactNode(
+const {
+  connectedTools,
+  toolBadgeClass,
+  getToolNote,
+  setToolNote,
+  isToolReadOnly,
+  setToolReadOnly,
+  canCreateTask,
+  setCanCreateTask,
+  statusLabel,
+} = useReactNode(
   () => props.id,
   () => props.data,
   { toolHandles: ['tools'], preferOnlineModel: true },
@@ -265,6 +275,10 @@ async function copyLog() {
         :tool-badge-class="toolBadgeClass"
         :get-tool-note="getToolNote"
         :set-tool-note="setToolNote"
+        :is-tool-read-only="isToolReadOnly"
+        :set-tool-read-only="setToolReadOnly"
+        :can-create-task="canCreateTask"
+        :set-can-create-task="setCanCreateTask"
       />
     </template>
 

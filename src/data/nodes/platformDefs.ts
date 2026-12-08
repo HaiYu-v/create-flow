@@ -5,6 +5,7 @@ import {
   SEARCH_PLATFORM_ICONS,
 } from '@/components/icons/PlatformIcons'
 import type { NodeCategory, NodeDefinition, PortType } from '@/types/graph'
+import { defineAgentNode } from './agentBaseDef'
 import { PREVIEW_WORK_PLATFORMS, type PreviewWorkNodeKind } from '../previewWorkPlatforms'
 import { PUBLISH_PLATFORMS, type PublishNodeKind } from '../publishPlatforms'
 import { SEARCH_PLATFORMS, type SearchNodeKind } from '../searchPlatforms'
@@ -12,7 +13,7 @@ import { SEARCH_PLATFORMS, type SearchNodeKind } from '../searchPlatforms'
 export const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object.fromEntries(
   PUBLISH_PLATFORMS.map((p) => [
     p.kind,
-    {
+    defineAgentNode({
       kind: p.kind,
       title: p.title,
       typeName: p.kind
@@ -24,7 +25,6 @@ export const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object
       description: `接收「作品预览」输出的完整作品数据，自动向「${p.platformName}」发布（串行防抢焦点）。`,
       width: 296,
       inputs: [
-        { id: 'tools', label: '工具', type: 'TOOL' as PortType, optional: true, multiple: true, placement: 'top' as const },
         { id: 'work', label: '预览数据', type: 'MEDIA' as PortType },
       ],
       outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
@@ -36,7 +36,7 @@ export const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object
         { key: 'extraPrompt', label: '发布提示词', kind: 'textarea' as const, rows: 2, default: '', placeholder: '用于指导发布（如：勾选原创、挂商品、选合集…）' },
         { key: 'timeoutSec', label: '超时(秒)', kind: 'number' as const, default: 600, min: 0, max: 3600, step: 30 },
       ],
-    },
+    }),
   ]),
 ) as Record<PublishNodeKind, NodeDefinition>
 

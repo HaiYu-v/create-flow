@@ -12,7 +12,7 @@ import type { NodeDefinition } from '@/types/graph'
 import { defineAgentNode } from './agentBaseDef'
 
 export const MEDIA_NODE_DEFS = {
-  storyboard: {
+  storyboard: defineAgentNode({
     kind: 'storyboard',
     title: '视频-图片分镜',
     typeName: 'Storyboard',
@@ -21,7 +21,6 @@ export const MEDIA_NODE_DEFS = {
     description: '基于智能体的分镜工作台，支持对话拆解与编辑分镜，可将「生图」「生成语音」「记忆」「知识库」等作为工具连入顶部工具口，自动生成画面、配音并合成带字幕视频。',
     width: 840,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
@@ -31,8 +30,6 @@ export const MEDIA_NODE_DEFS = {
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
       { key: 'maxSteps', label: '最大步数', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
       { key: 'textModel', label: '分镜文本模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'maxSteps', label: '最大轮次', kind: 'number', default: 200, min: 2, max: 500, step: 1 },
-      { key: 'toolNotes', label: '工具备注', kind: 'textarea', rows: 2, default: '{}' },
       { key: 'imageConcurrency', label: '生图并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
       { key: 'autoGenerateImage', label: '自动生图', kind: 'toggle', default: false },
       { key: 'audioConcurrency', label: '语音并发数', kind: 'slider', default: 5, min: 1, max: 20, step: 1 },
@@ -67,8 +64,8 @@ export const MEDIA_NODE_DEFS = {
         ]),
       },
     ],
-  },
-  'canvas-storyboard': {
+  }),
+  'canvas-storyboard': defineAgentNode({
     kind: 'canvas-storyboard',
     title: '分镜-canvas',
     typeName: 'CanvasStoryboard',
@@ -78,7 +75,6 @@ export const MEDIA_NODE_DEFS = {
       '基于 Motion Canvas 的代码动效分镜工作台：将视频拆解为多个独立 Motion Canvas 2D 分镜，支持单分镜预览/编辑、AI 对话编写与修改动效，最终统一合成独立 HTML 或 MP4 视频。',
     width: 860,
     inputs: [
-      { id: 'tools', label: '工具', type: 'TOOL', optional: true, multiple: true, placement: 'top' },
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
@@ -101,9 +97,8 @@ export const MEDIA_NODE_DEFS = {
       { key: 'sfxVolume', label: '音效音量', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
       { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },
       { key: 'videoUrl', label: '视频缓存', kind: 'text', default: '' },
-      { key: 'toolNotes', label: '工具备注', kind: 'textarea', rows: 2, default: '{}' },
     ],
-  },
+  }),
   'video-read': {
     kind: 'video-read',
     title: '读视频',
