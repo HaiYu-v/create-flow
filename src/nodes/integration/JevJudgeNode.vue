@@ -5,6 +5,7 @@ import {
   BookmarkPlus,
   ChevronDown,
   Layers,
+  LoaderCircle,
   Plus,
   Sparkles,
   Trash2,
@@ -100,13 +101,38 @@ const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
   10: Array.from({ length: 10 }, (_, i) => `${i + 1}分`),
 }
 
-/* 节点内一站式展开状态（无弹窗） */
+/* 节点内一站式展开状态 */
+const aiOpen = ref(false)
 const aiPrompt = ref('')
 const aiGenerating = ref(false)
 const rubricOpen = ref(false)
 const expandedDimIdx = ref<number | null>(null)
 const saveTplOpen = ref(false)
 const newTplName = ref('')
+
+const jevModel = computed<string>({
+  get: () => String(props.data.widgets?.model ?? '').trim(),
+  set: (val) => graph.updateWidget(props.id, 'model', val ?? ''),
+})
+
+const jevModelOptions = computed(() => {
+  const globalModel = settings.jevConfig.model || 'gemini-decision-1'
+  const builtIns = [
+    { value: 'gemini-decision-1', label: 'gemini-decision-1 (Gemini Decisions)' },
+    { value: 'jev-latest', label: 'jev-latest (TypeSafe AI)' },
+  ]
+  const opts = [
+    { value: '', label: `全局默认（${globalModel}）` },
+    ...builtIns,
+  ]
+  if (
+    jevModel.value &&
+    !opts.some((o) => o.value === jevModel.value)
+  ) {
+    opts.push({ value: jevModel.value, label: jevModel.value })
+  }
+  return opts
+})
 
 onMounted(() => {
   if (!credentials.loaded) void credentials.refresh()
@@ -525,6 +551,7 @@ async function handleAiGenerate() {
       graph.updateWidget(props.id, 'questionsJson', JSON.stringify(cfg.questions))
     }
     aiPrompt.value = ''
+    aiOpen.value = false
     toast.push('success', '已自动生成判断规则')
   } catch (err) {
     toast.push('error', '生成规则失败', err instanceof Error ? err.message : String(err))
@@ -595,7 +622,7 @@ const resultPercent = computed(() => {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部操作：套用模板 + 存为模板 -->
+    <!-- 头部操作：套用模板 + 存为模板 + AI 生成规则 -->
     <template #header-actions>
       <a-dropdown :trigger="['click']" placement="bottomRight">
         <button
@@ -638,6 +665,54 @@ const resultPercent = computed(() => {
       >
         <BookmarkPlus :size="11" />
       </button>
+
+      <!-- 右上角 AI 生成规则（与 JSON 预览保持一致） -->
+      <a-popover v-model:open="aiOpen" trigger="click" placement="bottomRight">
+        <template #content>
+          <div class="nodrag nopan w-[276px] space-y-2" @mousedown.stop>
+            <div class="flex items-center gap-1.5 text-[12px] font-medium text-ui-100">
+              <span class="flex size-5 items-center justify-center rounded-md bg-violet-500/15 text-violet-300">
+                <Sparkles :size="11" />
+              </span>
+              <span>AI 生成判断规则</span>
+            </div>
+            <a-textarea
+              v-model:value="aiPrompt"
+              :auto-size="{ minRows: 2, maxRows: 4 }"
+              size="small"
+              :disabled="aiGenerating"
+              placeholder="用大白话写筛选要求，例如：筛高清无水印的动物纪录片写真，按画质排前3"
+              @keydown.ctrl.enter.prevent="handleAiGenerate"
+            />
+            <div class="flex justify-end gap-1.5">
+              <a-button size="small" @click="aiOpen = false">取消</a-button>
+              <a-button
+                size="small"
+                type="primary"
+                :loading="aiGenerating"
+                :disabled="!aiPrompt.trim()"
+                @click="handleAiGenerate"
+              >
+                生成规则
+              </a-button>
+            </div>
+          </div>
+        </template>
+        <button
+          type="button"
+          class="nodrag nopan flex size-5 items-center justify-center rounded-md transition-colors"
+          :class="
+            aiGenerating || aiOpen
+              ? 'bg-violet-500/20 text-violet-300'
+              : 'text-ui-400 hover:bg-violet-500/15 hover:text-violet-300'
+          "
+          title="AI 一句话生成判断规则"
+          @mousedown.stop
+        >
+          <LoaderCircle v-if="aiGenerating" :size="11" class="animate-spin-slow" />
+          <Sparkles v-else :size="11" />
+        </button>
+      </a-popover>
     </template>
 
     <!-- 右侧精简分支输出口 -->
@@ -681,29 +756,14 @@ const resultPercent = computed(() => {
           <a-button size="small" type="primary" @click="saveCurrentAsTemplate">保存</a-button>
         </div>
 
-        <!-- 一句话 AI 自动生成规则 -->
-        <div class="flex items-center gap-1">
-          <a-input
-            v-model:value="aiPrompt"
-            size="small"
-            class="min-w-0 flex-1"
-            :disabled="aiGenerating"
-            placeholder="用大白话写筛选要求，回车自动生成规则…"
-            @press-enter="handleAiGenerate"
-          />
-          <a-tooltip title="AI 自动生成规则">
-            <a-button
-              size="small"
-              type="primary"
-              class="size-6 shrink-0 p-0"
-              :loading="aiGenerating"
-              :disabled="!aiPrompt.trim()"
-              @click="handleAiGenerate"
-            >
-              <Sparkles v-if="!aiGenerating" :size="12" />
-            </a-button>
-          </a-tooltip>
-        </div>
+        <!-- Jev 模型选择 -->
+        <a-select
+          v-model:value="jevModel"
+          :options="jevModelOptions"
+          size="small"
+          :popup-match-select-width="false"
+          class="w-full"
+        />
 
         <!-- 三模式切换：打分 / 选项 / 多维 -->
         <a-segmented

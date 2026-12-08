@@ -173,6 +173,7 @@ export const INTEGRATION_NODE_DEFS = {
     ],
     widgets: [
       { key: 'templateId', label: '模板', kind: 'text', default: '' },
+      { key: 'model', label: 'Jev 模型', kind: 'text', default: '' },
       { key: 'mode', label: '判断模式', kind: 'select', default: 'score', options: ['score', 'choice', 'multi'] },
       { key: 'instructions', label: '判断问题', kind: 'textarea', rows: 2, default: '', placeholder: '例如：综合画质、构图与无水印程度为该素材打分' },
       { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },

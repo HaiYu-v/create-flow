@@ -131,8 +131,22 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
     }
 
     if (step.type === 'jev-judge' && sources.jevConfig) {
-      if (sources.jevConfig.endpoint) extra.jevEndpoint = sources.jevConfig.endpoint
-      if (sources.jevConfig.model) extra.jevModel = sources.jevConfig.model
+      const nodeModel = typeof step.params.model === 'string' ? step.params.model.trim() : ''
+      const effectiveModel = nodeModel || sources.jevConfig.model
+      if (effectiveModel) extra.jevModel = effectiveModel
+      if (effectiveModel.toLowerCase().startsWith('gemini-decision')) {
+        extra.jevEndpoint =
+          sources.jevConfig.endpoint.toLowerCase().includes('googleapis.com')
+            ? sources.jevConfig.endpoint
+            : 'https://generativelanguage.googleapis.com/v1beta/decisions'
+      } else if (effectiveModel.toLowerCase().startsWith('jev-')) {
+        extra.jevEndpoint =
+          sources.jevConfig.endpoint.toLowerCase().includes('typesafe.ai')
+            ? sources.jevConfig.endpoint
+            : 'https://api.typesafe.ai/v1/systemone'
+      } else if (sources.jevConfig.endpoint) {
+        extra.jevEndpoint = sources.jevConfig.endpoint
+      }
       if (sources.jevConfig.apiKeyEnv) extra.jevApiKeyEnv = sources.jevConfig.apiKeyEnv
     }
 
