@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { Plus, Sparkles, Trash2 } from '@lucide/vue'
+import { Plus, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useSettingsStore } from '@/stores/useSettingsStore'
+import {
+  createDefaultJevTemplates,
+  useSettingsStore,
+  type JevJudgeTemplate,
+} from '@/stores/useSettingsStore'
 import type { GraphNodeData } from '@/types/graph'
 
 type JevMode = 'noul' | 'choice' | 'score' | 'multi'
@@ -83,46 +87,47 @@ const DIM_TYPE_OPTIONS = [
   { label: '单选', value: 'choice' },
 ]
 
-const DOCUMENTARY_PRESET: MultiQuestionItem[] = [
-  {
-    key: 'no_watermark',
-    label: '无水印',
-    type: 'noul',
-    instructions: '画面中是否没有平台水印、大面积字幕遮挡、拼图边框或二维码？',
-    threshold: 0.65,
-    required: true,
+const templates = computed<JevJudgeTemplate[]>(() => settings.jevConfig.templates ?? [])
+
+const templateOptions = computed(() =>
+  templates.value.map((t) => ({
+    label: t.name,
+    value: t.id,
+  })),
+)
+
+const selectedTemplateId = computed<string | undefined>({
+  get: () => {
+    const id = String(props.data.widgets?.templateId ?? '').trim()
+    return id && templates.value.some((t) => t.id === id) ? id : undefined
   },
-  {
-    key: 'clarity',
-    label: '清晰度',
-    type: 'score',
-    instructions: '评估画面的清晰度、对焦和构图质量（排除模糊、严重压缩伪影或主体被截断的图）。',
-    levels: ['low', 'medium', 'high'],
-    passValues: ['medium', 'high'],
-    required: true,
+  set: (val) => {
+    graph.updateWidget(props.id, 'templateId', val ?? '')
   },
-  {
-    key: 'relevance',
-    label: '主题贴合',
-    type: 'noul',
-    instructions: '画面主体是否与描述/标题中的主题高度贴合？',
-    threshold: 0.6,
-    required: true,
-  },
-  {
-    key: 'style',
-    label: '纪实质感',
-    type: 'choice',
-    instructions: '判断该素材的视觉风格类型。',
-    criteria: [
-      { key: 'documentary', description: '真实摄影或自然纪实画面，适合纪录片' },
-      { key: 'commercial', description: '电商白底图、宣传海报或商业广告图' },
-      { key: 'low_quality', description: '表情包、截图拼贴或廉价 AI 塑料感画面' },
-    ],
-    passValues: ['documentary'],
-    required: true,
-  },
-]
+})
+
+function applyTemplateById(tplId: string | undefined) {
+  selectedTemplateId.value = tplId
+  if (!tplId) return
+  const tpl = templates.value.find((t) => t.id === tplId)
+  if (!tpl) return
+  graph.updateWidget(props.id, 'mode', tpl.mode)
+  if (typeof tpl.instructions === 'string') {
+    graph.updateWidget(props.id, 'instructions', tpl.instructions)
+  }
+  if (typeof tpl.threshold === 'number') {
+    graph.updateWidget(props.id, 'threshold', tpl.threshold)
+  }
+  if (Array.isArray(tpl.criteria) && tpl.criteria.length >= 2) {
+    graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(tpl.criteria))
+  }
+  if (Array.isArray(tpl.levels) && tpl.levels.length >= 2) {
+    graph.updateWidget(props.id, 'levelsJson', JSON.stringify(tpl.levels))
+  }
+  if (Array.isArray(tpl.questions) && tpl.questions.length > 0) {
+    graph.updateWidget(props.id, 'questionsJson', JSON.stringify(tpl.questions))
+  }
+}
 
 const newLevelText = ref('')
 
@@ -257,7 +262,8 @@ const multiQuestions = computed<MultiQuestionItem[]>(() => {
   } catch {
     /* ignore */
   }
-  return DOCUMENTARY_PRESET
+  const fallback = createDefaultJevTemplates()[0]?.questions ?? []
+  return fallback.map((q) => ({ ...q }))
 })
 
 function saveMultiQuestions(list: MultiQuestionItem[]) {
@@ -287,10 +293,6 @@ function addMultiQuestion() {
 function removeMultiQuestion(idx: number) {
   if (multiQuestions.value.length <= 1) return
   saveMultiQuestions(multiQuestions.value.filter((_, i) => i !== idx))
-}
-
-function applyDocumentaryPreset() {
-  saveMultiQuestions(DOCUMENTARY_PRESET.map((item) => ({ ...item })))
 }
 
 const branchPorts = computed<BranchPort[]>(() => {
@@ -386,6 +388,17 @@ const scorePercent = computed<number | null>(() => {
     <!-- 节点主体配置区 -->
     <template #widgets>
       <div class="nodrag nopan mt-1.5 flex flex-col gap-2" @mousedown.stop>
+        <!-- 模板选择 -->
+        <a-select
+          :value="selectedTemplateId"
+          :options="templateOptions"
+          size="small"
+          allow-clear
+          placeholder="选择判断模板（可在设置中维护）"
+          class="w-full"
+          @update:value="applyTemplateById"
+        />
+
         <!-- 判断模式切换 -->
         <a-segmented
           v-model:value="mode"
@@ -550,25 +563,14 @@ const scorePercent = computed<number | null>(() => {
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              class="flex h-6 flex-1 items-center justify-center gap-1 rounded-md bg-[var(--overlay-faint)] text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click="addMultiQuestion"
-            >
-              <Plus :size="11" />
-              <span>添加维度</span>
-            </button>
-            <button
-              type="button"
-              class="flex h-6 items-center justify-center gap-1 rounded-md bg-accent/15 px-2 text-[10.5px] text-accent transition hover:bg-accent/25"
-              title="一键填入纪录片素材 4 维质检模板"
-              @click="applyDocumentaryPreset"
-            >
-              <Sparkles :size="11" />
-              <span>素材质检模板</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            class="flex h-6 items-center justify-center gap-1 rounded-md bg-[var(--overlay-faint)] text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            @click="addMultiQuestion"
+          >
+            <Plus :size="11" />
+            <span>添加维度</span>
+          </button>
         </div>
 
         <!-- 未配置全局密钥提示 -->

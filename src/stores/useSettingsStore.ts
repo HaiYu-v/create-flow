@@ -37,11 +37,36 @@ export interface EmbeddingProviderConfig {
   dimensions?: number
 }
 
+export interface JevTemplateQuestion {
+  key: string
+  label: string
+  type: 'noul' | 'choice' | 'score'
+  instructions: string
+  threshold?: number
+  required?: boolean
+  criteria?: Array<{ key: string; description: string }>
+  levels?: string[]
+  passValues?: string[]
+}
+
+export interface JevJudgeTemplate {
+  id: string
+  name: string
+  mode: 'noul' | 'choice' | 'score' | 'multi'
+  instructions?: string
+  threshold?: number
+  criteria?: Array<{ key: string; description: string }>
+  levels?: string[]
+  questions?: JevTemplateQuestion[]
+}
+
 export interface JevConfig {
   endpoint: string
   model: string
   /** 凭据引用名（只存引用，明文保存在系统密钥库） */
   apiKeyEnv: string
+  /** 自定义判断/质检模板列表 */
+  templates: JevJudgeTemplate[]
 }
 
 const KEY = 'createflow.settings.v1'
@@ -72,11 +97,117 @@ interface Persisted {
   ttsPitch?: string
 }
 
+export function createDefaultJevTemplates(): JevJudgeTemplate[] {
+  return [
+    {
+      id: 'tpl-doc-material',
+      name: '纪录片素材质检',
+      mode: 'multi',
+      threshold: 0.6,
+      questions: [
+        {
+          key: 'no_watermark',
+          label: '无水印',
+          type: 'noul',
+          instructions: '画面中是否没有平台水印、大面积字幕遮挡、拼图边框或二维码？',
+          threshold: 0.65,
+          required: true,
+        },
+        {
+          key: 'clarity',
+          label: '清晰度',
+          type: 'score',
+          instructions: '评估画面的清晰度、对焦和构图质量（排除模糊、严重压缩伪影或主体被截断的图）。',
+          levels: ['low', 'medium', 'high'],
+          passValues: ['medium', 'high'],
+          required: true,
+        },
+        {
+          key: 'relevance',
+          label: '主题贴合',
+          type: 'noul',
+          instructions: '画面主体是否与描述/标题中的主题高度贴合？',
+          threshold: 0.6,
+          required: true,
+        },
+        {
+          key: 'style',
+          label: '纪实质感',
+          type: 'choice',
+          instructions: '判断该素材的视觉风格类型。',
+          criteria: [
+            { key: 'documentary', description: '真实摄影或自然纪实画面，适合纪录片' },
+            { key: 'commercial', description: '电商白底图、宣传海报或商业广告图' },
+            { key: 'low_quality', description: '表情包、截图拼贴或廉价 AI 塑料感画面' },
+          ],
+          passValues: ['documentary'],
+          required: true,
+        },
+      ],
+    },
+    {
+      id: 'tpl-cover-check',
+      name: '封面视觉初筛',
+      mode: 'multi',
+      threshold: 0.6,
+      questions: [
+        {
+          key: 'clean',
+          label: '画面干净',
+          type: 'noul',
+          instructions: '画面是否干净无水印、无杂乱贴纸和多余边框？',
+          threshold: 0.65,
+          required: true,
+        },
+        {
+          key: 'composition',
+          label: '构图主体',
+          type: 'score',
+          instructions: '评估主体是否居中突出、光影层次分明、适合做封面底图。',
+          levels: ['low', 'medium', 'high'],
+          passValues: ['medium', 'high'],
+          required: true,
+        },
+      ],
+    },
+  ]
+}
+
+function normalizeJevTemplates(raw?: unknown): JevJudgeTemplate[] {
+  if (!Array.isArray(raw)) return createDefaultJevTemplates()
+  const out: JevJudgeTemplate[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Partial<JevJudgeTemplate>
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `tpl-${Date.now()}-${out.length}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '未命名模板'
+    const mode: JevJudgeTemplate['mode'] =
+      rec.mode === 'choice' || rec.mode === 'score' || rec.mode === 'multi' ? rec.mode : 'noul'
+    out.push({
+      id,
+      name,
+      mode,
+      ...(typeof rec.instructions === 'string' ? { instructions: rec.instructions } : {}),
+      ...(typeof rec.threshold === 'number' && Number.isFinite(rec.threshold)
+        ? { threshold: Math.max(0, Math.min(1, rec.threshold)) }
+        : {}),
+      ...(Array.isArray(rec.criteria) ? { criteria: rec.criteria.map((c) => ({ key: String(c.key ?? ''), description: String(c.description ?? '') })) } : {}),
+      ...(Array.isArray(rec.levels) ? { levels: rec.levels.map((l) => String(l ?? '')).filter(Boolean) } : {}),
+      ...(Array.isArray(rec.questions) ? { questions: rec.questions.map((q) => ({ ...q })) } : {}),
+    })
+  }
+  return out
+}
+
 export function createDefaultJevConfig(overrides?: Partial<JevConfig>): JevConfig {
   return {
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
     model: 'gemini-decision-1',
     apiKeyEnv: 'GEMINI_DECISION_API_KEY',
+    templates: createDefaultJevTemplates(),
     ...overrides,
   }
 }
@@ -89,6 +220,7 @@ function normalizeJevConfig(raw?: unknown): JevConfig {
     endpoint: typeof rec.endpoint === 'string' && rec.endpoint.trim() ? rec.endpoint.trim() : defaults.endpoint,
     model: typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : defaults.model,
     apiKeyEnv: typeof rec.apiKeyEnv === 'string' && rec.apiKeyEnv.trim() ? rec.apiKeyEnv.trim() : defaults.apiKeyEnv,
+    templates: normalizeJevTemplates(rec.templates),
   }
 }
 
@@ -466,6 +598,30 @@ export const useSettingsStore = defineStore('settings', () => {
     jevConfig.value = normalizeJevConfig({ ...jevConfig.value, ...next })
   }
 
+  function saveJevTemplate(tpl: JevJudgeTemplate) {
+    const copy: JevJudgeTemplate = JSON.parse(JSON.stringify(tpl)) as JevJudgeTemplate
+    const list = [...jevConfig.value.templates]
+    const idx = list.findIndex((item) => item.id === copy.id)
+    if (idx === -1) {
+      list.push(copy)
+    } else {
+      list[idx] = copy
+    }
+    jevConfig.value = normalizeJevConfig({ ...jevConfig.value, templates: list })
+  }
+
+  function removeJevTemplate(id: string) {
+    const list = jevConfig.value.templates.filter((item) => item.id !== id)
+    jevConfig.value = normalizeJevConfig({ ...jevConfig.value, templates: list })
+  }
+
+  function resetJevTemplates() {
+    jevConfig.value = normalizeJevConfig({
+      ...jevConfig.value,
+      templates: createDefaultJevTemplates(),
+    })
+  }
+
   function saveTtsProvider(next: TtsProviderConfig) {
     const copy: TtsProviderConfig = { ...next }
     const idx = ttsProviders.value.findIndex((p) => p.id === copy.id)
@@ -619,6 +775,9 @@ export const useSettingsStore = defineStore('settings', () => {
     removeEmbeddingProvider,
     jevConfig,
     saveJevConfig,
+    saveJevTemplate,
+    removeJevTemplate,
+    resetJevTemplates,
     siteSessions,
     saveSiteSession,
     removeSiteSession,
