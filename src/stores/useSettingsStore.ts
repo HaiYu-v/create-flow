@@ -43,6 +43,8 @@ export interface JevTemplateQuestion {
   type: 'noul' | 'choice' | 'score'
   instructions: string
   threshold?: number
+  minScore?: number
+  weight?: number
   required?: boolean
   criteria?: Array<{ key: string; description: string }>
   levels?: string[]
@@ -55,6 +57,8 @@ export interface JevJudgeTemplate {
   mode: 'noul' | 'choice' | 'score' | 'multi'
   instructions?: string
   threshold?: number
+  minScore?: number
+  topK?: number
   criteria?: Array<{ key: string; description: string }>
   levels?: string[]
   questions?: JevTemplateQuestion[]
@@ -103,7 +107,8 @@ export function createDefaultJevTemplates(): JevJudgeTemplate[] {
       id: 'tpl-doc-material',
       name: '纪录片素材质检',
       mode: 'multi',
-      threshold: 0.6,
+      threshold: 0.7,
+      topK: 0,
       questions: [
         {
           key: 'no_watermark',
@@ -111,15 +116,23 @@ export function createDefaultJevTemplates(): JevJudgeTemplate[] {
           type: 'noul',
           instructions: '画面中是否没有平台水印、大面积字幕遮挡、拼图边框或二维码？',
           threshold: 0.65,
+          weight: 2,
           required: true,
         },
         {
           key: 'clarity',
-          label: '清晰度',
+          label: '画质构图',
           type: 'score',
-          instructions: '评估画面的清晰度、对焦和构图质量（排除模糊、严重压缩伪影或主体被截断的图）。',
-          levels: ['low', 'medium', 'high'],
-          passValues: ['medium', 'high'],
+          instructions: '按 1~5 分评估画面的清晰度、对焦和构图质量。',
+          levels: [
+            '1分：严重模糊、马赛克或主体被裁断',
+            '2分：偏糊或构图杂乱',
+            '3分：清晰可用、构图正常',
+            '4分：高清锐利、构图良好',
+            '5分：电影/纪录片大片质感',
+          ],
+          minScore: 3.2,
+          weight: 3,
           required: true,
         },
         {
@@ -128,6 +141,7 @@ export function createDefaultJevTemplates(): JevJudgeTemplate[] {
           type: 'noul',
           instructions: '画面主体是否与描述/标题中的主题高度贴合？',
           threshold: 0.6,
+          weight: 2,
           required: true,
         },
         {
@@ -141,33 +155,24 @@ export function createDefaultJevTemplates(): JevJudgeTemplate[] {
             { key: 'low_quality', description: '表情包、截图拼贴或廉价 AI 塑料感画面' },
           ],
           passValues: ['documentary'],
+          weight: 2,
           required: true,
         },
       ],
     },
     {
-      id: 'tpl-cover-check',
-      name: '封面视觉初筛',
-      mode: 'multi',
-      threshold: 0.6,
-      questions: [
-        {
-          key: 'clean',
-          label: '画面干净',
-          type: 'noul',
-          instructions: '画面是否干净无水印、无杂乱贴纸和多余边框？',
-          threshold: 0.65,
-          required: true,
-        },
-        {
-          key: 'composition',
-          label: '构图主体',
-          type: 'score',
-          instructions: '评估主体是否居中突出、光影层次分明、适合做封面底图。',
-          levels: ['low', 'medium', 'high'],
-          passValues: ['medium', 'high'],
-          required: true,
-        },
+      id: 'tpl-photo-score',
+      name: '画面综合打分（5分制）',
+      mode: 'score',
+      instructions: '综合画质清晰度、光影构图、无水印程度与专业摄影感，为该素材打分。',
+      minScore: 3.5,
+      topK: 3,
+      levels: [
+        '1分：模糊、带水印或明显残缺',
+        '2分：清晰度一般或构图杂乱',
+        '3分：清晰干净、基本可用',
+        '4分：高清锐利、光影构图优秀',
+        '5分：电影级纪录片质感，强烈推荐',
       ],
     },
   ]
@@ -193,6 +198,12 @@ function normalizeJevTemplates(raw?: unknown): JevJudgeTemplate[] {
       ...(typeof rec.instructions === 'string' ? { instructions: rec.instructions } : {}),
       ...(typeof rec.threshold === 'number' && Number.isFinite(rec.threshold)
         ? { threshold: Math.max(0, Math.min(1, rec.threshold)) }
+        : {}),
+      ...(typeof rec.minScore === 'number' && Number.isFinite(rec.minScore) && rec.minScore > 0
+        ? { minScore: rec.minScore }
+        : {}),
+      ...(typeof rec.topK === 'number' && Number.isFinite(rec.topK) && rec.topK >= 0
+        ? { topK: Math.round(rec.topK) }
         : {}),
       ...(Array.isArray(rec.criteria) ? { criteria: rec.criteria.map((c) => ({ key: String(c.key ?? ''), description: String(c.description ?? '') })) } : {}),
       ...(Array.isArray(rec.levels) ? { levels: rec.levels.map((l) => String(l ?? '')).filter(Boolean) } : {}),

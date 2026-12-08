@@ -20,6 +20,8 @@ export interface JevMultiQuestion {
   type: 'noul' | 'choice' | 'score'
   instructions: string
   threshold?: number
+  minScore?: number
+  weight?: number
   required?: boolean
   criteria?: ChoiceOption[]
   levels?: string[]
@@ -30,12 +32,16 @@ export interface JevDimensionResult {
   key: string
   label: string
   type: 'noul' | 'choice' | 'score'
+  weight: number
   required: boolean
   passed: boolean
   winner: string
+  score100: number
   probability?: number
   threshold?: number
   expectedScore?: number
+  maxScore?: number
+  minScore?: number
   confidence?: number
   probabilities?: Record<string, number>
 }
@@ -45,9 +51,14 @@ export interface JevSingleResult {
   passed: boolean
   winner: string
   label: string
+  /** 统一归一化百分制分值（0~100），便于排序与对比 */
+  score100: number
   probability?: number
   threshold?: number
+  /** 打分模式下的连续期望分（1 ~ maxScore） */
   expectedScore?: number
+  maxScore?: number
+  minScore?: number
   confidence?: number
   probabilities?: Record<string, number>
   dimensions?: JevDimensionResult[]
@@ -66,6 +77,8 @@ export interface JevEvalOptions {
   mode: JevMode
   instructions?: string
   threshold?: number
+  minScore?: number
+  topK?: number
   choiceOptions?: ChoiceOption[]
   scoreLevels?: string[]
   multiQuestions?: JevMultiQuestion[]
@@ -102,6 +115,14 @@ const DEFAULT_MEDIA_KEYS = [
   'cover',
   'src',
 ]
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
 
 export function resolveJevApiKey(apiKeyEnv: string, legacyRawInput: string): string {
   const envKey = apiKeyEnv.trim()
@@ -198,6 +219,10 @@ export function parseMultiQuestions(raw: string): JevMultiQuestion[] {
       const threshold = Number.isFinite(thresholdNum)
         ? Math.max(0, Math.min(1, thresholdNum))
         : undefined
+      const minScoreNum = Number(obj.minScore)
+      const minScore = Number.isFinite(minScoreNum) && minScoreNum > 0 ? minScoreNum : undefined
+      const weightNum = Number(obj.weight)
+      const weight = Number.isFinite(weightNum) && weightNum > 0 ? weightNum : 1
       const required = obj.required === false ? false : true
       const criteria = Array.isArray(obj.criteria)
         ? obj.criteria
@@ -220,6 +245,8 @@ export function parseMultiQuestions(raw: string): JevMultiQuestion[] {
         type,
         instructions,
         ...(threshold !== undefined ? { threshold } : {}),
+        ...(minScore !== undefined ? { minScore } : {}),
+        weight,
         required,
         ...(criteria && criteria.length >= 2 ? { criteria } : {}),
         ...(levels && levels.length >= 2 ? { levels } : {}),
@@ -265,8 +292,7 @@ function isLikelyImageRef(raw: string): boolean {
   if (!s) return false
   if (/^data:image\//i.test(s)) return true
   const clean = s.split('?')[0]
-  if (IMAGE_EXT_RE.test(clean)) return true
-  return false
+  return IMAGE_EXT_RE.test(clean)
 }
 
 function isLikelyVideoRef(raw: string): boolean {
@@ -280,7 +306,6 @@ function isLikelyVideoRef(raw: string): boolean {
 function runFfmpegBin(cmd: string, args: string[], timeoutMs = 45_000): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
-    let stderr = ''
     let settled = false
     const timer = setTimeout(() => {
       if (!settled) {
@@ -293,9 +318,6 @@ function runFfmpegBin(cmd: string, args: string[], timeoutMs = 45_000): Promise<
         reject(new Error('FFmpeg 抽帧超时'))
       }
     }, timeoutMs)
-    child.stderr?.on('data', (chunk) => {
-      if (stderr.length < 16_000) stderr += String(chunk)
-    })
     child.on('error', (err) => {
       if (!settled) {
         settled = true
@@ -322,7 +344,6 @@ async function extractVideoPreviewFrame(localVideoPath: string): Promise<InlineM
   const gridPath = join(tmpDir, 'grid.jpg')
   const singlePath = join(tmpDir, 'single.jpg')
   try {
-    // 尝试抽取 4 个代表帧拼成 2x2 宫格（宽度 960px）
     const gridArgs = [
       ...ffmpeg.prefixArgs,
       '-y',
@@ -347,7 +368,6 @@ async function extractVideoPreviewFrame(localVideoPath: string): Promise<InlineM
       }
     }
 
-    // 极短视频兜底：直接截第 1 帧
     const singleArgs = [
       ...ffmpeg.prefixArgs,
       '-y',
@@ -385,7 +405,6 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
   const trimmed = rawRef.trim()
   if (!trimmed) return null
 
-  // 1. data:image/...;base64,...
   const dataMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i.exec(trimmed)
   if (dataMatch) {
     return {
@@ -396,7 +415,6 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
     }
   }
 
-  // 2. 本地路径或 /api/media/... 缓存路径
   const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
   if (localPath && existsSync(localPath)) {
     const stat = statSync(localPath)
@@ -418,7 +436,6 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
     }
   }
 
-  // 3. 远程 HTTP(S) 图片链接
   if (/^https?:\/\//i.test(trimmed) && isLikelyImageRef(trimmed)) {
     try {
       const res = await fetch(trimmed, {
@@ -455,12 +472,7 @@ function collectMediaRefsFromPayload(
     if (typeof val !== 'string') return
     const s = val.trim()
     if (!s || seen.has(s)) return
-    if (
-      isLikelyImageRef(s) ||
-      isLikelyVideoRef(s) ||
-      s.startsWith('/api/media/') ||
-      existsSync(s)
-    ) {
+    if (isLikelyImageRef(s) || isLikelyVideoRef(s) || s.startsWith('/api/media/') || existsSync(s)) {
       seen.add(s)
       refs.push(s)
     }
@@ -472,7 +484,6 @@ function collectMediaRefsFromPayload(
 
   const trimmed = rawText.trim()
   if (typeof parsed === 'string') {
-    // 直接传入单路径 / 多行路径
     const lines = trimmed
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -508,7 +519,6 @@ function collectMediaRefsFromPayload(
         for (const item of v) pushRef(item)
       }
     }
-    // 保留精简文本元信息（过滤掉超长 base64）
     const metaCopy: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(obj)) {
       if (typeof v === 'string' && v.startsWith('data:') && v.length > 200) continue
@@ -561,7 +571,7 @@ function buildQuestionDef(q: JevMultiQuestion): Record<string, unknown> {
   if (q.type === 'score') {
     const lvls = q.levels ?? []
     if (lvls.length < 2) {
-      throw new Error(`维度「${q.key}」为打分模式，至少需要 2 个等级`)
+      throw new Error(`维度「${q.key}」为打分模式，至少需要 2 个评分档位`)
     }
     return {
       type: 'score',
@@ -575,13 +585,90 @@ function buildQuestionDef(q: JevMultiQuestion): Record<string, unknown> {
   }
 }
 
+/**
+ * 从 score 响应计算 1..N 的连续期望分值与 0..100 百分制分值
+ */
+function computeContinuousScore(
+  levels: string[],
+  rawScore: unknown,
+  probabilities?: Record<string, number>,
+): { expectedScore: number; maxScore: number; score100: number; bestLevel: string } {
+  const maxScore = Math.max(2, levels.length)
+
+  // 1. 优先用概率分布计算精确期望分（1 ~ maxScore）
+  if (probabilities && Object.keys(probabilities).length > 0) {
+    let weightedSum = 0
+    let probSum = 0
+    let bestIdx = 0
+    let bestProb = -1
+    for (let i = 0; i < levels.length; i++) {
+      const lvl = levels[i]
+      const p = Number(probabilities[lvl] ?? probabilities[String(i)] ?? probabilities[String(i + 1)] ?? 0)
+      if (Number.isFinite(p) && p >= 0) {
+        weightedSum += p * (i + 1)
+        probSum += p
+        if (p > bestProb) {
+          bestProb = p
+          bestIdx = i
+        }
+      }
+    }
+    if (probSum > 0.01) {
+      const expectedScore = round2(weightedSum / probSum)
+      const score100 = round1(((expectedScore - 1) / (maxScore - 1)) * 100)
+      return {
+        expectedScore,
+        maxScore,
+        score100: Math.max(0, Math.min(100, score100)),
+        bestLevel: levels[bestIdx] ?? String(bestIdx + 1),
+      }
+    }
+  }
+
+  // 2. 其次用 API 返回的数值期望分（Gemini Decisions 通常返回 0..N-1 或 0..1 或 1..N）
+  if (typeof rawScore === 'number' && Number.isFinite(rawScore)) {
+    let expectedScore: number
+    if (rawScore >= 0 && rawScore <= maxScore - 1) {
+      // 0-based expected index -> 1..maxScore
+      expectedScore = round2(rawScore + 1)
+    } else if (rawScore > maxScore - 1 && rawScore <= maxScore) {
+      expectedScore = round2(rawScore)
+    } else {
+      expectedScore = round2(Math.max(1, Math.min(maxScore, rawScore)))
+    }
+    const idx = Math.max(0, Math.min(maxScore - 1, Math.round(expectedScore) - 1))
+    const score100 = round1(((expectedScore - 1) / (maxScore - 1)) * 100)
+    return {
+      expectedScore,
+      maxScore,
+      score100: Math.max(0, Math.min(100, score100)),
+      bestLevel: levels[idx] ?? String(idx + 1),
+    }
+  }
+
+  // 3. 字符串档位兜底
+  const strVal = String(rawScore ?? '').trim()
+  const idx = levels.indexOf(strVal)
+  const resolvedIdx = idx >= 0 ? idx : 0
+  const expectedScore = resolvedIdx + 1
+  const score100 = round1((resolvedIdx / (maxScore - 1)) * 100)
+  return {
+    expectedScore,
+    maxScore,
+    score100: Math.max(0, Math.min(100, score100)),
+    bestLevel: levels[resolvedIdx] ?? strVal,
+  }
+}
+
 function evaluateSingleAnswer(
   q: JevMultiQuestion,
   answer: Record<string, unknown>,
   defaultThreshold: number,
+  defaultMinScore?: number,
 ): JevDimensionResult {
   const label = q.label || q.key
   const required = q.required !== false
+  const weight = typeof q.weight === 'number' && Number.isFinite(q.weight) && q.weight > 0 ? q.weight : 1
 
   if (q.type === 'noul') {
     const rawProb = answer.noul ?? answer.probability ?? answer.value
@@ -595,9 +682,11 @@ function evaluateSingleAnswer(
       key: q.key,
       label,
       type: 'noul',
+      weight,
       required,
       passed,
       winner: passed ? 'pass' : 'fail',
+      score100: round1(Math.max(0, Math.min(100, probability * 100))),
       probability,
       threshold: th,
     }
@@ -616,34 +705,38 @@ function evaluateSingleAnswer(
       answer.probabilities && typeof answer.probabilities === 'object'
         ? (answer.probabilities as Record<string, number>)
         : undefined
-    const passed =
-      q.passValues && q.passValues.length > 0
-        ? q.passValues.includes(winner)
-        : !['no', 'fail', 'reject', 'bad', 'low'].includes(winner.toLowerCase())
+    const passList = q.passValues && q.passValues.length > 0 ? q.passValues : undefined
+    const passed = passList
+      ? passList.includes(winner)
+      : !['no', 'fail', 'reject', 'bad', 'low', 'low_quality'].includes(winner.toLowerCase())
+
+    let score100: number
+    if (passList && probabilities) {
+      const passProb = passList.reduce((acc, k) => acc + (Number(probabilities[k]) || 0), 0)
+      score100 = round1(Math.max(0, Math.min(100, passProb * 100)))
+    } else if (confidence !== undefined) {
+      score100 = round1(passed ? confidence * 100 : (1 - confidence) * 100)
+    } else {
+      score100 = passed ? 100 : 0
+    }
+
     return {
       key: q.key,
       label,
       type: 'choice',
+      weight,
       required,
       passed,
       winner,
+      score100,
       confidence,
       probabilities,
     }
   }
 
+  // score 模式：连续期望分 + 及格线
   const levels = q.levels ?? []
   const rawScore = answer.score ?? answer.level ?? answer.value
-  let winner = ''
-  if (typeof rawScore === 'string' && rawScore.trim()) {
-    winner = rawScore.trim()
-  } else if (typeof rawScore === 'number' && Number.isFinite(rawScore)) {
-    const idx = Math.max(0, Math.min(levels.length - 1, Math.round(rawScore)))
-    winner = levels[idx] ?? String(rawScore)
-  }
-  if (!winner) {
-    throw new Error(`Jev API 返回维度「${q.key}」缺少 score 打分结果`)
-  }
   const confidence =
     typeof answer.confidence === 'number' && Number.isFinite(answer.confidence)
       ? answer.confidence
@@ -652,21 +745,39 @@ function evaluateSingleAnswer(
     answer.probabilities && typeof answer.probabilities === 'object'
       ? (answer.probabilities as Record<string, number>)
       : undefined
-  let passed: boolean
-  if (q.passValues && q.passValues.length > 0) {
-    passed = q.passValues.includes(winner)
-  } else {
-    const idx = levels.indexOf(winner)
-    passed = idx >= Math.floor(levels.length / 2)
+  if (rawScore === undefined && !probabilities) {
+    throw new Error(`Jev API 返回维度「${q.key}」缺少 score 打分结果`)
   }
+  const { expectedScore, maxScore, score100, bestLevel } = computeContinuousScore(
+    levels,
+    rawScore,
+    probabilities,
+  )
+
+  const resolvedMinScore =
+    q.minScore !== undefined && Number.isFinite(q.minScore)
+      ? q.minScore
+      : defaultMinScore !== undefined && Number.isFinite(defaultMinScore)
+        ? defaultMinScore
+        : round2(1 + (maxScore - 1) * defaultThreshold)
+
+  const passed =
+    q.passValues && q.passValues.length > 0
+      ? q.passValues.includes(bestLevel) || expectedScore >= resolvedMinScore
+      : expectedScore >= resolvedMinScore
+
   return {
     key: q.key,
     label,
     type: 'score',
+    weight,
     required,
     passed,
-    winner,
-    ...(typeof rawScore === 'number' && Number.isFinite(rawScore) ? { expectedScore: rawScore } : {}),
+    winner: passed ? 'pass' : 'fail',
+    score100,
+    expectedScore,
+    maxScore,
+    minScore: resolvedMinScore,
     confidence,
     probabilities,
   }
@@ -684,7 +795,8 @@ export async function runJevSingleEvaluation(
     apiKey,
     mode,
     instructions = '',
-    threshold: rawTh = 0.5,
+    threshold: rawTh = 0.6,
+    minScore,
     choiceOptions = [],
     scoreLevels = [],
     multiQuestions = [],
@@ -692,7 +804,7 @@ export async function runJevSingleEvaluation(
     timeoutSec: rawTimeout = 30,
   } = options
 
-  const threshold = Number.isFinite(rawTh) ? Math.max(0, Math.min(1, rawTh)) : 0.5
+  const threshold = Number.isFinite(rawTh) ? Math.max(0, Math.min(1, rawTh)) : 0.6
   const timeoutSec = Math.max(5, Math.min(300, Number(rawTimeout) || 30))
 
   // 1. 构造 questions 字典
@@ -717,6 +829,8 @@ export async function runJevSingleEvaluation(
       type: mode,
       instructions: instructions.trim(),
       threshold,
+      ...(minScore !== undefined ? { minScore } : {}),
+      weight: 1,
       required: true,
       ...(mode === 'choice' ? { criteria: choiceOptions } : {}),
       ...(mode === 'score' ? { levels: scoreLevels } : {}),
@@ -744,7 +858,7 @@ export async function runJevSingleEvaluation(
     throw new Error('待判断内容为空，请连接上游文本、图片或视频素材')
   }
 
-  // 3. 拼装请求体（Gemini Decisions API 原生支持 input: Part[] 多模态输入）
+  // 3. 拼装请求体
   const isGemini = isGeminiDecisionsEndpoint(endpoint, model)
   let payload: Record<string, unknown>
 
@@ -851,16 +965,21 @@ export async function runJevSingleEvaluation(
     }
     const passedDimensions = dimensions.filter((d) => d.passed).length
     const requiredFailed = dimensions.some((d) => d.required && !d.passed)
-    const passRatio = dimensions.length > 0 ? passedDimensions / dimensions.length : 0
-    const passed = !requiredFailed && passRatio >= threshold
+    const totalWeight = dimensions.reduce((sum, d) => sum + d.weight, 0) || 1
+    const weightedScore100 = round1(
+      dimensions.reduce((sum, d) => sum + d.score100 * d.weight, 0) / totalWeight,
+    )
+    const minScore100 = round1(threshold * 100)
+    const passed = !requiredFailed && weightedScore100 >= minScore100
     return {
       mode: 'multi',
       passed,
       winner: passed ? 'pass' : 'fail',
       label: passed
-        ? `通过 (${passedDimensions}/${dimensions.length})`
-        : `未通过 (${passedDimensions}/${dimensions.length})`,
-      probability: passRatio,
+        ? `通过 · ${weightedScore100}分 (${passedDimensions}/${dimensions.length})`
+        : `未通过 · ${weightedScore100}分 (${passedDimensions}/${dimensions.length})`,
+      score100: weightedScore100,
+      probability: round2(weightedScore100 / 100),
       threshold,
       dimensions,
       passedDimensions,
@@ -877,15 +996,26 @@ export async function runJevSingleEvaluation(
   if (!answer || typeof answer !== 'object') {
     throw new Error('Jev API 返回缺少 answers 判断结果')
   }
-  const dim = evaluateSingleAnswer(singleQ, answer, threshold)
+  const dim = evaluateSingleAnswer(singleQ, answer, threshold, minScore)
+
+  let label = dim.winner
+  if (mode === 'noul') {
+    label = dim.passed ? '通过' : '未通过'
+  } else if (mode === 'score' && dim.expectedScore !== undefined && dim.maxScore !== undefined) {
+    label = `${dim.passed ? '通过' : '未通过'} · ${dim.expectedScore}/${dim.maxScore}分`
+  }
+
   return {
     mode,
     passed: dim.passed,
     winner: dim.winner,
-    label: mode === 'noul' ? (dim.passed ? '通过' : '未通过') : dim.winner,
+    label,
+    score100: dim.score100,
     ...(dim.probability !== undefined ? { probability: dim.probability } : {}),
     ...(dim.threshold !== undefined ? { threshold: dim.threshold } : {}),
     ...(dim.expectedScore !== undefined ? { expectedScore: dim.expectedScore } : {}),
+    ...(dim.maxScore !== undefined ? { maxScore: dim.maxScore } : {}),
+    ...(dim.minScore !== undefined ? { minScore: dim.minScore } : {}),
     ...(dim.confidence !== undefined ? { confidence: dim.confidence } : {}),
     ...(dim.probabilities ? { probabilities: dim.probabilities } : {}),
     mediaCount: mediaParts.length,
@@ -910,8 +1040,12 @@ export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOp
   const mode: JevMode =
     rawMode === 'choice' || rawMode === 'score' || rawMode === 'multi' ? rawMode : 'noul'
   const instructions = paramStr(step, 'instructions', '')
-  const rawThreshold = Number(step.params?.threshold ?? 0.5)
-  const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : 0.5
+  const rawThreshold = Number(step.params?.threshold ?? 0.6)
+  const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : 0.6
+  const rawMinScore = Number(step.params?.minScore)
+  const minScore = Number.isFinite(rawMinScore) && rawMinScore > 0 ? rawMinScore : undefined
+  const rawTopK = Number(step.params?.topK ?? 0)
+  const topK = Number.isFinite(rawTopK) && rawTopK > 0 ? Math.round(rawTopK) : 0
   const choiceOptions = parseChoiceOptions(paramStr(step, 'criteriaJson', '[]'))
   const scoreLevels = parseScoreLevels(paramStr(step, 'levelsJson', '[]'))
   const multiQuestions = parseMultiQuestions(paramStr(step, 'questionsJson', '[]'))
@@ -925,11 +1059,133 @@ export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOp
     mode,
     instructions,
     threshold,
+    minScore,
+    topK,
     choiceOptions,
     scoreLevels,
     multiQuestions,
     mediaField: mediaField || undefined,
     timeoutSec,
+  }
+}
+
+/** 批量并发评估并按 score100 从高到低排序，可选 Top-K 精选 */
+export async function runJevBatchEvaluation(
+  items: unknown[],
+  options: JevEvalOptions,
+  concurrency = 3,
+): Promise<{
+  total: number
+  passedCount: number
+  failedCount: number
+  topK: number
+  passedItems: unknown[]
+  failedItems: unknown[]
+  items: unknown[]
+}> {
+  const workers = Math.max(1, Math.min(8, Math.min(concurrency, items.length)))
+  const results: Array<{ item: unknown; evalResult?: JevSingleResult; error?: string }> = new Array(
+    items.length,
+  )
+  let nextIdx = 0
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (true) {
+        const idx = nextIdx++
+        if (idx >= items.length) break
+        const item = items[idx]
+        const itemText = typeof item === 'string' ? item : JSON.stringify(item)
+        try {
+          const evalResult = await runJevSingleEvaluation(itemText, options)
+          results[idx] = { item, evalResult }
+        } catch (err) {
+          results[idx] = {
+            item,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        }
+      }
+    }),
+  )
+
+  interface ScoredEntry {
+    enriched: Record<string, unknown>
+    passed: boolean
+    score100: number
+  }
+
+  const passedEntries: ScoredEntry[] = []
+  const failedEntries: ScoredEntry[] = []
+
+  for (const r of results) {
+    const score100 = r.evalResult?.score100 ?? 0
+    const jevMeta = r.evalResult
+      ? {
+          passed: r.evalResult.passed,
+          winner: r.evalResult.winner,
+          label: r.evalResult.label,
+          score100,
+          ...(r.evalResult.expectedScore !== undefined
+            ? { expectedScore: r.evalResult.expectedScore, maxScore: r.evalResult.maxScore }
+            : {}),
+          ...(r.evalResult.probability !== undefined ? { probability: r.evalResult.probability } : {}),
+          ...(r.evalResult.confidence !== undefined ? { confidence: r.evalResult.confidence } : {}),
+          ...(r.evalResult.dimensions ? { dimensions: r.evalResult.dimensions } : {}),
+          mediaCount: r.evalResult.mediaCount,
+        }
+      : {
+          passed: false,
+          winner: 'error',
+          label: '评估失败',
+          score100: 0,
+          error: r.error,
+        }
+
+    const enriched: Record<string, unknown> =
+      r.item && typeof r.item === 'object' && !Array.isArray(r.item)
+        ? { ...(r.item as Record<string, unknown>), _jev: jevMeta }
+        : { value: r.item, _jev: jevMeta }
+
+    if (r.evalResult?.passed) {
+      passedEntries.push({ enriched, passed: true, score100 })
+    } else {
+      failedEntries.push({ enriched, passed: false, score100 })
+    }
+  }
+
+  // 按分数从高到低排序
+  passedEntries.sort((a, b) => b.score100 - a.score100)
+  failedEntries.sort((a, b) => b.score100 - a.score100)
+
+  const topK = options.topK && options.topK > 0 ? options.topK : 0
+  let finalPassed = passedEntries
+  let finalFailed = failedEntries
+  if (topK > 0 && passedEntries.length > topK) {
+    finalPassed = passedEntries.slice(0, topK)
+    const overflow = passedEntries.slice(topK).map((entry) => {
+      const jevObj = (entry.enriched._jev ?? {}) as Record<string, unknown>
+      return {
+        ...entry,
+        enriched: {
+          ...entry.enriched,
+          _jev: { ...jevObj, droppedByTopK: true },
+        },
+      }
+    })
+    finalFailed = [...overflow, ...failedEntries]
+  }
+
+  const passedItems = finalPassed.map((e) => e.enriched)
+  const failedItems = finalFailed.map((e) => e.enriched)
+
+  return {
+    total: items.length,
+    passedCount: passedItems.length,
+    failedCount: failedItems.length,
+    topK,
+    passedItems,
+    failedItems,
+    items: [...passedItems, ...failedItems],
   }
 }
 
@@ -947,104 +1203,42 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
     throw new Error('待判断内容为空，请连接上游多媒体或文本输入节点')
   }
 
-  // 检测是否为批量 JSON 数组输入（例如素材预览的 JSON 列表）
+  // 批量 JSON 数组输入（例如素材预览的 JSON 列表）
   const parsedTop = parseStatePayload(stateText)
   if (Array.isArray(parsedTop) && parsedTop.length > 0) {
     const rawConcurrency = Number(step.params?.concurrency ?? 3)
-    const concurrency = Math.max(1, Math.min(8, Number.isFinite(rawConcurrency) ? Math.round(rawConcurrency) : 3))
-
-    const results: Array<{ item: unknown; evalResult?: JevSingleResult; error?: string }> = new Array(
-      parsedTop.length,
+    const concurrency = Math.max(
+      1,
+      Math.min(8, Number.isFinite(rawConcurrency) ? Math.round(rawConcurrency) : 3),
     )
-    let nextIdx = 0
-    const workers = Math.min(concurrency, parsedTop.length)
-    await Promise.all(
-      Array.from({ length: workers }, async () => {
-        while (true) {
-          const idx = nextIdx++
-          if (idx >= parsedTop.length) break
-          const item = parsedTop[idx]
-          const itemText = typeof item === 'string' ? item : JSON.stringify(item)
-          try {
-            const evalResult = await runJevSingleEvaluation(itemText, options)
-            results[idx] = { item, evalResult }
-          } catch (err) {
-            results[idx] = {
-              item,
-              error: err instanceof Error ? err.message : String(err),
-            }
-          }
-        }
-      }),
-    )
-
-    const passedItems: unknown[] = []
-    const failedItems: unknown[] = []
-    const detailedItems: unknown[] = []
-
-    for (const r of results) {
-      const jevMeta = r.evalResult
-        ? {
-            passed: r.evalResult.passed,
-            winner: r.evalResult.winner,
-            label: r.evalResult.label,
-            ...(r.evalResult.probability !== undefined ? { probability: r.evalResult.probability } : {}),
-            ...(r.evalResult.confidence !== undefined ? { confidence: r.evalResult.confidence } : {}),
-            ...(r.evalResult.dimensions ? { dimensions: r.evalResult.dimensions } : {}),
-            mediaCount: r.evalResult.mediaCount,
-          }
-        : {
-            passed: false,
-            winner: 'error',
-            label: '评估失败',
-            error: r.error,
-          }
-
-      const enriched =
-        r.item && typeof r.item === 'object' && !Array.isArray(r.item)
-          ? { ...(r.item as Record<string, unknown>), _jev: jevMeta }
-          : { value: r.item, _jev: jevMeta }
-
-      detailedItems.push(enriched)
-      if (r.evalResult?.passed) {
-        passedItems.push(enriched)
-      } else {
-        failedItems.push(enriched)
-      }
-    }
-
-    const total = parsedTop.length
-    const passedCount = passedItems.length
-    const failedCount = failedItems.length
+    const batch = await runJevBatchEvaluation(parsedTop, options, concurrency)
+    const topTag = batch.topK > 0 ? ` · Top ${batch.topK}` : ''
     const summary = {
       mode: options.mode,
       batch: true,
-      winner: passedCount > 0 ? 'pass' : 'fail',
-      label: `批量通过 ${passedCount}/${total}`,
-      passed: passedCount > 0,
-      probability: total > 0 ? passedCount / total : 0,
-      total,
-      passedCount,
-      failedCount,
-      passedItems,
-      failedItems,
-      items: detailedItems,
+      winner: batch.passedCount > 0 ? 'pass' : 'fail',
+      label: `精选 ${batch.passedCount}/${batch.total}${topTag}`,
+      passed: batch.passedCount > 0,
+      score100: batch.total > 0 ? round1((batch.passedCount / batch.total) * 100) : 0,
+      probability: batch.total > 0 ? round2(batch.passedCount / batch.total) : 0,
+      ...batch,
     }
 
     const outputs: Record<string, string> = {
-      RESULT: `通过 ${passedCount}/${total}`,
-      TEXT: `通过 ${passedCount}/${total}`,
+      RESULT: `${batch.passedCount}/${batch.total}`,
+      SCORE: String(summary.score100),
+      TEXT: `${batch.passedCount}/${batch.total}`,
       JSON: JSON.stringify(summary, null, 2),
     }
 
     const inactivePorts: string[] = []
-    if (passedCount > 0) {
-      outputs['jev-branch-pass'] = JSON.stringify(passedItems, null, 2)
+    if (batch.passedCount > 0) {
+      outputs['jev-branch-pass'] = JSON.stringify(batch.passedItems, null, 2)
     } else {
       inactivePorts.push('jev-branch-pass')
     }
-    if (failedCount > 0) {
-      outputs['jev-branch-fail'] = JSON.stringify(failedItems, null, 2)
+    if (batch.failedCount > 0) {
+      outputs['jev-branch-fail'] = JSON.stringify(batch.failedItems, null, 2)
     } else {
       inactivePorts.push('jev-branch-fail')
     }
@@ -1054,47 +1248,53 @@ export async function executeJevJudge(ctx: ExecutorContext): Promise<AutoExecute
       outputs,
       inactivePorts,
       previewText: outputs.JSON,
-      logMessage: `批量质检完成：通过 ${passedCount}/${total}（并发 ${workers}）`,
+      logMessage: `批量质检完成：通过 ${batch.passedCount}/${batch.total}${topTag}（已按分排序）`,
     }
   }
 
   // 单条判断
   const result = await runJevSingleEvaluation(stateText, options)
   const jsonText = JSON.stringify(result, null, 2)
+  const scoreStr =
+    options.mode === 'score' && result.expectedScore !== undefined
+      ? String(result.expectedScore)
+      : String(result.score100)
+  const resultStr =
+    options.mode === 'choice' ? result.winner : result.passed ? 'true' : 'false'
+
   const outputs: Record<string, string> = {
-    RESULT: options.mode === 'noul' || options.mode === 'multi' ? (result.passed ? 'true' : 'false') : result.winner,
-    TEXT: options.mode === 'noul' || options.mode === 'multi' ? (result.passed ? 'true' : 'false') : result.winner,
+    RESULT: resultStr,
+    SCORE: scoreStr,
+    TEXT: resultStr,
     JSON: jsonText,
   }
 
   let inactivePorts: string[] = []
   let activePort = ''
-  if (options.mode === 'noul' || options.mode === 'multi') {
-    activePort = result.passed ? 'jev-branch-pass' : 'jev-branch-fail'
-    inactivePorts = [result.passed ? 'jev-branch-fail' : 'jev-branch-pass']
-  } else if (options.mode === 'choice') {
+  if (options.mode === 'choice') {
     activePort = `jev-branch-${result.winner}`
     inactivePorts = (options.choiceOptions ?? [])
       .map((opt) => opt.key)
       .filter((key) => key !== result.winner)
       .map((key) => `jev-branch-${key}`)
   } else {
-    activePort = `jev-branch-${result.winner}`
-    inactivePorts = (options.scoreLevels ?? [])
-      .filter((lvl) => lvl !== result.winner)
-      .map((lvl) => `jev-branch-${lvl}`)
+    // noul / score / multi 统一走 通过 / 未通过 分支
+    activePort = result.passed ? 'jev-branch-pass' : 'jev-branch-fail'
+    inactivePorts = [result.passed ? 'jev-branch-fail' : 'jev-branch-pass']
   }
   outputs[activePort] = stateText
 
   const mediaTag = result.mediaCount > 0 ? ` · ${result.mediaCount} 媒体` : ''
   const logMessage =
-    options.mode === 'multi'
-      ? `${result.label}${mediaTag}`
-      : options.mode === 'noul'
-        ? `${result.passed ? '通过' : '未通过'} (${Math.round((result.probability ?? 0) * 100)}% / 阈值 ${Math.round((result.threshold ?? 0.5) * 100)}%)${mediaTag}`
-        : result.confidence !== undefined
-          ? `命中「${result.winner}」(置信度 ${Math.round(result.confidence * 100)}%)${mediaTag}`
-          : `命中「${result.winner}」${mediaTag}`
+    options.mode === 'score' && result.expectedScore !== undefined
+      ? `${result.label}（及格线 ${result.minScore ?? '-'}）${mediaTag}`
+      : options.mode === 'multi'
+        ? `${result.label}${mediaTag}`
+        : options.mode === 'noul'
+          ? `${result.passed ? '通过' : '未通过'} (${Math.round((result.probability ?? 0) * 100)}% / 阈值 ${Math.round((result.threshold ?? 0.6) * 100)}%)${mediaTag}`
+          : result.confidence !== undefined
+            ? `命中「${result.winner}」(置信度 ${Math.round(result.confidence * 100)}%)${mediaTag}`
+            : `命中「${result.winner}」${mediaTag}`
 
   return {
     handled: true,

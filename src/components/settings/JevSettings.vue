@@ -131,20 +131,33 @@ const DIM_TYPE_OPTIONS = [
 
 const templates = computed(() => settings.jevConfig.templates ?? [])
 const editingTpl = ref<JevJudgeTemplate | null>(null)
-const draftLevelInput = ref('')
+
+const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
+  3: ['1分：不合格，无法使用', '2分：基本可用，略有瑕疵', '3分：优秀，强烈推荐'],
+  5: [
+    '1分：模糊、带水印或明显残缺',
+    '2分：清晰度一般或构图杂乱',
+    '3分：清晰干净、基本可用',
+    '4分：高清锐利、光影构图优秀',
+    '5分：电影级纪录片质感，强烈推荐',
+  ],
+  10: Array.from({ length: 10 }, (_, i) => `${i + 1}分`),
+}
 
 function startNewTemplate() {
   editingTpl.value = {
     id: `tpl-${Date.now().toString(36)}`,
     name: '',
-    mode: 'multi',
+    mode: 'score',
     instructions: '',
-    threshold: 0.6,
+    threshold: 0.7,
+    minScore: 3.5,
+    topK: 0,
     criteria: [
-      { key: 'yes', description: '符合条件' },
-      { key: 'no', description: '不符合条件' },
+      { key: 'documentary', description: '真实摄影或自然纪实画面' },
+      { key: 'commercial', description: '商业广告或白底产品图' },
     ],
-    levels: ['low', 'medium', 'high'],
+    levels: [...SCORE_SCALES[5]],
     questions: [
       {
         key: 'dim_1',
@@ -152,23 +165,23 @@ function startNewTemplate() {
         type: 'noul',
         instructions: '',
         threshold: 0.6,
+        weight: 1,
         required: true,
       },
     ],
   }
-  draftLevelInput.value = ''
 }
 
 function startEditTemplate(tpl: JevJudgeTemplate) {
   const clone = JSON.parse(JSON.stringify(tpl)) as JevJudgeTemplate
   if (!clone.criteria || clone.criteria.length < 2) {
     clone.criteria = [
-      { key: 'yes', description: '符合条件' },
-      { key: 'no', description: '不符合条件' },
+      { key: 'documentary', description: '真实摄影或自然纪实画面' },
+      { key: 'commercial', description: '商业广告或白底产品图' },
     ]
   }
   if (!clone.levels || clone.levels.length < 2) {
-    clone.levels = ['low', 'medium', 'high']
+    clone.levels = [...SCORE_SCALES[5]]
   }
   if (!clone.questions || clone.questions.length === 0) {
     clone.questions = [
@@ -178,18 +191,26 @@ function startEditTemplate(tpl: JevJudgeTemplate) {
         type: 'noul',
         instructions: '',
         threshold: 0.6,
+        weight: 1,
         required: true,
       },
     ]
   }
-  if (typeof clone.threshold !== 'number') clone.threshold = 0.6
+  if (typeof clone.threshold !== 'number') clone.threshold = 0.7
+  if (typeof clone.minScore !== 'number') clone.minScore = Math.min(3.5, clone.levels.length)
+  if (typeof clone.topK !== 'number') clone.topK = 0
   if (typeof clone.instructions !== 'string') clone.instructions = ''
   editingTpl.value = clone
-  draftLevelInput.value = ''
 }
 
 function cancelEditTemplate() {
   editingTpl.value = null
+}
+
+function applyDraftScale(n: 3 | 5 | 10) {
+  if (!editingTpl.value) return
+  editingTpl.value.levels = [...SCORE_SCALES[n]]
+  editingTpl.value.minScore = n === 3 ? 2 : n === 5 ? 3.5 : 7
 }
 
 function addDraftChoice() {
@@ -206,17 +227,17 @@ function removeDraftChoice(idx: number) {
 
 function addDraftLevel() {
   if (!editingTpl.value) return
-  const lvl = draftLevelInput.value.trim()
-  if (!lvl) return
   const list = editingTpl.value.levels ?? []
-  if (!list.includes(lvl)) list.push(lvl)
+  list.push(`${list.length + 1}分：`)
   editingTpl.value.levels = list
-  draftLevelInput.value = ''
 }
 
 function removeDraftLevel(idx: number) {
   if (!editingTpl.value?.levels || editingTpl.value.levels.length <= 2) return
   editingTpl.value.levels.splice(idx, 1)
+  if ((editingTpl.value.minScore ?? 1) > editingTpl.value.levels.length) {
+    editingTpl.value.minScore = editingTpl.value.levels.length
+  }
 }
 
 function addDraftDimension() {
@@ -229,6 +250,7 @@ function addDraftDimension() {
     type: 'noul',
     instructions: '',
     threshold: 0.6,
+    weight: 1,
     required: true,
   })
   editingTpl.value.questions = list
@@ -249,8 +271,8 @@ function onDimensionTypeChange(q: JevTemplateQuestion, nextType: 'noul' | 'choic
     q.passValues = ['good']
   }
   if (nextType === 'score' && (!q.levels || q.levels.length < 2)) {
-    q.levels = ['low', 'medium', 'high']
-    q.passValues = ['medium', 'high']
+    q.levels = [...SCORE_SCALES[5]]
+    q.minScore = 3.2
   }
   if (nextType === 'noul' && typeof q.threshold !== 'number') {
     q.threshold = 0.6
@@ -302,7 +324,12 @@ function handleResetTemplates() {
 function templateSummary(tpl: JevJudgeTemplate): string {
   if (tpl.mode === 'multi') {
     const dims = tpl.questions ?? []
-    return `${dims.length} 维度 · ${dims.map((d) => d.label || d.key).join(' / ')}`
+    const th = Math.round((tpl.threshold ?? 0.7) * 100)
+    return `${dims.length} 维度 · 及格 ${th} 分 · ${dims.map((d) => d.label || d.key).join(' / ')}`
+  }
+  if (tpl.mode === 'score') {
+    const max = Math.max(2, tpl.levels?.length ?? 5)
+    return `${max}分制 · ≥ ${tpl.minScore ?? 3.5}分通过 · ${tpl.instructions?.trim() || '未填写说明'}`
   }
   return tpl.instructions?.trim() || '未填写判断问题'
 }
@@ -575,34 +602,72 @@ function templateSummary(tpl: JevJudgeTemplate): string {
           <a-button size="small" type="dashed" block @click="addDraftChoice">添加选项</a-button>
         </div>
 
-        <!-- 打分模式：等级 -->
-        <div v-else-if="editingTpl.mode === 'score'" class="space-y-1.5">
-          <label class="text-[11px] text-ui-300">打分等级（低 → 高）</label>
-          <div class="flex flex-wrap gap-1">
-            <a-tag
-              v-for="(lvl, idx) in editingTpl.levels"
-              :key="lvl"
-              :closable="(editingTpl.levels?.length ?? 0) > 2"
-              class="m-0 rounded-md"
-              @close="removeDraftLevel(idx)"
-            >
-              {{ lvl }}
-            </a-tag>
+        <!-- 打分模式：连续期望分 + 评分标准 + 及格分 -->
+        <div v-else-if="editingTpl.mode === 'score'" class="space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-[11px] text-ui-300">评分刻度（从低到高）</label>
+            <div class="flex items-center gap-1">
+              <a-button size="small" type="text" @click="applyDraftScale(3)">3分制</a-button>
+              <a-button size="small" type="text" @click="applyDraftScale(5)">5分制</a-button>
+              <a-button size="small" type="text" @click="applyDraftScale(10)">10分制</a-button>
+              <a-button size="small" type="link" @click="addDraftLevel">加一档</a-button>
+            </div>
           </div>
-          <div class="flex items-center gap-1.5">
-            <a-input
-              v-model:value="draftLevelInput"
-              size="small"
-              class="flex-1"
-              placeholder="输入等级名，回车添加"
-              @press-enter="addDraftLevel"
+          <div class="flex flex-col gap-1.5">
+            <div
+              v-for="(_, idx) in editingTpl.levels"
+              :key="idx"
+              class="flex items-center gap-1.5"
+            >
+              <span class="mono flex h-6 w-8 shrink-0 items-center justify-center rounded-md bg-accent/15 text-[10.5px] font-medium text-accent-hi">
+                {{ idx + 1 }}分
+              </span>
+              <a-input
+                v-model:value="editingTpl.levels![idx]"
+                size="small"
+                class="min-w-0 flex-1"
+                :placeholder="`第 ${idx + 1} 档评分标准`"
+              />
+              <button
+                type="button"
+                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
+                :disabled="(editingTpl.levels?.length ?? 0) <= 2"
+                @click="removeDraftLevel(idx)"
+              >
+                <Trash2 :size="12" />
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2.5 py-1.5">
+            <span class="shrink-0 text-[11px] text-ui-400">及格分</span>
+            <a-slider
+              v-model:value="editingTpl.minScore"
+              :min="1"
+              :max="Math.max(2, editingTpl.levels?.length ?? 5)"
+              :step="0.1"
+              class="my-0 flex-1"
             />
-            <a-button size="small" @click="addDraftLevel">添加</a-button>
+            <span class="mono w-14 shrink-0 text-right text-[11px] text-ui-200">
+              ≥ {{ (editingTpl.minScore ?? 3.5).toFixed(1) }} / {{ Math.max(2, editingTpl.levels?.length ?? 5) }}
+            </span>
           </div>
         </div>
 
         <!-- 多维模式：维度列表 -->
         <div v-else class="space-y-1.5">
+          <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2.5 py-1.5">
+            <span class="shrink-0 text-[11px] text-ui-400">综合及格分</span>
+            <a-slider
+              v-model:value="editingTpl.threshold"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              class="my-0 flex-1"
+            />
+            <span class="mono w-12 shrink-0 text-right text-[11px] text-ui-200">
+              ≥ {{ Math.round((editingTpl.threshold ?? 0.7) * 100) }}分
+            </span>
+          </div>
           <div class="flex items-center justify-between">
             <label class="text-[11px] text-ui-300">质检维度</label>
             <a-button size="small" type="link" @click="addDraftDimension">添加维度</a-button>
@@ -613,17 +678,17 @@ function templateSummary(tpl: JevJudgeTemplate): string {
               :key="idx"
               class="space-y-1.5 rounded-lg bg-[var(--overlay-soft)] p-2"
             >
-              <div class="flex items-center gap-1.5">
+              <div class="flex flex-wrap items-center gap-1.5">
                 <a-input
                   v-model:value="q.label"
                   size="small"
-                  class="w-28 shrink-0"
+                  class="w-24 shrink-0"
                   placeholder="维度名"
                 />
                 <a-input
                   v-model:value="q.key"
                   size="small"
-                  class="w-28 shrink-0"
+                  class="w-24 shrink-0"
                   placeholder="英文 key"
                 />
                 <a-select
@@ -633,6 +698,10 @@ function templateSummary(tpl: JevJudgeTemplate): string {
                   class="w-20 shrink-0"
                   @update:value="(v: 'noul' | 'choice' | 'score') => onDimensionTypeChange(q, v)"
                 />
+                <div class="flex items-center gap-1 text-[10.5px] text-ui-400">
+                  <span>权重</span>
+                  <a-input-number v-model:value="q.weight" :min="1" :max="10" size="small" class="w-12" />
+                </div>
                 <button
                   type="button"
                   class="flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[10.5px] transition"
@@ -665,9 +734,15 @@ function templateSummary(tpl: JevJudgeTemplate): string {
           </div>
         </div>
 
-        <div class="flex justify-end gap-1.5 pt-1">
-          <a-button size="small" @click="cancelEditTemplate">取消</a-button>
-          <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-1.5 text-[11px] text-ui-400">
+            <span>批量 Top N</span>
+            <a-input-number v-model:value="editingTpl.topK" :min="0" :max="100" size="small" class="w-16" />
+          </div>
+          <div class="flex gap-1.5">
+            <a-button size="small" @click="cancelEditTemplate">取消</a-button>
+            <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
+          </div>
         </div>
       </div>
     </div>

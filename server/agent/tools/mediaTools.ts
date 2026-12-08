@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import {
   readJevOptionsFromStep,
+  runJevBatchEvaluation,
   runJevSingleEvaluation,
   type JevEvalOptions,
   type JevMode,
@@ -436,6 +437,18 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           .max(1)
           .optional()
           .describe('可选覆盖通过阈值（0~1）'),
+        minScore: z
+          .number()
+          .positive()
+          .optional()
+          .describe('打分模式下可选覆盖及格分（如 3.5）'),
+        topK: z
+          .number()
+          .int()
+          .min(0)
+          .max(100)
+          .optional()
+          .describe('批量评估时按分从高到低只取前 K 条（0 表示不限）'),
         concurrency: z
           .number()
           .int()
@@ -444,7 +457,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           .optional()
           .describe('批量评估并发数（1~8，默认 3）'),
       }),
-      execute: async ({ toolName, media, text, items, mode, instructions, threshold, concurrency }) => {
+      execute: async ({ toolName, media, text, items, mode, instructions, threshold, minScore, topK, concurrency }) => {
         const target = resolveJevTool(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「Jev 判断」节点' }
 
@@ -455,62 +468,21 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             ...(mode ? { mode: mode as JevMode } : {}),
             ...(instructions?.trim() ? { instructions: instructions.trim() } : {}),
             ...(threshold !== undefined ? { threshold } : {}),
+            ...(minScore !== undefined ? { minScore } : {}),
+            ...(topK !== undefined ? { topK } : {}),
           }
 
           if (Array.isArray(items) && items.length > 0) {
-            const workers = Math.min(concurrency ?? 3, items.length)
             host.pushLog(`[Jev 质检] 正在批量评估 ${items.length} 条素材…`)
-            const evals: Array<{ item: unknown; result?: Awaited<ReturnType<typeof runJevSingleEvaluation>>; error?: string }> =
-              new Array(items.length)
-            let nextIdx = 0
-            await Promise.all(
-              Array.from({ length: workers }, async () => {
-                while (true) {
-                  const idx = nextIdx++
-                  if (idx >= items.length) break
-                  const item = items[idx]
-                  const raw = typeof item === 'string' ? item : JSON.stringify(item)
-                  try {
-                    const result = await runJevSingleEvaluation(raw, opts)
-                    evals[idx] = { item, result }
-                  } catch (err) {
-                    evals[idx] = { item, error: err instanceof Error ? err.message : String(err) }
-                  }
-                }
-              }),
-            )
-            const passedItems: unknown[] = []
-            const failedItems: unknown[] = []
-            for (const e of evals) {
-              const jev = e.result
-                ? {
-                    passed: e.result.passed,
-                    winner: e.result.winner,
-                    label: e.result.label,
-                    probability: e.result.probability,
-                    confidence: e.result.confidence,
-                    dimensions: e.result.dimensions,
-                    mediaCount: e.result.mediaCount,
-                  }
-                : { passed: false, winner: 'error', error: e.error }
-              const enriched =
-                e.item && typeof e.item === 'object' && !Array.isArray(e.item)
-                  ? { ...(e.item as Record<string, unknown>), _jev: jev }
-                  : { value: e.item, _jev: jev }
-              if (e.result?.passed) passedItems.push(enriched)
-              else failedItems.push(enriched)
-            }
+            const batch = await runJevBatchEvaluation(items, opts, concurrency ?? 3)
+            const topTag = batch.topK > 0 ? ` · Top ${batch.topK}` : ''
             host.updateLastLog(
-              `[Jev 质检] 批量完成：通过 ${passedItems.length}/${items.length}`,
+              `[Jev 质检] 批量完成：通过 ${batch.passedCount}/${batch.total}${topTag}（已按分排序）`,
             )
             return {
               ok: true,
               batch: true,
-              total: items.length,
-              passedCount: passedItems.length,
-              failedCount: failedItems.length,
-              passedItems,
-              failedItems,
+              ...batch,
             }
           }
 
@@ -532,6 +504,10 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             passed: result.passed,
             winner: result.winner,
             label: result.label,
+            score100: result.score100,
+            expectedScore: result.expectedScore,
+            maxScore: result.maxScore,
+            minScore: result.minScore,
             probability: result.probability,
             confidence: result.confidence,
             dimensions: result.dimensions,
