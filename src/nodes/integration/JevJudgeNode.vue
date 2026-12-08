@@ -1,18 +1,29 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { Layers, Plus, SlidersHorizontal, Trash2 } from '@lucide/vue'
-import JevRuleModal, { type JevRuleDraft, type JevUiMode } from '@/components/modals/JevRuleModal.vue'
+import {
+  BookmarkPlus,
+  ChevronDown,
+  Layers,
+  Plus,
+  Sparkles,
+  Trash2,
+} from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import { aiGenerateJevRule } from '@/services/agentApi'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useModelStore } from '@/stores/useModelStore'
 import {
   createDefaultJevTemplates,
   useSettingsStore,
   type JevJudgeTemplate,
   type JevTemplateQuestion,
 } from '@/stores/useSettingsStore'
+import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
+
+type JevUiMode = 'score' | 'choice' | 'multi'
 
 interface ChoiceOption {
   key: string
@@ -62,12 +73,19 @@ const props = defineProps<{
 const graph = useGraphStore()
 const settings = useSettingsStore()
 const credentials = useCredentialStore()
+const models = useModelStore()
+const toast = useToastStore()
 const { updateNodeInternals } = useVueFlow()
 
 const MODE_OPTIONS = [
   { label: '打分', value: 'score' },
   { label: '选项', value: 'choice' },
   { label: '多维', value: 'multi' },
+]
+
+const DIM_TYPE_OPTIONS = [
+  { label: '打分', value: 'score' },
+  { label: '选项', value: 'choice' },
 ]
 
 const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
@@ -82,7 +100,13 @@ const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
   10: Array.from({ length: 10 }, (_, i) => `${i + 1}分`),
 }
 
-const editorOpen = ref(false)
+/* 节点内一站式展开状态（无弹窗） */
+const aiPrompt = ref('')
+const aiGenerating = ref(false)
+const rubricOpen = ref(false)
+const expandedDimIdx = ref<number | null>(null)
+const saveTplOpen = ref(false)
+const newTplName = ref('')
 
 onMounted(() => {
   if (!credentials.loaded) void credentials.refresh()
@@ -101,7 +125,10 @@ const mode = computed<JevUiMode>({
     if (raw === 'choice' || raw === 'multi' || raw === 'score') return raw
     return 'score'
   },
-  set: (val) => graph.updateWidget(props.id, 'mode', val),
+  set: (val) => {
+    graph.updateWidget(props.id, 'mode', val)
+    expandedDimIdx.value = null
+  },
 })
 
 const instructions = computed({
@@ -168,25 +195,6 @@ const choiceOptions = computed<ChoiceOption[]>(() => {
   ]
 })
 
-function updateChoice(idx: number, field: 'key' | 'description', val: string) {
-  const next = choiceOptions.value.map((item, i) => (i === idx ? { ...item, [field]: val } : item))
-  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next))
-}
-
-function addChoiceInline() {
-  const next = [
-    ...choiceOptions.value,
-    { key: `选项${choiceOptions.value.length + 1}`, description: '' },
-  ]
-  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next))
-}
-
-function removeChoiceInline(idx: number) {
-  if (choiceOptions.value.length <= 2) return
-  const next = choiceOptions.value.filter((_, i) => i !== idx)
-  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next))
-}
-
 const multiQuestions = computed<JevTemplateQuestion[]>(() => {
   try {
     const parsed = JSON.parse(String(props.data.widgets?.questionsJson ?? '[]')) as unknown
@@ -209,11 +217,118 @@ const hasGlobalKey = computed(() => {
   )
 })
 
+/* ---------- 打分分档行内编辑 ---------- */
 function applyQuickScale(n: 3 | 5 | 10) {
   graph.updateWidget(props.id, 'levelsJson', JSON.stringify(SCORE_SCALES[n]))
   graph.updateWidget(props.id, 'minScore', n === 3 ? 2 : n === 5 ? 3.5 : 7)
 }
 
+function updateLevel(idx: number, val: string) {
+  const next = scoreLevels.value.map((item, i) => (i === idx ? val : item))
+  graph.updateWidget(props.id, 'levelsJson', JSON.stringify(next))
+}
+
+function addLevel() {
+  const next = [...scoreLevels.value, `${scoreLevels.value.length + 1}分：`]
+  graph.updateWidget(props.id, 'levelsJson', JSON.stringify(next))
+}
+
+function removeLevel(idx: number) {
+  if (scoreLevels.value.length <= 2) return
+  const next = scoreLevels.value.filter((_, i) => i !== idx)
+  graph.updateWidget(props.id, 'levelsJson', JSON.stringify(next))
+  if (minScore.value > next.length) minScore.value = next.length
+}
+
+/* ---------- 选项行内编辑 ---------- */
+function updateChoice(idx: number, field: 'key' | 'description', val: string) {
+  const next = choiceOptions.value.map((item, i) => (i === idx ? { ...item, [field]: val } : item))
+  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next))
+}
+
+function addChoice() {
+  const next = [
+    ...choiceOptions.value,
+    { key: `选项${choiceOptions.value.length + 1}`, description: '' },
+  ]
+  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next))
+}
+
+function removeChoice(idx: number) {
+  if (choiceOptions.value.length <= 2) return
+  graph.updateWidget(
+    props.id,
+    'criteriaJson',
+    JSON.stringify(choiceOptions.value.filter((_, i) => i !== idx)),
+  )
+}
+
+/* ---------- 多维手风琴行内编辑 ---------- */
+function saveMulti(list: JevTemplateQuestion[]) {
+  graph.updateWidget(props.id, 'questionsJson', JSON.stringify(list))
+}
+
+function updateDim(idx: number, patch: Partial<JevTemplateQuestion>) {
+  const next = multiQuestions.value.map((q, i) => (i === idx ? { ...q, ...patch } : q))
+  saveMulti(next)
+}
+
+function changeDimType(idx: number, nextType: 'score' | 'choice') {
+  const q = multiQuestions.value[idx]
+  if (!q) return
+  const patch: Partial<JevTemplateQuestion> = { type: nextType }
+  if (nextType === 'score' && (!q.levels || q.levels.length < 2)) {
+    patch.levels = [...SCORE_SCALES[5]]
+    patch.minScore = 3.2
+  }
+  if (nextType === 'choice' && (!q.criteria || q.criteria.length < 2)) {
+    patch.criteria = [
+      { key: '通过', description: '符合要求' },
+      { key: '不通过', description: '不符合要求' },
+    ]
+    patch.passValues = ['通过']
+  }
+  updateDim(idx, patch)
+}
+
+function toggleDimPassValue(idx: number, key: string) {
+  const q = multiQuestions.value[idx]
+  if (!q) return
+  const cur = q.passValues ?? []
+  const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
+  updateDim(idx, { passValues: next })
+}
+
+function addDim() {
+  const idx = multiQuestions.value.length + 1
+  const next: JevTemplateQuestion[] = [
+    ...multiQuestions.value,
+    {
+      key: `dim_${Date.now().toString(36)}_${idx}`,
+      label: `维度 ${idx}`,
+      type: 'score',
+      instructions: '',
+      levels: [...SCORE_SCALES[5]],
+      minScore: 3.2,
+      weight: 1,
+      required: true,
+    },
+  ]
+  saveMulti(next)
+  expandedDimIdx.value = next.length - 1
+}
+
+function removeDim(idx: number) {
+  if (multiQuestions.value.length <= 1) return
+  const next = multiQuestions.value.filter((_, i) => i !== idx)
+  saveMulti(next)
+  if (expandedDimIdx.value === idx) expandedDimIdx.value = null
+  else if (expandedDimIdx.value !== null && expandedDimIdx.value > idx) {
+    expandedDimIdx.value -= 1
+  }
+}
+
+/* ---------- 模板套用 & 存为模板 ---------- */
 function applyTemplate(tpl: JevJudgeTemplate) {
   const mappedMode: JevUiMode =
     tpl.mode === 'choice' || tpl.mode === 'multi' || tpl.mode === 'score' ? tpl.mode : 'score'
@@ -240,33 +355,105 @@ function applyTemplate(tpl: JevJudgeTemplate) {
   if (Array.isArray(tpl.questions) && tpl.questions.length > 0) {
     graph.updateWidget(props.id, 'questionsJson', JSON.stringify(tpl.questions))
   }
+  expandedDimIdx.value = null
+  rubricOpen.value = false
 }
 
-const currentRuleDraft = computed<JevRuleDraft>(() => ({
-  mode: mode.value,
-  instructions: instructions.value,
-  threshold: threshold.value,
-  minScore: minScore.value,
-  topK: topK.value,
-  criteria: choiceOptions.value,
-  levels: scoreLevels.value,
-  questions: multiQuestions.value,
-}))
+function saveCurrentAsTemplate() {
+  const name = newTplName.value.trim()
+  if (!name) {
+    toast.push('warning', '请先输入模板名称')
+    return
+  }
+  const tpl: JevJudgeTemplate = {
+    id: `tpl-${Date.now().toString(36)}`,
+    name,
+    mode: mode.value,
+    instructions: instructions.value,
+    threshold: threshold.value,
+    minScore: minScore.value,
+    topK: topK.value,
+    criteria: choiceOptions.value,
+    levels: scoreLevels.value,
+    questions: multiQuestions.value,
+  }
+  settings.saveJevTemplate(tpl)
+  graph.updateWidget(props.id, 'templateId', tpl.id)
+  saveTplOpen.value = false
+  newTplName.value = ''
+  toast.push('success', `已保存模板「${name}」`)
+}
 
-function onSaveRuleDraft(next: JevRuleDraft, savedTemplateId?: string) {
-  graph.updateWidget(props.id, 'mode', next.mode)
-  graph.updateWidget(props.id, 'instructions', next.instructions)
-  graph.updateWidget(props.id, 'threshold', next.threshold)
-  graph.updateWidget(props.id, 'minScore', next.minScore)
-  graph.updateWidget(props.id, 'topK', next.topK)
-  graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(next.criteria))
-  graph.updateWidget(props.id, 'levelsJson', JSON.stringify(next.levels))
-  graph.updateWidget(props.id, 'questionsJson', JSON.stringify(next.questions))
-  if (savedTemplateId) {
-    graph.updateWidget(props.id, 'templateId', savedTemplateId)
+/* ---------- AI 一句话生成规则 ---------- */
+function pickTextModelConfig() {
+  const groups = models.groupedModelsFor('text')
+  const onlineProvider = models.providers.find(
+    (p) => p.protocol !== 'local-cli' && p.protocol !== 'acp' && p.models.some((m) => !m.outImage),
+  )
+  const fallbackProvider = models.providers.find((p) => p.models.some((m) => !m.outImage))
+  const provider = onlineProvider ?? fallbackProvider
+  const modelObj = provider?.models.find((m) => !m.outImage) ?? groups[0]?.models[0]
+  if (!provider || !modelObj) return null
+  return {
+    model: modelObj.id,
+    modelProvider: provider.id,
+    modelProtocol: provider.protocol,
+    apiBaseUrl: provider.baseURL,
+    apiKeyEnv: provider.apiKeyEnv,
+    ...(provider.protocol === 'local-cli' && provider.cli
+      ? { cliConfig: JSON.stringify(provider.cli) }
+      : {}),
   }
 }
 
+async function handleAiGenerate() {
+  const prompt = aiPrompt.value.trim()
+  if (!prompt || aiGenerating.value) return
+  const modelConfig = pickTextModelConfig()
+  if (!modelConfig) {
+    toast.push('warning', '请先在「设置 → 模型」配置一个文本模型')
+    return
+  }
+  aiGenerating.value = true
+  try {
+    const cfg = await aiGenerateJevRule(settings.normalizedUrl, {
+      prompt,
+      mode: 'auto',
+      modelConfig,
+    })
+    graph.updateWidget(props.id, 'templateId', '')
+    graph.updateWidget(props.id, 'mode', cfg.mode)
+    if (typeof cfg.instructions === 'string') {
+      graph.updateWidget(props.id, 'instructions', cfg.instructions)
+    }
+    if (typeof cfg.threshold === 'number') {
+      graph.updateWidget(props.id, 'threshold', cfg.threshold)
+    }
+    if (typeof cfg.minScore === 'number') {
+      graph.updateWidget(props.id, 'minScore', cfg.minScore)
+    }
+    if (typeof cfg.topK === 'number') {
+      graph.updateWidget(props.id, 'topK', cfg.topK)
+    }
+    if (Array.isArray(cfg.criteria) && cfg.criteria.length >= 2) {
+      graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(cfg.criteria))
+    }
+    if (Array.isArray(cfg.levels) && cfg.levels.length >= 2) {
+      graph.updateWidget(props.id, 'levelsJson', JSON.stringify(cfg.levels))
+    }
+    if (Array.isArray(cfg.questions) && cfg.questions.length > 0) {
+      graph.updateWidget(props.id, 'questionsJson', JSON.stringify(cfg.questions))
+    }
+    aiPrompt.value = ''
+    toast.push('success', '已自动生成判断规则')
+  } catch (err) {
+    toast.push('error', '生成规则失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    aiGenerating.value = false
+  }
+}
+
+/* ---------- 动态路由分支口 ---------- */
 const branchPorts = computed<BranchPort[]>(() => {
   if (mode.value === 'choice') {
     const seen = new Set<string>()
@@ -328,7 +515,7 @@ const resultPercent = computed(() => {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部操作：一键套用模板 + 精细规则弹窗 -->
+    <!-- 头部操作：套用模板 + 存为模板 -->
     <template #header-actions>
       <a-dropdown :trigger="['click']" placement="bottomRight">
         <button
@@ -343,15 +530,11 @@ const resultPercent = computed(() => {
           @mousedown.stop
         >
           <Layers :size="10.5" />
-          <span class="max-w-[74px] truncate">{{ activeTemplate?.name ?? '模板' }}</span>
+          <span class="max-w-[78px] truncate">{{ activeTemplate?.name ?? '模板' }}</span>
         </button>
         <template #overlay>
           <a-menu>
-            <a-menu-item
-              v-for="tpl in templates"
-              :key="tpl.id"
-              @click="applyTemplate(tpl)"
-            >
+            <a-menu-item v-for="tpl in templates" :key="tpl.id" @click="applyTemplate(tpl)">
               <div class="flex items-center justify-between gap-4">
                 <span>{{ tpl.name }}</span>
                 <span class="text-[10px] text-ui-500">
@@ -360,7 +543,7 @@ const resultPercent = computed(() => {
               </div>
             </a-menu-item>
             <a-menu-item v-if="templates.length === 0" disabled>
-              暂无模板（请在设置中添加）
+              暂无模板（可在设置中添加）
             </a-menu-item>
           </a-menu>
         </template>
@@ -369,15 +552,15 @@ const resultPercent = computed(() => {
       <button
         type="button"
         class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-        title="详细规则设置"
+        title="将当前规则存为模板"
         @mousedown.stop
-        @click.stop="editorOpen = true"
+        @click.stop="saveTplOpen = !saveTplOpen"
       >
-        <SlidersHorizontal :size="11" />
+        <BookmarkPlus :size="11" />
       </button>
     </template>
 
-    <!-- 右侧动态路由分支口 -->
+    <!-- 右侧精简分支输出口 -->
     <template #ports-right>
       <div
         v-for="port in branchPorts"
@@ -399,9 +582,48 @@ const resultPercent = computed(() => {
       </div>
     </template>
 
-    <!-- 节点精简直观主体 -->
+    <!-- 节点内一站式交互主体（无弹窗） -->
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
+        <!-- 行内另存为模板条 -->
+        <div
+          v-if="saveTplOpen"
+          class="flex items-center gap-1 rounded-lg bg-accent/10 p-1.5"
+        >
+          <a-input
+            v-model:value="newTplName"
+            size="small"
+            class="min-w-0 flex-1"
+            placeholder="输入新模板名称"
+            @press-enter="saveCurrentAsTemplate"
+          />
+          <a-button size="small" type="primary" @click="saveCurrentAsTemplate">保存</a-button>
+        </div>
+
+        <!-- 一句话 AI 自动生成规则 -->
+        <div class="flex items-center gap-1">
+          <a-input
+            v-model:value="aiPrompt"
+            size="small"
+            class="min-w-0 flex-1"
+            :disabled="aiGenerating"
+            placeholder="用大白话写筛选要求，回车自动生成规则…"
+            @press-enter="handleAiGenerate"
+          />
+          <a-tooltip title="AI 自动生成规则">
+            <a-button
+              size="small"
+              type="primary"
+              class="size-6 shrink-0 p-0"
+              :loading="aiGenerating"
+              :disabled="!aiPrompt.trim()"
+              @click="handleAiGenerate"
+            >
+              <Sparkles v-if="!aiGenerating" :size="12" />
+            </a-button>
+          </a-tooltip>
+        </div>
+
         <!-- 三模式切换：打分 / 选项 / 多维 -->
         <a-segmented
           v-model:value="mode"
@@ -410,7 +632,7 @@ const resultPercent = computed(() => {
           block
         />
 
-        <!-- 模式一：打分 -->
+        <!-- 模式一：打分（行内展开分档标准） -->
         <template v-if="mode === 'score'">
           <a-textarea
             v-model:value="instructions"
@@ -438,10 +660,46 @@ const resultPercent = computed(() => {
             </div>
             <button
               type="button"
-              class="text-[10.5px] text-ui-400 transition-colors hover:text-accent-hi"
-              @click="editorOpen = true"
+              class="flex items-center gap-0.5 text-[10.5px] text-ui-400 transition-colors hover:text-accent-hi"
+              @click="rubricOpen = !rubricOpen"
             >
-              分档标准…
+              <span>分档标准</span>
+              <ChevronDown
+                :size="11"
+                class="transition-transform"
+                :class="rubricOpen ? 'rotate-180' : ''"
+              />
+            </button>
+          </div>
+
+          <!-- 原地展开：各档评分标准 -->
+          <div v-if="rubricOpen" class="flex flex-col gap-1 rounded-lg bg-[var(--overlay-faint)] p-1.5">
+            <div v-for="(lvl, idx) in scoreLevels" :key="idx" class="flex items-center gap-1">
+              <span class="mono w-6 shrink-0 text-center text-[10px] text-accent-hi">
+                {{ idx + 1 }}分
+              </span>
+              <a-input
+                :value="lvl"
+                size="small"
+                class="min-w-0 flex-1"
+                @update:value="(v: string) => updateLevel(idx, v)"
+              />
+              <button
+                type="button"
+                class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
+                :disabled="scoreLevels.length <= 2"
+                @click="removeLevel(idx)"
+              >
+                <Trash2 :size="10.5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              class="flex h-5 items-center justify-center gap-1 rounded text-[10px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              @click="addLevel"
+            >
+              <Plus :size="10" />
+              <span>加一档</span>
             </button>
           </div>
 
@@ -454,7 +712,7 @@ const resultPercent = computed(() => {
           </div>
         </template>
 
-        <!-- 模式二：选项 -->
+        <!-- 模式二：选项（行内直改） -->
         <template v-else-if="mode === 'choice'">
           <a-textarea
             v-model:value="instructions"
@@ -487,7 +745,7 @@ const resultPercent = computed(() => {
                 type="button"
                 class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 opacity-0 transition-[opacity,color] group-hover/opt:opacity-100 hover:text-danger disabled:pointer-events-none disabled:opacity-0"
                 :disabled="choiceOptions.length <= 2"
-                @click="removeChoiceInline(idx)"
+                @click="removeChoice(idx)"
               >
                 <Trash2 :size="11" />
               </button>
@@ -495,7 +753,7 @@ const resultPercent = computed(() => {
             <button
               type="button"
               class="flex h-6 items-center justify-center gap-1 rounded-lg bg-[var(--overlay-faint)] text-[10.5px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click="addChoiceInline"
+              @click="addChoice"
             >
               <Plus :size="11" />
               <span>添加选项</span>
@@ -503,28 +761,147 @@ const resultPercent = computed(() => {
           </div>
         </template>
 
-        <!-- 模式三：多维 -->
+        <!-- 模式三：多维（节点内手风琴就地编辑） -->
         <template v-else>
           <div class="flex flex-col gap-1">
             <div
-              v-for="q in multiQuestions"
-              :key="q.key"
-              class="flex cursor-pointer items-center justify-between gap-2 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1.5 transition-colors hover:bg-[var(--overlay-hover)]"
-              @click="editorOpen = true"
+              v-for="(q, idx) in multiQuestions"
+              :key="`${q.key}-${idx}`"
+              class="overflow-hidden rounded-lg bg-[var(--overlay-faint)]"
             >
-              <div class="flex min-w-0 items-center gap-1.5">
-                <span
-                  class="size-1.5 shrink-0 rounded-full"
-                  :class="q.required !== false ? 'bg-accent' : 'bg-ui-600'"
-                  :title="q.required !== false ? '必过维度' : '加权维度'"
-                />
-                <span class="truncate text-[11px] text-ui-100">{{ q.label || q.key }}</span>
+              <!-- 维度摘要行（点击就地展开） -->
+              <div
+                class="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 transition-colors hover:bg-[var(--overlay-hover)]"
+                @click="expandedDimIdx = expandedDimIdx === idx ? null : idx"
+              >
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <span
+                    class="size-1.5 shrink-0 rounded-full"
+                    :class="q.required !== false ? 'bg-accent' : 'bg-ui-600'"
+                    :title="q.required !== false ? '必过维度' : '加权维度'"
+                  />
+                  <span class="truncate text-[11px] font-medium text-ui-100">
+                    {{ q.label || q.key }}
+                  </span>
+                </div>
+                <div class="flex shrink-0 items-center gap-1.5 text-[10px] text-ui-400">
+                  <span>{{ q.type === 'score' ? '打分' : '选项' }}</span>
+                  <span class="mono text-ui-500">×{{ q.weight ?? 1 }}</span>
+                  <ChevronDown
+                    :size="11"
+                    class="transition-transform"
+                    :class="expandedDimIdx === idx ? 'rotate-180' : ''"
+                  />
+                </div>
               </div>
-              <div class="flex shrink-0 items-center gap-1.5 text-[10px] text-ui-400">
-                <span>{{ q.type === 'score' ? '打分' : '选项' }}</span>
-                <span class="mono text-ui-500">×{{ q.weight ?? 1 }}</span>
+
+              <!-- 维度原地展开编辑区 -->
+              <div
+                v-if="expandedDimIdx === idx"
+                class="flex flex-col gap-1.5 bg-[var(--overlay-soft)] p-2"
+              >
+                <div class="flex items-center gap-1">
+                  <a-input
+                    :value="q.label"
+                    size="small"
+                    class="min-w-0 flex-1"
+                    placeholder="维度名称"
+                    @update:value="(v: string) => updateDim(idx, { label: v })"
+                  />
+                  <a-segmented
+                    :value="q.type === 'score' ? 'score' : 'choice'"
+                    :options="DIM_TYPE_OPTIONS"
+                    size="small"
+                    @update:value="(v: 'score' | 'choice') => changeDimType(idx, v)"
+                  />
+                  <button
+                    type="button"
+                    class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
+                    :disabled="multiQuestions.length <= 1"
+                    title="删除维度"
+                    @click="removeDim(idx)"
+                  >
+                    <Trash2 :size="11" />
+                  </button>
+                </div>
+
+                <a-textarea
+                  :value="q.instructions"
+                  :auto-size="{ minRows: 1, maxRows: 3 }"
+                  size="small"
+                  placeholder="输入该维度的判定或评分标准"
+                  @update:value="(v: string) => updateDim(idx, { instructions: v })"
+                />
+
+                <div class="flex items-center justify-between gap-2 text-[10.5px] text-ui-400">
+                  <div class="flex items-center gap-1">
+                    <span>权重</span>
+                    <a-input-number
+                      :value="q.weight ?? 1"
+                      :min="1"
+                      :max="10"
+                      size="small"
+                      class="w-12"
+                      @update:value="(v: number | null) => updateDim(idx, { weight: Number(v) || 1 })"
+                    />
+                  </div>
+                  <div v-if="q.type === 'score'" class="flex items-center gap-1">
+                    <span>及格</span>
+                    <a-input-number
+                      :value="q.minScore ?? 3.2"
+                      :min="1"
+                      :max="Math.max(2, (q.levels ?? []).length || 5)"
+                      :step="0.2"
+                      size="small"
+                      class="w-14"
+                      @update:value="(v: number | null) => updateDim(idx, { minScore: Number(v) || 3 })"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    class="rounded-md px-1.5 py-0.5 text-[10px] transition-colors"
+                    :class="
+                      q.required !== false
+                        ? 'bg-accent/20 text-accent-hi'
+                        : 'bg-[var(--overlay-faint)] text-ui-400'
+                    "
+                    @click="updateDim(idx, { required: q.required === false })"
+                  >
+                    {{ q.required !== false ? '必过' : '可选' }}
+                  </button>
+                </div>
+
+                <div
+                  v-if="q.type !== 'score' && q.criteria && q.criteria.length > 0"
+                  class="flex flex-wrap items-center gap-1"
+                >
+                  <span class="text-[10px] text-ui-400">通过项：</span>
+                  <button
+                    v-for="opt in q.criteria"
+                    :key="opt.key"
+                    type="button"
+                    class="rounded px-1.5 py-0.5 text-[10px] transition-colors"
+                    :class="
+                      (q.passValues ?? []).includes(opt.key)
+                        ? 'bg-success/20 text-success'
+                        : 'bg-[var(--overlay-faint)] text-ui-400'
+                    "
+                    @click="toggleDimPassValue(idx, opt.key)"
+                  >
+                    {{ opt.key }}
+                  </button>
+                </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              class="flex h-6 items-center justify-center gap-1 rounded-lg bg-[var(--overlay-faint)] text-[10.5px] text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              @click="addDim"
+            >
+              <Plus :size="11" />
+              <span>添加维度</span>
+            </button>
           </div>
 
           <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1.5">
@@ -536,12 +913,12 @@ const resultPercent = computed(() => {
           </div>
         </template>
 
-        <!-- 批量 Top N（仅打分 / 多维模式） -->
+        <!-- 批量精选 Top N（仅打分 / 多维模式） -->
         <div
           v-if="mode !== 'choice'"
           class="flex items-center justify-between px-0.5 text-[10.5px] text-ui-400"
         >
-          <span>批量精选 Top N（0 不限）</span>
+          <span>批量按分取 Top N（0 不限）</span>
           <a-input-number
             v-model:value="topK"
             :min="0"
@@ -617,11 +994,4 @@ const resultPercent = computed(() => {
       </div>
     </template>
   </BaseNode>
-
-  <!-- 规则精细编辑弹窗 -->
-  <JevRuleModal
-    v-model:open="editorOpen"
-    :initial="currentRuleDraft"
-    @save="onSaveRuleDraft"
-  />
 </template>

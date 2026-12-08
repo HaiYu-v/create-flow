@@ -751,3 +751,155 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
   }
 }
 
+export interface JevRuleAiRequest {
+  prompt: string
+  mode?: 'auto' | 'score' | 'choice' | 'multi'
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+  }
+}
+
+export interface JevRuleAiResult {
+  mode: 'score' | 'choice' | 'multi'
+  instructions?: string
+  threshold?: number
+  minScore?: number
+  topK?: number
+  criteria?: Array<{ key: string; description: string }>
+  levels?: string[]
+  questions?: Array<{
+    key: string
+    label: string
+    type: 'score' | 'choice'
+    instructions: string
+    weight?: number
+    required?: boolean
+    levels?: string[]
+    minScore?: number
+    criteria?: Array<{ key: string; description: string }>
+    passValues?: string[]
+  }>
+}
+
+/** 根据一句自然语言需求，用 AI 自动生成结构化的 Jev 规则配置（打分 / 选项 / 多维） */
+export async function generateJevRuleConfig(req: JevRuleAiRequest): Promise<JevRuleAiResult> {
+  const userPrompt = (req.prompt ?? '').trim()
+  if (!userPrompt) {
+    throw new Error('请先输入你的判断或筛选需求')
+  }
+  const mc = req.modelConfig
+  if (!mc?.model) {
+    throw new Error('请先在「设置 → 模型」配置一个可用的文本模型')
+  }
+
+  const modeHint =
+    req.mode && req.mode !== 'auto'
+      ? `用户已指定模式为 "${req.mode}"，请严格返回该模式的配置。`
+      : '请根据需求自动选择最合适的模式：单一质量评分用 "score"；互斥分类或二选一用 "choice"；需要同时考察多个条件（如无水印+清晰度+贴合度+风格）用 "multi"。'
+
+  const systemPrompt = `你是 Jev 多模态质检规则生成助手。请将用户的自然语言筛选/判断需求，转换成严格 JSON 格式的 Jev 规则配置（不要输出任何 Markdown 围栏或多余解释，只输出合法 JSON 对象）。
+
+${modeHint}
+
+输出 JSON 格式规范：
+1. 若 mode = "score"：
+{
+  "mode": "score",
+  "instructions": "清晰的评分要求",
+  "levels": ["1分：...", "2分：...", "3分：...", "4分：...", "5分：..."],
+  "minScore": 3.5,
+  "topK": 0
+}
+2. 若 mode = "choice"：
+{
+  "mode": "choice",
+  "instructions": "清晰的分类判断问题",
+  "criteria": [
+    { "key": "中文选项名", "description": "判定说明" }
+  ]
+}
+3. 若 mode = "multi"：
+{
+  "mode": "multi",
+  "threshold": 0.7,
+  "topK": 0,
+  "questions": [
+    {
+      "key": "dim_1",
+      "label": "简短中文维度名",
+      "type": "score" | "choice",
+      "instructions": "该维度的清晰判定标准",
+      "weight": 1~5,
+      "required": true | false,
+      "levels": ["1分：...", ..., "5分：..."],
+      "minScore": 3.2,
+      "criteria": [{ "key": "通过", "description": "..." }, { "key": "不通过", "description": "..." }],
+      "passValues": ["通过"]
+    }
+  ]
+}
+
+规则要求：
+- 如果用户提到“前3张 / Top 5”等数量要求，设置对应的 topK，否则为 0。
+- multi 模式下建议生成 2~4 个精准、不重复的维度，每个维度说明具体可观测，便于视觉模型判断。
+- 所有字段名严格按上述 JSON 结构返回。`
+
+  const syntheticStep: PlanStep = {
+    id: 'jev-rule-ai',
+    type: 'text-to-text',
+    title: 'AI 生成 Jev 规则',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 2048,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+    },
+  }
+
+  const res = await callAiText(
+    `${systemPrompt}\n\n用户需求：${userPrompt}`,
+    undefined,
+    syntheticStep,
+    `jev-rule-${Date.now()}`,
+  )
+  if (!res.handled) {
+    throw new Error(res.reason || '所选模型缺少 API Key 或无法调用，请检查模型设置')
+  }
+  const rawText = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+
+  const trimmed = rawText.trim()
+  const jsonMatch = /\{[\s\S]*\}/.exec(trimmed)
+  if (!jsonMatch) {
+    throw new Error('AI 未返回有效的 JSON 规则配置，请重试')
+  }
+  const parsed = JSON.parse(jsonMatch[0]) as Partial<JevRuleAiResult>
+  const mode: 'score' | 'choice' | 'multi' =
+    parsed.mode === 'choice' || parsed.mode === 'multi' || parsed.mode === 'score'
+      ? parsed.mode
+      : req.mode && req.mode !== 'auto'
+        ? req.mode
+        : 'score'
+
+  return {
+    mode,
+    ...(typeof parsed.instructions === 'string' ? { instructions: parsed.instructions } : {}),
+    ...(typeof parsed.threshold === 'number' ? { threshold: Math.max(0, Math.min(1, parsed.threshold)) } : {}),
+    ...(typeof parsed.minScore === 'number' && parsed.minScore > 0 ? { minScore: parsed.minScore } : {}),
+    ...(typeof parsed.topK === 'number' && parsed.topK >= 0 ? { topK: Math.round(parsed.topK) } : {}),
+    ...(Array.isArray(parsed.criteria) ? { criteria: parsed.criteria } : {}),
+    ...(Array.isArray(parsed.levels) ? { levels: parsed.levels } : {}),
+    ...(Array.isArray(parsed.questions) ? { questions: parsed.questions } : {}),
+  }
+}
+

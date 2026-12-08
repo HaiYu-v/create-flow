@@ -1,6 +1,7 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
   generateApiRequestConfig,
+  generateJevRuleConfig,
   generateJsonVisualConfig,
   previewAgentSystemPrompt,
   runApiNodeReactAgent,
@@ -8,6 +9,7 @@ import {
   runCompactChatHistory,
   type ApiNodeAgentRequest,
   type ApiRequestConfigAiRequest,
+  type JevRuleAiRequest,
   type JsonVisualConfigRequest,
 } from '../agent/aiHelpers'
 import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
@@ -45,6 +47,18 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     const input = (await readJsonBody(req)) as ApiRequestConfigAiRequest
     try {
       const config = await generateApiRequestConfig(input)
+      sendJson(res, 200, { config })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI Jev Rule Config ---
+  if (req.method === 'POST' && pathname === '/api/ai/jev-rule-config') {
+    const input = (await readJsonBody(req)) as JevRuleAiRequest
+    try {
+      const config = await generateJevRuleConfig(input)
       sendJson(res, 200, { config })
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })

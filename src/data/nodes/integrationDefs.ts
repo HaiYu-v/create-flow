@@ -163,15 +163,13 @@ export const INTEGRATION_NODE_DEFS = {
     icon: GitFork,
     description:
       '对接 Jev / Gemini Decisions API，支持多媒体（图片/视频抽帧/文本/批量列表）打分、选项分类与多维加权质检，支持按分排序取 Top N，也可作为 Agent 技能使用。',
-    width: 336,
+    width: 348,
     inputs: [
       { id: 'state', label: '多媒体输入', type: 'MEDIA', optional: true },
     ],
     outputs: [
-      { id: 'RESULT', label: '结论', type: 'TEXT' },
-      { id: 'SCORE', label: '分值', type: 'TEXT' },
-      { id: 'JSON', label: '完整 JSON', type: 'TEXT' },
-      { id: 'JEV_TOOL', label: 'Jev 技能', type: 'TOOL' },
+      { id: 'JEV_TOOL', label: 'Jev 技能', type: 'TOOL', placement: 'top' },
+      { id: 'JSON', label: '详情', type: 'TEXT' },
     ],
     widgets: [
       { key: 'templateId', label: '模板', kind: 'text', default: '' },

@@ -32,6 +32,58 @@ export async function resetAgentSession(baseUrl: string, sessionId: string): Pro
   )
 }
 
+export interface JevRuleAiConfig {
+  mode: 'score' | 'choice' | 'multi'
+  instructions?: string
+  threshold?: number
+  minScore?: number
+  topK?: number
+  criteria?: Array<{ key: string; description: string }>
+  levels?: string[]
+  questions?: Array<{
+    key: string
+    label: string
+    type: 'score' | 'choice'
+    instructions: string
+    weight?: number
+    required?: boolean
+    levels?: string[]
+    minScore?: number
+    criteria?: Array<{ key: string; description: string }>
+    passValues?: string[]
+  }>
+}
+
+export async function aiGenerateJevRule(
+  baseUrl: string,
+  payload: {
+    prompt: string
+    mode?: 'auto' | 'score' | 'choice' | 'multi'
+    modelConfig: {
+      model: string
+      modelProvider?: string
+      modelProtocol?: string
+      apiBaseUrl?: string
+      apiKeyEnv?: string
+      cliConfig?: string
+    }
+  },
+): Promise<JevRuleAiConfig> {
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/ai/jev-rule-config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = (await resp.json().catch(() => ({}))) as {
+    config?: JevRuleAiConfig
+    error?: string
+  }
+  if (!resp.ok || !data.config) {
+    throw new Error(data.error || `生成规则失败 (${resp.status})`)
+  }
+  return data.config
+}
+
 export async function compactAgentSession(
   baseUrl: string,
   payload: Record<string, unknown>,
