@@ -532,6 +532,24 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   const isAgentBasedKind = (kind: string) => AGENT_BASED_KINDS.has(kind) || kind.startsWith('publish-')
   const isCurrentChildAgent = host.ctx.step.params?.__subAgentRole === 'child'
 
+  const parseCachedStepInputs = (step: PlanStep): Record<string, string> => {
+    const raw = step.params?.__cachedInputsJson
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim()) out[k] = v
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  }
+
   // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`
   const peerAgentTools = isCurrentChildAgent
     ? []
@@ -558,7 +576,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
         host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${message.slice(0, 120)}`)
         try {
-          const forwarded = { ...host.getForwardedInputs(target.nodeId) }
+          const forwarded = { ...parseCachedStepInputs(target.step), ...host.getForwardedInputs(target.nodeId) }
           const callStep: PlanStep = {
             ...target.step,
             params: {
@@ -677,7 +695,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         )
       }
       try {
-        const forwarded = { ...host.getForwardedInputs(target.nodeId) }
+        const forwarded = { ...parseCachedStepInputs(target.step), ...host.getForwardedInputs(target.nodeId) }
         const extraParams: Record<string, string | number | boolean> = { ...(params ?? {}) }
         if (isSubAgent) {
           extraParams.__subAgentDepth = currentDepth + 1

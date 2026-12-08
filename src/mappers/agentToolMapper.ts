@@ -542,6 +542,53 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           }
         }
       }
+      // 通用兜底：把连入该工具/子智能体所有非 TOOL/CONFIG 数据端口的上游当前缓存数据打包进 __cachedInputsJson，
+      // 这样即使通过智能体对话调用（无顶层 DAG 调度），子智能体（如「数据过滤」连入「临时素材预览」）也能拿到完整输入数据。
+      const srcDefForInputs = NODE_DEFS[src.data.kind]
+      const cachedInputsMap: Record<string, string> = {}
+      const cachedPortValues = new Map<string, string[]>()
+      for (const e of edges) {
+        if (e.target !== src.id) continue
+        const handleId = e.targetHandle || srcDefForInputs?.inputs.find((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')?.id
+        if (!handleId) continue
+        const portDef = srcDefForInputs?.inputs.find((p) => p.id === handleId)
+        if (portDef && (portDef.type === 'TOOL' || portDef.type === 'CONFIG')) continue
+        const upNode = byId.get(e.source)
+        if (!upNode) continue
+        const cached = collectCachedOutputs(upNode)
+        const outKey = outputPortId(upNode, e.sourceHandle)
+        const rawVal =
+          cached[outKey] ??
+          cached.OUT ??
+          cached.JSON ??
+          cached.TEXT ??
+          cached.IMAGE ??
+          cached.VIDEO ??
+          cached.AUDIO ??
+          (upNode.data.kind === 'prompt-template'
+            ? renderPromptTemplateLive(upNode, Array.from(byId.values()), edges)
+            : '') ??
+          upNode.data.previewText ??
+          upNode.data.preview ??
+          String(upNode.data.widgets?.text ?? upNode.data.widgets?.content ?? '')
+        const val = String(rawVal ?? '').trim()
+        if (!val) continue
+        const arr = cachedPortValues.get(handleId) ?? []
+        arr.push(val)
+        cachedPortValues.set(handleId, arr)
+      }
+      for (const [portId, vals] of cachedPortValues.entries()) {
+        if (vals.length === 1) {
+          cachedInputsMap[portId] = vals[0]
+        } else {
+          vals.forEach((v, idx) => {
+            cachedInputsMap[`${portId}#${idx + 1}`] = v
+          })
+        }
+      }
+      if (Object.keys(cachedInputsMap).length > 0) {
+        toolStep.params.__cachedInputsJson = JSON.stringify(cachedInputsMap)
+      }
       toolStep.inputs = {}
 
       const srcDef = NODE_DEFS[src.data.kind]

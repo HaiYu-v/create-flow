@@ -814,11 +814,15 @@ export function collectStepMultimodalInputs(
     }
   }
   if (metaList.length === 0) {
-    const promptKeys = Object.keys(resolvedInputs).filter((k) => k.startsWith('prompt#'))
-    if (promptKeys.length > 0) {
-      metaList = promptKeys.map((k, idx) => ({ inputKey: k, label: `输入 ${idx + 1}`, portType: 'ANY' }))
-    } else if ((resolvedInputs.prompt ?? '').trim()) {
-      metaList = [{ inputKey: 'prompt', label: '任务输入', portType: 'TEXT' }]
+    const nonInternalKeys = Object.keys(resolvedInputs).filter(
+      (k) => !k.startsWith('__') && (resolvedInputs[k] ?? '').trim().length > 0,
+    )
+    if (nonInternalKeys.length > 0) {
+      metaList = nonInternalKeys.map((k, idx) => ({
+        inputKey: k,
+        label: k === 'prompt' ? '任务输入' : k === 'data' || k.startsWith('data#') ? '输入数据' : `输入 ${idx + 1}`,
+        portType: 'ANY',
+      }))
     }
   }
   const items = metaList
