@@ -5,8 +5,10 @@ import {
   ChatAgentRunner,
   compactChatHistory,
   parseBoundAgentTools,
+  type AgentToolRecord,
   type ChatTurnMessage,
 } from '../../agent/index'
+import { runChatAgentTurn } from '../../agent/helpers/chatHelper'
 import { broadcastLivePatches } from '../../agent/livePatchBus'
 import { searchKb, type EmbedConfig } from '../../storage/vectorStore'
 import {
@@ -236,13 +238,61 @@ async function execAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   })
 }
 
+function buildMemorySeedFromBoundTools(
+  boundTools: AgentToolRecord[],
+): { content: string; upstreamSignature: string } | null {
+  const blocks: Array<{ name: string; items: Array<{ id: string; content: string; locked: boolean }> }> = []
+  for (const t of boundTools) {
+    if (t.toolKind !== 'memory') continue
+    let items: Array<{ id: string; content: string; locked: boolean }> = []
+    const raw = typeof t.items === 'string' ? t.items : ''
+    if (raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed)) {
+          items = parsed
+            .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            .map((x, idx) => ({
+              id: String(x.id ?? `mem-${idx + 1}`),
+              content: String(x.content ?? x.title ?? '').trim(),
+              locked: x.locked === true,
+            }))
+            .filter((x) => Boolean(x.content))
+        }
+      } catch {
+        items = []
+      }
+    }
+    if (items.length === 0 && typeof t.content === 'string' && t.content.trim()) {
+      items = [{ id: 'mem-1', content: t.content.trim(), locked: t.locked === true }]
+    }
+    if (items.length > 0) {
+      blocks.push({ name: t.name.trim() || '记忆', items })
+    }
+  }
+  if (blocks.length === 0) return null
+  const content = blocks
+    .map((b) => `[记忆 · ${b.name}]\n${b.items.map((it) => it.content).join('\n\n')}`)
+    .join('\n\n')
+    .trim()
+  if (!content) return null
+  return { content, upstreamSignature: JSON.stringify(blocks) }
+}
+
 async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs } = ctx
   interface StoredSession {
     id: string
     title: string
     summary?: string
-    messages: Array<{ id?: string; role: 'user' | 'assistant'; content: string; steps?: string[] }>
+    messages: Array<{
+      id?: string
+      role: 'user' | 'assistant'
+      source?: 'upstream' | 'memory'
+      upstreamSignature?: string
+      content: string
+      steps?: string[]
+    }>
   }
   let sessions: StoredSession[] = []
   try {
@@ -270,12 +320,7 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     }
   }
 
-  const history: ChatTurnMessage[] = (activeSession?.messages ?? []).map((m) => ({
-    role: m.role,
-    content: m.content,
-  }))
-
-  // 实时以增量消息的方式写入智能体聊天记录（与用户手动输入一段话完全一致的保存逻辑，且不会覆盖已有会话）
+  // 与用户手动发消息完全一致：每次触发前刷新「记忆」并注入到会话开头与历史消息中
   const now = Date.now()
   const turnUid = `${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   const userMsgId = `msg-${turnUid}-u`
@@ -284,6 +329,8 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const emitChatMsg = (msg: {
     id: string
     role: 'user' | 'assistant'
+    source?: 'upstream' | 'memory'
+    upstreamSignature?: string
     content: string
     steps?: string[]
     createdAt: number
@@ -297,6 +344,32 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     }
   }
 
+  const memSeed = buildMemorySeedFromBoundTools(boundTools)
+  const existingMsgs = activeSession?.messages ?? []
+  const refreshedExisting = existingMsgs.map((m) =>
+    m.source === 'memory' && memSeed
+      ? { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
+      : m,
+  )
+  const historyWithMemory: ChatTurnMessage[] = [
+    ...(memSeed && !refreshedExisting.some((m) => m.source === 'memory')
+      ? [{ role: 'user' as const, content: memSeed.content }]
+      : []),
+    ...refreshedExisting.map((m) => ({ role: m.role, content: m.content })),
+  ]
+
+  // 1. 若连入了记忆，先同步写入/刷新会话头部的记忆气泡（与手动对话完全一致）
+  if (memSeed) {
+    emitChatMsg({
+      id: `msg-memory-${now}`,
+      role: 'user',
+      source: 'memory',
+      upstreamSignature: memSeed.upstreamSignature,
+      content: memSeed.content,
+      createdAt: now,
+    })
+  }
+
   const isChildRole = step.params?.__subAgentRole === 'child'
   const parentName = String(step.params?.__parentAgentName ?? '').trim()
   const userBubbleText =
@@ -304,55 +377,79 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       ? `[父节点「${parentName}」委派任务]\n\n${mm.prompt}`
       : mm.prompt
 
-  // 1. 立即写入用户消息气泡（展示派发的完整内容）
+  // 2. 立即写入用户消息气泡（展示派发的完整内容）
   emitChatMsg({
     id: userMsgId,
     role: 'user',
     content: userBubbleText,
-    createdAt: now,
+    createdAt: now + 1,
   })
 
-  // 2. 运行期间实时把步骤流写入助手气泡，结束后写入完整回复
+  // 3. 统一复用 runChatAgentTurn（与用户直接对话走同一个核心函数，保证行为、记忆、会话、压缩、工具完全一致）
   let latestSteps: string[] = []
-  const wrappedCtx: ExecutorContext = {
-    ...ctx,
-    onStreamText: (fullText: string) => {
-      ctx.onStreamText?.(fullText)
-      const lines = fullText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-      if (lines.length > 0) {
-        latestSteps = lines
-        emitChatMsg({
-          id: assistantMsgId,
-          role: 'assistant',
-          content: '',
-          steps: lines,
-          createdAt: now + 1,
-        })
-      }
-    },
+  const subAgentParams: Record<string, string | number | boolean> = {}
+  for (const key of ['__subAgentDepth', '__subAgentRole', '__parentAgentName', '__peerSenderName'] as const) {
+    const val = step.params?.[key]
+    if (val !== undefined && val !== '') subAgentParams[key] = val
   }
 
   try {
-    const res = await runSmartAgentPipelineTurn(wrappedCtx, {
-      singleTurn: false,
-      prompt: mm.prompt,
-      userImages: mm.userImages,
-      userVideos: mm.userVideos,
-      boundTools,
-      history,
-      summary: activeSession?.summary,
-    })
+    const turnRes = await runChatAgentTurn(
+      {
+        nodeId: step.id,
+        nodeTitle: step.title,
+        sessionId: activeSession?.id || `sess-${step.id}`,
+        sessionTitle: activeSession?.title || '会话 1',
+        message: mm.prompt,
+        history: historyWithMemory,
+        summary: activeSession?.summary,
+        parallelTools: step.params?.parallelTools === true,
+        requireJsonOutput: step.params?.__requireJsonOutput === true,
+        ...(Object.keys(subAgentParams).length > 0 ? { subAgentParams } : {}),
+        boundTools,
+        modelConfig: {
+          model: paramStr(step, 'model'),
+          modelProvider: paramStr(step, 'modelProvider') || undefined,
+          modelProtocol: paramStr(step, 'modelProtocol') || undefined,
+          apiBaseUrl: paramStr(step, 'apiBaseUrl') || undefined,
+          apiKeyEnv: paramStr(step, 'apiKeyEnv') || undefined,
+          cliConfig: paramStr(step, 'cliConfig') || undefined,
+          acpConfig: paramStr(step, 'acpConfig') || undefined,
+        },
+      },
+      {
+        onProgress: (fullText) => {
+          ctx.onStreamText?.(fullText)
+          const lines = fullText
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+          if (lines.length > 0) {
+            latestSteps = lines
+            emitChatMsg({
+              id: assistantMsgId,
+              role: 'assistant',
+              content: '',
+              steps: lines,
+              createdAt: now + 2,
+            })
+          }
+        },
+        onWidgetSync: (patches) => {
+          if (patches.length === 0) return
+          broadcastLivePatches(patches)
+          try {
+            ctx.onStepOutputs?.({ __SYNC_WIDGETS__: JSON.stringify(patches) })
+          } catch {
+            /* ignore if parent SSE stream already closed */
+          }
+        },
+      },
+    )
 
-    const replyText = String(res.outputs?.TEXT ?? res.outputs?.OUT ?? '').trim()
-    const stepsLog = String(res.previewText ?? '')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean)
-    const finalSteps = stepsLog.length > 0 ? stepsLog : latestSteps
-    if (res.handled && (replyText || finalSteps.length > 0)) {
+    const replyText = turnRes.reply.trim()
+    const finalSteps = turnRes.stepsLog.length > 0 ? turnRes.stepsLog : latestSteps
+    if (replyText || finalSteps.length > 0) {
       emitChatMsg({
         id: assistantMsgId,
         role: 'assistant',
@@ -362,7 +459,15 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       })
     }
 
-    return res
+    return {
+      handled: true,
+      outputs: {
+        TEXT: replyText,
+        OUT: replyText,
+      },
+      previewText: finalSteps.join('\n') || replyText,
+      logMessage: `智能体完成回复（${replyText.length} 字）`,
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     emitChatMsg({

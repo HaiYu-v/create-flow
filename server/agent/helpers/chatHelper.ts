@@ -45,6 +45,8 @@ export interface ChatAgentTurnRequest {
   maxSteps?: number
   parallelTools?: boolean
   requireJsonOutput?: boolean
+  /** 子智能体/平级互联调用时透传的上下文参数（__subAgentDepth / __subAgentRole / __parentAgentName / __peerSenderName） */
+  subAgentParams?: Record<string, string | number | boolean>
   boundTools?: AgentToolRecord[]
   attachments?: ChatAttachmentInput[]
   upstreamInputs?: Array<{ label: string; portType: string; value: string }>
@@ -385,6 +387,7 @@ export async function runChatAgentTurn(
         model: mc.model,
         modelProvider: mc.modelProvider || 'acp',
         modelProtocol: 'acp',
+        ...(req.subAgentParams ?? {}),
       },
     }
     const acpRunId = `acp-chat-${Date.now().toString(36)}`
@@ -473,6 +476,7 @@ export async function runChatAgentTurn(
       model: mc.model,
       maxSteps,
       ...(req.requireJsonOutput ? { __requireJsonOutput: true } : {}),
+      ...(req.subAgentParams ?? {}),
       ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
       ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),

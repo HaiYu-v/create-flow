@@ -69,6 +69,8 @@ export function applyNodeWidgetPatches(
         const msg = JSON.parse(p.value) as {
           id?: string
           role?: 'user' | 'assistant'
+          source?: 'upstream' | 'memory'
+          upstreamSignature?: string
           content?: string
           steps?: string[]
           createdAt?: number
@@ -104,18 +106,35 @@ export function applyNodeWidgetPatches(
         )
         const sess = sessions[targetIdx]
         const nextMsgs = Array.isArray(sess.messages) ? [...sess.messages] : []
-        const normalizedMsg = {
+        const normalizedMsg: Record<string, unknown> = {
           id: msg.id,
           role: msg.role,
+          ...(msg.source ? { source: msg.source } : {}),
+          ...(msg.upstreamSignature ? { upstreamSignature: msg.upstreamSignature } : {}),
           content: typeof msg.content === 'string' ? msg.content : '',
           ...(Array.isArray(msg.steps) && msg.steps.length > 0 ? { steps: msg.steps } : {}),
           createdAt: typeof msg.createdAt === 'number' ? msg.createdAt : Date.now(),
         }
-        const existIdx = nextMsgs.findIndex((m) => m && typeof m === 'object' && m.id === msg.id)
-        if (existIdx >= 0) {
-          nextMsgs[existIdx] = normalizedMsg
+        if (msg.source === 'memory' || msg.source === 'upstream') {
+          const seedIdx = nextMsgs.findIndex(
+            (m) => m && typeof m === 'object' && m.source === msg.source,
+          )
+          if (seedIdx >= 0) {
+            nextMsgs[seedIdx] = {
+              ...nextMsgs[seedIdx],
+              content: normalizedMsg.content,
+              ...(msg.upstreamSignature ? { upstreamSignature: msg.upstreamSignature } : {}),
+            }
+          } else {
+            nextMsgs.unshift(normalizedMsg)
+          }
         } else {
-          nextMsgs.push(normalizedMsg)
+          const existIdx = nextMsgs.findIndex((m) => m && typeof m === 'object' && m.id === msg.id)
+          if (existIdx >= 0) {
+            nextMsgs[existIdx] = normalizedMsg
+          } else {
+            nextMsgs.push(normalizedMsg)
+          }
         }
         const nextSessions = sessions.map((s, idx) =>
           idx === targetIdx ? { ...s, messages: nextMsgs } : s,
