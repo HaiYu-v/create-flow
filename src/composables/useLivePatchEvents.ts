@@ -69,6 +69,7 @@ export function applyNodeWidgetPatches(
         const msg = JSON.parse(p.value) as {
           id?: string
           role?: 'user' | 'assistant'
+          sessionId?: string
           source?: 'upstream' | 'memory'
           upstreamSignature?: string
           content?: string
@@ -93,17 +94,43 @@ export function applyNodeWidgetPatches(
             sessions = []
           }
         }
+        const reqSessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : ''
         let activeId = String(target.data.widgets?.activeSessionId ?? '')
-        if (sessions.length === 0) {
-          const defId = `sess-${Date.now().toString(36)}`
-          sessions = [{ id: defId, title: '会话 1', messages: [], createdAt: Date.now() }]
-          activeId = defId
-          graph.updateWidget(p.nodeId, 'activeSessionId', defId)
+        let targetIdx = -1
+
+        if (reqSessionId) {
+          targetIdx = sessions.findIndex((s) => s.id === reqSessionId)
+          if (targetIdx < 0) {
+            if (sessions.length === 0) {
+              sessions = [{ id: reqSessionId, title: '会话 1', messages: [], createdAt: Date.now() }]
+              targetIdx = 0
+            } else if (sessions.length === 1 && (!Array.isArray(sessions[0].messages) || sessions[0].messages.length === 0)) {
+              // 复用空默认会话并绑定到同一 sessionId，避免多出一个空会话
+              sessions = [{ ...sessions[0], id: reqSessionId }]
+              targetIdx = 0
+            } else {
+              sessions = [
+                ...sessions,
+                { id: reqSessionId, title: `会话 ${sessions.length + 1}`, messages: [], createdAt: Date.now() },
+              ]
+              targetIdx = sessions.length - 1
+            }
+          }
+          if (activeId !== reqSessionId) {
+            graph.updateWidget(p.nodeId, 'activeSessionId', reqSessionId)
+          }
+        } else {
+          if (sessions.length === 0) {
+            const defId = `sess-${Date.now().toString(36)}`
+            sessions = [{ id: defId, title: '会话 1', messages: [], createdAt: Date.now() }]
+            activeId = defId
+            graph.updateWidget(p.nodeId, 'activeSessionId', defId)
+          }
+          targetIdx = Math.max(
+            0,
+            sessions.findIndex((s) => s.id === activeId),
+          )
         }
-        const targetIdx = Math.max(
-          0,
-          sessions.findIndex((s) => s.id === activeId),
-        )
         const sess = sessions[targetIdx]
         const nextMsgs = Array.isArray(sess.messages) ? [...sess.messages] : []
         const normalizedMsg: Record<string, unknown> = {

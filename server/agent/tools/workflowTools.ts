@@ -8,6 +8,7 @@ import {
   markNodeTaskRunning,
   unmarkNodeTaskRunning,
 } from '../livePatchBus'
+import { deliverChildReportToParent } from '../helpers/chatHelper'
 
 interface BackgroundSubtaskResult {
   ok: boolean
@@ -719,6 +720,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           extraParams.__subAgentDepth = currentDepth + 1
           extraParams.__subAgentRole = 'child'
           extraParams.__parentAgentName = host.ctx.step.title || host.ctx.step.id
+          const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+          if (parentSid) {
+            extraParams.__parentSessionId = parentSid
+          }
         }
         if (target.step.type === 'text-to-image' && forwarded.prompt?.trim()) {
           const existingBase = String(target.step.params?.basePrompt ?? '').trim()
@@ -861,10 +866,21 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             startedAt: Date.now(),
             promise: Promise.resolve({ ok: true }),
           }
+          const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           rec.promise = runNodeTask(target, isSubAgent, currentDepth, inputs, params, true, taskId).then((res) => {
             rec.status = res.ok ? 'done' : 'error'
             rec.finishedAt = Date.now()
             rec.result = res
+            // 后台子智能体完成后，以「给父节点发消息」的方式把完成汇报写入父节点聊天记录并唤醒父节点
+            if (isSubAgent && ownerId && ownerId !== 'default') {
+              deliverChildReportToParent({
+                parentNodeId: ownerId,
+                parentSessionId: parentSid || undefined,
+                childName: target.name,
+                reportText: res.ok ? (res.text || '（已完成）') : (res.error || '执行失败'),
+                ok: res.ok,
+              })
+            }
             return res
           })
           bgMap.set(taskId, rec)

@@ -32,6 +32,7 @@ import {
   type StoryboardShotRecord,
 } from '../index'
 import { getAutoCompactTokens, toPiMessages } from '../piRuntime'
+import { broadcastLivePatches, markNodeTaskRunning, unmarkNodeTaskRunning } from '../livePatchBus'
 
 export interface ChatAgentTurnRequest {
   nodeId: string
@@ -85,6 +86,123 @@ export interface ChatAgentTurnResult {
     summary: string
     keptCount: number
   }
+}
+
+/** 缓存每个智能体节点最近一次的对话上下文，供后台子智能体完成汇报时按同一套 runChatAgentTurn 唤醒父节点 */
+const latestAgentTurnContext = new Map<string, ChatAgentTurnRequest>()
+/** 按父节点 ID 串行排队处理来自多个后台子智能体的完成汇报，避免并发写乱同一会话 */
+const parentReportQueue = new Map<string, Promise<void>>()
+
+/** 后台子智能体完成任务后，以「发消息」的形式将完成汇报写入父节点聊天记录并唤醒父节点继续处理 */
+export function deliverChildReportToParent(opts: {
+  parentNodeId: string
+  parentSessionId?: string
+  childName: string
+  reportText: string
+  ok: boolean
+}): void {
+  const { parentNodeId, parentSessionId, childName, reportText, ok } = opts
+  const baseReq = latestAgentTurnContext.get(parentNodeId)
+  const targetSessionId = (parentSessionId || baseReq?.sessionId || '').trim() || undefined
+  const now = Date.now()
+  const turnUid = `${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const userMsgId = `msg-${turnUid}-u`
+  const assistantMsgId = `msg-${turnUid}-a`
+  const incomingMessage = ok
+    ? `[子智能体「${childName}」完成汇报]\n\n${reportText || '（已完成）'}`
+    : `[子智能体「${childName}」执行异常汇报]\n\n${reportText || '执行失败'}`
+
+  const emitParentChatMsg = (msg: {
+    id: string
+    role: 'user' | 'assistant'
+    sessionId?: string
+    content: string
+    steps?: string[]
+    createdAt: number
+  }) => {
+    broadcastLivePatches([
+      { nodeId: parentNodeId, key: '__UPSERT_CHAT_MSG__', value: JSON.stringify(msg) },
+    ])
+  }
+
+  const prev = parentReportQueue.get(parentNodeId) ?? Promise.resolve()
+  const task = prev
+    .catch(() => {})
+    .then(async () => {
+      // 1. 先把子智能体的汇报作为消息气泡写入父节点聊天记录
+      emitParentChatMsg({
+        id: userMsgId,
+        role: 'user',
+        ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+        content: incomingMessage,
+        createdAt: now,
+      })
+
+      // 2. 若父节点有可用对话上下文（智能体节点），走同一个 runChatAgentTurn 唤醒父节点处理汇报
+      if (!baseReq?.modelConfig?.model) return
+      markNodeTaskRunning(parentNodeId)
+      let latestSteps: string[] = []
+      try {
+        const res = await runChatAgentTurn(
+          {
+            ...baseReq,
+            sessionId: targetSessionId || baseReq.sessionId,
+            resetSessionHistory: false,
+            message: incomingMessage,
+            history: [
+              ...(baseReq.history ?? []),
+              { role: 'user', content: baseReq.message },
+            ],
+          },
+          {
+            onProgress: (fullText) => {
+              const lines = fullText
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+              if (lines.length > 0) {
+                latestSteps = lines
+                emitParentChatMsg({
+                  id: assistantMsgId,
+                  role: 'assistant',
+                  ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+                  content: '',
+                  steps: lines,
+                  createdAt: now + 1,
+                })
+              }
+            },
+            onWidgetSync: (patches) => {
+              if (patches.length > 0) broadcastLivePatches(patches)
+            },
+          },
+        )
+        const replyText = res.reply.trim()
+        const finalSteps = res.stepsLog.length > 0 ? res.stepsLog : latestSteps
+        emitParentChatMsg({
+          id: assistantMsgId,
+          role: 'assistant',
+          ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+          content: replyText || '（已收到汇报）',
+          ...(finalSteps.length > 0 ? { steps: finalSteps } : {}),
+          createdAt: Date.now(),
+        })
+        unmarkNodeTaskRunning(parentNodeId, 'done')
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        emitParentChatMsg({
+          id: assistantMsgId,
+          role: 'assistant',
+          ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+          content: `处理子智能体汇报失败：${msg}`,
+          ...(latestSteps.length > 0 ? { steps: latestSteps } : {}),
+          createdAt: Date.now(),
+        })
+        unmarkNodeTaskRunning(parentNodeId, 'error', msg)
+      }
+    })
+
+  parentReportQueue.set(parentNodeId, task)
 }
 
 function isContextOverflowError(err: unknown): boolean {
@@ -354,6 +472,9 @@ export async function runChatAgentTurn(
 ): Promise<ChatAgentTurnResult> {
   const userMessage = (req.message ?? '').trim()
   if (!userMessage) throw new Error('请输入对话内容')
+  if (req.nodeId) {
+    latestAgentTurnContext.set(req.nodeId, { ...req })
+  }
   const boundTools = Array.isArray(req.boundTools) ? req.boundTools : []
   const hasPriorAssistant =
     Array.isArray(req.history) && req.history.some((m) => m.role === 'assistant' && m.content.trim())
@@ -387,6 +508,7 @@ export async function runChatAgentTurn(
         model: mc.model,
         modelProvider: mc.modelProvider || 'acp',
         modelProtocol: 'acp',
+        ...(req.sessionId ? { __activeSessionId: req.sessionId } : {}),
         ...(req.subAgentParams ?? {}),
       },
     }
@@ -476,6 +598,7 @@ export async function runChatAgentTurn(
       model: mc.model,
       maxSteps,
       ...(req.requireJsonOutput ? { __requireJsonOutput: true } : {}),
+      ...(req.sessionId ? { __activeSessionId: req.sessionId } : {}),
       ...(req.subAgentParams ?? {}),
       ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
       ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),

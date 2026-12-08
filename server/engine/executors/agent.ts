@@ -279,6 +279,9 @@ function buildMemorySeedFromBoundTools(
   return { content, upstreamSignature: JSON.stringify(blocks) }
 }
 
+/** 按 (子节点 ID, 父节点会话 ID) 绑定子智能体固定会话，父节点不切换会话时绝不新建子会话 */
+const boundChildSessionMap = new Map<string, { sessionId: string; turns: ChatTurnMessage[] }>()
+
 async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs } = ctx
   interface StoredSession {
@@ -302,7 +305,22 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     sessions = []
   }
   const activeId = paramStr(step, 'activeSessionId')
-  const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
+  const parentSessionId = paramStr(step, '__parentSessionId')
+  const pairKey = parentSessionId ? `${step.id}::${parentSessionId}` : ''
+  const cachedBinding = pairKey ? boundChildSessionMap.get(pairKey) : undefined
+
+  // 父节点未切换会话时始终复用同一会话；仅当父节点切换了新会话 ID 时才切换对应子会话
+  const targetSessionId = parentSessionId
+    ? cachedBinding?.sessionId ||
+      sessions.find((s) => s.id === `sub-${step.id}-${parentSessionId}`)?.id ||
+      (sessions.length <= 1 && (sessions[0]?.messages?.length ?? 0) === 0 && sessions[0]?.id
+        ? sessions[0].id
+        : `sub-${step.id}-${parentSessionId}`)
+    : activeId || sessions[0]?.id || `sess-${step.id}`
+
+  const activeSession =
+    sessions.find((s) => s.id === targetSessionId) ??
+    (!parentSessionId ? sessions[0] : undefined)
 
   const boundTools = parseBoundAgentTools(step)
   const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
@@ -329,13 +347,15 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const emitChatMsg = (msg: {
     id: string
     role: 'user' | 'assistant'
+    sessionId?: string
     source?: 'upstream' | 'memory'
     upstreamSignature?: string
     content: string
     steps?: string[]
     createdAt: number
   }) => {
-    const patches = [{ nodeId: step.id, key: '__UPSERT_CHAT_MSG__', value: JSON.stringify(msg) }]
+    const payload = { ...msg, sessionId: msg.sessionId || targetSessionId }
+    const patches = [{ nodeId: step.id, key: '__UPSERT_CHAT_MSG__', value: JSON.stringify(payload) }]
     broadcastLivePatches(patches)
     try {
       ctx.onStepOutputs?.({ __SYNC_WIDGETS__: JSON.stringify(patches) })
@@ -351,11 +371,15 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       ? { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
       : m,
   )
+  const priorTurns: ChatTurnMessage[] =
+    cachedBinding && cachedBinding.turns.length >= refreshedExisting.length
+      ? cachedBinding.turns
+      : refreshedExisting.map((m) => ({ role: m.role, content: m.content }))
   const historyWithMemory: ChatTurnMessage[] = [
-    ...(memSeed && !refreshedExisting.some((m) => m.source === 'memory')
+    ...(memSeed && !priorTurns.some((m) => m.content === memSeed.content)
       ? [{ role: 'user' as const, content: memSeed.content }]
       : []),
-    ...refreshedExisting.map((m) => ({ role: m.role, content: m.content })),
+    ...priorTurns,
   ]
 
   // 1. 若连入了记忆，先同步写入/刷新会话头部的记忆气泡（与手动对话完全一致）
@@ -398,7 +422,7 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       {
         nodeId: step.id,
         nodeTitle: step.title,
-        sessionId: activeSession?.id || `sess-${step.id}`,
+        sessionId: targetSessionId,
         sessionTitle: activeSession?.title || '会话 1',
         message: mm.prompt,
         history: historyWithMemory,
@@ -449,6 +473,16 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
 
     const replyText = turnRes.reply.trim()
     const finalSteps = turnRes.stepsLog.length > 0 ? turnRes.stepsLog : latestSteps
+    if (pairKey) {
+      boundChildSessionMap.set(pairKey, {
+        sessionId: targetSessionId,
+        turns: [
+          ...historyWithMemory,
+          { role: 'user', content: mm.prompt },
+          ...(replyText ? [{ role: 'assistant' as const, content: replyText }] : []),
+        ],
+      })
+    }
     if (replyText || finalSteps.length > 0) {
       emitChatMsg({
         id: assistantMsgId,
