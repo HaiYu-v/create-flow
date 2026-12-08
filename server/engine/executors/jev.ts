@@ -879,19 +879,19 @@ export async function runJevSingleEvaluation(
     if (mediaParts.length > 0) {
       const inputParts: Array<Record<string, unknown>> = []
       if (textContext) {
-        inputParts.push({ text: textContext })
+        inputParts.push({ type: 'text', text: textContext })
       } else {
-        inputParts.push({ text: '请根据附带的视觉素材进行结构化质量评估。' })
+        inputParts.push({ type: 'text', text: '请根据附带的视觉素材进行结构化质量评估。' })
       }
       for (const mp of mediaParts) {
         if (mp.kind === 'video-grid') {
-          inputParts.push({ text: '[以下为视频均匀抽取的关键帧 2x2 拼图]' })
+          inputParts.push({ type: 'text', text: '[以下为视频均匀抽取的关键帧 2x2 拼图]' })
         }
         inputParts.push({
-          inline_data: {
-            mime_type: mp.mimeType,
-            data: mp.base64,
-          },
+          type: 'image',
+          data: mp.base64,
+          mime_type: mp.mimeType,
+          resolution: 'medium',
         })
       }
       payload = {
@@ -902,7 +902,7 @@ export async function runJevSingleEvaluation(
     } else {
       payload = {
         model,
-        input: parsed,
+        input: typeof parsed === 'string' ? parsed : JSON.stringify(parsed),
         questions: questionsPayload,
       }
     }
@@ -1132,8 +1132,14 @@ export async function runJevBatchEvaluation(
 
   const passedEntries: ScoredEntry[] = []
   const failedEntries: ScoredEntry[] = []
+  let errorCount = 0
+  let firstError = ''
 
   for (const r of results) {
+    if (r.error) {
+      errorCount += 1
+      if (!firstError) firstError = r.error
+    }
     const score100 = r.evalResult?.score100 ?? 0
     const jevMeta = r.evalResult
       ? {
@@ -1167,6 +1173,10 @@ export async function runJevBatchEvaluation(
     } else {
       failedEntries.push({ enriched, passed: false, score100 })
     }
+  }
+
+  if (items.length > 0 && errorCount === items.length) {
+    throw new Error(`Jev 批量评估全部失败：${firstError || '未知错误'}`)
   }
 
   // 按分数从高到低排序

@@ -88,6 +88,7 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
     '## 执行策略',
     ...strategyHints.map((s) => `- ${s}`),
     maxKeep > 0 ? `- **保留数量上限**：最终 passed 最多保留质量最高的 **${maxKeep}** 条，超出的放入 rejected。` : '',
+    '- **严禁异常放行（铁律）**：如果调用 `jev_judge` 或 Python 工具报错、返回 `ok: false`、或无法读取图片/视频画面，**绝对禁止**绕过视觉质检改用纯文本猜测放行！工具失败时必须将该素材放入 `rejected` 并注明失败原因，若所有候选都因工具异常无法完成质检，必须输出 `"passed": []` 并在 `summary` 中如实报告错误（不得伪造通过）。',
     '- 尽量保留每条原始数据的完整字段（如有评分/淘汰原因，可在对象上附带 `_jev` 或 `_filterReason` 字段）。',
     '',
     '## 最终输出格式（严格遵守）',
@@ -124,6 +125,22 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
 
   let passed = parsed?.passed ?? []
   let rejected = parsed?.rejected ?? []
+
+  // 硬兜底：若某条数据携带了评估错误标记，强制移入淘汰，绝不允许异常数据进入 passed
+  const cleanPassed: unknown[] = []
+  for (const item of passed) {
+    const jevMeta =
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? ((item as Record<string, unknown>)._jev as Record<string, unknown> | undefined)
+        : undefined
+    if (jevMeta && (jevMeta.error || jevMeta.passed === false)) {
+      rejected.push(item)
+    } else {
+      cleanPassed.push(item)
+    }
+  }
+  passed = cleanPassed
+
   if (maxKeep > 0 && passed.length > maxKeep) {
     rejected = [...passed.slice(maxKeep), ...rejected]
     passed = passed.slice(0, maxKeep)

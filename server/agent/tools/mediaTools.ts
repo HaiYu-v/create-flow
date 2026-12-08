@@ -514,7 +514,9 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             mediaCount: result.mediaCount,
           }
         } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          const msg = err instanceof Error ? err.message : String(err)
+          host.updateLastLog(`[Jev 质检] 失败：${msg}`)
+          return { ok: false, error: msg }
         }
       },
     })
