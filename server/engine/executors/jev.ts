@@ -541,14 +541,25 @@ function collectMediaRefsFromPayload(
 function extractApiError(status: number, rawBody: string): string {
   try {
     const parsed = JSON.parse(rawBody) as {
-      error?: string | { message?: string }
-      message?: string
-      detail?: string
+      error?: unknown
+      message?: unknown
+      detail?: unknown
     }
-    const msg =
-      (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ??
-      parsed.message ??
-      parsed.detail
+    const toReadable = (v: unknown): string => {
+      if (typeof v === 'string') return v.trim()
+      if (v && typeof v === 'object') {
+        const obj = v as { message?: unknown; error?: unknown }
+        if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim()
+        if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim()
+        try {
+          return JSON.stringify(v).slice(0, 300)
+        } catch {
+          return ''
+        }
+      }
+      return ''
+    }
+    const msg = toReadable(parsed.error) || toReadable(parsed.message) || toReadable(parsed.detail)
     if (msg) return `Jev API 请求失败 (${status})：${msg}`
   } catch {
     /* ignore */
@@ -1039,14 +1050,22 @@ export async function runJevSingleEvaluation(
 }
 
 export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOptions {
-  const endpoint = paramStr(
+  const model = paramStr(step, 'jevModel', paramStr(step, 'model', 'jev-latest'))
+  let endpoint = paramStr(
     step,
     'jevEndpoint',
     paramStr(step, 'endpoint', 'https://api.typesafe.ai/v1/systemone'),
   )
-  const model = paramStr(step, 'jevModel', paramStr(step, 'model', 'jev-latest'))
+  // 防止节点旧参数残留的 endpoint 与所选模型协议错配（如 gemini-decision-* 误打到 typesafe.ai 报 403）
+  const lowerModel = model.toLowerCase()
+  const lowerEp = endpoint.toLowerCase()
+  if (lowerModel.startsWith('gemini-decision') && lowerEp.includes('typesafe.ai')) {
+    endpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions'
+  } else if (lowerModel.startsWith('jev-') && lowerEp.includes('googleapis.com')) {
+    endpoint = 'https://api.typesafe.ai/v1/systemone'
+  }
   const apiKey = resolveJevApiKey(
-    paramStr(step, 'jevApiKeyEnv', 'TYPESAFE_API_KEY'),
+    paramStr(step, 'jevApiKeyEnv', lowerModel.startsWith('gemini-decision') ? 'GEMINI_DECISION_API_KEY' : 'TYPESAFE_API_KEY'),
     paramStr(step, 'apiKey', ''),
   )
   const rawMode = paramStr(step, 'mode', 'noul').toLowerCase()

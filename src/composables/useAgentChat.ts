@@ -380,6 +380,27 @@ export function useAgentChat(props: UseAgentChatProps) {
       }
     }
 
+    // 补全 Jev 判断 / 数据过滤 节点的全局 Jev 配置（endpoint / model / apiKeyEnv）
+    if ((step.type === 'jev-judge' || step.type === 'data-filter') && settings.jevConfig) {
+      const nodeModel = typeof step.params.model === 'string' ? step.params.model.trim() : ''
+      const effectiveModel = nodeModel || settings.jevConfig.model
+      if (effectiveModel) extra.jevModel = effectiveModel
+      if (effectiveModel.toLowerCase().startsWith('gemini-decision')) {
+        extra.jevEndpoint =
+          settings.jevConfig.endpoint.toLowerCase().includes('googleapis.com')
+            ? settings.jevConfig.endpoint
+            : 'https://generativelanguage.googleapis.com/v1beta/decisions'
+      } else if (effectiveModel.toLowerCase().startsWith('jev-')) {
+        extra.jevEndpoint =
+          settings.jevConfig.endpoint.toLowerCase().includes('typesafe.ai')
+            ? settings.jevConfig.endpoint
+            : 'https://api.typesafe.ai/v1/systemone'
+      } else if (settings.jevConfig.endpoint) {
+        extra.jevEndpoint = settings.jevConfig.endpoint
+      }
+      if (settings.jevConfig.apiKeyEnv) extra.jevApiKeyEnv = settings.jevConfig.apiKeyEnv
+    }
+
     // 递归补全子智能体（ReAct / 智能体）自身挂载工具的模型与凭据配置
     if (typeof step.params.agentToolsJson === 'string') {
       try {
