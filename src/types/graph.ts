@@ -70,6 +70,7 @@ export type NodeKind =
   | 'git-repo'
   | 'douyin-cli'
   | 'shell-cli'
+  | 'web-search'
   | 'vector-kb'
   | 'prompt-template'
   | 'preview'

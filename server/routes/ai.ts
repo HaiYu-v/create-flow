@@ -16,6 +16,7 @@ import {
 } from '../agent/aiHelpers'
 import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
 import { subscribeLiveEvents } from '../agent/livePatchBus'
+import { runWebFetch, runWebSearch, type WebSearchProvider } from '../runners/webSearchRunner'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
@@ -87,6 +88,47 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await runApiNodeReactAgent(input)
       sendJson(res, 200, result)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Web Search / Fetch quick test endpoint ---
+  if (req.method === 'POST' && pathname === '/api/web-search/test') {
+    const body = (await readJsonBody(req)) as {
+      query?: string
+      provider?: WebSearchProvider
+      baseUrl?: string
+      apiKeyEnv?: string
+      count?: number
+      needContent?: boolean
+    }
+    try {
+      const raw = String(body.query ?? '').trim()
+      if (!raw) {
+        sendJson(res, 400, { error: '请输入搜索词或网址' })
+        return true
+      }
+      if (/^https?:\/\//i.test(raw)) {
+        const fetched = await runWebFetch({
+          url: raw,
+          provider: body.provider,
+          baseUrl: body.baseUrl,
+          apiKeyEnv: body.apiKeyEnv,
+        })
+        sendJson(res, 200, { ok: true, mode: 'fetch', ...fetched })
+      } else {
+        const searched = await runWebSearch({
+          query: raw,
+          count: body.count,
+          needContent: body.needContent,
+          provider: body.provider,
+          baseUrl: body.baseUrl,
+          apiKeyEnv: body.apiKeyEnv,
+        })
+        sendJson(res, 200, { ok: true, mode: 'search', ...searched })
+      }
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }

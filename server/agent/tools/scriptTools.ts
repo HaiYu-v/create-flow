@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { getDouyinStatus, runDouyinReadCommand } from '../../runners/douyinCliRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from '../../runners/egoBrowserRunner'
 import { runShellCommand } from '../../runners/shellCliRunner'
+import { runWebFetch, runWebSearch } from '../../runners/webSearchRunner'
 import { resolveMediaDir } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
@@ -254,6 +255,78 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         })
         host.updateLastLog(`[命令行] ${label} (${res.ok ? '成功' : `失败 exit=${res.exitCode ?? 'err'}`})`)
         return res
+      },
+    })
+  }
+
+  // 2.4b Web Search & Fetch tools (Free built-in / DeepSeek Search & Fetch API)
+  if (host.webSearchTools.length > 0) {
+    const resolveWs = (toolName?: string) =>
+      (toolName ? host.webSearchTools.find((w) => w.name === toolName) : undefined) ??
+      host.webSearchTools[0]
+
+    tools.web_search = tool({
+      description:
+        '联网搜索实时网页信息（支持 site: / -site: / 引号精确短语），返回标题、URL、摘要、相关性得分与可选正文。',
+      inputSchema: z.object({
+        query: z.string().min(1).max(200).describe('搜索关键词（建议简洁精准，支持 site: 等高级运算符）'),
+        count: z.number().int().min(1).max(50).optional().describe('返回结果条数（1~50）'),
+        ori_question: z.string().max(200).optional().describe('可选：用户原始提问，用于提升检索相关性'),
+        need_content: z.boolean().optional().describe('是否同时拉取网页正文（默认按节点配置）'),
+        toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ query, count, ori_question, need_content, toolName }) => {
+        const cfg = resolveWs(toolName)
+        host.pushLog(`[联网搜索] 搜索「${query}」…`)
+        try {
+          const res = await runWebSearch({
+            query,
+            count: count ?? cfg.defaultCount,
+            oriQuestion: ori_question,
+            needContent: need_content ?? cfg.needContent,
+            provider: cfg.provider,
+            baseUrl: cfg.baseUrl,
+            apiKeyEnv: cfg.apiKeyEnv,
+          })
+          host.updateLastLog(`[联网搜索] 「${query}」命中 ${res.count} 条`)
+          return { ok: true, ...res }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          host.updateLastLog(`[联网搜索] 失败：${msg}`)
+          return { ok: false, error: msg }
+        }
+      },
+    })
+
+    tools.web_fetch = tool({
+      description: '抓取指定 URL 的网页正文并转换为干净的 Markdown，适合深度阅读搜索结果中的目标页面。',
+      inputSchema: z.object({
+        url: z.string().url().describe('目标网页完整 URL（http:// 或 https://）'),
+        toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ url, toolName }) => {
+        const cfg = resolveWs(toolName)
+        host.pushLog(`[网页抓取] 读取 ${url.slice(0, 60)}…`)
+        try {
+          const res = await runWebFetch({
+            url,
+            provider: cfg.provider,
+            baseUrl: cfg.baseUrl,
+            apiKeyEnv: cfg.apiKeyEnv,
+          })
+          host.updateLastLog(`[网页抓取] 已读取「${res.title || url.slice(0, 40)}」（${res.content.length} 字）`)
+          return {
+            ok: true,
+            provider: res.provider,
+            url: res.url,
+            title: res.title,
+            content: res.content.slice(0, 20_000),
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          host.updateLastLog(`[网页抓取] 失败：${msg}`)
+          return { ok: false, error: msg }
+        }
       },
     })
   }

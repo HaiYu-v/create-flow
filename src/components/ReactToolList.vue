@@ -87,6 +87,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'system-prompt') return '提示词'
   if (kind === 'python-scripts') return 'Python'
   if (kind === 'shell-cli') return '命令行'
+  if (kind === 'web-search') return '联网'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
   if (kind === 'task-list') return '任务列表'
@@ -148,7 +149,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
                   <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
                   <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli'" :size="9" />
-                  <Globe v-else-if="t.kind === 'ego-skill'" :size="9" />
+                  <Globe v-else-if="t.kind === 'ego-skill' || t.kind === 'web-search'" :size="9" />
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
                   <Webhook v-else-if="t.kind === 'api-request'" :size="9" />

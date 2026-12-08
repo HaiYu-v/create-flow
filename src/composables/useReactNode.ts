@@ -215,6 +215,7 @@ export function useReactNode(
     if (kind === 'ego-skill') return 'bg-cyan-500/15 text-cyan-300'
     if (kind === 'douyin-cli') return 'bg-pink-500/15 text-pink-300'
     if (kind === 'shell-cli') return 'bg-emerald-500/15 text-emerald-300'
+    if (kind === 'web-search') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'json-preview') return 'bg-teal-500/15 text-teal-300'
     if (kind === 'vector-kb') return 'bg-indigo-500/15 text-indigo-300'
     if (kind === 'api-request') return 'bg-emerald-500/15 text-emerald-300'

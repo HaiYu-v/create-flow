@@ -37,6 +37,7 @@ import VectorKbNode from '@/nodes/ai/VectorKbNode.vue'
 import VideoDownloadNode from '@/nodes/media/VideoDownloadNode.vue'
 import VideoEditorNode from '@/nodes/media/VideoEditorNode.vue'
 import VideoReadNode from '@/nodes/media/VideoReadNode.vue'
+import WebSearchNode from '@/nodes/integration/WebSearchNode.vue'
 import WechatIlinkNode from '@/nodes/integration/WechatIlinkNode.vue'
 import WorkPreviewNode from '@/nodes/publish/WorkPreviewNode.vue'
 import { PREVIEW_WORK_PLATFORMS } from '@/data/previewWorkPlatforms'
@@ -87,6 +88,7 @@ export const canvasNodeTypes = {
   'git-repo': markRaw(GitRepoNode),
   'douyin-cli': markRaw(DouyinCliNode),
   'shell-cli': markRaw(ShellCliNode),
+  'web-search': markRaw(WebSearchNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
 } as unknown as NodeTypesObject

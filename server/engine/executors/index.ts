@@ -9,6 +9,7 @@ import { llmExecutors } from './llm'
 import { mediaExecutors } from './media'
 import { executeFallbackNode } from './publish'
 import { storyboardExecutors } from './storyboard'
+import { webSearchExecutors } from './webSearch'
 
 const EXECUTOR_REGISTRY = new Map<string, NodeExecutor>(
   Object.entries({
@@ -20,6 +21,7 @@ const EXECUTOR_REGISTRY = new Map<string, NodeExecutor>(
     ...agentExecutors,
     ...storyboardExecutors,
     ...mediaExecutors,
+    ...webSearchExecutors,
   }),
 )
 

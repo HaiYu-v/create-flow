@@ -62,6 +62,17 @@ export class ReactAgentRunner {
     timeoutMs: number
     note: string
   }> = []
+  protected readonly webSearchTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    provider: 'free' | 'deepseek'
+    baseUrl: string
+    apiKeyEnv: string
+    defaultCount: number
+    needContent: boolean
+    note: string
+  }> = []
   protected readonly jsonPreviewTools: Array<{
     nodeId: string
     name: string
@@ -286,6 +297,22 @@ export class ReactAgentRunner {
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
           timeoutMs: sec * 1000,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'web-search') {
+        const cfg = t.webSearchConfig
+        this.webSearchTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          provider: cfg?.provider === 'deepseek' ? 'deepseek' : 'free',
+          baseUrl: String(cfg?.baseUrl ?? '').trim() || 'https://api.deepseek.com',
+          apiKeyEnv: String(cfg?.apiKeyEnv ?? '').trim() || 'DEEPSEEK_API_KEY',
+          defaultCount:
+            typeof cfg?.defaultCount === 'number' && cfg.defaultCount >= 1
+              ? Math.min(50, Math.round(cfg.defaultCount))
+              : 10,
+          needContent: cfg?.needContent === true,
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'json-preview') {
@@ -513,6 +540,7 @@ export class ReactAgentRunner {
       egoSkills: this.egoSkills,
       douyinTools: this.douyinTools,
       shellTools: this.shellTools,
+      webSearchTools: this.webSearchTools,
       jsonPreviewTools: this.jsonPreviewTools,
       materialListTools: this.materialListTools,
       taskListTools: this.taskListTools,
@@ -918,6 +946,17 @@ export class ReactAgentRunner {
       ]
       if (e.usageNote) parts.push(`- **使用备注**：${e.usageNote}`)
       lines.push(parts.join('\n'))
+    }
+    for (const ws of this.webSearchTools) {
+      const modeLabel = ws.provider === 'deepseek' ? 'DeepSeek 官方 Search/Fetch API' : '免费内置搜索引擎（免 Key）'
+      const details = [
+        `### 联网搜索 · ${ws.name}`,
+        `- 引擎：**${modeLabel}**（默认返回 ${ws.defaultCount} 条结果）。`,
+        ws.note ? `- **说明**：${ws.note}` : '',
+        ws.usageNote ? `- **使用备注**：${ws.usageNote}` : '',
+        `- **调用**：\`web_search({ query, count?, ori_question?, need_content? })\`（支持 \`site:\` / \`-site:\` / 精确短语）与 \`web_fetch({ url })\`（抓取网页并转干净 Markdown）。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
     }
     for (const j of this.jsonPreviewTools) {
       lines.push(this.describeJsonPreviewTool(j))

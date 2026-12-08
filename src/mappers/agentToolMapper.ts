@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -30,6 +30,13 @@ export interface AgentToolEntry {
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
+  webSearchConfig?: {
+    provider: 'free' | 'deepseek'
+    baseUrl?: string
+    apiKeyEnv?: string
+    defaultCount?: number
+    needContent?: boolean
+  }
   visualConfig?: string
   selectedAssets?: string
   taskTableName?: string
@@ -255,6 +262,27 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           content: String(src.data.widgets?.content ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'web-search') {
+        const rawCount = Number(src.data.widgets?.defaultCount)
+        entries.push({
+          toolKind: 'web-search',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          note: String(src.data.widgets?.note ?? ''),
+          webSearchConfig: {
+            provider: src.data.widgets?.provider === 'deepseek' ? 'deepseek' : 'free',
+            baseUrl: String(src.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
+            apiKeyEnv: String(src.data.widgets?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'),
+            defaultCount: Number.isFinite(rawCount) && rawCount >= 1 ? Math.min(50, Math.round(rawCount)) : 10,
+            needContent: src.data.widgets?.needContent === true,
+          },
           forwardedInputs: {},
         })
         continue

@@ -2,6 +2,7 @@ import {
   Filter,
   GitBranch,
   GitFork,
+  Globe,
   Music2,
   Terminal,
   Webhook,
@@ -155,6 +156,32 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'shell', label: '终端类型', kind: 'select', default: 'auto', options: ['auto', 'powershell', 'cmd', 'bash'] },
       { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 60, min: 5, max: 600, step: 5 },
       { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：给智能体的命令使用说明或约束…' },
+    ],
+  },
+  'web-search': {
+    kind: 'web-search',
+    title: '联网搜索',
+    typeName: 'WebSearch',
+    category: 'input',
+    icon: Globe,
+    description:
+      '联网搜索与网页抓取工具（支持免费内置免 Key 引擎，及 DeepSeek 官方 Search / Fetch API）：连入任意智能体顶部「工具」口即可赋予 web_search 与 web_fetch 能力，也可独立运行。',
+    width: 304,
+    inputs: [
+      { id: 'query', label: '搜索词/网址', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'WEB_SEARCH_TOOL', label: '联网工具', type: 'TOOL', placement: 'top' },
+      { id: 'JSON', label: '搜索结果', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'provider', label: '搜索引擎', kind: 'select', default: 'free', options: ['free', 'deepseek'] },
+      { key: 'baseUrl', label: 'API 地址', kind: 'text', default: 'https://api.deepseek.com' },
+      { key: 'apiKeyEnv', label: '密钥名', kind: 'text', default: 'DEEPSEEK_API_KEY' },
+      { key: 'defaultCount', label: '默认条数', kind: 'number', default: 10, min: 1, max: 50, step: 1 },
+      { key: 'needContent', label: '拉取正文', kind: 'toggle', default: false },
+      { key: 'query', label: '搜索词/网址', kind: 'text', default: '' },
+      { key: 'note', label: '补充说明', kind: 'text', default: '' },
     ],
   },
   'jev-judge': {

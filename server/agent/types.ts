@@ -74,7 +74,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -99,6 +99,13 @@ export interface AgentToolRecord {
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
+  webSearchConfig?: {
+    provider: 'free' | 'deepseek'
+    baseUrl?: string
+    apiKeyEnv?: string
+    defaultCount?: number
+    needContent?: boolean
+  }
   visualConfig?: string
   selectedAssets?: string
   taskTableName?: string
@@ -238,6 +245,17 @@ export interface AgentToolHost {
     cwd: string
     shell: 'auto' | 'powershell' | 'cmd' | 'bash'
     timeoutMs: number
+    note: string
+  }>
+  readonly webSearchTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    provider: 'free' | 'deepseek'
+    baseUrl: string
+    apiKeyEnv: string
+    defaultCount: number
+    needContent: boolean
     note: string
   }>
   readonly jsonPreviewTools: Array<{
