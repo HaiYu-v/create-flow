@@ -648,8 +648,9 @@ const resultPercent = computed(() => {
         class="relative flex h-[15px] items-center"
       >
         <span
-          class="text-[10px] leading-none transition-colors"
+          class="max-w-[132px] truncate text-[10px] leading-none transition-colors"
           :class="isBranchHit(port.key) ? 'font-medium text-success' : 'text-ui-400'"
+          :title="port.label"
         >
           {{ port.label }}
         </span>
@@ -723,14 +724,15 @@ const resultPercent = computed(() => {
 
           <div class="flex items-center justify-between gap-1.5">
             <div class="flex items-center gap-1">
-              <span class="text-[10.5px] text-ui-400">满分</span>
+              <span class="shrink-0 text-[10.5px] text-ui-400">满分</span>
               <a-input-number
                 v-model:value="scoreMax"
                 :min="2"
                 :max="1000"
                 :step="1"
                 size="small"
-                class="mono w-16"
+                :style="{ width: '62px' }"
+                class="mono shrink-0"
               />
               <div class="flex items-center gap-0.5 rounded-lg bg-[var(--overlay-faint)] p-0.5">
                 <button
@@ -818,30 +820,33 @@ const resultPercent = computed(() => {
             placeholder="输入分类问题（2 个选项即为是非判断）"
           />
 
-          <div class="flex flex-col gap-1">
+          <div class="flex flex-col gap-1.5">
             <div
               v-for="(opt, idx) in choiceOptions"
               :key="idx"
-              class="group/opt flex items-center gap-1"
+              class="group/opt flex items-center gap-1.5"
             >
-              <a-input
-                :value="opt.key"
-                size="small"
-                class="w-20 shrink-0"
-                placeholder="选项"
-                @update:value="(v: string) => updateChoice(idx, 'key', v)"
-              />
-              <a-input
-                :value="opt.description"
-                size="small"
-                class="min-w-0 flex-1"
-                placeholder="判定说明"
-                @update:value="(v: string) => updateChoice(idx, 'description', v)"
-              />
+              <div class="w-[84px] shrink-0">
+                <a-input
+                  :value="opt.key"
+                  size="small"
+                  placeholder="选项名"
+                  @update:value="(v: string) => updateChoice(idx, 'key', v)"
+                />
+              </div>
+              <div class="min-w-0 flex-1">
+                <a-input
+                  :value="opt.description"
+                  size="small"
+                  placeholder="判定说明"
+                  @update:value="(v: string) => updateChoice(idx, 'description', v)"
+                />
+              </div>
               <button
+                v-if="choiceOptions.length > 2"
                 type="button"
-                class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 opacity-0 transition-[opacity,color] group-hover/opt:opacity-100 hover:text-danger disabled:pointer-events-none disabled:opacity-0"
-                :disabled="choiceOptions.length <= 2"
+                class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:bg-[var(--overlay-hover)] hover:text-danger"
+                title="删除选项"
                 @click="removeChoice(idx)"
               >
                 <Trash2 :size="11" />
@@ -939,7 +944,7 @@ const resultPercent = computed(() => {
                         :min="1"
                         :max="10"
                         size="small"
-                        class="w-12"
+                        :style="{ width: '48px' }"
                         @update:value="(v: number | null) => updateDim(idx, { weight: Number(v) || 1 })"
                       />
                     </div>
@@ -952,7 +957,7 @@ const resultPercent = computed(() => {
                         :min="2"
                         :max="1000"
                         size="small"
-                        class="w-14"
+                        :style="{ width: '56px' }"
                         @update:value="(v: number | null) => updateDim(idx, { maxScore: Math.max(2, Number(v) || 5) })"
                       />
                     </div>
@@ -964,7 +969,7 @@ const resultPercent = computed(() => {
                         :max="q.maxScore ?? ((q.levels ?? []).length || 5)"
                         :step="0.5"
                         size="small"
-                        class="w-14"
+                        :style="{ width: '56px' }"
                         @update:value="(v: number | null) => updateDim(idx, { minScore: Math.max(0, Number(v) || 0) })"
                       />
                     </div>
@@ -985,7 +990,7 @@ const resultPercent = computed(() => {
                 </div>
 
                 <!-- 选项型维度：行内自定义选项 + 勾选算通过 -->
-                <div v-if="q.type !== 'score'" class="flex flex-col gap-1">
+                <div v-if="q.type !== 'score'" class="flex flex-col gap-1.5">
                   <div
                     v-for="(opt, optIdx) in q.criteria ?? []"
                     :key="optIdx"
@@ -993,7 +998,7 @@ const resultPercent = computed(() => {
                   >
                     <button
                       type="button"
-                      class="flex h-5 shrink-0 items-center justify-center rounded px-1 text-[9.5px] transition-colors"
+                      class="flex h-5 shrink-0 items-center justify-center rounded px-1.5 text-[9.5px] transition-colors"
                       :class="
                         (q.passValues ?? []).includes(opt.key)
                           ? 'bg-success/20 text-success'
@@ -1004,24 +1009,27 @@ const resultPercent = computed(() => {
                     >
                       过
                     </button>
-                    <a-input
-                      :value="opt.key"
-                      size="small"
-                      class="w-16 shrink-0"
-                      placeholder="选项"
-                      @update:value="(v: string) => updateDimChoice(idx, optIdx, 'key', v)"
-                    />
-                    <a-input
-                      :value="opt.description"
-                      size="small"
-                      class="min-w-0 flex-1"
-                      placeholder="说明"
-                      @update:value="(v: string) => updateDimChoice(idx, optIdx, 'description', v)"
-                    />
+                    <div class="w-[70px] shrink-0">
+                      <a-input
+                        :value="opt.key"
+                        size="small"
+                        placeholder="选项"
+                        @update:value="(v: string) => updateDimChoice(idx, optIdx, 'key', v)"
+                      />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <a-input
+                        :value="opt.description"
+                        size="small"
+                        placeholder="说明"
+                        @update:value="(v: string) => updateDimChoice(idx, optIdx, 'description', v)"
+                      />
+                    </div>
                     <button
+                      v-if="(q.criteria?.length ?? 0) > 2"
                       type="button"
-                      class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:text-danger disabled:opacity-30"
-                      :disabled="(q.criteria?.length ?? 0) <= 2"
+                      class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition-colors hover:bg-[var(--overlay-hover)] hover:text-danger"
+                      title="删除选项"
                       @click="removeDimChoice(idx, optIdx)"
                     >
                       <Trash2 :size="10" />
@@ -1069,7 +1077,8 @@ const resultPercent = computed(() => {
             :min="0"
             :max="100"
             size="small"
-            class="mono w-16"
+            :style="{ width: '62px' }"
+            class="mono"
           />
         </div>
 

@@ -565,12 +565,16 @@ function templateSummary(tpl: JevJudgeTemplate): string {
             :key="idx"
             class="flex items-center gap-1.5"
           >
-            <a-input v-model:value="opt.key" size="small" class="w-28 shrink-0" placeholder="选项名" />
-            <a-input v-model:value="opt.description" size="small" class="min-w-0 flex-1" placeholder="判定说明" />
+            <div class="w-28 shrink-0">
+              <a-input v-model:value="opt.key" size="small" placeholder="选项名" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <a-input v-model:value="opt.description" size="small" placeholder="判定说明" />
+            </div>
             <button
+              v-if="(editingTpl.criteria?.length ?? 0) > 2"
               type="button"
-              class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
-              :disabled="(editingTpl.criteria?.length ?? 0) <= 2"
+              class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger"
               @click="removeDraftChoice(idx)"
             >
               <Trash2 :size="12" />
