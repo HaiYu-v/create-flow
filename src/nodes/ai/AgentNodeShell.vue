@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Bot, Check, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
@@ -72,8 +72,32 @@ const modelSelectOptions = computed(() =>
 )
 
 const executionLog = computed(() => props.data.previewText ?? '')
+const executionLogBodyRef = ref<HTMLElement | null>(null)
 const copiedLog = ref(false)
 let copyLogTimer: ReturnType<typeof setTimeout> | null = null
+
+function scrollExecutionLogToBottom() {
+  void nextTick(() => {
+    const el = executionLogBodyRef.value
+    if (el) el.scrollTop = el.scrollHeight
+    requestAnimationFrame(() => {
+      const el2 = executionLogBodyRef.value
+      if (el2) el2.scrollTop = el2.scrollHeight
+    })
+  })
+}
+
+onMounted(() => {
+  if (props.showExecutionLog) scrollExecutionLogToBottom()
+})
+
+watch(
+  () => [props.showExecutionLog, executionLog.value, props.data.error] as const,
+  ([show]) => {
+    if (show) scrollExecutionLogToBottom()
+  },
+  { flush: 'post' },
+)
 
 async function copyExecutionLog() {
   if (!executionLog.value) return
@@ -211,7 +235,7 @@ async function copyExecutionLog() {
               <Copy v-else :size="9.5" />
             </button>
           </div>
-          <div class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
+          <div ref="executionLogBodyRef" class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
             <pre
               v-if="executionLog"
               class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-200"

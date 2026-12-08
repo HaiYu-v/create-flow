@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
 import {
   extractBoundToolsForNode,
@@ -454,8 +454,27 @@ export function useAgentChat(props: UseAgentChatProps) {
         el.scrollTop = el.scrollHeight
         isNearBottom.value = true
       }
+      requestAnimationFrame(() => {
+        const el2 = chatBodyRef.value
+        if (el2) {
+          el2.scrollTop = el2.scrollHeight
+          isNearBottom.value = true
+        }
+      })
     })
   }
+
+  // 初次挂载、切换会话、收到新消息/后台派发消息或流式步骤更新时，自动滚到最底部
+  onMounted(() => {
+    scrollToBottom(true)
+  })
+  watch(
+    () => [activeSessionId.value, props.data.widgets.sessionsJson, liveLog.value, sending.value] as const,
+    () => {
+      scrollToBottom(true)
+    },
+    { flush: 'post' },
+  )
 
   function toggleStepTrace(msgId: string) {
     expandedSteps.value = {
@@ -723,7 +742,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           onEvent: (ev) => {
             if (ev.type === 'progress' && typeof ev.logText === 'string') {
               liveLog.value = ev.logText
-              scrollToBottom(false)
+              scrollToBottom(true)
             } else if (ev.type === 'widget-sync' && Array.isArray(ev.patches)) {
               applyLivePatches(ev.patches)
             } else if (ev.type === 'done') {
@@ -798,7 +817,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         return { ...s, summary: nextSummary, messages: nextMessages }
       })
       finishRunningStates('done')
-      scrollToBottom(false)
+      scrollToBottom(true)
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
