@@ -4,6 +4,7 @@ import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { extractStrictJson, type AgentToolHost } from '../types'
 import {
   broadcastLivePatches,
+  getLiveNodeOutput,
   isNodeTaskRunning,
   markNodeTaskRunning,
   unmarkNodeTaskRunning,
@@ -573,21 +574,49 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   const isCurrentChildAgent = host.ctx.step.params?.__subAgentRole === 'child'
 
   const parseCachedStepInputs = (step: PlanStep): Record<string, string> => {
+    const out: Record<string, string> = {}
     const raw = step.params?.__cachedInputsJson
-    if (typeof raw !== 'string' || !raw.trim()) return {}
-    try {
-      const parsed = JSON.parse(raw) as unknown
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const out: Record<string, string> = {}
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-          if (typeof v === 'string' && v.trim()) out[k] = v
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string' && v.trim()) out[k] = v
+          }
         }
-        return out
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
     }
-    return {}
+    // 优先使用同会话内通过实时事件刚写入上游节点的最新输出（如临时素材预览刚被素材抓取写入新记录），避免读到旧快照
+    const srcRaw = step.params?.__upstreamPortSourcesJson
+    if (typeof srcRaw === 'string' && srcRaw.trim()) {
+      try {
+        const srcMap = JSON.parse(srcRaw) as Record<string, Array<{ nodeId?: string; outKey?: string }>>
+        if (srcMap && typeof srcMap === 'object' && !Array.isArray(srcMap)) {
+          for (const [portId, entries] of Object.entries(srcMap)) {
+            if (!Array.isArray(entries) || entries.length === 0) continue
+            const liveVals: string[] = []
+            for (const entry of entries) {
+              if (!entry?.nodeId) continue
+              const live = getLiveNodeOutput(entry.nodeId, entry.outKey)
+              if (live && live.trim()) liveVals.push(live.trim())
+            }
+            if (liveVals.length === 1) {
+              out[portId] = liveVals[0]
+            } else if (liveVals.length > 1) {
+              delete out[portId]
+              liveVals.forEach((v, idx) => {
+                out[`${portId}#${idx + 1}`] = v
+              })
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return out
   }
 
   // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`

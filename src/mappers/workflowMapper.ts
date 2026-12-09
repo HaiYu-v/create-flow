@@ -102,6 +102,33 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       step.params.__requireJsonOutput = true
     }
 
+    if (node.data.kind === 'data-filter') {
+      for (const e of outerEdges) {
+        if (e.source !== node.id) continue
+        const down = byId.get(e.target)
+        if (!down || down.data.kind !== 'json-preview') continue
+        const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
+        if (!cfgRaw) continue
+        try {
+          const cfg = JSON.parse(cfgRaw) as {
+            selectedFields?: unknown
+            fieldLabels?: Record<string, string>
+            locked?: unknown
+          }
+          if (Array.isArray(cfg.selectedFields) && cfg.selectedFields.length > 0) {
+            step.params.__downstreamSchemaJson = JSON.stringify({
+              fields: cfg.selectedFields.filter((f): f is string => typeof f === 'string' && Boolean(f.trim())),
+              labels: cfg.fieldLabels ?? {},
+              locked: cfg.locked === true,
+            })
+            break
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     if (node.data.kind === 'storyboard') {
       const unified = unifiedBySb.get(node.id)
       const shotLoops = shotsBySb.get(node.id)

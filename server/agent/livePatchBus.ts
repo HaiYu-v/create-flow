@@ -114,9 +114,46 @@ export function subscribeLiveEvents(req: IncomingMessage, res: ServerResponse): 
   res.on('error', cleanup)
 }
 
+/** 按节点 ID 缓存最新的实时预览文本与端口输出，供后续子智能体跨轮读取上游最新数据（避免读到旧快照） */
+const liveNodePreviewCache = new Map<string, string>()
+const liveNodeOutputsCache = new Map<string, Record<string, string>>()
+
+export function getLiveNodeOutput(nodeId: string, portKey?: string): string | undefined {
+  const outputs = liveNodeOutputsCache.get(nodeId)
+  if (outputs) {
+    if (portKey && typeof outputs[portKey] === 'string' && outputs[portKey].trim()) {
+      return outputs[portKey]
+    }
+    const fallback = outputs.OUT ?? outputs.JSON ?? outputs.TEXT ?? outputs.IMAGE ?? outputs.VIDEO ?? outputs.AUDIO
+    if (typeof fallback === 'string' && fallback.trim()) return fallback
+  }
+  const preview = liveNodePreviewCache.get(nodeId)
+  if (typeof preview === 'string' && preview.trim()) return preview
+  return undefined
+}
+
 /** 向所有在线画布客户端广播节点状态/组件补丁（用于后台子任务跨轮实时刷新 UI） */
 export function broadcastLivePatches(patches: LiveWidgetPatch[]): void {
-  if (!patches.length || clients.size === 0) return
+  if (!patches.length) return
+  for (const p of patches) {
+    if (!p?.nodeId || !p.key) continue
+    if (p.key === '__PREVIEW_TEXT__') {
+      liveNodePreviewCache.set(p.nodeId, p.value)
+    } else if (p.key === '__NODE_OUTPUTS__') {
+      try {
+        const parsed = JSON.parse(p.value) as { outputs?: Record<string, string> }
+        if (parsed?.outputs && typeof parsed.outputs === 'object') {
+          liveNodeOutputsCache.set(p.nodeId, {
+            ...(liveNodeOutputsCache.get(p.nodeId) ?? {}),
+            ...parsed.outputs,
+          })
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (clients.size === 0) return
   const frame = `data: ${JSON.stringify({ type: 'widget-sync', patches })}\n\n`
   for (const res of Array.from(clients)) {
     if (res.writableEnded || res.destroyed) {

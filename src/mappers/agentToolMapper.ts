@@ -565,6 +565,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       const srcDefForInputs = NODE_DEFS[src.data.kind]
       const cachedInputsMap: Record<string, string> = {}
       const cachedPortValues = new Map<string, string[]>()
+      const upstreamPortSources = new Map<string, Array<{ nodeId: string; outKey: string }>>()
       for (const e of edges) {
         if (e.target !== src.id) continue
         const handleId = e.targetHandle || srcDefForInputs?.inputs.find((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')?.id
@@ -575,6 +576,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         if (!upNode) continue
         const cached = collectCachedOutputs(upNode)
         const outKey = outputPortId(upNode, e.sourceHandle)
+        const srcList = upstreamPortSources.get(handleId) ?? []
+        srcList.push({ nodeId: upNode.id, outKey })
+        upstreamPortSources.set(handleId, srcList)
         const rawVal =
           cached[outKey] ??
           cached.OUT ??
@@ -606,6 +610,38 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
       if (Object.keys(cachedInputsMap).length > 0) {
         toolStep.params.__cachedInputsJson = JSON.stringify(cachedInputsMap)
+      }
+      if (upstreamPortSources.size > 0) {
+        const srcObj: Record<string, Array<{ nodeId: string; outKey: string }>> = {}
+        for (const [k, v] of upstreamPortSources.entries()) srcObj[k] = v
+        toolStep.params.__upstreamPortSourcesJson = JSON.stringify(srcObj)
+      }
+      if (src.data.kind === 'data-filter') {
+        for (const e of edges) {
+          if (e.source !== src.id) continue
+          if (e.sourceHandle === 'TOOL' || e.targetHandle === 'TOOL' || e.targetHandle === 'VISUAL_CONFIG') continue
+          const down = byId.get(e.target)
+          if (!down || down.data.kind !== 'json-preview') continue
+          const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
+          if (!cfgRaw) continue
+          try {
+            const cfg = JSON.parse(cfgRaw) as {
+              selectedFields?: unknown
+              fieldLabels?: Record<string, string>
+              locked?: unknown
+            }
+            if (Array.isArray(cfg.selectedFields) && cfg.selectedFields.length > 0) {
+              toolStep.params.__downstreamSchemaJson = JSON.stringify({
+                fields: cfg.selectedFields.filter((f): f is string => typeof f === 'string' && Boolean(f.trim())),
+                labels: cfg.fieldLabels ?? {},
+                locked: cfg.locked === true,
+              })
+              break
+            }
+          } catch {
+            /* ignore */
+          }
+        }
       }
       toolStep.inputs = {}
 
