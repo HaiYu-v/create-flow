@@ -388,7 +388,14 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   // 3. 统一复用 runChatAgentTurn（与用户直接对话走同一个核心函数，保证行为、记忆、会话、压缩、工具完全一致）
   let latestSteps: string[] = []
   const subAgentParams: Record<string, string | number | boolean> = {}
-  for (const key of ['__subAgentDepth', '__subAgentRole', '__parentAgentName', '__peerSenderName'] as const) {
+  for (const key of [
+    '__subAgentDepth',
+    '__subAgentRole',
+    '__parentAgentName',
+    '__parentNodeId',
+    '__parentSessionId',
+    '__peerSenderName',
+  ] as const) {
     const val = step.params?.[key]
     if (val !== undefined && val !== '') subAgentParams[key] = val
   }

@@ -150,7 +150,7 @@ export class ReactAgentRunner {
     nodeId: string
     name: string
     nodeKind: string
-    agentRelation?: 'peer' | 'child'
+    agentRelation?: 'peer' | 'child' | 'parent'
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -1122,11 +1122,20 @@ export class ReactAgentRunner {
     const isChildRole = this.ctx.step.params?.__subAgentRole === 'child'
     for (const nt of this.nodeTools) {
       if (nt.agentRelation === 'peer' && isChildRole) continue
+      if (nt.agentRelation === 'parent') {
+        lines.push(
+          [
+            `### 父智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可主动汇报)`,
+            `- **主动汇报工具**：\`report_to_parent({ parentName: "${nt.name}", message: "汇报内容", ok?: true })\` — 可随时主动向父智能体汇报阶段进展、关键产出、异常阻塞或请求协同，消息会直接进入父智能体的聊天记录与处理队列。`,
+          ].join('\n'),
+        )
+        continue
+      }
       const heading =
         nt.agentRelation === 'peer'
           ? `### 互联智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可相互发消息)`
           : nt.agentRelation === 'child'
-            ? `### 子智能体 · ${nt.name} (\`${nt.nodeKind}\` · 仅向你汇报完成情况)`
+            ? `### 子智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可主动向你汇报进展与结果)`
             : `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`
       const details = [
         heading,
@@ -1230,8 +1239,8 @@ export class ReactAgentRunner {
     const parentName = String(this.ctx.step.params?.__parentAgentName ?? '').trim() || '父节点'
     return [
       '【子智能体身份约束】',
-      `你当前作为父节点「${parentName}」的子智能体执行任务。`,
-      '你只能回复父节点的消息，专注完成父节点委派的任务，并在最终回复中清晰汇报任务完成情况、关键产出与遇到的异常（如有）；严禁向其他平级智能体发起对话。',
+      '你当前作为父节点「' + parentName + '」的子智能体执行任务。',
+      '你可以在执行过程中随时调用 `report_to_parent` 主动向父节点汇报关键进展、阶段产出或遇到的阻塞异常，也可以在最终回复中汇总任务完成情况；严禁向其他平级智能体发起对话。',
     ].join('\n')
   }
 

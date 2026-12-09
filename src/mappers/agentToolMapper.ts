@@ -11,7 +11,7 @@ export interface AgentToolEntry {
   name: string
   nodeKind: NodeKind
   /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
-  agentRelation?: 'peer' | 'child'
+  agentRelation?: 'peer' | 'child' | 'parent'
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -133,7 +133,16 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         (e.target === agentNode.id && Boolean(e.targetHandle && allowedHandles.has(e.targetHandle))) ||
         (e.source === agentNode.id && isPeerToolEdge(byId, e)),
     )
-    if (incoming.length === 0) continue
+    const parentEdges = NODE_DEFS[agentNode.data.kind]?.isAgentBased
+      ? edges.filter((e) => {
+          if (e.source !== agentNode.id || isPeerToolEdge(byId, e)) return false
+          const dst = byId.get(e.target)
+          if (!dst || !NODE_DEFS[dst.data.kind]?.isAgentBased) return false
+          const dstHandles = getReactToolHandles(dst.data.kind)
+          return Boolean(e.targetHandle && dstHandles?.has(e.targetHandle))
+        })
+      : []
+    if (incoming.length === 0 && parentEdges.length === 0) continue
 
     let toolNotesMap: Record<string, string> = {}
     const rawToolNotes = agentNode.data.widgets?.toolNotes
@@ -682,6 +691,29 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       })
     }
 
+    for (const pe of parentEdges) {
+      const parentNode = byId.get(pe.target)
+      if (!parentNode || seenToolNodeIds.has(parentNode.id)) continue
+      seenToolNodeIds.add(parentNode.id)
+      entries.push({
+        toolKind: 'node',
+        nodeId: parentNode.id,
+        name: parentNode.data.title.trim() || parentNode.id,
+        nodeKind: parentNode.data.kind,
+        description: NODE_DEFS[parentNode.data.kind]?.description,
+        agentRelation: 'parent',
+        forwardedInputs: {},
+        step: {
+          id: parentNode.id,
+          type: parentNode.data.kind,
+          title: parentNode.data.title.trim() || parentNode.id,
+          executor: 'auto',
+          inputs: {},
+          params: {},
+        },
+      })
+    }
+
     if (entries.length > 0) {
       toolsByAgent.set(agentNode.id, entries)
     }
@@ -698,7 +730,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     for (const entry of raw) {
       if (ancestors.has(entry.nodeId)) continue
       const { forwardedInputs: _f, ...rest } = entry
-      if (rest.step && toolsByAgent.has(entry.nodeId)) {
+      if (rest.agentRelation !== 'parent' && rest.step && toolsByAgent.has(entry.nodeId)) {
         const nextAncestors = new Set(ancestors)
         nextAncestors.add(entry.nodeId)
         const nested = serializeToolsFor(entry.nodeId, nextAncestors)
@@ -724,7 +756,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
   for (const [ownerId, entries] of toolsByAgent.entries()) {
     const baseAncestors = new Set<string>([ownerId])
     const hydrated = entries.map((entry) => {
-      if (!entry.step || !toolsByAgent.has(entry.nodeId)) return entry
+      if (entry.agentRelation === 'parent' || !entry.step || !toolsByAgent.has(entry.nodeId)) return entry
       const nextAncestors = new Set(baseAncestors)
       nextAncestors.add(entry.nodeId)
       const nested = serializeToolsFor(entry.nodeId, nextAncestors)

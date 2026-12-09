@@ -705,8 +705,62 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     })
   }
 
+  // 4a-2. Child -> Parent proactive reporting tool (`report_to_parent`)
+  const parentTargets: Array<{ nodeId: string; name: string }> = []
+  const seenParentIds = new Set<string>()
+  for (const nt of host.nodeTools) {
+    if (nt.agentRelation === 'parent' && nt.nodeId && !seenParentIds.has(nt.nodeId)) {
+      seenParentIds.add(nt.nodeId)
+      parentTargets.push({ nodeId: nt.nodeId, name: nt.name })
+    }
+  }
+  const paramParentId = String(host.ctx.step.params?.__parentNodeId ?? '').trim()
+  const paramParentName = String(host.ctx.step.params?.__parentAgentName ?? '').trim() || '父节点'
+  if (paramParentId && !seenParentIds.has(paramParentId)) {
+    seenParentIds.add(paramParentId)
+    parentTargets.push({ nodeId: paramParentId, name: paramParentName })
+  }
+  if (parentTargets.length > 0) {
+    tools.report_to_parent = tool({
+      description:
+        '主动向父智能体发送汇报消息（阶段进展、关键产出、异常阻塞或需要父节点决策的事项）。消息会立即写入父智能体聊天记录并进入其处理队列。',
+      inputSchema: z.object({
+        parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父智能体时可省略）'),
+        message: z.string().describe('要向父智能体汇报的清晰内容'),
+        ok: z.boolean().optional().describe('是否正常汇报（默认 true；遇异常/阻塞时传 false）'),
+      }),
+      execute: async ({ parentName, message, ok }) => {
+        const cleanMsg = (message ?? '').trim()
+        if (!cleanMsg) return { ok: false, error: '汇报内容不能为空' }
+        const target =
+          (parentName ? parentTargets.find((p) => p.name === parentName) : undefined) ??
+          parentTargets[0]
+        if (!target) return { ok: false, error: `未找到父智能体「${parentName || ''}」` }
+        const childName = host.ctx.step.title || host.ctx.step.id || '子智能体'
+        const parentSessionId = String(host.ctx.step.params?.__parentSessionId ?? '').trim() || undefined
+        const snippet = cleanMsg.length > 120 ? `${cleanMsg.slice(0, 120)}…` : cleanMsg
+        host.pushLog(`[汇报] 主动向父智能体「${target.name}」发送汇报：${snippet}`)
+        deliverChildReportToParent({
+          parentNodeId: target.nodeId,
+          parentSessionId,
+          childName,
+          reportText: cleanMsg,
+          ok: ok !== false,
+        })
+        return {
+          ok: true,
+          parentName: target.name,
+          status: 'delivered',
+          hint: '汇报已发送至父智能体聊天记录并进入其处理队列。',
+        }
+      },
+    })
+  }
+
   // 4. Any other connected runnable workflow nodes (including child sub-agents via `父节点` → `工具`)
-  const callableNodeTools = host.nodeTools.filter((t) => t.agentRelation !== 'peer')
+  const callableNodeTools = host.nodeTools.filter(
+    (t) => t.agentRelation !== 'peer' && t.agentRelation !== 'parent',
+  )
   if (callableNodeTools.length > 0) {
     const ownerId = host.ctx.step.id || 'default'
 
@@ -774,6 +828,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           extraParams.__subAgentDepth = currentDepth + 1
           extraParams.__subAgentRole = 'child'
           extraParams.__parentAgentName = host.ctx.step.title || host.ctx.step.id
+          if (ownerId && ownerId !== 'default') {
+            extraParams.__parentNodeId = ownerId
+          }
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           if (parentSid) {
             extraParams.__parentSessionId = parentSid
