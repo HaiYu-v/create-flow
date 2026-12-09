@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
-import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
+import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateDataFilterConfig } from '@/services/agentApi'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
@@ -23,7 +22,6 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
@@ -59,47 +57,10 @@ const connectedJevNode = computed(
   () => connectedToolNodes.value.find((n) => n.data.kind === 'jev-judge') ?? null,
 )
 
-function pickTextModelConfig() {
-  const chosenModel = String(props.data.widgets?.model ?? '').trim()
-  const chosenOwner = chosenModel
-    ? models.providers.find((p) => p.models.some((m) => m.id === chosenModel))
-    : undefined
-  if (chosenOwner && chosenModel && chosenOwner.protocol !== 'acp') {
-    return {
-      model: chosenModel,
-      modelProvider: chosenOwner.id,
-      modelProtocol: chosenOwner.protocol,
-      apiBaseUrl: chosenOwner.baseURL,
-      apiKeyEnv: chosenOwner.apiKeyEnv,
-      ...(chosenOwner.protocol === 'local-cli' && chosenOwner.cli
-        ? { cliConfig: JSON.stringify(chosenOwner.cli) }
-        : {}),
-    }
-  }
-  const onlineProvider = models.providers.find(
-    (p) => p.protocol !== 'local-cli' && p.protocol !== 'acp' && p.models.some((m) => !m.outImage),
-  )
-  const fallbackProvider = models.providers.find((p) => p.models.some((m) => !m.outImage))
-  const provider = onlineProvider ?? fallbackProvider
-  const modelObj = provider?.models.find((m) => !m.outImage)
-  if (!provider || !modelObj) return null
-  return {
-    model: modelObj.id,
-    modelProvider: provider.id,
-    modelProtocol: provider.protocol,
-    apiBaseUrl: provider.baseURL,
-    apiKeyEnv: provider.apiKeyEnv,
-    ...(provider.protocol === 'local-cli' && provider.cli
-      ? { cliConfig: JSON.stringify(provider.cli) }
-      : {}),
-  }
-}
-
-async function handleAiGenerate() {
+async function handleAiGenerate(modelConfig: AiConfigModelPayload) {
   const prompt = aiPrompt.value.trim()
   if (!prompt || aiGenerating.value) return
-  const modelConfig = pickTextModelConfig()
-  if (!modelConfig) {
+  if (!modelConfig?.model) {
     toast.push('warning', '请先选择或配置一个可用的文本模型')
     return
   }

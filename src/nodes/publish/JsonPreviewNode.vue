@@ -2,10 +2,9 @@
 import { computed, ref } from 'vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
-import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
+import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import {
@@ -22,7 +21,6 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
@@ -169,7 +167,7 @@ function handleDeleteRow(payload: { sourcePath: string; origIndex: number }) {
   updateNodeJsonData(JSON.stringify(cloned, null, 2))
 }
 
-async function submitAiPreviewConfig() {
+async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
   const promptText = aiPrompt.value.trim()
   if (!promptText) {
     aiError.value = '请先输入表格预览配置要求'
@@ -179,14 +177,10 @@ async function submitAiPreviewConfig() {
     aiError.value = '当前还没有 JSON 数据，请先运行上游节点'
     return
   }
-  const textGroups = models.groupedModelsFor('text')
-  const apiGroup = textGroups.find((g) => g.id !== 'local-cli' && g.models.length > 0)
-  const chosenModel = apiGroup?.models[0]?.id ?? textGroups[0]?.models[0]?.id ?? ''
-  if (!chosenModel) {
+  if (!modelConfig?.model) {
     aiError.value = '未检测到可用文本模型，请先在「设置 → 模型」中配置'
     return
   }
-  const owner = models.providers.find((p) => p.models.some((m) => m.id === chosenModel))
 
   aiLoading.value = true
   aiError.value = ''
@@ -218,23 +212,7 @@ async function submitAiPreviewConfig() {
         currentSourcePath: activeSrc?.path ?? '',
         availableFields,
         sampleRows,
-        modelConfig: {
-          model: chosenModel,
-          ...(owner
-            ? {
-                modelProvider: owner.id,
-                modelProtocol: owner.protocol,
-                apiBaseUrl: owner.baseURL,
-                apiKeyEnv: owner.apiKeyEnv,
-                ...(owner.protocol === 'local-cli' && owner.cli
-                  ? { cliConfig: JSON.stringify(owner.cli) }
-                  : {}),
-                ...(owner.protocol === 'acp' && owner.acp
-                  ? { acpConfig: JSON.stringify(owner.acp) }
-                  : {}),
-              }
-            : {}),
-        },
+        modelConfig,
       }),
     })
     const data = (await resp.json().catch(() => ({}))) as {

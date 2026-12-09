@@ -2,10 +2,9 @@
 import { computed, ref } from 'vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
-import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
+import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import {
@@ -22,11 +21,9 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const textModelGroups = computed(() => models.groupedModelsFor('text'))
 const model = computed(() => String(props.data.widgets.model ?? ''))
 
 const { visualConfig } = useVisualConfigSync(
@@ -79,7 +76,7 @@ const AI_PREVIEW_EXAMPLES = [
   '把所有长文本字段设为 Markdown 渲染，标签数组设为标签样式',
 ]
 
-async function submitAiPreviewConfig() {
+async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
   const promptText = aiPrompt.value.trim()
   if (!promptText) {
     aiError.value = '请先输入表格预览配置要求'
@@ -89,12 +86,10 @@ async function submitAiPreviewConfig() {
     aiError.value = '当前还没有筛选后的 JSON 数据，请先运行一次筛选'
     return
   }
-  const chosenModel = model.value.trim() || textModelGroups.value[0]?.models[0]?.id || ''
-  if (!chosenModel) {
+  if (!modelConfig?.model) {
     aiError.value = '未检测到可用文本模型，请先在「设置 → 模型」中配置'
     return
   }
-  const owner = models.providers.find((p) => p.models.some((m) => m.id === chosenModel))
 
   aiLoading.value = true
   aiError.value = ''
@@ -126,23 +121,7 @@ async function submitAiPreviewConfig() {
         currentSourcePath: activeSrc?.path ?? '',
         availableFields,
         sampleRows,
-        modelConfig: {
-          model: chosenModel,
-          ...(owner
-            ? {
-                modelProvider: owner.id,
-                modelProtocol: owner.protocol,
-                apiBaseUrl: owner.baseURL,
-                apiKeyEnv: owner.apiKeyEnv,
-                ...(owner.protocol === 'local-cli' && owner.cli
-                  ? { cliConfig: JSON.stringify(owner.cli) }
-                  : {}),
-                ...(owner.protocol === 'acp' && owner.acp
-                  ? { acpConfig: JSON.stringify(owner.acp) }
-                  : {}),
-              }
-            : {}),
-        },
+        modelConfig,
       }),
     })
     const data = (await resp.json().catch(() => ({}))) as {
@@ -191,6 +170,7 @@ async function submitAiPreviewConfig() {
         :warning="!parsedJson.ok ? '当前还没有筛选后的 JSON 数据，请先运行一次节点后再配置预览' : ''"
         :error="aiError"
         :examples="AI_PREVIEW_EXAMPLES"
+        :default-model="model"
         width-class="w-[330px]"
         @update:open="(v) => { if (v) aiError = '' }"
         @submit="submitAiPreviewConfig"

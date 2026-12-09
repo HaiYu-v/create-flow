@@ -10,11 +10,10 @@ import {
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ComboInput, { type ComboOption } from '@/components/ComboInput.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
-import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
+import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
@@ -42,7 +41,6 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 const credentials = useCredentialStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 const activeTab = ref<TabId>('params')
@@ -365,20 +363,6 @@ const aiModalOpen = ref(false)
 const aiPrompt = ref('')
 const aiLoading = ref(false)
 const aiError = ref('')
-const aiModelId = ref('')
-
-const textModelGroups = computed(() => models.groupedModelsFor('text'))
-
-watch(
-  textModelGroups,
-  (groups) => {
-    if (!aiModelId.value) {
-      const first = groups[0]?.models[0]?.id
-      if (first) aiModelId.value = first
-    }
-  },
-  { immediate: true },
-)
 
 const AI_AGENT_EXAMPLES = [
   '根据这段 cURL / 文档配置请求，并自动测试一次、把响应整理成中文表格预览',
@@ -386,45 +370,13 @@ const AI_AGENT_EXAMPLES = [
   '配置 POST 请求并绑定已存密钥，把并发改成 5、超时设为 60 秒',
 ]
 
-function openAiModal() {
-  if (aiLoading.value) return
-  aiError.value = ''
-  if (!aiModelId.value) {
-    const first = textModelGroups.value[0]?.models[0]?.id
-    if (first) aiModelId.value = first
-  }
-  aiModalOpen.value = true
-}
-
-function buildModelConfigPayload(chosenModel: string) {
-  const owner = models.providers.find((p) => p.models.some((m) => m.id === chosenModel))
-  return {
-    model: chosenModel,
-    ...(owner
-      ? {
-          modelProvider: owner.id,
-          modelProtocol: owner.protocol,
-          apiBaseUrl: owner.baseURL,
-          apiKeyEnv: owner.apiKeyEnv,
-          ...(owner.protocol === 'local-cli' && owner.cli
-            ? { cliConfig: JSON.stringify(owner.cli) }
-            : {}),
-          ...(owner.protocol === 'acp' && owner.acp
-            ? { acpConfig: JSON.stringify(owner.acp) }
-            : {}),
-        }
-      : {}),
-  }
-}
-
-async function submitAiAssist() {
+async function submitAiAssist(modelConfig: AiConfigModelPayload) {
   const promptText = aiPrompt.value.trim()
   if (!promptText) {
     aiError.value = '请先输入你的需求'
     return
   }
-  const chosenModel = aiModelId.value.trim()
-  if (!chosenModel) {
+  if (!modelConfig?.model) {
     aiError.value = '未检测到可用文本模型，请先在「设置 → 模型」中配置'
     return
   }
@@ -464,7 +416,7 @@ async function submitAiAssist() {
         },
         currentVisual: currentVisualParsed,
         currentResponseText: previewText.value,
-        modelConfig: buildModelConfigPayload(chosenModel),
+        modelConfig,
       }),
     })
     const data = (await resp.json().catch(() => ({}))) as {
@@ -549,32 +501,12 @@ async function submitAiAssist() {
         placeholder="直接输入需求，或粘贴接口文档 / cURL…"
         submit-label="开始配置"
         :loading="aiLoading"
-        :submit-disabled="!aiModelId"
         :error="aiError"
         :examples="AI_AGENT_EXAMPLES"
         width-class="w-[340px]"
-        @update:open="(v) => { if (v) openAiModal() }"
+        @update:open="(v) => { if (v) aiError = '' }"
         @submit="submitAiAssist"
-      >
-        <!-- 模型选择 -->
-        <template #extra-fields>
-          <select
-            v-model="aiModelId"
-            class="field h-[28px] w-full px-2 text-[11px]"
-          >
-            <option v-if="textModelGroups.length === 0" value="">未配置可用文本模型</option>
-            <optgroup
-              v-for="group in textModelGroups"
-              :key="group.id"
-              :label="group.name"
-            >
-              <option v-for="m in group.models" :key="m.id" :value="m.id">
-                {{ m.name || m.id }}
-              </option>
-            </optgroup>
-          </select>
-        </template>
-      </NodeAiConfigButton>
+      />
     </template>
 
     <template #widgets>

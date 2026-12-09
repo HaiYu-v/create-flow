@@ -9,11 +9,10 @@ import {
   Trash2,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
+import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateJevRule } from '@/services/agentApi'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import {
   createDefaultJevTemplates,
   useSettingsStore,
@@ -73,7 +72,6 @@ const props = defineProps<{
 const graph = useGraphStore()
 const settings = useSettingsStore()
 const credentials = useCredentialStore()
-const models = useModelStore()
 const toast = useToastStore()
 const { updateNodeInternals } = useVueFlow()
 
@@ -490,32 +488,10 @@ function saveCurrentAsTemplate() {
 }
 
 /* ---------- AI 一句话生成规则 ---------- */
-function pickTextModelConfig() {
-  const groups = models.groupedModelsFor('text')
-  const onlineProvider = models.providers.find(
-    (p) => p.protocol !== 'local-cli' && p.protocol !== 'acp' && p.models.some((m) => !m.outImage),
-  )
-  const fallbackProvider = models.providers.find((p) => p.models.some((m) => !m.outImage))
-  const provider = onlineProvider ?? fallbackProvider
-  const modelObj = provider?.models.find((m) => !m.outImage) ?? groups[0]?.models[0]
-  if (!provider || !modelObj) return null
-  return {
-    model: modelObj.id,
-    modelProvider: provider.id,
-    modelProtocol: provider.protocol,
-    apiBaseUrl: provider.baseURL,
-    apiKeyEnv: provider.apiKeyEnv,
-    ...(provider.protocol === 'local-cli' && provider.cli
-      ? { cliConfig: JSON.stringify(provider.cli) }
-      : {}),
-  }
-}
-
-async function handleAiGenerate() {
+async function handleAiGenerate(modelConfig: AiConfigModelPayload) {
   const prompt = aiPrompt.value.trim()
   if (!prompt || aiGenerating.value) return
-  const modelConfig = pickTextModelConfig()
-  if (!modelConfig) {
+  if (!modelConfig?.model) {
     toast.push('warning', '请先在「设置 → 模型」配置一个文本模型')
     return
   }
