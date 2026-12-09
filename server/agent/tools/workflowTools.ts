@@ -28,7 +28,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       (previewName ? host.jsonPreviewTools.find((j) => j.name === previewName) : undefined) ??
       host.jsonPreviewTools[0]
 
-    const visualFieldModeEnum = z.enum(['auto', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags'])
+    const visualFieldModeEnum = z.enum(['auto', 'resource', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags'])
     const visualConfigPatchSchema = z.object({
       sourcePath: z.string().optional().describe('数据源路径：根数组为 ""，嵌套数组如 "data.items"'),
       selectedFields: z.array(z.string()).optional().describe('要显示的表格列字段路径列表（按列顺序）'),
@@ -36,7 +36,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       fieldModes: z
         .record(z.string(), visualFieldModeEnum)
         .optional()
-        .describe('字段渲染方式：auto/image/markdown/text/link/video/audio/tags'),
+        .describe('字段渲染方式：auto/resource/image/markdown/text/link/video/audio/tags'),
       alignX: z.enum(['left', 'center', 'right']).optional().describe('水平对齐方式'),
       alignY: z.enum(['top', 'middle', 'bottom']).optional().describe('垂直对齐方式'),
     })

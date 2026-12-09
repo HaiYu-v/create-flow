@@ -1,5 +1,6 @@
 export type FieldRenderKind =
   | 'auto'
+  | 'resource'
   | 'image'
   | 'markdown'
   | 'text'
@@ -8,11 +9,12 @@ export type FieldRenderKind =
   | 'audio'
   | 'tags'
 
-export type ResolvedRenderKind = Exclude<FieldRenderKind, 'auto'>
+export type ResolvedRenderKind = Exclude<FieldRenderKind, 'auto' | 'resource'> | 'html'
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico)(\?.*|#.*)?$/i
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|m3u8|mkv|avi|flv|ogv)(\?.*|#.*)?$/i
 const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac|opus|wma|aiff|weba|amr)(\?.*|#.*)?$/i
+const HTML_EXT_RE = /\.(html?|xhtml)(\?.*|#.*)?$/i
 
 const IMAGE_KEY_RE = /(img|image|cover|avatar|thumb|poster|pic|photo|icon|banner|logo)/i
 const VIDEO_KEY_RE = /(video|play_?url|mp4|stream|movie|clip)/i
@@ -197,10 +199,67 @@ export function extractAudioUrls(val: unknown, keyHint?: string): string[] {
   return []
 }
 
+export function isHtmlUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (!s) return false
+  if (s.startsWith('data:text/html')) return true
+  if (/\/api\/media\/htm-/i.test(s)) return true
+  if (isMediaUrlLike(s) && HTML_EXT_RE.test(s)) return true
+  return false
+}
+
+export function isRawHtmlSnippet(val: unknown): val is string {
+  if (typeof val !== 'string') return false
+  const s = val.trim()
+  if (s.length < 7) return false
+  return /^<!doctype\s+html\b/i.test(s) || /^<(?:html|div|section|main|article|svg|canvas|style|iframe|table)\b/i.test(s)
+}
+
+export function extractHtmlItems(val: unknown): Array<{ url?: string; html?: string }> {
+  const pushOne = (v: unknown, out: Array<{ url?: string; html?: string }>) => {
+    if (typeof v !== 'string') return
+    const s = v.trim()
+    if (!s) return
+    if (isRawHtmlSnippet(s)) {
+      out.push({ html: s })
+    } else if (isHtmlUrl(s)) {
+      out.push({ url: s })
+    }
+  }
+  const out: Array<{ url?: string; html?: string }> = []
+  if (Array.isArray(val)) {
+    for (const item of val) pushOne(item, out)
+  } else {
+    pushOne(val, out)
+  }
+  return out
+}
+
+/** 资源列（视频 / 图片 / 音频 / HTML / 链接）按单条单元格实际内容自动分流渲染类型 */
+export function inferResourceRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
+  if (typeof val === 'string') {
+    if (isVideoUrl(val, keyHint)) return 'video'
+    if (isAudioUrl(val, keyHint)) return 'audio'
+    if (isHtmlUrl(val) || isRawHtmlSnippet(val)) return 'html'
+    if (isImageUrl(val, keyHint)) return 'image'
+    if (isHttpUrl(val)) return 'link'
+    return 'text'
+  }
+  if (Array.isArray(val) && val.length > 0) {
+    if (extractVideoUrls(val, keyHint).some((u) => isVideoUrl(u, keyHint))) return 'video'
+    if (extractAudioUrls(val, keyHint).some((u) => isAudioUrl(u, keyHint))) return 'audio'
+    if (extractHtmlItems(val).length > 0) return 'html'
+    if (extractImageUrls(val, keyHint).some((u) => isImageUrl(u, keyHint))) return 'image'
+  }
+  return inferFieldRenderKind(val, keyHint)
+}
+
 export function inferFieldRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
   if (typeof val === 'string') {
     if (isVideoUrl(val, keyHint)) return 'video'
     if (isAudioUrl(val, keyHint)) return 'audio'
+    if (isHtmlUrl(val) || isRawHtmlSnippet(val)) return 'html'
     if (isImageUrl(val, keyHint)) return 'image'
     if (isHttpUrl(val)) return 'link'
     if (looksLikeMarkdown(val, keyHint)) return 'markdown'

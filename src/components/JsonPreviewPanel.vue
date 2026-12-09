@@ -45,7 +45,7 @@ const expandSignal = ref<{ mode: 'expand' | 'collapse'; seq: number }>({
   seq: 0,
 })
 const copied = ref(false)
-const lightboxMedia = ref<{ kind: 'image' | 'video' | 'audio'; url: string } | null>(null)
+const lightboxMedia = ref<{ kind: 'image' | 'video' | 'audio' | 'html'; url: string; html?: string } | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
 function triggerExpandAll(mode: 'expand' | 'collapse') {
@@ -56,7 +56,7 @@ function openLightbox(url: string) {
   lightboxMedia.value = { kind: 'image', url }
 }
 
-function openMediaLightbox(payload: { kind: 'image' | 'video' | 'audio'; url: string }) {
+function openMediaLightbox(payload: { kind: 'image' | 'video' | 'audio' | 'html'; url: string; html?: string }) {
   lightboxMedia.value = payload
 }
 
@@ -238,6 +238,7 @@ defineExpose({
     >
       <div class="mb-3 flex items-center gap-2">
         <a
+          v-if="lightboxMedia.url"
           :href="lightboxMedia.url"
           target="_blank"
           rel="noopener noreferrer"
@@ -250,7 +251,9 @@ defineExpose({
               ? '原视频链接'
               : lightboxMedia.kind === 'audio'
                 ? '原音频链接'
-                : '原图链接'
+                : lightboxMedia.kind === 'html'
+                  ? '新窗口打开 HTML'
+                  : '原图链接'
           }}
         </a>
         <button
@@ -276,6 +279,13 @@ defineExpose({
         autoplay
         playsinline
         class="max-h-[82vh] max-w-[88vw] rounded-xl bg-black object-contain shadow-float"
+      />
+      <iframe
+        v-else-if="lightboxMedia.kind === 'html'"
+        :src="lightboxMedia.html ? undefined : lightboxMedia.url"
+        :srcdoc="lightboxMedia.html"
+        sandbox="allow-scripts allow-same-origin"
+        class="h-[82vh] w-[88vw] rounded-xl border-0 bg-white shadow-float"
       />
       <div
         v-else

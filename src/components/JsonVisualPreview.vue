@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Code2,
   ExternalLink,
   Lock,
   Plus,
@@ -27,10 +28,12 @@ import {
   collectFieldPaths,
   discoverDataSources,
   extractAudioUrls,
+  extractHtmlItems,
   extractImageUrls,
   extractVideoUrls,
   getByPath,
   inferFieldRenderKind,
+  inferResourceRenderKind,
   pickDefaultFields,
   type FieldRenderKind,
   type ResolvedRenderKind,
@@ -68,7 +71,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:configJson', value: string): void
   (e: 'preview-image', url: string): void
-  (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio'; url: string }): void
+  (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio' | 'html'; url: string; html?: string }): void
   (e: 'delete-row', payload: { sourcePath: string; origIndex: number }): void
   (e: 'delete-field', payload: { sourcePath: string; field: string }): void
 }>()
@@ -92,17 +95,19 @@ function resolveMediaSrc(raw: string): string {
 
 const FIELD_MODE_CYCLE: FieldRenderKind[] = [
   'auto',
+  'resource',
   'image',
+  'video',
+  'audio',
   'markdown',
   'text',
   'link',
-  'video',
-  'audio',
   'tags',
 ]
 
 const FIELD_MODE_LABELS: Record<FieldRenderKind, string> = {
   auto: '自动',
+  resource: '资源',
   image: '图片',
   markdown: 'MD',
   text: '文本',
@@ -425,6 +430,9 @@ const VIDEO_FILE_EXT_RE = /\.(?:mp4|webm|mov|m4v|mkv|ogg)(?:[?#].*)?$/i
 
 function resolveKind(field: string, value: unknown): ResolvedRenderKind {
   const explicit = fieldModeOf(field)
+  if (explicit === 'resource') {
+    return inferResourceRenderKind(value, field)
+  }
   if (explicit === 'image') {
     if (typeof value === 'string' && VIDEO_FILE_EXT_RE.test(value.trim())) return 'video'
     if (
@@ -462,6 +470,7 @@ function toTagList(val: unknown): string[] {
 }
 
 function modeBadgeClass(mode: FieldRenderKind): string {
+  if (mode === 'resource') return 'border-teal-400/35 bg-teal-500/12 text-teal-300'
   if (mode === 'image') return 'border-sky-400/35 bg-sky-500/12 text-sky-300'
   if (mode === 'markdown') return 'border-violet-400/35 bg-violet-500/12 text-violet-300'
   if (mode === 'video') return 'border-amber-400/35 bg-amber-500/12 text-amber-300'
@@ -495,7 +504,7 @@ function defaultColWidth(field: string): number {
   const kind = resolveKind(field, sampleVal)
   if (kind === 'image') return 92
   if (kind === 'markdown') return 220
-  if (kind === 'video' || kind === 'audio') return 210
+  if (kind === 'video' || kind === 'audio' || kind === 'html') return 210
   if (kind === 'link') return 150
   if (kind === 'tags') return 140
   return 128
@@ -1319,6 +1328,47 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               "
             >
               <span class="text-[9.5px] text-ui-600">—</span>
+            </template>
+
+            <!-- HTML 资源内联预览（支持 .html 文件路径、/api/media/htm-* 或 HTML 代码片段，点击放大） -->
+            <template
+              v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'html'"
+            >
+              <div
+                v-if="extractHtmlItems(getByPath(record.__raw, String(column.key))).length > 0"
+                class="flex w-full flex-col gap-1.5"
+              >
+                <div
+                  v-for="(item, hIdx) in extractHtmlItems(getByPath(record.__raw, String(column.key))).slice(0, 2)"
+                  :key="hIdx"
+                  class="relative h-[112px] w-full cursor-zoom-in overflow-hidden rounded-md bg-white"
+                  title="点击放大预览 HTML"
+                  @mousedown.stop
+                  @click.stop="
+                    emit('preview-media', {
+                      kind: 'html',
+                      url: item.url ? resolveMediaSrc(item.url) : '',
+                      ...(item.html ? { html: item.html } : {}),
+                    })
+                  "
+                >
+                  <iframe
+                    :src="item.url ? resolveMediaSrc(item.url) : undefined"
+                    :srcdoc="item.html"
+                    sandbox="allow-scripts allow-same-origin"
+                    class="pointer-events-none h-[224px] w-[200%] origin-top-left scale-50 border-0 bg-white"
+                  />
+                  <span
+                    class="pointer-events-none absolute right-1.5 top-1.5 flex items-center justify-center gap-0.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] leading-none text-white/90"
+                  >
+                    <Code2 :size="9.5" />
+                    <span>HTML</span>
+                  </span>
+                </div>
+              </div>
+              <div v-else class="break-all text-[10px] text-ui-300">
+                {{ formatPlainValue(getByPath(record.__raw, String(column.key))) }}
+              </div>
             </template>
 
             <!-- Image / image array -->

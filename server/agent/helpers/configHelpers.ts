@@ -42,6 +42,7 @@ export interface JsonVisualConfigResult {
 
 const ALLOWED_VISUAL_MODES = new Set([
   'auto',
+  'resource',
   'image',
   'markdown',
   'text',
@@ -109,7 +110,7 @@ export async function generateJsonVisualConfig(
     '1. 【允许新增自定义字段，严禁偷换已有字段改名顶替】selectedFields 不必局限于 availableFields！如果用户要求添加/包含某个源数据中尚不存在的新字段（例如「分镜序号」「备注」「主选/备选」等），必须直接在 selectedFields 中新增一个独立的字段键（如 "shotIndex" 或 "分镜序号"，并在 fieldLabels 中映射对应中文表头，如 `"shotIndex": "分镜序号"`）；源数据缺失该字段时表格会自动显示空白列。严禁把语义不同的已有字段（如 title、description、category 等）强行改名来冒充用户要求的新字段！',
     '2. 【已有字段重命名原则】只有当源数据中确实存在语义完全一致的字段（如 title→标题、image→图片），或用户明确指定把某列改名时，才修改该字段的 fieldLabels。',
     '3. 【增量修改保留原有配置】当 currentConfig 已有配置且用户只是做局部增删改（例如“加一个分镜序号字段”“删除某列”“把某列改成视频预览”）时，必须完整保留其余未提及的列及其 fieldLabels 和 fieldModes，不要擅自丢弃或改名原有列。',
-    '4. selectedFields 去重并按用户希望的列顺序排列；fieldModes 只能使用枚举值："auto" | "image" | "markdown" | "text" | "link" | "video" | "audio" | "tags"。',
+    '4. selectedFields 去重并按用户希望的列顺序排列；fieldModes 只能使用枚举值："auto" | "resource" | "image" | "markdown" | "text" | "link" | "video" | "audio" | "tags"（其中 "resource" 表示混合资源列，可同时自动预览视频、图片、音频、HTML 等）。',
   ].join('\n')
 
   const syntheticStep: PlanStep = {
@@ -701,7 +702,7 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
         selectedFields: z.array(z.string()).optional().describe('要展示的字段路径数组（按列顺序排列）'),
         fieldLabels: z.record(z.string(), z.string()).optional().describe('字段路径 -> 自定义列标题映射'),
         fieldModes: z
-          .record(z.string(), z.enum(['auto', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags']))
+          .record(z.string(), z.enum(['auto', 'resource', 'image', 'markdown', 'text', 'link', 'video', 'audio', 'tags']))
           .optional()
           .describe('字段路径 -> 渲染类型映射'),
         alignX: z.enum(['left', 'center', 'right']).optional(),
