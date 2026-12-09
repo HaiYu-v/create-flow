@@ -97,19 +97,12 @@ defineExpose({
     @mousedown.stop
     @wheel.stop
   >
-    <div class="flex shrink-0 items-center justify-between gap-1 border-b border-line bg-ui-900/70 px-2 py-1">
+    <!-- 顶部视图切换与复制/清空栏（有数据时显示） -->
+    <div
+      v-if="text.trim()"
+      class="flex shrink-0 items-center justify-between gap-1 border-b border-line bg-ui-900/70 px-2 py-1"
+    >
       <div class="flex items-center gap-1">
-        <span
-          class="mono rounded px-1 py-[1px] text-[8.5px] font-medium"
-          :class="
-            parsedJson.ok
-              ? 'bg-emerald-500/15 text-emerald-400'
-              : 'bg-[var(--overlay-soft)] text-ui-400'
-          "
-        >
-          {{ parsedJson.ok ? 'JSON' : 'TEXT' }}
-        </span>
-
         <div
           v-if="parsedJson.ok"
           class="flex items-center rounded bg-ui-950/90 p-[1.5px] text-[8.5px]"
