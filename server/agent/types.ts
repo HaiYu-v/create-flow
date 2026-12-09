@@ -9,8 +9,60 @@ export const REQUIRE_JSON_SYSTEM_RULE = [
 ].join('\n')
 
 /**
- * Extracts and validates strict JSON from model text (tolerating accidental markdown code fences
- * or leading/trailing prose around a top-level `{...}` / `[...]`).
+ * Scan balanced top-level `{...}` / `[...]` substrings while respecting JSON string quotes and escapes.
+ */
+function scanBalancedJsonCandidates(text: string): string[] {
+  const candidates: string[] = []
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch !== '{' && ch !== '[') {
+      i += 1
+      continue
+    }
+    const stack: string[] = [ch === '{' ? '}' : ']']
+    let inString = false
+    let escaped = false
+    let j = i + 1
+    for (; j < text.length && stack.length > 0; j += 1) {
+      const c = text[j]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (c === '\\') {
+          escaped = true
+        } else if (c === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (c === '"') {
+        inString = true
+      } else if (c === '{') {
+        stack.push('}')
+      } else if (c === '[') {
+        stack.push(']')
+      } else if (c === '}' || c === ']') {
+        if (stack[stack.length - 1] === c) {
+          stack.pop()
+        } else {
+          break
+        }
+      }
+    }
+    if (stack.length === 0) {
+      candidates.push(text.slice(i, j))
+      i = j
+    } else {
+      i += 1
+    }
+  }
+  return candidates
+}
+
+/**
+ * Extracts and validates strict JSON from model text (tolerating multiple markdown code fences
+ * such as plain ASCII tables before a ```json block, or leading/trailing prose around `{...}` / `[...]`).
  */
 export function extractStrictJson(
   raw: string,
@@ -34,32 +86,39 @@ export function extractStrictJson(
   const direct = tryParse(trimmed)
   if (direct) return direct
 
-  // 2. Strip ```json ... ``` or ``` ... ``` fences
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  if (fenceMatch?.[1]) {
-    const fenced = tryParse(fenceMatch[1].trim())
+  // 2. Scan ALL fenced code blocks: prioritize ```json blocks (last to first), then untagged ``` blocks
+  const jsonFences: string[] = []
+  const otherFences: string[] = []
+  const fenceRegex = /```([^\n`]*)\r?\n?([\s\S]*?)```/g
+  for (const m of trimmed.matchAll(fenceRegex)) {
+    const lang = (m[1] ?? '').trim().toLowerCase()
+    const body = (m[2] ?? '').trim()
+    if (!body) continue
+    if (lang === 'json' || lang === 'jsonc' || lang === 'json5') {
+      jsonFences.push(body)
+    } else {
+      otherFences.push(body)
+    }
+  }
+  for (let i = jsonFences.length - 1; i >= 0; i -= 1) {
+    const fenced = tryParse(jsonFences[i])
+    if (fenced) return fenced
+  }
+  for (let i = otherFences.length - 1; i >= 0; i -= 1) {
+    const fenced = tryParse(otherFences[i])
     if (fenced) return fenced
   }
 
-  // 3. Extract outermost {...} or [...]
-  const firstObj = trimmed.indexOf('{')
-  const firstArr = trimmed.indexOf('[')
-  let start = -1
-  let endChar = ''
-  if (firstArr !== -1 && (firstObj === -1 || firstArr < firstObj)) {
-    start = firstArr
-    endChar = ']'
-  } else if (firstObj !== -1) {
-    start = firstObj
-    endChar = '}'
-  }
-  if (start !== -1) {
-    const end = trimmed.lastIndexOf(endChar)
-    if (end > start) {
-      const sliced = tryParse(trimmed.slice(start, end + 1))
-      if (sliced) return sliced
+  // 3. Scan balanced {...} / [...] candidates, preferring the longest valid JSON payload
+  const balanced = scanBalancedJsonCandidates(trimmed)
+  let best: { ok: true; formatted: string; value: unknown; len: number } | null = null
+  for (const cand of balanced) {
+    const parsed = tryParse(cand)
+    if (parsed && (!best || cand.length >= best.len)) {
+      best = { ...parsed, len: cand.length }
     }
   }
+  if (best) return { ok: true, formatted: best.formatted, value: best.value }
 
   return { ok: false }
 }

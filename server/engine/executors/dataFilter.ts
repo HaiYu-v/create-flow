@@ -1,4 +1,4 @@
-import { parseBoundAgentTools } from '../../agent/index'
+import { extractStrictJson, parseBoundAgentTools } from '../../agent/index'
 import {
   collectStepMultimodalInputs,
   paramStr,
@@ -14,40 +14,56 @@ interface ParsedFilterReply {
   summary?: string
 }
 
+function toFilterReply(parsed: unknown): ParsedFilterReply | null {
+  if (Array.isArray(parsed)) {
+    return { passed: parsed, rejected: [] }
+  }
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>
+    if (Array.isArray(obj.passed)) {
+      return {
+        passed: obj.passed,
+        rejected: Array.isArray(obj.rejected) ? obj.rejected : [],
+        summary: typeof obj.summary === 'string' ? obj.summary.trim() : undefined,
+      }
+    }
+  }
+  return null
+}
+
 function tryExtractFilterJson(rawText: string): ParsedFilterReply | null {
   const trimmed = rawText.trim()
   if (!trimmed) return null
 
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
-  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed
-  const firstBrace = candidate.indexOf('{')
-  const lastBrace = candidate.lastIndexOf('}')
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    try {
-      const obj = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>
-      if (Array.isArray(obj.passed)) {
-        return {
-          passed: obj.passed,
-          rejected: Array.isArray(obj.rejected) ? obj.rejected : [],
-          summary: typeof obj.summary === 'string' ? obj.summary.trim() : undefined,
-        }
+  // 1. 优先扫描全部 ```json / ``` 代码块（从后往前，跳过前置非 JSON 文本代码块）
+  const jsonFences: string[] = []
+  const otherFences: string[] = []
+  for (const m of trimmed.matchAll(/```([^\n`]*)\r?\n?([\s\S]*?)```/g)) {
+    const lang = (m[1] ?? '').trim().toLowerCase()
+    const body = (m[2] ?? '').trim()
+    if (!body) continue
+    if (lang === 'json' || lang === 'jsonc' || lang === 'json5') {
+      jsonFences.push(body)
+    } else {
+      otherFences.push(body)
+    }
+  }
+  for (const list of [jsonFences, otherFences]) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      try {
+        const res = toFilterReply(JSON.parse(list[i]))
+        if (res) return res
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* ignore */
     }
   }
 
-  const firstArr = candidate.indexOf('[')
-  const lastArr = candidate.lastIndexOf(']')
-  if (firstArr >= 0 && lastArr > firstArr) {
-    try {
-      const arr = JSON.parse(candidate.slice(firstArr, lastArr + 1)) as unknown
-      if (Array.isArray(arr)) {
-        return { passed: arr, rejected: [] }
-      }
-    } catch {
-      /* ignore */
-    }
+  // 2. 兜底：使用通用严格 JSON 提取器扫描整段文本中的平衡 JSON 对象或数组
+  const extracted = extractStrictJson(trimmed)
+  if (extracted.ok) {
+    const res = toFilterReply(extracted.value)
+    if (res) return res
   }
   return null
 }

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList, X } from '@lucide/vue'
 import JsonTreeNode from '@/components/JsonTreeNode.vue'
 import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
+import { extractEmbeddedJson } from '@/utils/extractJson'
 
 const props = withDefaults(
   defineProps<{
@@ -34,13 +35,8 @@ const emit = defineEmits<{
 }>()
 
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
-  const raw = props.text.trim()
-  if (!raw || (raw[0] !== '{' && raw[0] !== '[')) return { ok: false }
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown }
-  } catch {
-    return { ok: false }
-  }
+  const extracted = extractEmbeddedJson(props.text)
+  return extracted.ok ? { ok: true, value: extracted.value } : { ok: false }
 })
 
 const viewMode = ref<'visual' | 'tree' | 'raw'>('visual')

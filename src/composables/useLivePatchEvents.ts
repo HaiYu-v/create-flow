@@ -2,6 +2,7 @@ import { onBeforeUnmount, watch } from 'vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
+import { extractEmbeddedJson } from '@/utils/extractJson'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -215,6 +216,11 @@ export function applyNodeWidgetPatches(
             if (typeof val !== 'string' || !val.trim()) continue
             let finalVal = val
             if (down.data.kind === 'json-preview') {
+              // 每次接收时自动从混杂文本中提取合法 JSON，确保 JSON 预览始终展示表格
+              const extractedIncoming = extractEmbeddedJson(val)
+              if (extractedIncoming.ok) {
+                finalVal = extractedIncoming.formatted
+              }
               const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
               if (cfgRaw) {
                 try {
@@ -228,7 +234,7 @@ export function applyNodeWidgetPatches(
                       ? cfg.selectedFields.map((f) => (typeof f === 'string' ? f.trim() : '')).filter(Boolean)
                       : []
                   if (lockedFields.length > 0) {
-                    const parsedVal = JSON.parse(val) as unknown
+                    const parsedVal = JSON.parse(finalVal) as unknown
                     if (Array.isArray(parsedVal)) {
                       const allowedTopKeys = new Set(lockedFields.map((f) => f.split('.')[0]))
                       let matchedAny = false
@@ -312,6 +318,12 @@ export function applyNodeWidgetPatches(
 
     if (p.key === '__PREVIEW_TEXT__') {
       let nextVal = p.value
+      if (target.data.kind === 'json-preview') {
+        const extractedIncoming = extractEmbeddedJson(nextVal)
+        if (extractedIncoming.ok) {
+          nextVal = extractedIncoming.formatted
+        }
+      }
       // 开启缓存模式的 JSON 预览收到实时推送时，对数组数据做增量合并去重，防止并发子智能体互相覆盖或空数组冲掉旧数据
       if (target.data.kind === 'json-preview' && target.data.widgets?.cacheMode === true) {
         const existingRaw = String(target.data.previewText ?? '').trim()

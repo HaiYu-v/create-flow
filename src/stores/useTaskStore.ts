@@ -10,6 +10,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
+import { extractEmbeddedJson } from '@/utils/extractJson'
 import {
   buildEffectiveShotCode,
   isShotRenderable,
@@ -135,7 +136,19 @@ export const useTaskStore = defineStore('task', () => {
         if (node.data.locked !== true) {
           let mutated = false
           if (event.outputs) {
-            node.data.outputs = { ...event.outputs }
+            if (node.data.kind === 'json-preview') {
+              const normalizedOutputs = { ...event.outputs }
+              for (const k of ['JSON', 'OUT', 'TEXT'] as const) {
+                const rawVal = normalizedOutputs[k]
+                if (typeof rawVal === 'string' && rawVal.trim()) {
+                  const ext = extractEmbeddedJson(rawVal)
+                  if (ext.ok) normalizedOutputs[k] = ext.formatted
+                }
+              }
+              node.data.outputs = normalizedOutputs
+            } else {
+              node.data.outputs = { ...event.outputs }
+            }
             mutated = true
           }
           if (event.previewUrl !== undefined) {
@@ -143,7 +156,12 @@ export const useTaskStore = defineStore('task', () => {
             mutated = true
           }
           if (event.previewText !== undefined) {
-            node.data.previewText = event.previewText
+            if (node.data.kind === 'json-preview' && event.previewText.trim()) {
+              const ext = extractEmbeddedJson(event.previewText)
+              node.data.previewText = ext.ok ? ext.formatted : event.previewText
+            } else {
+              node.data.previewText = event.previewText
+            }
             mutated = true
           }
           if (node.data.kind === 'storyboard' && event.outputs?.ITEMS_JSON) {

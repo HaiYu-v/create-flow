@@ -13,6 +13,7 @@ import {
   discoverDataSources,
   getByPath,
 } from '@/utils/jsonPreviewHelper'
+import { extractEmbeddedJson } from '@/utils/extractJson'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = defineProps<{
@@ -58,13 +59,8 @@ const previewText = computed(
 )
 
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
-  const raw = previewText.value.trim()
-  if (!raw || (raw[0] !== '{' && raw[0] !== '[')) return { ok: false }
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown }
-  } catch {
-    return { ok: false }
-  }
+  const extracted = extractEmbeddedJson(previewText.value)
+  return extracted.ok ? { ok: true, value: extracted.value } : { ok: false }
 })
 
 // AI preview table config modal (top-right button)
