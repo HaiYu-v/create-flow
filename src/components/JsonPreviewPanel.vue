@@ -30,6 +30,7 @@ const emit = defineEmits<{
   'update:visualConfig': [value: string]
   clear: []
   'delete-row': [payload: { sourcePath: string; origIndex: number }]
+  'delete-field': [payload: { sourcePath: string; field: string }]
 }>()
 
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
@@ -244,6 +245,7 @@ defineExpose({
       class="min-h-0 flex-1"
       @update:config-json="emit('update:visualConfig', $event)"
       @delete-row="emit('delete-row', $event)"
+      @delete-field="emit('delete-field', $event)"
       @preview-image="openLightbox"
       @preview-media="openMediaLightbox"
     />

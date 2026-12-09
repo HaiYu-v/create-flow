@@ -92,6 +92,45 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     const hasWritableJsonPreview = host.jsonPreviewTools.some((j) => !j.readOnly)
     const hasManageableJsonPreview = host.jsonPreviewTools.some((j) => !j.readOnly && j.canManage)
 
+    // 校验已锁定字段的 JSON 预览：禁止写入/新增未在 selectedFields 中定义的新字段
+    const validateLockedFields = (
+      target: { name: string; locked: boolean; visualConfig: string },
+      records: unknown[],
+    ): string | null => {
+      if (!target.locked || !target.visualConfig.trim()) return null
+      try {
+        const cfg = JSON.parse(target.visualConfig) as {
+          selectedFields?: unknown
+          fieldLabels?: Record<string, string>
+        }
+        if (!Array.isArray(cfg.selectedFields) || cfg.selectedFields.length === 0) return null
+        const lockedFields = cfg.selectedFields
+          .map((f) => (typeof f === 'string' ? f.trim() : ''))
+          .filter(Boolean)
+        if (lockedFields.length === 0) return null
+        const allowedTopKeys = new Set(lockedFields.map((f) => f.split('.')[0]))
+        const extraKeys = new Set<string>()
+        for (const item of records) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+          for (const k of Object.keys(item as Record<string, unknown>)) {
+            if (!allowedTopKeys.has(k)) extraKeys.add(k)
+          }
+        }
+        if (extraKeys.size > 0) {
+          const allowedDesc = lockedFields
+            .map((f) => {
+              const label = cfg.fieldLabels?.[f]?.trim()
+              return label ? `${f}(${label})` : f
+            })
+            .join('、')
+          return `JSON 预览「${target.name}」已锁定字段，禁止添加新字段（检测到未允许字段：${Array.from(extraKeys).join('、')}）。请严格只使用已锁定的字段：${allowedDesc}`
+        }
+      } catch {
+        /* ignore malformed visualConfig */
+      }
+      return null
+    }
+
     if (hasManageableJsonPreview) {
       tools.show_json_preview = tool({
         description:
@@ -118,6 +157,15 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             ok: false,
             error: 'data 必须是严格合法的 JSON 字符串（数组 [...] 或对象 {...}），请修正后重试',
           }
+        }
+        const checkItems = Array.isArray(parsed.value)
+          ? parsed.value
+          : parsed.value && typeof parsed.value === 'object'
+            ? Object.values(parsed.value as Record<string, unknown>).find((v) => Array.isArray(v))
+            : undefined
+        if (Array.isArray(checkItems)) {
+          const lockErr = validateLockedFields(target, checkItems)
+          if (lockErr) return { ok: false, error: lockErr }
         }
         target.content = parsed.formatted
         host.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', parsed.formatted)
@@ -326,6 +374,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           toAdd = items
         }
         if (toAdd.length === 0) return { ok: false, error: 'items 不能为空' }
+        const lockErr = validateLockedFields(target, toAdd)
+        if (lockErr) return { ok: false, error: lockErr }
 
         const { list, setList } = getArrayContainer(target)
         const next = [...list]
@@ -371,6 +421,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           if (!parsed.ok) return { ok: false, error: 'patch JSON 格式无效' }
           patchObj = parsed.value
         }
+        const lockErr = validateLockedFields(target, [patchObj])
+        if (lockErr) return { ok: false, error: lockErr }
         const { list, setList } = getArrayContainer(target)
         let hitIdx = -1
         if (index !== undefined) {

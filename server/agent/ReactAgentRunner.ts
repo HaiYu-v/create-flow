@@ -837,41 +837,8 @@ export class ReactAgentRunner {
         /* ignore */
       }
     }
-    if (j.readOnly) {
-      const roLines = [
-        `### JSON 预览 · ${j.name}`,
-        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**只读（仅可读取，禁止新增、修改或删除）**`,
-        `- **调用**：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
-      ]
-      if (j.usageNote) roLines.push(`- **使用备注**：${j.usageNote}`)
-      return roLines.join('\n')
-    }
-    if (!j.canManage) {
-      const appendOnlyLines = [
-        `### JSON 预览 · ${j.name}`,
-        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**仅允许预览与新增（未开启「管理」权限，禁止修改、删除、清空或覆写）**`,
-        `- **可用工具**：`,
-        `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
-        `  - 增量新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
-      ]
-      if (j.usageNote) appendOnlyLines.push(`- **使用备注**：${j.usageNote}`)
-      return appendOnlyLines.join('\n')
-    }
-    const details = [
-      `### JSON 预览 · ${j.name}`,
-      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；已开启「管理」权限，${j.locked ? '表格列配置已锁定（可增删改数据，不可修改列配置）' : '可增删改数据与修改表格列配置'}`,
-      `- **增量操作工具（优先使用，避免每次全量覆盖旧数据）**：`,
-      `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
-      `  - 新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
-      `  - 修改单条：\`update_json_preview_item({ previewName: "${j.name}", index? | matchField+matchValue, patch: {...}, replace? })\``,
-      `  - 删除记录：\`delete_json_preview_items({ previewName: "${j.name}", indices? | matchField+matchValue })\``,
-      `  - 清空全部：\`clear_json_preview({ previewName: "${j.name}" })\`（仅在需要清空重来时使用）`,
-      j.locked
-        ? `- **全量覆盖**：\`show_json_preview({ previewName: "${j.name}", data })\`（仅首次写入或需要整体替换时使用）。`
-        : `- **全量覆盖 / 列配置**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\`。`,
-    ]
-    if (j.usageNote) details.push(`- **使用备注**：${j.usageNote}`)
-    if (j.visualConfig) {
+    const appendVisualSchemaHint = (targetLines: string[]) => {
+      if (!j.visualConfig) return
       try {
         const cfg = JSON.parse(j.visualConfig) as {
           sourcePath?: string
@@ -886,12 +853,51 @@ export class ReactAgentRunner {
             const meta = [label, mode && mode !== 'auto' ? mode : ''].filter(Boolean).join('/')
             return meta ? `\`${f}\`(${meta})` : `\`${f}\``
           })
-          details.push(`- **表格列字段**：${cols.join('、')}${j.locked ? '（已锁定，请按此字段结构组织推送的数据）' : ''}`)
+          targetLines.push(
+            `- **表格列字段**：${cols.join('、')}${j.locked ? '（**已锁定**：写入/新增数据时只能使用这些字段名，严禁自行添加未定义的新字段）' : ''}`,
+          )
         }
       } catch {
         /* ignore */
       }
     }
+
+    if (j.readOnly) {
+      const roLines = [
+        `### JSON 预览 · ${j.name}`,
+        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**只读（仅可读取，禁止新增、修改或删除）**`,
+        `- **调用**：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+      ]
+      if (j.usageNote) roLines.push(`- **使用备注**：${j.usageNote}`)
+      return roLines.join('\n')
+    }
+    if (!j.canManage) {
+      const appendOnlyLines = [
+        `### JSON 预览 · ${j.name}`,
+        `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；**仅允许预览与新增（未开启「管理」权限，禁止修改、删除、清空或覆写）**${j.locked ? '；表格字段已锁定' : ''}`,
+        `- **可用工具**：`,
+        `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+        `  - 增量新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
+      ]
+      if (j.usageNote) appendOnlyLines.push(`- **使用备注**：${j.usageNote}`)
+      appendVisualSchemaHint(appendOnlyLines)
+      return appendOnlyLines.join('\n')
+    }
+    const details = [
+      `### JSON 预览 · ${j.name}`,
+      `- **状态**：${curCount !== null ? `当前已有 **${curCount}** 条记录` : '当前为空'}；已开启「管理」权限，${j.locked ? '表格列配置已锁定（可增删改数据，不可修改列配置，也不可新增未定义字段）' : '可增删改数据与修改表格列配置'}`,
+      `- **增量操作工具（优先使用，避免每次全量覆盖旧数据）**：`,
+      `  - 查看现有记录：\`get_json_preview({ previewName: "${j.name}", startIndex?, endIndex? })\``,
+      `  - 新增记录：\`add_json_preview_items({ previewName: "${j.name}", items: [...], insertAt? })\``,
+      `  - 修改单条：\`update_json_preview_item({ previewName: "${j.name}", index? | matchField+matchValue, patch: {...}, replace? })\``,
+      `  - 删除记录：\`delete_json_preview_items({ previewName: "${j.name}", indices? | matchField+matchValue })\``,
+      `  - 清空全部：\`clear_json_preview({ previewName: "${j.name}" })\`（仅在需要清空重来时使用）`,
+      j.locked
+        ? `- **全量覆盖**：\`show_json_preview({ previewName: "${j.name}", data })\`（仅首次写入或需要整体替换时使用）。`
+        : `- **全量覆盖 / 列配置**：\`show_json_preview({ previewName: "${j.name}", data, visualConfig? })\` / \`configure_json_preview({ previewName: "${j.name}", sourcePath?, selectedFields?, fieldLabels?, fieldModes?, alignX?, alignY? })\`。`,
+    ]
+    if (j.usageNote) details.push(`- **使用备注**：${j.usageNote}`)
+    appendVisualSchemaHint(details)
     return details.join('\n')
   }
 

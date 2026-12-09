@@ -69,6 +69,7 @@ const emit = defineEmits<{
   (e: 'preview-image', url: string): void
   (e: 'preview-media', payload: { kind: 'image' | 'video' | 'audio'; url: string }): void
   (e: 'delete-row', payload: { sourcePath: string; origIndex: number }): void
+  (e: 'delete-field', payload: { sourcePath: string; field: string }): void
 }>()
 
 const settings = useSettingsStore()
@@ -217,12 +218,66 @@ const flatSampleItems = computed<Record<string, unknown>[]>(() => {
   })
 })
 
+const pickerFields = computed<string[]>(() => {
+  const configured = Array.isArray(config.value.selectedFields)
+    ? config.value.selectedFields.filter(Boolean)
+    : []
+  if (fieldsLocked.value && configured.length > 0) {
+    return configured
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const f of configured) {
+    if (!seen.has(f)) {
+      seen.add(f)
+      out.push(f)
+    }
+  }
+  for (const f of allFields.value) {
+    if (f && !seen.has(f)) {
+      seen.add(f)
+      out.push(f)
+    }
+  }
+  return out
+})
+
 const selectedFields = computed<string[]>(() => {
+  const configured = Array.isArray(config.value.selectedFields)
+    ? config.value.selectedFields.filter(Boolean)
+    : []
+  // 锁定字段时严格只展示已锁定列，绝不因新数据出现未知键而回退/自动添加新字段
+  if (fieldsLocked.value && configured.length > 0) {
+    return configured
+  }
   const available = new Set(allFields.value)
-  const saved = config.value.selectedFields?.filter((f) => available.has(f))
-  if (saved && saved.length > 0) return saved
+  const saved = configured.filter((f) => available.has(f))
+  if (saved.length > 0) return saved
+  if (configured.length > 0) return configured
   return pickDefaultFields(allFields.value, flatSampleItems.value, 5)
 })
+
+function deleteField(field: string) {
+  if (fieldsLocked.value) return
+  const nextSelected = selectedFields.value.filter((f) => f !== field)
+  const nextLabels = { ...(config.value.fieldLabels ?? {}) }
+  delete nextLabels[field]
+  const nextModes = { ...(config.value.fieldModes ?? {}) }
+  delete nextModes[field]
+  const nextWidths = { ...(config.value.colWidths ?? {}) }
+  delete nextWidths[field]
+  const nextSorts = (config.value.sorts ?? []).filter((s) => s.field !== field)
+  saveConfig({
+    selectedFields: nextSelected,
+    fieldLabels: nextLabels,
+    fieldModes: nextModes,
+    colWidths: nextWidths,
+    sorts: nextSorts,
+  })
+  if (props.deletable && activeSource.value) {
+    emit('delete-field', { sourcePath: activeSource.value.path, field })
+  }
+}
 
 function isFieldSelected(field: string): boolean {
   return selectedFields.value.includes(field)
@@ -893,7 +948,7 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
         </button>
 
         <button
-          v-if="allFields.length > 0"
+          v-if="pickerFields.length > 0"
           type="button"
           class="inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[9px] transition"
           :class="
@@ -901,23 +956,23 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               ? 'bg-accent/15 text-accent-hi'
               : 'bg-ui-900/70 text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
           "
-          title="选择要显示的表格列、自定义列名与渲染方式"
+          title="选择要显示的表格列、自定义列名、删除字段与渲染方式"
           @click.stop="showFieldPicker = !showFieldPicker"
         >
           <SlidersHorizontal :size="9" />
-          <span>字段 {{ selectedFields.length }}/{{ allFields.length }}</span>
+          <span>字段 {{ selectedFields.length }}/{{ pickerFields.length }}</span>
         </button>
       </div>
     </div>
 
-    <!-- 字段选择面板（勾选列 + 自定义列名 + 渲染方式） -->
+    <!-- 字段选择面板（勾选列 + 自定义列名 + 渲染方式 + 删除字段） -->
     <div
-      v-if="showFieldPicker && allFields.length > 0"
+      v-if="showFieldPicker && pickerFields.length > 0"
       class="shrink-0 border-b border-line bg-ui-900/85 px-2 py-1.5"
     >
       <div class="mb-1 flex items-center justify-between text-[9px] text-ui-500">
         <span :class="fieldsLocked ? 'text-warn' : ''">
-          {{ fieldsLocked ? '表格配置已锁定，解锁后可修改字段' : '勾选列 · 可自定义列名称 · 点击标签切换预览类型' }}
+          {{ fieldsLocked ? '表格配置已锁定，解锁后可修改或删除字段' : '勾选列 · 可自定义列名称 · 点击标签切换预览类型' }}
         </span>
         <div class="flex items-center gap-1.5">
           <button
@@ -940,7 +995,7 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
       </div>
       <div class="max-h-[132px] space-y-0.5 overflow-y-auto pr-0.5">
         <div
-          v-for="field in allFields"
+          v-for="field in pickerFields"
           :key="field"
           class="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--overlay-hover)]"
           :class="fieldsLocked ? 'opacity-70' : ''"
@@ -985,6 +1040,16 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
             @click.stop="cycleFieldMode(field)"
           >
             {{ FIELD_MODE_LABELS[fieldModeOf(field)] }}
+          </button>
+
+          <button
+            type="button"
+            class="flex size-[18px] shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger disabled:cursor-not-allowed disabled:opacity-35"
+            :disabled="fieldsLocked"
+            :title="fieldsLocked ? '已锁定，解锁后可删除字段' : `删除字段「${field}」`"
+            @click.stop="deleteField(field)"
+          >
+            <Trash2 :size="10" />
           </button>
         </div>
       </div>

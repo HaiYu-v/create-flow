@@ -99,11 +99,53 @@ function updateNodeJsonData(nextText: string) {
       ...(prevOut.TEXT !== undefined ? { TEXT: nextText } : {}),
     },
   }
+  graph.touch()
 }
 
 function handleClearData() {
   updateNodeJsonData('')
+  graph.touch()
   toast.push('info', '已清空 JSON 预览数据')
+}
+
+function deletePathFromObject(obj: Record<string, unknown>, fieldPath: string) {
+  const segs = fieldPath.split('.').filter(Boolean)
+  if (segs.length === 0) return
+  if (segs.length === 1) {
+    delete obj[segs[0]]
+    return
+  }
+  let cur: unknown = obj
+  for (let i = 0; i < segs.length - 1; i += 1) {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return
+    cur = (cur as Record<string, unknown>)[segs[i]]
+  }
+  if (cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    delete (cur as Record<string, unknown>)[segs[segs.length - 1]]
+  }
+}
+
+function handleDeleteField(payload: { sourcePath: string; field: string }) {
+  if (!parsedJson.value.ok || !payload.field) return
+  const cloned = JSON.parse(JSON.stringify(parsedJson.value.value)) as unknown
+  let targetArr: unknown = cloned
+  if (payload.sourcePath) {
+    for (const seg of payload.sourcePath.split('.')) {
+      if (targetArr && typeof targetArr === 'object' && seg in (targetArr as Record<string, unknown>)) {
+        targetArr = (targetArr as Record<string, unknown>)[seg]
+      } else {
+        targetArr = null
+        break
+      }
+    }
+  }
+  if (!Array.isArray(targetArr)) return
+  for (const row of targetArr) {
+    if (row && typeof row === 'object' && !Array.isArray(row)) {
+      deletePathFromObject(row as Record<string, unknown>, payload.field)
+    }
+  }
+  updateNodeJsonData(JSON.stringify(cloned, null, 2))
 }
 
 function handleDeleteRow(payload: { sourcePath: string; origIndex: number }) {
@@ -269,6 +311,7 @@ async function submitAiPreviewConfig() {
           @update:visual-config="visualConfig = $event"
           @clear="handleClearData"
           @delete-row="handleDeleteRow"
+          @delete-field="handleDeleteField"
         />
       </div>
 
