@@ -309,18 +309,16 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const pairKey = parentSessionId ? `${step.id}::${parentSessionId}` : ''
   const cachedBinding = pairKey ? boundChildSessionMap.get(pairKey) : undefined
 
-  // 父节点未切换会话时始终复用同一会话；仅当父节点切换了新会话 ID 时才切换对应子会话
+  // 只要有父会话 ID，就严格按 `sub-<子节点>-<父会话>` 一一绑定：
+  // 父节点未切换会话时复用同一子会话；父节点切到新会话时必定对应新的子会话 ID（前端自动开新会话并切换）
   const targetSessionId = parentSessionId
-    ? cachedBinding?.sessionId ||
-      sessions.find((s) => s.id === `sub-${step.id}-${parentSessionId}`)?.id ||
-      (sessions.length <= 1 && (sessions[0]?.messages?.length ?? 0) === 0 && sessions[0]?.id
-        ? sessions[0].id
-        : `sub-${step.id}-${parentSessionId}`)
+    ? cachedBinding?.sessionId || `sub-${step.id}-${parentSessionId}`
     : activeId || sessions[0]?.id || `sess-${step.id}`
 
   const activeSession =
     sessions.find((s) => s.id === targetSessionId) ??
     (!parentSessionId ? sessions[0] : undefined)
+  const isFreshSubSession = Boolean(parentSessionId && !cachedBinding && !activeSession)
 
   const boundTools = parseBoundAgentTools(step)
   const mm = collectStepMultimodalInputs(step, resolvedInputs, boundTools)
@@ -401,7 +399,8 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         nodeId: step.id,
         nodeTitle: step.title,
         sessionId: targetSessionId,
-        sessionTitle: activeSession?.title || '会话 1',
+        sessionTitle: activeSession?.title || `会话 ${Math.max(1, sessions.length + (isFreshSubSession ? 1 : 0))}`,
+        ...(isFreshSubSession ? { resetSessionHistory: true } : {}),
         message: mm.prompt,
         history: historyWithMemory,
         summary: activeSession?.summary,

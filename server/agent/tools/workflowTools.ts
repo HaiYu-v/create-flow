@@ -651,12 +651,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${message.slice(0, 120)}`)
         try {
           const forwarded = { ...parseCachedStepInputs(target.step), ...host.getForwardedInputs(target.nodeId) }
+          const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           const callStep: PlanStep = {
             ...target.step,
             params: {
               ...target.step.params,
               __subAgentDepth: currentDepth + 1,
               __peerSenderName: senderName,
+              ...(senderSid ? { __parentSessionId: senderSid } : {}),
             },
           }
           const promptKey = target.inputPorts?.find((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')?.id ?? 'prompt'

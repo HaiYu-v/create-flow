@@ -100,6 +100,7 @@ export function applyNodeWidgetPatches(
         let activeId = String(target.data.widgets?.activeSessionId ?? '')
         let targetIdx = -1
 
+        let nextActiveSessionId = ''
         if (reqSessionId) {
           targetIdx = sessions.findIndex((s) => s.id === reqSessionId)
           if (targetIdx < 0) {
@@ -119,14 +120,14 @@ export function applyNodeWidgetPatches(
             }
           }
           if (activeId !== reqSessionId) {
-            graph.updateWidget(p.nodeId, 'activeSessionId', reqSessionId)
+            nextActiveSessionId = reqSessionId
           }
         } else {
           if (sessions.length === 0) {
             const defId = `sess-${Date.now().toString(36)}`
             sessions = [{ id: defId, title: '会话 1', messages: [], createdAt: Date.now() }]
             activeId = defId
-            graph.updateWidget(p.nodeId, 'activeSessionId', defId)
+            nextActiveSessionId = defId
           }
           targetIdx = Math.max(
             0,
@@ -169,6 +170,9 @@ export function applyNodeWidgetPatches(
           idx === targetIdx ? { ...s, messages: nextMsgs } : s,
         )
         graph.updateWidget(p.nodeId, 'sessionsJson', JSON.stringify(nextSessions))
+        if (nextActiveSessionId) {
+          graph.updateWidget(p.nodeId, 'activeSessionId', nextActiveSessionId)
+        }
       } catch {
         /* ignore malformed chat msg patch */
       }

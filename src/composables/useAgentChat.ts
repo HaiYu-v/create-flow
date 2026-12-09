@@ -263,7 +263,13 @@ export function useAgentChat(props: UseAgentChatProps) {
     })
     if (!ok) return
     void resetAgentSession(settings.normalizedUrl, cur.id).catch(() => {})
-    updateActiveSession((s) => ({ ...s, messages: [], summary: undefined }))
+    // 清空后换一个全新会话 ID，确保后续给子智能体发消息时子智能体也同步开新会话
+    const freshId = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const nextList = sessions.value.map((s) =>
+      s.id === cur.id ? { ...s, id: freshId, messages: [], summary: undefined } : s,
+    )
+    persistSessions(nextList)
+    activeSessionId.value = freshId
     summaryExpanded.value = false
     toast.push('info', '已清空当前会话记录')
   }
