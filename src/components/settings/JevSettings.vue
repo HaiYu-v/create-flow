@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { Copy, Eye, EyeOff, GitFork, Layers, Pencil, Plus, Trash2 } from '@lucide/vue'
+import JevRuleEditor from '@/components/common/JevRuleEditor.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateJevRule } from '@/services/agentApi'
 import { useCredentialStore } from '@/stores/useCredentialStore'
@@ -117,17 +118,6 @@ function modeLabel(m: JevJudgeTemplate['mode']): string {
   return '打分'
 }
 
-const MODE_OPTIONS = [
-  { label: '打分', value: 'score' },
-  { label: '选项', value: 'choice' },
-  { label: '多维', value: 'multi' },
-]
-
-const DIM_TYPE_OPTIONS = [
-  { label: '打分', value: 'score' },
-  { label: '选项', value: 'choice' },
-]
-
 const templates = computed(() => settings.jevConfig.templates ?? [])
 const editingTpl = ref<JevJudgeTemplate | null>(null)
 const isCreatingNew = ref(false)
@@ -192,6 +182,7 @@ const SCORE_SCALES: Record<3 | 5 | 10, string[]> = {
   ],
   10: Array.from({ length: 10 }, (_, i) => `${i + 1}分`),
 }
+const DEFAULT_SCORE_LEVELS = SCORE_SCALES[5]
 
 function makeDefaultDimension(idx: number): JevTemplateQuestion {
   return {
@@ -263,69 +254,6 @@ function duplicateTemplate(tpl: JevJudgeTemplate) {
 
 function cancelEditTemplate() {
   editingTpl.value = null
-}
-
-function applyDraftScale(n: 3 | 5 | 10) {
-  if (!editingTpl.value) return
-  editingTpl.value.maxScore = n
-  editingTpl.value.levels = [...SCORE_SCALES[n]]
-  editingTpl.value.minScore = n === 3 ? 2 : n === 5 ? 3.5 : 7
-}
-
-function addDraftChoice() {
-  if (!editingTpl.value) return
-  const list = editingTpl.value.criteria ?? []
-  list.push({ key: `option_${list.length + 1}`, description: '' })
-  editingTpl.value.criteria = list
-}
-
-function removeDraftChoice(idx: number) {
-  if (!editingTpl.value?.criteria || editingTpl.value.criteria.length <= 2) return
-  editingTpl.value.criteria.splice(idx, 1)
-}
-
-function addDraftLevel() {
-  if (!editingTpl.value) return
-  const list = editingTpl.value.levels ?? []
-  list.push(`${list.length + 1}分：`)
-  editingTpl.value.levels = list
-  editingTpl.value.maxScore = list.length
-}
-
-function removeDraftLevel(idx: number) {
-  if (!editingTpl.value?.levels || editingTpl.value.levels.length <= 2) return
-  editingTpl.value.levels.splice(idx, 1)
-  editingTpl.value.maxScore = editingTpl.value.levels.length
-  if ((editingTpl.value.minScore ?? 1) > editingTpl.value.levels.length) {
-    editingTpl.value.minScore = editingTpl.value.levels.length
-  }
-}
-
-function addDraftDimension() {
-  if (!editingTpl.value) return
-  const list = editingTpl.value.questions ?? []
-  list.push(makeDefaultDimension(list.length + 1))
-  editingTpl.value.questions = list
-}
-
-function removeDraftDimension(idx: number) {
-  if (!editingTpl.value?.questions || editingTpl.value.questions.length <= 1) return
-  editingTpl.value.questions.splice(idx, 1)
-}
-
-function onDimensionTypeChange(q: JevTemplateQuestion, nextType: 'choice' | 'score') {
-  q.type = nextType
-  if (nextType === 'choice' && (!q.criteria || q.criteria.length < 2)) {
-    q.criteria = [
-      { key: '通过', description: '符合要求' },
-      { key: '不通过', description: '不符合要求' },
-    ]
-    q.passValues = ['通过']
-  }
-  if (nextType === 'score' && (!q.levels || q.levels.length < 2)) {
-    q.levels = [...SCORE_SCALES[5]]
-    q.minScore = 3.2
-  }
 }
 
 function saveEditingTemplate() {
@@ -625,209 +553,43 @@ function templateSummary(tpl: JevJudgeTemplate): string {
           </div>
         </template>
 
-        <div v-if="editingTpl" class="max-h-[70vh] space-y-3 overflow-y-auto pr-1 pt-1">
-          <!-- 基本信息：名称 + 模式 -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="space-y-1">
-              <label class="text-[11px] text-ui-300">模板名称</label>
-              <a-input
-                v-model:value="editingTpl.name"
-                size="small"
-                placeholder="例如：纪录片素材质检"
-              />
-            </div>
-            <div class="space-y-1">
-              <label class="text-[11px] text-ui-300">判断模式</label>
-              <a-segmented
-                v-model:value="editingTpl.mode"
-                :options="MODE_OPTIONS"
-                size="small"
-                block
-              />
-            </div>
-          </div>
-
-          <!-- 非多维模式：单问题 -->
-          <div v-if="editingTpl.mode !== 'multi'" class="space-y-1">
-            <label class="text-[11px] text-ui-300">判断问题</label>
-            <a-textarea
-              v-model:value="editingTpl.instructions"
-              :auto-size="{ minRows: 2, maxRows: 4 }"
+        <div v-if="editingTpl" class="max-h-[70vh] space-y-2.5 overflow-y-auto pr-1 pt-1">
+          <!-- 模板名称 -->
+          <div class="space-y-1">
+            <label class="text-[11px] text-ui-300">模板名称</label>
+            <a-input
+              v-model:value="editingTpl.name"
               size="small"
-              placeholder="输入判断标准"
+              placeholder="例如：纪录片素材质检"
             />
           </div>
 
-          <!-- 选项模式 -->
-          <div v-if="editingTpl.mode === 'choice'" class="space-y-1.5">
-            <label class="text-[11px] text-ui-300">选项列表</label>
-            <div
-              v-for="(opt, idx) in editingTpl.criteria"
-              :key="idx"
-              class="flex items-center gap-1.5"
-            >
-              <div class="w-28 shrink-0">
-                <a-input v-model:value="opt.key" size="small" placeholder="选项名" />
-              </div>
-              <div class="min-w-0 flex-1">
-                <a-input v-model:value="opt.description" size="small" placeholder="判定说明" />
-              </div>
-              <button
-                v-if="(editingTpl.criteria?.length ?? 0) > 2"
-                type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger"
-                @click="removeDraftChoice(idx)"
-              >
-                <Trash2 :size="12" />
-              </button>
-            </div>
-            <a-button size="small" type="dashed" block @click="addDraftChoice">添加选项</a-button>
-          </div>
+          <!-- 共用 Jev 规则配置器（与画布 Jev 判断节点完全一致） -->
+          <JevRuleEditor
+            :mode="editingTpl.mode === 'choice' ? 'choice' : editingTpl.mode === 'multi' ? 'multi' : 'score'"
+            :instructions="editingTpl.instructions ?? ''"
+            :max-score="editingTpl.maxScore ?? editingTpl.levels?.length ?? 5"
+            :min-score="editingTpl.minScore ?? 3.5"
+            :levels="editingTpl.levels ?? DEFAULT_SCORE_LEVELS"
+            :criteria="editingTpl.criteria ?? []"
+            :questions="editingTpl.questions ?? []"
+            :threshold="editingTpl.threshold ?? 0.7"
+            :top-k="editingTpl.topK ?? 0"
+            @update:mode="(v) => { if (editingTpl) editingTpl.mode = v }"
+            @update:instructions="(v) => { if (editingTpl) editingTpl.instructions = v }"
+            @update:max-score="(v) => { if (editingTpl) editingTpl.maxScore = v }"
+            @update:min-score="(v) => { if (editingTpl) editingTpl.minScore = v }"
+            @update:levels="(v) => { if (editingTpl) editingTpl.levels = v }"
+            @update:criteria="(v) => { if (editingTpl) editingTpl.criteria = v }"
+            @update:questions="(v) => { if (editingTpl) editingTpl.questions = v }"
+            @update:threshold="(v) => { if (editingTpl) editingTpl.threshold = v }"
+            @update:top-k="(v) => { if (editingTpl) editingTpl.topK = v }"
+          />
 
-          <!-- 打分模式：满分基准 + 评分分档 + 及格分 -->
-          <div v-else-if="editingTpl.mode !== 'multi'" class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <label class="text-[11px] text-ui-300">满分基准</label>
-                <a-input-number
-                  v-model:value="editingTpl.maxScore"
-                  :min="2"
-                  :max="1000"
-                  :step="1"
-                  size="small"
-                  class="mono w-16"
-                />
-              </div>
-              <div class="flex items-center gap-1">
-                <a-button size="small" type="text" @click="applyDraftScale(3)">3分</a-button>
-                <a-button size="small" type="text" @click="applyDraftScale(5)">5分</a-button>
-                <a-button size="small" type="text" @click="applyDraftScale(10)">10分</a-button>
-                <a-button size="small" type="link" @click="addDraftLevel">加一档</a-button>
-              </div>
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <div
-                v-for="(_, idx) in editingTpl.levels"
-                :key="idx"
-                class="flex items-center gap-1.5"
-              >
-                <span class="mono flex h-6 w-8 shrink-0 items-center justify-center rounded-md bg-accent/15 text-[10.5px] font-medium text-accent-hi">
-                  {{ idx + 1 }}分
-                </span>
-                <a-input
-                  v-model:value="editingTpl.levels![idx]"
-                  size="small"
-                  class="min-w-0 flex-1"
-                  :placeholder="`第 ${idx + 1} 档评分标准`"
-                />
-                <button
-                  type="button"
-                  class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
-                  :disabled="(editingTpl.levels?.length ?? 0) <= 2"
-                  @click="removeDraftLevel(idx)"
-                >
-                  <Trash2 :size="12" />
-                </button>
-              </div>
-            </div>
-            <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1.5">
-              <span class="shrink-0 text-[11px] text-ui-400">及格分</span>
-              <a-slider
-                v-model:value="editingTpl.minScore"
-                :min="0"
-                :max="Math.max(2, editingTpl.maxScore ?? editingTpl.levels?.length ?? 5)"
-                :step="(editingTpl.maxScore ?? 5) >= 20 ? 0.5 : 0.1"
-                class="my-0 flex-1"
-              />
-              <span class="mono w-16 shrink-0 text-right text-[11px] text-ui-200">
-                ≥ {{ editingTpl.minScore ?? 3.5 }} / {{ Math.max(2, editingTpl.maxScore ?? editingTpl.levels?.length ?? 5) }}
-              </span>
-            </div>
-          </div>
-
-          <!-- 多维模式：综合及格分 + 质检维度 -->
-          <div v-else class="space-y-2">
-            <div class="flex items-center gap-2 rounded-lg bg-[var(--overlay-faint)] px-2.5 py-1.5">
-              <span class="shrink-0 text-[11px] text-ui-400">综合及格分</span>
-              <a-slider
-                v-model:value="editingTpl.threshold"
-                :min="0"
-                :max="1"
-                :step="0.05"
-                class="my-0 flex-1"
-              />
-              <span class="mono w-12 shrink-0 text-right text-[11px] text-ui-200">
-                ≥ {{ Math.round((editingTpl.threshold ?? 0.7) * 100) }}分
-              </span>
-            </div>
-            <div class="flex items-center justify-between">
-              <label class="text-[11px] text-ui-300">质检维度（{{ editingTpl.questions?.length ?? 0 }}）</label>
-              <a-button size="small" type="link" @click="addDraftDimension">添加维度</a-button>
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <div
-                v-for="(q, idx) in editingTpl.questions"
-                :key="idx"
-                class="space-y-1.5 rounded-lg bg-[var(--overlay-faint)] p-2"
-              >
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <a-input
-                    v-model:value="q.label"
-                    size="small"
-                    class="min-w-[120px] flex-1"
-                    placeholder="维度名称"
-                  />
-                  <a-segmented
-                    :value="q.type === 'score' ? 'score' : 'choice'"
-                    :options="DIM_TYPE_OPTIONS"
-                    size="small"
-                    @update:value="(v: 'choice' | 'score') => onDimensionTypeChange(q, v)"
-                  />
-                  <div class="flex items-center gap-1 text-[10.5px] text-ui-400">
-                    <span>权重</span>
-                    <a-input-number v-model:value="q.weight" :min="1" :max="10" size="small" class="w-12" />
-                  </div>
-                  <button
-                    type="button"
-                    class="flex h-6 shrink-0 items-center justify-center rounded-md px-2 text-[10.5px] transition"
-                    :class="
-                      q.required !== false
-                        ? 'bg-accent/20 text-accent-hi'
-                        : 'bg-[var(--overlay-soft)] text-ui-400'
-                    "
-                    @click="q.required = q.required === false"
-                  >
-                    必过
-                  </button>
-                  <button
-                    type="button"
-                    class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-500 transition hover:text-danger disabled:opacity-30"
-                    :disabled="(editingTpl.questions?.length ?? 0) <= 1"
-                    @click="removeDraftDimension(idx)"
-                  >
-                    <Trash2 :size="12" />
-                  </button>
-                </div>
-                <a-textarea
-                  v-model:value="q.instructions"
-                  :auto-size="{ minRows: 1, maxRows: 3 }"
-                  size="small"
-                  placeholder="输入该维度的判定标准"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- 弹窗底部：批量 Top N + 取消/保存 -->
-          <div class="flex items-center justify-between pt-2">
-            <div class="flex items-center gap-1.5 text-[11px] text-ui-400">
-              <span>批量 Top N</span>
-              <a-input-number v-model:value="editingTpl.topK" :min="0" :max="100" size="small" class="w-16" />
-            </div>
-            <div class="flex gap-1.5">
-              <a-button size="small" @click="cancelEditTemplate">取消</a-button>
-              <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
-            </div>
+          <!-- 弹窗底部：取消/保存 -->
+          <div class="flex justify-end gap-1.5 pt-2">
+            <a-button size="small" @click="cancelEditTemplate">取消</a-button>
+            <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
           </div>
         </div>
       </a-modal>
