@@ -203,7 +203,13 @@ export function applyNodeWidgetPatches(
             if (inactive.has(outKey)) continue
             const down = graph.nodes.find((n) => n.id === edge.target)
             if (!down) continue
-            if (down.data.kind !== 'json-preview' && down.data.kind !== 'preview') continue
+            if (
+              down.data.kind !== 'json-preview' &&
+              down.data.kind !== 'json-cache' &&
+              down.data.kind !== 'preview'
+            ) {
+              continue
+            }
             const val =
               outMap[outKey] ??
               outMap.OUT ??
@@ -214,7 +220,7 @@ export function applyNodeWidgetPatches(
               outMap.AUDIO
             if (typeof val !== 'string' || !val.trim()) continue
             let finalVal = val
-            if (down.data.kind === 'json-preview') {
+            if (down.data.kind === 'json-preview' || down.data.kind === 'json-cache') {
               const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
               if (cfgRaw) {
                 try {
@@ -259,6 +265,30 @@ export function applyNodeWidgetPatches(
                   }
                 } catch {
                   /* ignore non-json or malformed config */
+                }
+              }
+              // 数据缓存节点：保留已有缓存并增量追加新数组项（去重），绝不清空旧数据
+              if (down.data.kind === 'json-cache') {
+                const existingRaw = String(down.data.previewText ?? '').trim()
+                if (existingRaw) {
+                  try {
+                    const existingParsed = JSON.parse(existingRaw) as unknown
+                    const incomingParsed = JSON.parse(finalVal) as unknown
+                    if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
+                      const seen = new Set(existingParsed.map((x) => JSON.stringify(x)))
+                      const merged = [...existingParsed]
+                      for (const item of incomingParsed) {
+                        const key = JSON.stringify(item)
+                        if (!seen.has(key)) {
+                          seen.add(key)
+                          merged.push(item)
+                        }
+                      }
+                      finalVal = JSON.stringify(merged, null, 2)
+                    }
+                  } catch {
+                    /* fallback to finalVal */
+                  }
                 }
               }
             }

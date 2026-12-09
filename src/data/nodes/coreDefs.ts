@@ -1,5 +1,6 @@
 import {
   Braces,
+  Database,
   Eye,
   Group,
   Image as ImageIcon,
@@ -101,6 +102,26 @@ export const CORE_NODE_DEFS = {
     outputs: [
       { id: 'OUT', label: '输出', type: 'TEXT' },
       { id: 'JSON_PREVIEW_TOOL', label: 'JSON 预览工具', type: 'TOOL', placement: 'top' },
+      { id: 'VISUAL_CONFIG', label: '表格配置', type: 'CONFIG', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'visualConfig', label: '视图配置', kind: 'textarea', rows: 2, default: '' },
+    ],
+  },
+  'json-cache': {
+    kind: 'json-cache',
+    title: '数据缓存',
+    typeName: 'JsonCache',
+    category: 'output',
+    icon: Database,
+    description: '基于 JSON 预览的持久缓存节点：启动流水线或上游重新运行时不会清空已有数据，数组数据自动增量追加并去重，支持表格可视化与智能体工具读写。',
+    width: 380,
+    inputs: [
+      { id: 'in', label: '输入', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'OUT', label: '输出', type: 'TEXT' },
+      { id: 'JSON_PREVIEW_TOOL', label: '数据缓存工具', type: 'TOOL', placement: 'top' },
       { id: 'VISUAL_CONFIG', label: '表格配置', type: 'CONFIG', placement: 'top' },
     ],
     widgets: [

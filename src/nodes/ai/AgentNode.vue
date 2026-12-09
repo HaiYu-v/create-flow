@@ -22,7 +22,7 @@ const requiresJsonOutput = computed(() =>
   graph.edges.some((e) => {
     if (e.source !== props.id) return false
     const target = graph.nodes.find((n) => n.id === e.target)
-    return target?.data.kind === 'json-preview' && e.targetHandle !== 'visualConfig'
+    return (target?.data.kind === 'json-preview' || target?.data.kind === 'json-cache') && e.targetHandle !== 'visualConfig'
   }),
 )
 </script>

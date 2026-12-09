@@ -97,7 +97,7 @@ export function useReactNode(
       if (PURE_DATA_KINDS.has(node.data.kind) || seen.has(node.id)) return
       seen.add(node.id)
       let isLocked = node.data.locked === true
-      if (!isLocked && node.data.kind === 'json-preview') {
+      if (!isLocked && (node.data.kind === 'json-preview' || node.data.kind === 'json-cache')) {
         const rawCfg = String(node.data.widgets?.visualConfig ?? '')
         if (rawCfg.trim()) {
           try {
@@ -216,7 +216,7 @@ export function useReactNode(
     if (kind === 'douyin-cli') return 'bg-pink-500/15 text-pink-300'
     if (kind === 'shell-cli') return 'bg-emerald-500/15 text-emerald-300'
     if (kind === 'web-search') return 'bg-sky-500/15 text-sky-300'
-    if (kind === 'json-preview') return 'bg-teal-500/15 text-teal-300'
+    if (kind === 'json-preview' || kind === 'json-cache') return 'bg-teal-500/15 text-teal-300'
     if (kind === 'vector-kb') return 'bg-indigo-500/15 text-indigo-300'
     if (kind === 'api-request') return 'bg-emerald-500/15 text-emerald-300'
     return 'bg-sky-500/15 text-sky-300'

@@ -75,6 +75,7 @@ export const canvasNodeTypes = {
   'prompt-template': markRaw(PromptTemplateNode),
   preview: markRaw(PreviewNode),
   'json-preview': markRaw(JsonPreviewNode),
+  'json-cache': markRaw(JsonPreviewNode),
   'save-file': markRaw(SaveFileNode),
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
