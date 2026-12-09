@@ -68,7 +68,7 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
   const strategyHints: string[] = []
   if (hasPyTool && hasJevTool) {
     strategyHints.push(
-      '你同时连入了「Python 脚本」和「Jev 判断」工具：建议采用两层漏斗——先用 Python 脚本做快速硬指标过滤（如分辨率、文件完整性、字段非空、去重），再将初筛通过的候选列表传给 `jev_judge` 做多模态视觉/语义质量评估与按分排序。',
+      '你同时连入了「Python 脚本」和「Jev 判断」工具：建议采用两层漏斗——先用 Python 脚本做快速硬指标过滤（如分辨率、文件完整性、字段非空、去重），再将初筛通过的完整候选对象列表传给 `jev_judge` 做多模态视觉/语义质量评估与按分排序。',
     )
   } else if (hasPyTool) {
     strategyHints.push(
@@ -80,6 +80,11 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
     )
   } else {
     strategyHints.push('未连入外部过滤工具，请直接根据过滤要求逐条分析输入数据并完成筛选。')
+  }
+  if (hasJevTool) {
+    strategyHints.push(
+      '**Jev 判断入参要求**：调用 `jev_judge` 时必须把每条素材的**图片/视频路径、标题（title）、描述（description）**一并传入（批量调用直接传包含完整字段的 `items` 对象数组；单条调用同时传 `media` 和包含标题与描述的 `text`），严禁只传裸文件路径而丢弃标题和描述。',
+    )
   }
 
   let downstreamSchemaRule = ''

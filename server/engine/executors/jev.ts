@@ -116,6 +116,13 @@ const DEFAULT_MEDIA_KEYS = [
   'thumbnail',
   'cover',
   'src',
+  '预览',
+  '预览图',
+  '图片',
+  '视频',
+  '文件路径',
+  '素材路径',
+  '封面',
 ]
 
 function round1(n: number): number {
@@ -529,9 +536,29 @@ function collectMediaRefsFromPayload(
       if (typeof v === 'string' && v.startsWith('data:') && v.length > 200) continue
       metaCopy[k] = v
     }
+    const pickText = (keys: string[]): string => {
+      for (const k of keys) {
+        const v = obj[k]
+        if (typeof v === 'string' && v.trim()) return v.trim()
+        if (Array.isArray(v) && v.length > 0) {
+          const joined = v.map((x) => String(x ?? '').trim()).filter(Boolean).join(' / ')
+          if (joined) return joined
+        }
+      }
+      return ''
+    }
+    const titleVal = pickText(['title', '标题', 'name', '名称', '素材名称'])
+    const descVal = pickText(['description', 'desc', '描述', '说明', '素材说明', '画面描述', 'summary', '摘要'])
+    const catVal = pickText(['category', '分类', 'tags', '标签'])
+    const headerLines = [
+      titleVal ? `【标题】${titleVal}` : '',
+      descVal ? `【描述】${descVal}` : '',
+      catVal ? `【分类】${catVal}` : '',
+    ].filter(Boolean)
+    const metaJson = JSON.stringify(metaCopy, null, 2)
     return {
       mediaRefs: refs,
-      textContext: JSON.stringify(metaCopy, null, 2),
+      textContext: headerLines.length > 0 ? `${headerLines.join('\n')}\n\n【完整元数据】\n${metaJson}` : metaJson,
     }
   }
 

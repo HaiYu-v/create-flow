@@ -408,7 +408,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.jev_judge = tool({
       description:
-        '使用 Jev / Gemini Decisions API 对图片、视频（自动抽关键帧）或文本素材进行多模态结构化质量判断。支持单条评估（传 media/text）或批量列表评估（传 items），单次调用可同时返回多个质检维度的概率与通过结论。',
+        '使用 Jev / Gemini Decisions API 对图片、视频（自动抽关键帧）及标题/描述进行多模态结构化质量判断。优先使用批量模式传入包含图片/视频、title、description 的完整对象列表 `items`；单条评估时请同时传 `media` 与包含标题和描述的 `text`，确保画面与文案信息一并参与评估。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('Jev 判断节点名称；仅连接 1 个时可省略'),
         media: z
@@ -418,11 +418,11 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         text: z
           .string()
           .optional()
-          .describe('单条评估时的附加文本说明、标题或待判断 JSON 字符串'),
+          .describe('单条评估时的标题、描述与上下文说明（建议与 media 一起传入）'),
         items: z
           .array(z.unknown())
           .optional()
-          .describe('批量评估时的素材列表（如 [{ title, image, description, ... }] 或路径数组）'),
+          .describe('批量评估时的完整素材对象列表（推荐包含 image/video 路径、title、description 等字段）'),
         mode: z
           .enum(['noul', 'choice', 'score', 'multi'])
           .optional()
