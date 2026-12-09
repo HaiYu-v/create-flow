@@ -352,7 +352,18 @@ export function applyNodeWidgetPatches(
       continue
     }
 
-    if (target.data.locked === true) continue
+    // 分镜 / Canvas 分镜节点自身由用户对话生成的分镜与音视频配置不受节点锁定拦截
+    const isSelfStoryboardPatch =
+      (target.data.kind === 'storyboard' || target.data.kind === 'canvas-storyboard') &&
+      (p.key === 'items' ||
+        p.key === 'bgmUrl' ||
+        p.key === 'bgmVolume' ||
+        p.key === 'sfxVolume' ||
+        p.key === 'masterVolume' ||
+        p.key === 'resolution' ||
+        p.key === 'fps' ||
+        p.key === 'background')
+    if (target.data.locked === true && !isSelfStoryboardPatch) continue
     if (p.key === 'visualConfig') {
       if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
       syncConnectedVisualConfig(graph, p.nodeId, p.value)
