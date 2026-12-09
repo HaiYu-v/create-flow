@@ -128,16 +128,18 @@ export function isShotRenderable(
 const LOCAL_MEDIA_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v|mkv|mp3|wav|ogg|m4a|aac|flac)$/i
 
 /** 将本机磁盘绝对路径或 file:// URL 统一转为后端 /api/local-file?path=...，供浏览器 Canvas / Audio / Video 加载 */
-export function resolveCanvasMediaSrc(raw: string): string {
+export function resolveCanvasMediaSrc(raw: string, apiBaseUrl = ''): string {
   const s = (raw ?? '').trim()
   if (!s) return ''
-  if (/^(?:https?:|data:|blob:|\/api\/)/i.test(s)) return s
+  const base = apiBaseUrl.trim().replace(/\/+$/, '')
+  if (/^(?:https?:|data:|blob:)/i.test(s)) return s
+  if (s.startsWith('/api/')) return base ? `${base}${s}` : s
   if (/^file:\/\/\//i.test(s)) {
     const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ''))
-    return `/api/local-file?path=${encodeURIComponent(localPath)}`
+    return `${base}/api/local-file?path=${encodeURIComponent(localPath)}`
   }
   if (/^[a-zA-Z]:[\\/]/.test(s) || (/^\/(?!api\/)/.test(s) && LOCAL_MEDIA_EXT_RE.test(s))) {
-    return `/api/local-file?path=${encodeURIComponent(s)}`
+    return `${base}/api/local-file?path=${encodeURIComponent(s)}`
   }
   return s
 }
@@ -823,7 +825,7 @@ function extractSceneImageUrls(patchedJs: string): string[] {
   const re = /["']((?:https?:\/\/[^"'\s]+|\/api\/media\/[^"'\s]+|\/api\/local-file\?[^"'\s]+))["']/g
   for (const m of patchedJs.matchAll(re)) {
     const u = m[1]
-    const decoded = u.startsWith('/api/local-file?')
+    const decoded = u.includes('/api/local-file?')
       ? (() => {
           try {
             return decodeURIComponent(u)
@@ -867,20 +869,31 @@ async function preloadSceneImages(urls: string[]): Promise<void> {
   )
 }
 
-function patchMediaUrlsInCompiledJs(compiledJs: string): string {
-  // 1. 将编译后 JS 中的本地磁盘路径 / file:// 媒体路径重写为 /api/local-file?path=...
-  const withLocal = compiledJs.replace(
+function patchMediaUrlsInCompiledJs(compiledJs: string, apiBaseUrl = ''): string {
+  const base = apiBaseUrl.trim().replace(/\/+$/, '')
+  // 1. 将编译后 JS 中的本地磁盘路径 / file:// 媒体路径重写为 ${base}/api/local-file?path=...
+  let out = compiledJs.replace(
     /(["'])((?:file:\/\/\/[^"']+|(?:[a-zA-Z]:(?:\\\\|\\|\/))[^"']+\.(?:png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v|mkv|mp3|wav|ogg|m4a|aac|flac)))\1/gi,
     (_full, quote: string, rawPath: string) => {
       const normalized = rawPath.replace(/\\\\/g, '\\')
-      const resolved = resolveCanvasMediaSrc(normalized)
+      const resolved = resolveCanvasMediaSrc(normalized, base)
       return `${quote}${resolved}${quote}`
     },
   )
-  // 2. 给 /api/media/:id 追加 cache-bust 参数
-  return withLocal.replace(
-    /(https?:\/\/(?:127\.0\.0\.1|localhost):\d+)?\/api\/media\/([A-Za-z0-9_-]+)(?=["'`])/g,
-    (m) => `${m}?cb=${MEDIA_CACHE_BUST}`,
+  // 2. 将相对的 /api/local-file?... 补全为带 apiBaseUrl 前缀的完整地址
+  if (base) {
+    out = out.replace(
+      /(["'])(\/api\/local-file\?[^"']+)\1/g,
+      (_full, quote: string, rel: string) => `${quote}${base}${rel}${quote}`,
+    )
+  }
+  // 3. 给 /api/media/:id 追加 apiBaseUrl 前缀（若缺失）及 cache-bust 参数
+  return out.replace(
+    /(["'])((?:https?:\/\/(?:127\.0\.0\.1|localhost):\d+)?\/api\/media\/[A-Za-z0-9_-]+)\1/g,
+    (_full, quote: string, rawUrl: string) => {
+      const full = rawUrl.startsWith('/api/') && base ? `${base}${rawUrl}` : rawUrl
+      return `${quote}${full}?cb=${MEDIA_CACHE_BUST}${quote}`
+    },
   )
 }
 
@@ -888,6 +901,7 @@ function evaluateSceneDescription(
   compiledJs: string,
   sceneName: string,
   frameOpts?: {
+    apiBaseUrl?: string
     durationSec?: number
     animated?: boolean
     subtitle?: string
@@ -898,7 +912,7 @@ function evaluateSceneDescription(
     defaultLeadSec?: number
   },
 ): FullSceneDescription {
-  const patchedJs = patchMediaUrlsInCompiledJs(compiledJs)
+  const patchedJs = patchMediaUrlsInCompiledJs(compiledJs, frameOpts?.apiBaseUrl ?? '')
   const moduleObj: { exports: Record<string, unknown> } = { exports: {} }
   const fn = new Function('require', 'exports', 'module', 'atCue', 'atTime', 'atTrigger', patchedJs) as (
     req: (id: string) => unknown,
@@ -995,9 +1009,10 @@ export async function mountMotionCanvasPlayer(opts: {
   for (let i = 0; i < validScenes.length; i++) {
     const s = validScenes[i]
     const compiled = await compileSceneCode(opts.apiBaseUrl, s.code)
-    imageUrlsToPreload.push(...extractSceneImageUrls(patchMediaUrlsInCompiledJs(compiled)))
+    imageUrlsToPreload.push(...extractSceneImageUrls(patchMediaUrlsInCompiledJs(compiled, opts.apiBaseUrl)))
     fullScenes.push(
       evaluateSceneDescription(compiled, s.name || `分镜 ${i + 1}`, {
+        apiBaseUrl: opts.apiBaseUrl,
         animated: s.animated,
         durationSec: s.durationSec,
         subtitle: s.subtitle,
@@ -1204,9 +1219,10 @@ export async function renderMotionCanvasToMp4(opts: {
   for (let i = 0; i < validScenes.length; i++) {
     const s = validScenes[i]
     const compiled = compiledList[i]
-    imageUrlsToPreload.push(...extractSceneImageUrls(patchMediaUrlsInCompiledJs(compiled)))
+    imageUrlsToPreload.push(...extractSceneImageUrls(patchMediaUrlsInCompiledJs(compiled, opts.apiBaseUrl)))
     fullScenes.push(
       evaluateSceneDescription(compiled, s.name || `分镜 ${i + 1}`, {
+        apiBaseUrl: opts.apiBaseUrl,
         animated: s.animated,
         durationSec: s.durationSec,
         subtitle: s.subtitle,
@@ -1264,7 +1280,7 @@ export async function renderMotionCanvasToMp4(opts: {
   if (opts.bgmUrl?.trim()) {
     const rawBgm = typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume) ? opts.bgmVolume : 0.22
     audioTracks.push({
-      url: resolveCanvasMediaSrc(opts.bgmUrl),
+      url: resolveCanvasMediaSrc(opts.bgmUrl, opts.apiBaseUrl),
       startSec: 0,
       volume: Math.max(0, Math.min(3, rawBgm * masterVol)),
       loop: true,
