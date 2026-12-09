@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Eraser,
   Eye,
@@ -112,6 +114,8 @@ const batchUpdating = ref(false)
 const batchDeleting = ref(false)
 const tasks = ref<TaskRecordItem[]>([])
 const selectedRowKeys = ref<string[]>([])
+const expandedRowKeys = ref<string[]>([])
+const copiedRowKey = ref<string | null>(null)
 const tableHostRef = ref<HTMLElement | null>(null)
 const tableScrollY = ref<number>(340)
 let tableHostObserver: ResizeObserver | null = null
@@ -165,6 +169,7 @@ async function fetchTasks(silent = true, retryLeft = 2) {
     tasks.value = Array.isArray(data.items) ? data.items : []
     const validIds = new Set(tasks.value.map((t) => t.id))
     selectedRowKeys.value = selectedRowKeys.value.filter((k) => validIds.has(k))
+    expandedRowKeys.value = expandedRowKeys.value.filter((k) => validIds.has(k))
   } catch (err) {
     if (silent && retryLeft > 0) {
       setTimeout(() => void fetchTasks(true, retryLeft - 1), 1200)
@@ -596,6 +601,20 @@ async function copyActiveJson() {
     /* ignore */
   }
 }
+
+async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', raw: string) {
+  const formatted = prettyJson(raw)
+  try {
+    await navigator.clipboard.writeText(formatted)
+    const token = `${rowId}:${field}`
+    copiedRowKey.value = token
+    setTimeout(() => {
+      if (copiedRowKey.value === token) copiedRowKey.value = null
+    }, 1200)
+  } catch {
+    /* ignore */
+  }
+}
 </script>
 
 <template>
@@ -730,15 +749,82 @@ async function copyActiveJson() {
         >
           <a-spin :spinning="loading" class="flex min-h-0 flex-1 flex-col">
             <a-table
+              v-model:expanded-row-keys="expandedRowKeys"
               :columns="columns"
               :data-source="tasks"
               :row-selection="rowSelection"
               :pagination="false"
+              :expand-column-width="26"
               :scroll="{ y: data.height ? tableScrollY : 340 }"
               row-key="id"
               size="small"
               table-layout="fixed"
             >
+              <!-- 行展开图标 -->
+              <template #expandIcon="{ expanded, onExpand, record }">
+                <button
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  :title="expanded ? '收起输入/输出' : '展开输入/输出 JSON'"
+                  @click.stop="(e) => onExpand(record, e)"
+                >
+                  <ChevronDown v-if="expanded" :size="12" />
+                  <ChevronRight v-else :size="12" />
+                </button>
+              </template>
+
+              <!-- 展开行：并排以 JSON 展示输入与输出 -->
+              <template #expandedRowRender="{ record }">
+                <div class="grid grid-cols-2 gap-2 px-1 py-1">
+                  <!-- 左侧：输入 JSON -->
+                  <div class="min-w-0 rounded-lg bg-ui-950/90 p-2">
+                    <div class="mb-1 flex items-center justify-between gap-1">
+                      <span class="text-[9.5px] font-medium text-ui-300">输入 (input_data)</span>
+                      <button
+                        type="button"
+                        class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                        title="复制输入 JSON"
+                        @click.stop="copyRowJson(record.id, 'input_data', record.input_data)"
+                      >
+                        <Check
+                          v-if="copiedRowKey === `${record.id}:input_data`"
+                          :size="10"
+                          class="text-emerald-400"
+                        />
+                        <Copy v-else :size="10" />
+                      </button>
+                    </div>
+                    <pre
+                      class="mono m-0 max-h-[220px] select-text overflow-auto rounded bg-ui-900/60 p-2 text-[9.5px] leading-relaxed text-ui-200"
+                      v-html="highlightJson(prettyJson(record.input_data))"
+                    />
+                  </div>
+
+                  <!-- 右侧：输出 JSON -->
+                  <div class="min-w-0 rounded-lg bg-ui-950/90 p-2">
+                    <div class="mb-1 flex items-center justify-between gap-1">
+                      <span class="text-[9.5px] font-medium text-ui-300">输出 (output_data)</span>
+                      <button
+                        type="button"
+                        class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                        title="复制输出 JSON"
+                        @click.stop="copyRowJson(record.id, 'output_data', record.output_data)"
+                      >
+                        <Check
+                          v-if="copiedRowKey === `${record.id}:output_data`"
+                          :size="10"
+                          class="text-emerald-400"
+                        />
+                        <Copy v-else :size="10" />
+                      </button>
+                    </div>
+                    <pre
+                      class="mono m-0 max-h-[220px] select-text overflow-auto rounded bg-ui-900/60 p-2 text-[9.5px] leading-relaxed text-ui-200"
+                      v-html="highlightJson(prettyJson(record.output_data))"
+                    />
+                  </div>
+                </div>
+              </template>
               <template #emptyText>
                 <div class="py-4 text-[10.5px] text-ui-500">
                   暂无任务，点击右上角「新建任务」或连入智能体自动创建
@@ -1119,5 +1205,10 @@ async function copyActiveJson() {
 }
 .task-ant-table :deep(.ant-table-tbody > tr:hover > td) {
   background: var(--overlay-faint);
+}
+.task-ant-table :deep(.ant-table-expanded-row > td),
+.task-ant-table :deep(.ant-table-expanded-row:hover > td) {
+  background: transparent;
+  padding: 4px 6px 8px;
 }
 </style>
