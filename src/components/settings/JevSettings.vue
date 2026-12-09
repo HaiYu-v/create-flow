@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Copy, Eye, EyeOff, GitFork, Layers, Pencil, Plus, Trash2 } from '@lucide/vue'
+import { ChevronDown, Copy, Eye, EyeOff, GitFork, Layers, Plus, Trash2 } from '@lucide/vue'
 import JevRuleEditor from '@/components/common/JevRuleEditor.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateJevRule } from '@/services/agentApi'
@@ -121,12 +121,14 @@ function modeLabel(m: JevJudgeTemplate['mode']): string {
 const templates = computed(() => settings.jevConfig.templates ?? [])
 const editingTpl = ref<JevJudgeTemplate | null>(null)
 const isCreatingNew = ref(false)
-const tplModalOpen = computed({
-  get: () => editingTpl.value !== null,
-  set: (v: boolean) => {
-    if (!v) editingTpl.value = null
-  },
-})
+
+function toggleEditTemplate(tpl: JevJudgeTemplate) {
+  if (!isCreatingNew.value && editingTpl.value?.id === tpl.id) {
+    editingTpl.value = null
+    return
+  }
+  startEditTemplate(tpl)
+}
 
 // 弹窗内 AI 一句话生成模板
 const aiOpen = ref(false)
@@ -464,135 +466,173 @@ function templateSummary(tpl: JevJudgeTemplate): string {
         </div>
       </div>
 
-      <!-- 模板列表（点击行直接弹窗编辑，悬浮显示快捷操作） -->
+      <!-- 新建 / 复制模板：列表顶部原地展开 -->
+      <div
+        v-if="editingTpl && isCreatingNew"
+        class="space-y-2.5 rounded-xl bg-[var(--overlay-faint)] p-3"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12px] font-medium text-ui-100">新建判断模板</span>
+          <NodeAiConfigButton
+            v-model:open="aiOpen"
+            v-model:prompt="aiPrompt"
+            title="AI 生成判断模板"
+            button-title="AI 一句话生成模板规则"
+            placeholder="例如：筛高清无水印的纪录片素材，按画质和纪实质感综合打分，及格 75 分"
+            submit-label="生成规则"
+            :loading="aiGenerating"
+            @submit="handleAiGenerateTemplate"
+          />
+        </div>
+        <a-input
+          v-model:value="editingTpl.name"
+          size="small"
+          placeholder="输入模板名称，例如：纪录片素材质检"
+        />
+        <JevRuleEditor
+          :mode="editingTpl.mode === 'choice' ? 'choice' : editingTpl.mode === 'multi' ? 'multi' : 'score'"
+          :instructions="editingTpl.instructions ?? ''"
+          :max-score="editingTpl.maxScore ?? editingTpl.levels?.length ?? 5"
+          :min-score="editingTpl.minScore ?? 3.5"
+          :levels="editingTpl.levels ?? DEFAULT_SCORE_LEVELS"
+          :criteria="editingTpl.criteria ?? []"
+          :questions="editingTpl.questions ?? []"
+          :threshold="editingTpl.threshold ?? 0.7"
+          :top-k="editingTpl.topK ?? 0"
+          @update:mode="(v) => { if (editingTpl) editingTpl.mode = v }"
+          @update:instructions="(v) => { if (editingTpl) editingTpl.instructions = v }"
+          @update:max-score="(v) => { if (editingTpl) editingTpl.maxScore = v }"
+          @update:min-score="(v) => { if (editingTpl) editingTpl.minScore = v }"
+          @update:levels="(v) => { if (editingTpl) editingTpl.levels = v }"
+          @update:criteria="(v) => { if (editingTpl) editingTpl.criteria = v }"
+          @update:questions="(v) => { if (editingTpl) editingTpl.questions = v }"
+          @update:threshold="(v) => { if (editingTpl) editingTpl.threshold = v }"
+          @update:top-k="(v) => { if (editingTpl) editingTpl.topK = v }"
+        />
+        <div class="flex justify-end gap-1.5 pt-1">
+          <a-button size="small" @click="cancelEditTemplate">取消</a-button>
+          <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
+        </div>
+      </div>
+
+      <!-- 模板列表（点击行原地展开共用 JevRuleEditor） -->
       <div v-if="templates.length > 0" class="flex flex-col gap-1.5">
         <div
           v-for="tpl in templates"
           :key="tpl.id"
-          class="group flex cursor-pointer items-center justify-between gap-2 rounded-xl bg-[var(--overlay-faint)] px-3 py-2 transition hover:bg-[var(--overlay-hover)]"
-          @click="startEditTemplate(tpl)"
+          class="overflow-hidden rounded-xl bg-[var(--overlay-faint)] transition"
         >
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <span class="truncate text-[12px] font-medium text-ui-100">{{ tpl.name }}</span>
-              <span class="shrink-0 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi">
-                {{ modeLabel(tpl.mode) }}
-              </span>
-            </div>
-            <p class="mt-0.5 truncate text-[10.5px] text-ui-400">
-              {{ templateSummary(tpl) }}
-            </p>
-          </div>
+          <!-- 模板摘要行 -->
           <div
-            class="flex shrink-0 items-center gap-1 opacity-70 transition group-hover:opacity-100"
-            @click.stop
+            class="group flex cursor-pointer items-center justify-between gap-2 px-3 py-2 transition hover:bg-[var(--overlay-hover)]"
+            :class="!isCreatingNew && editingTpl?.id === tpl.id ? 'bg-accent/10' : ''"
+            @click="toggleEditTemplate(tpl)"
           >
-            <button
-              type="button"
-              class="flex size-6 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-soft)] hover:text-ui-100"
-              title="复制模板"
-              @click="duplicateTemplate(tpl)"
-            >
-              <Copy :size="12" />
-            </button>
-            <button
-              type="button"
-              class="flex size-6 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-soft)] hover:text-ui-100"
-              title="编辑模板"
-              @click="startEditTemplate(tpl)"
-            >
-              <Pencil :size="12" />
-            </button>
-            <a-popconfirm
-              :title="`确定删除模板「${tpl.name}」？`"
-              ok-text="删除"
-              cancel-text="取消"
-              @confirm="deleteTemplate(tpl)"
-            >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="truncate text-[12px] font-medium text-ui-100">{{ tpl.name }}</span>
+                <span class="shrink-0 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi">
+                  {{ modeLabel(tpl.mode) }}
+                </span>
+              </div>
+              <p class="mt-0.5 truncate text-[10.5px] text-ui-400">
+                {{ templateSummary(tpl) }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1" @click.stop>
               <button
                 type="button"
-                class="flex size-6 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-soft)] hover:text-danger"
-                title="删除模板"
+                class="flex size-6 items-center justify-center rounded-md text-ui-400 opacity-0 transition group-hover:opacity-100 hover:bg-[var(--overlay-soft)] hover:text-ui-100"
+                title="复制模板"
+                @click="duplicateTemplate(tpl)"
               >
-                <Trash2 :size="12" />
+                <Copy :size="12" />
               </button>
-            </a-popconfirm>
+              <a-popconfirm
+                :title="`确定删除模板「${tpl.name}」？`"
+                ok-text="删除"
+                cancel-text="取消"
+                @confirm="deleteTemplate(tpl)"
+              >
+                <button
+                  type="button"
+                  class="flex size-6 items-center justify-center rounded-md text-ui-400 opacity-0 transition group-hover:opacity-100 hover:bg-[var(--overlay-soft)] hover:text-danger"
+                  title="删除模板"
+                >
+                  <Trash2 :size="12" />
+                </button>
+              </a-popconfirm>
+              <span
+                class="flex size-6 cursor-pointer items-center justify-center rounded-md text-ui-400 transition"
+                @click="toggleEditTemplate(tpl)"
+              >
+                <ChevronDown
+                  :size="13"
+                  class="transition-transform"
+                  :class="!isCreatingNew && editingTpl?.id === tpl.id ? 'rotate-180 text-accent-hi' : ''"
+                />
+              </span>
+            </div>
+          </div>
+
+          <!-- 原地展开编辑区（共用 JevRuleEditor + AI 生成） -->
+          <div
+            v-if="!isCreatingNew && editingTpl && editingTpl.id === tpl.id"
+            class="space-y-2.5 bg-[var(--overlay-soft)] p-3"
+          >
+            <div class="flex items-center gap-1.5">
+              <a-input
+                v-model:value="editingTpl.name"
+                size="small"
+                class="min-w-0 flex-1"
+                placeholder="模板名称"
+              />
+              <NodeAiConfigButton
+                v-model:open="aiOpen"
+                v-model:prompt="aiPrompt"
+                title="AI 生成判断模板"
+                button-title="AI 一句话生成模板规则"
+                placeholder="例如：筛高清无水印的纪录片素材，按画质和纪实质感综合打分，及格 75 分"
+                submit-label="生成规则"
+                :loading="aiGenerating"
+                @submit="handleAiGenerateTemplate"
+              />
+            </div>
+
+            <JevRuleEditor
+              :mode="editingTpl.mode === 'choice' ? 'choice' : editingTpl.mode === 'multi' ? 'multi' : 'score'"
+              :instructions="editingTpl.instructions ?? ''"
+              :max-score="editingTpl.maxScore ?? editingTpl.levels?.length ?? 5"
+              :min-score="editingTpl.minScore ?? 3.5"
+              :levels="editingTpl.levels ?? DEFAULT_SCORE_LEVELS"
+              :criteria="editingTpl.criteria ?? []"
+              :questions="editingTpl.questions ?? []"
+              :threshold="editingTpl.threshold ?? 0.7"
+              :top-k="editingTpl.topK ?? 0"
+              @update:mode="(v) => { if (editingTpl) editingTpl.mode = v }"
+              @update:instructions="(v) => { if (editingTpl) editingTpl.instructions = v }"
+              @update:max-score="(v) => { if (editingTpl) editingTpl.maxScore = v }"
+              @update:min-score="(v) => { if (editingTpl) editingTpl.minScore = v }"
+              @update:levels="(v) => { if (editingTpl) editingTpl.levels = v }"
+              @update:criteria="(v) => { if (editingTpl) editingTpl.criteria = v }"
+              @update:questions="(v) => { if (editingTpl) editingTpl.questions = v }"
+              @update:threshold="(v) => { if (editingTpl) editingTpl.threshold = v }"
+              @update:top-k="(v) => { if (editingTpl) editingTpl.topK = v }"
+            />
+
+            <div class="flex justify-end gap-1.5 pt-1">
+              <a-button size="small" @click="cancelEditTemplate">收起</a-button>
+              <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
+            </div>
           </div>
         </div>
       </div>
       <div
-        v-else
+        v-else-if="!editingTpl"
         class="rounded-xl bg-[var(--overlay-faint)] py-4 text-center text-[11px] text-ui-500"
       >
         暂无模板，点击右上角「新建模板」添加
       </div>
-
-      <!-- 模板编辑弹窗（支持 AI 一句话生成规则） -->
-      <a-modal
-        v-model:open="tplModalOpen"
-        :width="560"
-        :footer="null"
-        :destroy-on-close="true"
-        centered
-      >
-        <template #title>
-          <div class="flex items-center justify-between pr-6">
-            <span class="text-[13px] font-medium text-ui-100">
-              {{ isCreatingNew ? '新建判断模板' : '编辑判断模板' }}
-            </span>
-            <NodeAiConfigButton
-              v-model:open="aiOpen"
-              v-model:prompt="aiPrompt"
-              title="AI 生成判断模板"
-              button-title="AI 一句话生成模板规则"
-              placeholder="例如：筛高清无水印的纪录片素材，按画质和纪实质感综合打分，及格 75 分"
-              submit-label="生成规则"
-              :loading="aiGenerating"
-              @submit="handleAiGenerateTemplate"
-            />
-          </div>
-        </template>
-
-        <div v-if="editingTpl" class="max-h-[70vh] space-y-2.5 overflow-y-auto pr-1 pt-1">
-          <!-- 模板名称 -->
-          <div class="space-y-1">
-            <label class="text-[11px] text-ui-300">模板名称</label>
-            <a-input
-              v-model:value="editingTpl.name"
-              size="small"
-              placeholder="例如：纪录片素材质检"
-            />
-          </div>
-
-          <!-- 共用 Jev 规则配置器（与画布 Jev 判断节点完全一致） -->
-          <JevRuleEditor
-            :mode="editingTpl.mode === 'choice' ? 'choice' : editingTpl.mode === 'multi' ? 'multi' : 'score'"
-            :instructions="editingTpl.instructions ?? ''"
-            :max-score="editingTpl.maxScore ?? editingTpl.levels?.length ?? 5"
-            :min-score="editingTpl.minScore ?? 3.5"
-            :levels="editingTpl.levels ?? DEFAULT_SCORE_LEVELS"
-            :criteria="editingTpl.criteria ?? []"
-            :questions="editingTpl.questions ?? []"
-            :threshold="editingTpl.threshold ?? 0.7"
-            :top-k="editingTpl.topK ?? 0"
-            @update:mode="(v) => { if (editingTpl) editingTpl.mode = v }"
-            @update:instructions="(v) => { if (editingTpl) editingTpl.instructions = v }"
-            @update:max-score="(v) => { if (editingTpl) editingTpl.maxScore = v }"
-            @update:min-score="(v) => { if (editingTpl) editingTpl.minScore = v }"
-            @update:levels="(v) => { if (editingTpl) editingTpl.levels = v }"
-            @update:criteria="(v) => { if (editingTpl) editingTpl.criteria = v }"
-            @update:questions="(v) => { if (editingTpl) editingTpl.questions = v }"
-            @update:threshold="(v) => { if (editingTpl) editingTpl.threshold = v }"
-            @update:top-k="(v) => { if (editingTpl) editingTpl.topK = v }"
-          />
-
-          <!-- 弹窗底部：取消/保存 -->
-          <div class="flex justify-end gap-1.5 pt-2">
-            <a-button size="small" @click="cancelEditTemplate">取消</a-button>
-            <a-button size="small" type="primary" @click="saveEditingTemplate">保存模板</a-button>
-          </div>
-        </div>
-      </a-modal>
     </div>
   </div>
 </template>
