@@ -317,6 +317,9 @@ export function useCanvasContextMenu(opts: {
         'shell-cli',
         'git-repo',
         'ego-skill',
+        'web-search',
+        'jev-judge',
+        'data-filter',
       ]
       const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
       const previewKinds: NodeKind[] = ['preview', 'json-preview']
