@@ -125,6 +125,23 @@ export function isShotRenderable(
  * 为 image / video / html 类型分镜自动生成对应的 Motion Canvas 场景代码，
  * 让所有分镜统一走同一套时间轴、字幕、音效与多进程 GPU 导出管线。
  */
+const LOCAL_MEDIA_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v|mkv|mp3|wav|ogg|m4a|aac|flac)$/i
+
+/** 将本机磁盘绝对路径或 file:// URL 统一转为后端 /api/local-file?path=...，供浏览器 Canvas / Audio / Video 加载 */
+export function resolveCanvasMediaSrc(raw: string): string {
+  const s = (raw ?? '').trim()
+  if (!s) return ''
+  if (/^(?:https?:|data:|blob:|\/api\/)/i.test(s)) return s
+  if (/^file:\/\/\//i.test(s)) {
+    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ''))
+    return `/api/local-file?path=${encodeURIComponent(localPath)}`
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(s) || (/^\/(?!api\/)/.test(s) && LOCAL_MEDIA_EXT_RE.test(s))) {
+    return `/api/local-file?path=${encodeURIComponent(s)}`
+  }
+  return s
+}
+
 export function buildEffectiveShotCode(
   shot: Pick<
     CanvasShotItem,
@@ -145,7 +162,7 @@ export function buildEffectiveShotCode(
   )
 
   if (t === 'image') {
-    const src = (shot.mediaUrl ?? '').trim()
+    const src = resolveCanvasMediaSrc(shot.mediaUrl ?? '')
     if (!src) return ''
     const eff = shot.imageEffect ?? 'none'
     const panPx = Math.round(width * 0.05)
@@ -174,7 +191,7 @@ ${animLines}
   }
 
   if (t === 'video') {
-    const src = (shot.mediaUrl ?? '').trim()
+    const src = resolveCanvasMediaSrc(shot.mediaUrl ?? '')
     if (!src) return ''
     const trimStart = Math.max(0, Number(shot.trimStartSec) || 0)
     const trimEnd = Number(shot.trimEndSec) || 0
@@ -803,10 +820,19 @@ function wrapSceneRunnerForFrame(
 
 function extractSceneImageUrls(patchedJs: string): string[] {
   const urls = new Set<string>()
-  const re = /["']((?:https?:\/\/[^"'\s]+|\/api\/media\/[^"'\s]+))["']/g
+  const re = /["']((?:https?:\/\/[^"'\s]+|\/api\/media\/[^"'\s]+|\/api\/local-file\?[^"'\s]+))["']/g
   for (const m of patchedJs.matchAll(re)) {
     const u = m[1]
-    if (/\/api\/media\/|\.(png|jpe?g|webp|gif|svg|bmp|avif)(?:\?|$)/i.test(u)) {
+    const decoded = u.startsWith('/api/local-file?')
+      ? (() => {
+          try {
+            return decodeURIComponent(u)
+          } catch {
+            return u
+          }
+        })()
+      : u
+    if (/\/api\/media\/|\.(png|jpe?g|webp|gif|svg|bmp|avif)(?:\?|$)/i.test(decoded)) {
       urls.add(u)
     }
   }
@@ -842,7 +868,17 @@ async function preloadSceneImages(urls: string[]): Promise<void> {
 }
 
 function patchMediaUrlsInCompiledJs(compiledJs: string): string {
-  return compiledJs.replace(
+  // 1. 将编译后 JS 中的本地磁盘路径 / file:// 媒体路径重写为 /api/local-file?path=...
+  const withLocal = compiledJs.replace(
+    /(["'])((?:file:\/\/\/[^"']+|(?:[a-zA-Z]:(?:\\\\|\\|\/))[^"']+\.(?:png|jpe?g|webp|gif|svg|bmp|avif|mp4|webm|mov|m4v|mkv|mp3|wav|ogg|m4a|aac|flac)))\1/gi,
+    (_full, quote: string, rawPath: string) => {
+      const normalized = rawPath.replace(/\\\\/g, '\\')
+      const resolved = resolveCanvasMediaSrc(normalized)
+      return `${quote}${resolved}${quote}`
+    },
+  )
+  // 2. 给 /api/media/:id 追加 cache-bust 参数
+  return withLocal.replace(
     /(https?:\/\/(?:127\.0\.0\.1|localhost):\d+)?\/api\/media\/([A-Za-z0-9_-]+)(?=["'`])/g,
     (m) => `${m}?cb=${MEDIA_CACHE_BUST}`,
   )
@@ -1228,7 +1264,7 @@ export async function renderMotionCanvasToMp4(opts: {
   if (opts.bgmUrl?.trim()) {
     const rawBgm = typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume) ? opts.bgmVolume : 0.22
     audioTracks.push({
-      url: opts.bgmUrl.trim(),
+      url: resolveCanvasMediaSrc(opts.bgmUrl),
       startSec: 0,
       volume: Math.max(0, Math.min(3, rawBgm * masterVol)),
       loop: true,
