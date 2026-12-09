@@ -4,14 +4,13 @@ import {
   Check,
   ChevronDown,
   KeyRound,
-  LoaderCircle,
   Plus,
-  Sparkles,
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ComboInput, { type ComboOption } from '@/components/ComboInput.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
+import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -397,11 +396,6 @@ function openAiModal() {
   aiModalOpen.value = true
 }
 
-function closeAiModal() {
-  if (aiLoading.value) return
-  aiModalOpen.value = false
-}
-
 function buildModelConfigPayload(chosenModel: string) {
   const owner = models.providers.find((p) => p.models.some((m) => m.id === chosenModel))
   return {
@@ -545,24 +539,42 @@ async function submitAiAssist() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 右上角 AI 智能助手 -->
     <template #header-actions>
-      <button
-        type="button"
-        class="nodrag nopan grid size-5 place-items-center rounded-md transition disabled:cursor-wait"
-        :class="
-          aiLoading
-            ? 'bg-violet-500/20 text-violet-300'
-            : 'text-violet-400/90 hover:bg-violet-500/15 hover:text-violet-300'
-        "
-        :disabled="aiLoading"
-        :title="aiLoading ? 'AI 正在配置中…' : 'AI 助手（帮我写 API 请求 / 帮我写响应预览）'"
-        aria-label="AI 助手"
-        @mousedown.stop
-        @click.stop="openAiModal"
+      <NodeAiConfigButton
+        v-model:open="aiModalOpen"
+        v-model:prompt="aiPrompt"
+        title="AI 智能助手"
+        :button-title="aiLoading ? 'AI 正在配置中…' : 'AI 助手（配置请求 / 测试接口 / 表格预览）'"
+        placeholder="直接输入需求，或粘贴接口文档 / cURL…"
+        submit-label="开始配置"
+        :loading="aiLoading"
+        :submit-disabled="!aiModelId"
+        :error="aiError"
+        :examples="AI_AGENT_EXAMPLES"
+        width-class="w-[340px]"
+        @update:open="(v) => { if (v) openAiModal() }"
+        @submit="submitAiAssist"
       >
-        <LoaderCircle v-if="aiLoading" :size="11" class="animate-spin-slow" />
-        <Sparkles v-else :size="11" />
-      </button>
+        <!-- 模型选择 -->
+        <template #extra-fields>
+          <select
+            v-model="aiModelId"
+            class="field h-[28px] w-full px-2 text-[11px]"
+          >
+            <option v-if="textModelGroups.length === 0" value="">未配置可用文本模型</option>
+            <optgroup
+              v-for="group in textModelGroups"
+              :key="group.id"
+              :label="group.name"
+            >
+              <option v-for="m in group.models" :key="m.id" :value="m.id">
+                {{ m.name || m.id }}
+              </option>
+            </optgroup>
+          </select>
+        </template>
+      </NodeAiConfigButton>
     </template>
 
     <template #widgets>
@@ -1013,115 +1025,6 @@ async function submitAiAssist() {
         </div>
       </Teleport>
 
-      <!-- AI 助手弹窗（ReAct 工具 Agent：自动判断并执行请求配置 / 测试 / 表格预览配置） -->
-      <Teleport to="body">
-        <div
-          v-if="aiModalOpen"
-          class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          @mousedown.stop
-          @click.self="closeAiModal"
-        >
-          <div
-            class="w-full max-w-[460px] overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-            @mousedown.stop
-          >
-            <div class="flex items-center justify-between border-b border-line px-4 py-3">
-              <div class="flex items-center gap-2">
-                <span class="grid size-6 place-items-center rounded-lg bg-violet-500/15 text-violet-300">
-                  <Sparkles :size="13" />
-                </span>
-                <div>
-                  <div class="text-[13px] font-medium text-ui-100">AI 智能助手</div>
-                  <div class="text-[10.5px] text-ui-500">
-                    直接描述需求，AI 会通过工具自动配置请求、测试接口或定制表格预览
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                class="grid size-6 place-items-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="closeAiModal"
-              >
-                <X :size="14" />
-              </button>
-            </div>
-
-            <div class="space-y-3 p-4">
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">使用模型</label>
-                <select
-                  v-model="aiModelId"
-                  class="field h-[30px] w-full px-2 text-[11.5px]"
-                >
-                  <option v-if="textModelGroups.length === 0" value="">未配置可用文本模型</option>
-                  <optgroup
-                    v-for="group in textModelGroups"
-                    :key="group.id"
-                    :label="group.name"
-                  >
-                    <option v-for="m in group.models" :key="m.id" :value="m.id">
-                      {{ m.name || m.id }}
-                    </option>
-                  </optgroup>
-                </select>
-              </div>
-
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">你的需求</label>
-                <textarea
-                  v-model="aiPrompt"
-                  rows="4"
-                  class="field !h-auto min-h-[96px] w-full resize-none px-2.5 py-2 text-[12px] leading-relaxed"
-                  placeholder="直接输入需求，或粘贴接口文档 / cURL；也可以一步让 AI 配好请求、测试并配置中文表格预览…"
-                  @keydown.ctrl.enter.prevent="submitAiAssist"
-                  @keydown.meta.enter.prevent="submitAiAssist"
-                />
-              </div>
-
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="(ex, idx) in AI_AGENT_EXAMPLES"
-                  :key="idx"
-                  type="button"
-                  class="rounded-full border border-line bg-ui-850 px-2 py-0.5 text-[10px] text-ui-400 transition hover:border-line-strong hover:text-ui-100"
-                  @click="aiPrompt = ex"
-                >
-                  {{ ex.slice(0, 22) }}…
-                </button>
-              </div>
-
-              <div
-                v-if="aiError"
-                class="rounded-lg border border-danger/35 bg-danger/10 px-2.5 py-1.5 text-[11px] text-danger"
-              >
-                {{ aiError }}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between border-t border-line bg-ui-950/60 px-4 py-2.5">
-              <span class="text-[10px] text-ui-500">Ctrl + Enter 快速提交</span>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  class="btn h-[28px] px-3 text-[11.5px]"
-                  @click="closeAiModal"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-primary h-[28px] px-3 text-[11.5px]"
-                  :disabled="!aiPrompt.trim() || !aiModelId"
-                  @click="submitAiAssist"
-                >
-                  <Sparkles :size="12" />
-                  <span>开始配置</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Teleport>
     </template>
   </BaseNode>
 </template>

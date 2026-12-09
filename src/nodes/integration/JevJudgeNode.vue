@@ -5,12 +5,11 @@ import {
   BookmarkPlus,
   ChevronDown,
   Layers,
-  LoaderCircle,
   Plus,
-  Sparkles,
   Trash2,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateJevRule } from '@/services/agentApi'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -666,53 +665,17 @@ const resultPercent = computed(() => {
         <BookmarkPlus :size="11" />
       </button>
 
-      <!-- 右上角 AI 生成规则（与 JSON 预览保持一致） -->
-      <a-popover v-model:open="aiOpen" trigger="click" placement="bottomRight">
-        <template #content>
-          <div class="nodrag nopan w-[276px] space-y-2" @mousedown.stop>
-            <div class="flex items-center gap-1.5 text-[12px] font-medium text-ui-100">
-              <span class="flex size-5 items-center justify-center rounded-md bg-violet-500/15 text-violet-300">
-                <Sparkles :size="11" />
-              </span>
-              <span>AI 生成判断规则</span>
-            </div>
-            <a-textarea
-              v-model:value="aiPrompt"
-              :auto-size="{ minRows: 2, maxRows: 4 }"
-              size="small"
-              :disabled="aiGenerating"
-              placeholder="用大白话写筛选要求，例如：筛高清无水印的动物纪录片写真，按画质排前3"
-              @keydown.ctrl.enter.prevent="handleAiGenerate"
-            />
-            <div class="flex justify-end gap-1.5">
-              <a-button size="small" @click="aiOpen = false">取消</a-button>
-              <a-button
-                size="small"
-                type="primary"
-                :loading="aiGenerating"
-                :disabled="!aiPrompt.trim()"
-                @click="handleAiGenerate"
-              >
-                生成规则
-              </a-button>
-            </div>
-          </div>
-        </template>
-        <button
-          type="button"
-          class="nodrag nopan flex size-5 items-center justify-center rounded-md transition-colors"
-          :class="
-            aiGenerating || aiOpen
-              ? 'bg-violet-500/20 text-violet-300'
-              : 'text-ui-400 hover:bg-violet-500/15 hover:text-violet-300'
-          "
-          title="AI 一句话生成判断规则"
-          @mousedown.stop
-        >
-          <LoaderCircle v-if="aiGenerating" :size="11" class="animate-spin-slow" />
-          <Sparkles v-else :size="11" />
-        </button>
-      </a-popover>
+      <!-- 右上角 AI 生成规则 -->
+      <NodeAiConfigButton
+        v-model:open="aiOpen"
+        v-model:prompt="aiPrompt"
+        title="AI 生成判断规则"
+        button-title="AI 一句话生成判断规则"
+        placeholder="用大白话写筛选要求，例如：筛高清无水印的动物纪录片写真，按画质排前3"
+        submit-label="生成规则"
+        :loading="aiGenerating"
+        @submit="handleAiGenerate"
+      />
     </template>
 
     <!-- 右侧精简分支输出口 -->

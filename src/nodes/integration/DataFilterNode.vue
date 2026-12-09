@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { LoaderCircle, Sparkles } from '@lucide/vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
+import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateDataFilterConfig } from '@/services/agentApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -230,52 +230,16 @@ const lastResult = computed<FilterResultPreview | null>(() => {
   >
     <!-- 右上角 AI 配置按钮（同步配置脚本与 Jev 工具） -->
     <template #header-actions-extra>
-      <a-popover v-model:open="aiOpen" trigger="click" placement="bottomRight">
-        <template #content>
-          <div class="nodrag nopan w-[288px] space-y-2" @mousedown.stop>
-            <div class="flex items-center gap-1.5 text-[12px] font-medium text-ui-100">
-              <span class="flex size-5 items-center justify-center rounded-md bg-violet-500/15 text-violet-300">
-                <Sparkles :size="11" />
-              </span>
-              <span>AI 配置脚本与 Jev 规则</span>
-            </div>
-            <a-textarea
-              v-model:value="aiPrompt"
-              :auto-size="{ minRows: 2, maxRows: 4 }"
-              size="small"
-              :disabled="aiGenerating"
-              placeholder="例如：先用 Python 筛掉宽度小于 1080px 或重复的图片，再用 Jev 按无水印和清晰度打分取前 3"
-              @keydown.ctrl.enter.prevent="handleAiGenerate"
-            />
-            <div class="flex justify-end gap-1.5">
-              <a-button size="small" @click="aiOpen = false">取消</a-button>
-              <a-button
-                size="small"
-                type="primary"
-                :loading="aiGenerating"
-                :disabled="!aiPrompt.trim()"
-                @click="handleAiGenerate"
-              >
-                生成配置
-              </a-button>
-            </div>
-          </div>
-        </template>
-        <button
-          type="button"
-          class="nodrag nopan flex size-5 items-center justify-center rounded-md transition-colors"
-          :class="
-            aiGenerating || aiOpen
-              ? 'bg-violet-500/20 text-violet-300'
-              : 'text-ui-400 hover:bg-violet-500/15 hover:text-violet-300'
-          "
-          title="AI 自动配置过滤要求、Python 脚本与 Jev 规则"
-          @mousedown.stop
-        >
-          <LoaderCircle v-if="aiGenerating" :size="11" class="animate-spin-slow" />
-          <Sparkles v-else :size="11" />
-        </button>
-      </a-popover>
+      <NodeAiConfigButton
+        v-model:open="aiOpen"
+        v-model:prompt="aiPrompt"
+        title="AI 配置脚本与 Jev 规则"
+        button-title="AI 自动配置过滤要求、Python 脚本与 Jev 规则"
+        placeholder="例如：先用 Python 筛掉宽度小于 1080px 或重复的图片，再用 Jev 按无水印和清晰度打分取前 3"
+        submit-label="生成配置"
+        :loading="aiGenerating"
+        @submit="handleAiGenerate"
+      />
     </template>
 
     <!-- 过滤要求 + 保留上限 + 过滤统计条 -->

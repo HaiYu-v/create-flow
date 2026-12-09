@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import {
-  LoaderCircle,
-  Sparkles,
-  X,
-} from '@lucide/vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
+import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import { useVisualConfigSync } from '@/composables/useVisualConfigSync'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -82,17 +78,6 @@ const AI_PREVIEW_EXAMPLES = [
   '只保留封面图、标题和链接列，方便快速筛选素材',
   '把所有长文本字段设为 Markdown 渲染，标签数组设为标签样式',
 ]
-
-function openAiModal() {
-  if (aiLoading.value) return
-  aiError.value = ''
-  aiModalOpen.value = true
-}
-
-function closeAiModal() {
-  if (aiLoading.value) return
-  aiModalOpen.value = false
-}
 
 async function submitAiPreviewConfig() {
   const promptText = aiPrompt.value.trim()
@@ -194,23 +179,22 @@ async function submitAiPreviewConfig() {
   >
     <!-- 右上角扩展操作：AI 表格预览配置 -->
     <template #header-actions-extra>
-      <button
-        type="button"
-        class="nodrag nopan flex size-5 items-center justify-center rounded-md transition disabled:cursor-wait"
-        :class="
-          aiLoading
-            ? 'bg-violet-500/20 text-violet-300'
-            : 'text-violet-400/90 hover:bg-violet-500/15 hover:text-violet-300'
-        "
-        :disabled="aiLoading"
-        :title="aiLoading ? 'AI 正在配置预览…' : 'AI 配置表格预览'"
-        aria-label="AI 配置表格预览"
-        @mousedown.stop
-        @click.stop="openAiModal"
-      >
-        <LoaderCircle v-if="aiLoading" :size="11" class="animate-spin-slow" />
-        <Sparkles v-else :size="11" />
-      </button>
+      <NodeAiConfigButton
+        v-model:open="aiModalOpen"
+        v-model:prompt="aiPrompt"
+        title="AI 配置表格预览"
+        :button-title="aiLoading ? 'AI 正在配置预览…' : 'AI 配置表格预览'"
+        placeholder="例如：只保留封面图、标题和点赞数，表头改为中文，封面显示图片…"
+        submit-label="生成配置"
+        :loading="aiLoading"
+        :submit-disabled="!parsedJson.ok"
+        :warning="!parsedJson.ok ? '当前还没有筛选后的 JSON 数据，请先运行一次节点后再配置预览' : ''"
+        :error="aiError"
+        :examples="AI_PREVIEW_EXAMPLES"
+        width-class="w-[330px]"
+        @update:open="(v) => { if (v) aiError = '' }"
+        @submit="submitAiPreviewConfig"
+      />
     </template>
 
     <!-- 模型行右侧扩展：保留上限 + 最大轮次 -->
@@ -262,103 +246,5 @@ async function submitAiPreviewConfig() {
         @update:visual-config="visualConfig = $event"
       />
     </div>
-
-    <!-- AI 表格预览配置弹窗 -->
-      <Teleport to="body">
-        <div
-          v-if="aiModalOpen"
-          class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          @mousedown.stop
-          @click.self="closeAiModal"
-        >
-          <div
-            class="w-full max-w-[440px] overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-            @mousedown.stop
-          >
-            <div class="flex items-center justify-between border-b border-line px-4 py-3">
-              <div class="flex items-center gap-2">
-                <span class="grid size-6 place-items-center rounded-lg bg-violet-500/15 text-violet-300">
-                  <Sparkles :size="13" />
-                </span>
-                <div>
-                  <div class="text-[13px] font-medium text-ui-100">AI 配置表格预览</div>
-                  <div class="text-[10.5px] text-ui-500">
-                    描述你希望如何展示筛选后的表格列、列名与渲染类型
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                class="grid size-6 place-items-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="closeAiModal"
-              >
-                <X :size="14" />
-              </button>
-            </div>
-
-            <div class="space-y-3 p-4">
-              <div
-                v-if="!parsedJson.ok"
-                class="rounded-lg border border-warn/35 bg-warn/10 px-2.5 py-1.5 text-[11px] text-warn"
-              >
-                当前还没有筛选后的 JSON 数据，请先运行一次节点后再配置预览。
-              </div>
-
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">预览要求</label>
-                <textarea
-                  v-model="aiPrompt"
-                  rows="4"
-                  class="field !h-auto min-h-[88px] w-full resize-none px-2.5 py-2 text-[12px] leading-relaxed"
-                  placeholder="例如：只保留封面图、标题和点赞数，表头改为中文，封面显示图片…"
-                  @keydown.ctrl.enter.prevent="submitAiPreviewConfig"
-                  @keydown.meta.enter.prevent="submitAiPreviewConfig"
-                />
-              </div>
-
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="(ex, idx) in AI_PREVIEW_EXAMPLES"
-                  :key="idx"
-                  type="button"
-                  class="rounded-full border border-line bg-ui-850 px-2 py-0.5 text-[10px] text-ui-400 transition hover:border-line-strong hover:text-ui-100"
-                  @click="aiPrompt = ex"
-                >
-                  {{ ex.slice(0, 20) }}…
-                </button>
-              </div>
-
-              <div
-                v-if="aiError"
-                class="rounded-lg border border-danger/35 bg-danger/10 px-2.5 py-1.5 text-[11px] text-danger"
-              >
-                {{ aiError }}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between border-t border-line bg-ui-950/60 px-4 py-2.5">
-              <span class="text-[10px] text-ui-500">Ctrl + Enter 快速提交</span>
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  class="btn h-[28px] px-3 text-[11.5px]"
-                  @click="closeAiModal"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-primary h-[28px] px-3 text-[11.5px]"
-                  :disabled="!aiPrompt.trim() || !parsedJson.ok"
-                  @click="submitAiPreviewConfig"
-                >
-                  <Sparkles :size="12" />
-                  <span>生成配置</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </Teleport>
   </AgentNodeShell>
 </template>
