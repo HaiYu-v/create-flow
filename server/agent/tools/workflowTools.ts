@@ -245,7 +245,12 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     }
 
     // Helper: 定位 JSON 预览中的目标数组（支持根数组 [...] 或 visualConfig.sourcePath 指定的嵌套数组）
-    const getArrayContainer = (target: { content: string; visualConfig: string }) => {
+    const getArrayContainer = (target: { nodeId: string; content: string; visualConfig: string }) => {
+      // 多子智能体并发读写同一个 JSON 预览节点时，优先同步 livePatchBus 中的最新实时数据，避免旧快照互相覆盖
+      const liveLatest = getLiveNodeOutput(target.nodeId)
+      if (typeof liveLatest === 'string' && liveLatest.trim()) {
+        target.content = liveLatest
+      }
       let sourcePath = ''
       if (target.visualConfig.trim()) {
         try {

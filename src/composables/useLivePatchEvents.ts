@@ -311,12 +311,41 @@ export function applyNodeWidgetPatches(
     }
 
     if (p.key === '__PREVIEW_TEXT__') {
-      target.data.previewText = p.value
+      let nextVal = p.value
+      // 开启缓存模式的 JSON 预览收到实时推送时，对数组数据做增量合并去重，防止并发子智能体互相覆盖或空数组冲掉旧数据
+      if (target.data.kind === 'json-preview' && target.data.widgets?.cacheMode === true) {
+        const existingRaw = String(target.data.previewText ?? '').trim()
+        if (existingRaw) {
+          try {
+            const existingParsed = JSON.parse(existingRaw) as unknown
+            const incomingParsed = JSON.parse(nextVal) as unknown
+            if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
+              if (incomingParsed.length === 0 && existingParsed.length > 0) {
+                nextVal = JSON.stringify(existingParsed, null, 2)
+              } else {
+                const seen = new Set(existingParsed.map((x) => JSON.stringify(x)))
+                const merged = [...existingParsed]
+                for (const item of incomingParsed) {
+                  const key = JSON.stringify(item)
+                  if (!seen.has(key)) {
+                    seen.add(key)
+                    merged.push(item)
+                  }
+                }
+                nextVal = JSON.stringify(merged, null, 2)
+              }
+            }
+          } catch {
+            /* fallback to nextVal */
+          }
+        }
+      }
+      target.data.previewText = nextVal
       target.data.outputs = {
         ...(target.data.outputs ?? {}),
-        JSON: p.value,
-        OUT: p.value,
-        TEXT: p.value,
+        JSON: nextVal,
+        OUT: nextVal,
+        TEXT: nextVal,
       }
       target.data.state = 'done'
       graph.touch()
