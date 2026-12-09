@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Unlock,
+  Video,
 } from '@lucide/vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
@@ -157,16 +158,31 @@ function hideHoverPreview() {
   hoverPreview.value = null
 }
 
-function onVideoHoverPlay(ev: MouseEvent) {
-  const el = ev.currentTarget as HTMLVideoElement | null
+function onVideoWrapEnter(ev: MouseEvent) {
+  const wrap = ev.currentTarget as HTMLElement | null
+  const el = wrap?.querySelector('video') as HTMLVideoElement | null
   if (!el) return
+  el.dataset.hovering = '1'
   el.muted = true
+  el.defaultMuted = true
+  if (el.readyState < 2) {
+    el.preload = 'auto'
+    const onReady = () => {
+      if (el.dataset.hovering === '1') {
+        void el.play().catch(() => {})
+      }
+    }
+    el.addEventListener('canplay', onReady, { once: true })
+    if (el.networkState === 0) el.load()
+  }
   void el.play().catch(() => {})
 }
 
-function onVideoHoverPause(ev: MouseEvent) {
-  const el = ev.currentTarget as HTMLVideoElement | null
+function onVideoWrapLeave(ev: MouseEvent) {
+  const wrap = ev.currentTarget as HTMLElement | null
+  const el = wrap?.querySelector('video') as HTMLVideoElement | null
   if (!el) return
+  el.dataset.hovering = '0'
   el.pause()
 }
 
@@ -361,8 +377,19 @@ function cycleFieldMode(field: string) {
   saveConfig({ fieldModes: modes })
 }
 
+const VIDEO_FILE_EXT_RE = /\.(?:mp4|webm|mov|m4v|mkv|ogg)(?:[?#].*)?$/i
+
 function resolveKind(field: string, value: unknown): ResolvedRenderKind {
   const explicit = fieldModeOf(field)
+  if (explicit === 'image') {
+    if (typeof value === 'string' && VIDEO_FILE_EXT_RE.test(value.trim())) return 'video'
+    if (
+      Array.isArray(value) &&
+      value.some((v) => typeof v === 'string' && VIDEO_FILE_EXT_RE.test(v.trim()))
+    ) {
+      return 'video'
+    }
+  }
   if (explicit !== 'auto') return explicit
   return inferFieldRenderKind(value, field)
 }
@@ -1265,30 +1292,42 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
                   :key="vIdx"
                 >
-                  <!-- 表格内视频预览：无进度条，鼠标悬浮自动静音循环播放，移开暂停 -->
-                  <div v-if="!brokenVideos[vidUrl]" class="group/vid relative w-full overflow-hidden rounded-md bg-black">
+                  <!-- 表格内视频预览：无进度条，鼠标悬浮自动静音循环播放，移开暂停，右上角常驻视频标识 -->
+                  <div
+                    v-if="!brokenVideos[vidUrl]"
+                    class="group/vid relative w-full overflow-hidden rounded-md bg-black"
+                    @mouseenter="onVideoWrapEnter"
+                    @mouseleave="onVideoWrapLeave"
+                  >
                     <video
                       :src="resolveMediaSrc(vidUrl)"
                       muted
                       loop
-                      preload="metadata"
+                      preload="auto"
                       playsinline
                       class="block h-auto w-full cursor-pointer rounded-md bg-black"
                       @mousedown.stop
-                      @mouseenter="onVideoHoverPlay"
-                      @mouseleave="onVideoHoverPause"
                       @click.stop="onVideoClickToggle"
                       @error="brokenVideos[vidUrl] = true"
                     />
-                    <button
-                      type="button"
-                      class="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-md bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
-                      title="放大播放"
-                      @mousedown.stop
-                      @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
-                    >
-                      <Maximize2 :size="10" />
-                    </button>
+                    <!-- 右上角视频标识与放大播放按钮 -->
+                    <div class="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1">
+                      <span
+                        class="flex items-center justify-center gap-0.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] leading-none text-white/90"
+                      >
+                        <Video :size="9.5" />
+                        <span>视频</span>
+                      </span>
+                      <button
+                        type="button"
+                        class="pointer-events-auto flex size-5 items-center justify-center rounded-md bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
+                        title="放大播放"
+                        @mousedown.stop
+                        @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
+                      >
+                        <Maximize2 :size="10" />
+                      </button>
+                    </div>
                   </div>
                   <a
                     v-else
