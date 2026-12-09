@@ -43,24 +43,6 @@ const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => 
   }
 })
 
-// 解析已保存的表格配置（空数据时用于直观展示已继承/配置的列头）
-const configuredColumns = computed<string[]>(() => {
-  const raw = (props.visualConfig ?? '').trim()
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw) as {
-      selectedFields?: unknown
-      fieldLabels?: Record<string, string>
-    }
-    if (!Array.isArray(parsed?.selectedFields)) return []
-    return parsed.selectedFields
-      .filter((f): f is string => typeof f === 'string' && Boolean(f.trim()))
-      .map((f) => parsed.fieldLabels?.[f]?.trim() || f)
-  } catch {
-    return []
-  }
-})
-
 const viewMode = ref<'visual' | 'tree' | 'raw'>('visual')
 const expandSignal = ref<{ mode: 'expand' | 'collapse'; seq: number }>({
   mode: 'expand',
@@ -218,27 +200,10 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 空状态（若有已配置的表格列，直观展示列配置） -->
-    <div
-      v-if="!text.trim()"
-      class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-3 text-center text-[10px] text-ui-500"
-    >
-      <span>{{ emptyText }}</span>
-      <div v-if="configuredColumns.length > 0" class="flex max-w-full flex-wrap items-center justify-center gap-1">
-        <span
-          v-for="(col, idx) in configuredColumns"
-          :key="`${col}-${idx}`"
-          class="rounded-md bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9px] text-ui-300"
-        >
-          {{ col }}
-        </span>
-      </div>
-    </div>
-
-    <!-- 表格可视化视图 -->
+    <!-- 表格可视化视图（数据为空时同样渲染，支持提前新增/修改/删除/锁定字段） -->
     <JsonVisualPreview
-      v-else-if="parsedJson.ok && viewMode === 'visual'"
-      :data="parsedJson.value"
+      v-if="viewMode === 'visual' && (parsedJson.ok || !text.trim())"
+      :data="parsedJson.ok ? parsedJson.value : []"
       :config-json="visualConfig"
       :external-locked="locked"
       :deletable="deletable"
@@ -249,6 +214,14 @@ defineExpose({
       @preview-image="openLightbox"
       @preview-media="openMediaLightbox"
     />
+
+    <!-- 空状态（树形 / 源码视图且无数据时） -->
+    <div
+      v-else-if="!text.trim()"
+      class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-3 text-center text-[10px] text-ui-500"
+    >
+      <span>{{ emptyText }}</span>
+    </div>
 
     <!-- JSON 树形 / 源码视图 -->
     <div v-else class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
