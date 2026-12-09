@@ -15,7 +15,6 @@ import {
   ChevronUp,
   ExternalLink,
   Lock,
-  Maximize2,
   SlidersHorizontal,
   Trash2,
   Unlock,
@@ -184,17 +183,6 @@ function onVideoWrapLeave(ev: MouseEvent) {
   if (!el) return
   el.dataset.hovering = '0'
   el.pause()
-}
-
-function onVideoClickToggle(ev: MouseEvent) {
-  const el = ev.currentTarget as HTMLVideoElement | null
-  if (!el) return
-  if (el.paused) {
-    el.muted = true
-    void el.play().catch(() => {})
-  } else {
-    el.pause()
-  }
 }
 
 watch(
@@ -1292,10 +1280,10 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
                   :key="vIdx"
                 >
-                  <!-- 表格内视频预览：无进度条，鼠标悬浮自动静音循环播放，移开暂停，右上角常驻视频标识 -->
+                  <!-- 表格内视频预览：无进度条，鼠标悬浮静音循环播放，点击直接放大播放，右上角常驻视频标识 -->
                   <div
                     v-if="!brokenVideos[vidUrl]"
-                    class="group/vid relative w-full overflow-hidden rounded-md bg-black"
+                    class="relative w-full overflow-hidden rounded-md bg-black"
                     @mouseenter="onVideoWrapEnter"
                     @mouseleave="onVideoWrapLeave"
                   >
@@ -1305,29 +1293,18 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                       loop
                       preload="auto"
                       playsinline
-                      class="block h-auto w-full cursor-pointer rounded-md bg-black"
+                      class="block h-auto w-full cursor-zoom-in rounded-md bg-black"
                       @mousedown.stop
-                      @click.stop="onVideoClickToggle"
+                      @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
                       @error="brokenVideos[vidUrl] = true"
                     />
-                    <!-- 右上角视频标识与放大播放按钮 -->
-                    <div class="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1">
-                      <span
-                        class="flex items-center justify-center gap-0.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] leading-none text-white/90"
-                      >
-                        <Video :size="9.5" />
-                        <span>视频</span>
-                      </span>
-                      <button
-                        type="button"
-                        class="pointer-events-auto flex size-5 items-center justify-center rounded-md bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
-                        title="放大播放"
-                        @mousedown.stop
-                        @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
-                      >
-                        <Maximize2 :size="10" />
-                      </button>
-                    </div>
+                    <!-- 右上角常驻视频标识 -->
+                    <span
+                      class="pointer-events-none absolute right-1.5 top-1.5 flex items-center justify-center gap-0.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[9px] leading-none text-white/90"
+                    >
+                      <Video :size="9.5" />
+                      <span>视频</span>
+                    </span>
                   </div>
                   <a
                     v-else
