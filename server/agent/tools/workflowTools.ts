@@ -831,7 +831,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
         const txt = (
           isSubAgent
-            ? (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
+            ? target.nodeKind === 'data-filter'
+              ? (res.outputs?.JSON ?? res.previewText ?? res.outputs?.TEXT ?? res.outputs?.OUT ?? '')
+              : (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.previewText ?? '')
             : (res.previewText ?? res.outputs?.TEXT ?? res.outputs?.JSON ?? res.outputs?.OUT ?? '')
         ).trim()
         const imageUrl = res.outputs?.IMAGE || res.previewUrl || undefined
