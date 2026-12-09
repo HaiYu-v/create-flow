@@ -734,9 +734,12 @@ function evaluateSingleAnswer(
         ? (answer.probabilities as Record<string, number>)
         : undefined
     const passList = q.passValues && q.passValues.length > 0 ? q.passValues : undefined
-    const passed = passList
-      ? passList.includes(winner)
-      : !['no', 'fail', 'reject', 'bad', 'low', 'low_quality'].includes(winner.toLowerCase())
+    const lowerWinner = winner.toLowerCase()
+    const looksFailedChoice =
+      ['no', 'fail', 'reject', 'rejected', 'bad', 'low', 'low_quality', 'watermark', 'has_watermark'].includes(
+        lowerWinner,
+      ) || /(?:不通过|不合格|有水印|含水印|带水印|淘汰|拒绝|失败)/.test(winner)
+    const passed = passList ? passList.includes(winner) : !looksFailedChoice
 
     let score100: number
     if (passList && probabilities) {
@@ -909,7 +912,7 @@ export async function runJevSingleEvaluation(
           type: 'image',
           data: mp.base64,
           mime_type: mp.mimeType,
-          resolution: 'medium',
+          resolution: 'high',
         })
       }
       payload = {
@@ -995,20 +998,22 @@ export async function runJevSingleEvaluation(
       dimensions.push(evaluateSingleAnswer(q, ans, threshold))
     }
     const passedDimensions = dimensions.filter((d) => d.passed).length
-    const requiredFailed = dimensions.some((d) => d.required && !d.passed)
+    const failedRequiredLabels = dimensions.filter((d) => d.required && !d.passed).map((d) => d.label)
+    const requiredFailed = failedRequiredLabels.length > 0
     const totalWeight = dimensions.reduce((sum, d) => sum + d.weight, 0) || 1
     const weightedScore100 = round1(
       dimensions.reduce((sum, d) => sum + d.score100 * d.weight, 0) / totalWeight,
     )
     const minScore100 = round1(threshold * 100)
     const passed = !requiredFailed && weightedScore100 >= minScore100
+    const failHint = requiredFailed ? `（必过项未过：${failedRequiredLabels.join('、')}）` : ''
     return {
       mode: 'multi',
       passed,
       winner: passed ? 'pass' : 'fail',
       label: passed
         ? `通过 · ${weightedScore100}分 (${passedDimensions}/${dimensions.length})`
-        : `未通过 · ${weightedScore100}分 (${passedDimensions}/${dimensions.length})`,
+        : `未通过${failHint} · ${weightedScore100}分 (${passedDimensions}/${dimensions.length})`,
       score100: weightedScore100,
       probability: round2(weightedScore100 / 100),
       threshold,

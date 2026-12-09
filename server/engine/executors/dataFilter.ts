@@ -133,6 +133,7 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
     ...strategyHints.map((s) => `- ${s}`),
     maxKeep > 0 ? `- **保留数量上限**：最终 passed 最多保留质量最高的 **${maxKeep}** 条，超出的放入 rejected。` : '',
     '- **严禁异常放行（铁律）**：如果调用 `jev_judge` 或 Python 工具报错、返回 `ok: false`、或无法读取图片/视频画面，**绝对禁止**绕过视觉质检改用纯文本猜测放行！工具失败时必须将该素材放入 `rejected` 并注明失败原因，若所有候选都因工具异常无法完成质检，必须输出 `"passed": []` 并在 `summary` 中如实报告错误（不得伪造通过）。',
+    '- **严禁违背 Jev 必过项放行（铁律）**：凡是 `jev_judge` 返回 `passed: false`（尤其是必过维度如「无水印」未通过）的素材，**一律必须放入 `rejected`**，绝对禁止因为总分尚可、水印较小或缺少备选而擅自放行到 `passed`。',
     downstreamSchemaRule || '- 尽量保留每条原始数据的完整字段（如有评分/淘汰原因，可在对象上附带 `_jev` 或 `_filterReason` 字段）。',
     '',
     '## 最终输出格式（严格遵守）',

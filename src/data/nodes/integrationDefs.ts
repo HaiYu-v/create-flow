@@ -241,8 +241,9 @@ export const INTEGRATION_NODE_DEFS = {
             key: 'no_watermark',
             label: '无水印',
             type: 'noul',
-            instructions: '画面中是否没有平台水印、大面积字幕遮挡、拼图边框或二维码？',
-            threshold: 0.65,
+            instructions:
+              '仔细检查画面四角、边缘与中央：画面是否完全干净，没有任何平台水印/角标LOGO、图库半透明水印（如 Getty/Shutterstock/视觉中国/摄图网）、网站域名、作者署名、大面积字幕遮挡、拼图边框或二维码？只要出现任何水印、角标或文字水印都判定为否。',
+            threshold: 0.8,
             weight: 2,
             required: true,
           },

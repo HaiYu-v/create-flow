@@ -463,12 +463,14 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
         try {
           const baseOpts = readJevOptionsFromStep(target.step)
+          // 当 Jev 节点已配置多维质检规则（含必过项如无水印）时，不允许智能体私自覆盖 mode / threshold / minScore 绕过必过项
+          const hasMultiRules = baseOpts.mode === 'multi' && (baseOpts.multiQuestions?.length ?? 0) > 0
           const opts: JevEvalOptions = {
             ...baseOpts,
-            ...(mode ? { mode: mode as JevMode } : {}),
-            ...(instructions?.trim() ? { instructions: instructions.trim() } : {}),
-            ...(threshold !== undefined ? { threshold } : {}),
-            ...(minScore !== undefined ? { minScore } : {}),
+            ...(!hasMultiRules && mode ? { mode: mode as JevMode } : {}),
+            ...(!hasMultiRules && instructions?.trim() ? { instructions: instructions.trim() } : {}),
+            ...(!hasMultiRules && threshold !== undefined ? { threshold } : {}),
+            ...(!hasMultiRules && minScore !== undefined ? { minScore } : {}),
             ...(topK !== undefined ? { topK } : {}),
           }
 
