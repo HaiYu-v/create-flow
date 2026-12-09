@@ -531,29 +531,6 @@ function collectMediaRefsFromPayload(
         for (const item of v) pushRef(item)
       }
     }
-    const pickText = (keys: string[]): string => {
-      for (const k of keys) {
-        const v = obj[k]
-        if (typeof v === 'string' && v.trim()) return v.trim()
-        if (Array.isArray(v) && v.length > 0) {
-          const joined = v.map((x) => String(x ?? '').trim()).filter(Boolean).join(' / ')
-          if (joined) return joined
-        }
-      }
-      return ''
-    }
-    const titleVal = pickText(['title', '标题', 'name', '名称', '素材名称'])
-    const descVal = pickText(['description', 'desc', '描述', '说明', '素材说明', '画面描述', 'summary', '摘要'])
-    const headerLines = [
-      titleVal ? `标题：${titleVal}` : '',
-      descVal ? `描述：${descVal}` : '',
-    ].filter(Boolean)
-    if (headerLines.length > 0 || refs.length > 0) {
-      return {
-        mediaRefs: refs,
-        textContext: headerLines.join('\n'),
-      }
-    }
     const metaCopy: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(obj)) {
       if (typeof v === 'string' && v.startsWith('data:') && v.length > 200) continue
