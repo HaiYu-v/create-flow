@@ -66,7 +66,7 @@ async function syncFromTarget(force = false) {
     const requireJsonOutput = graph.edges.some((e) => {
       if (e.source !== target.id) return false
       const dst = graph.nodes.find((n) => n.id === e.target)
-      return (dst?.data.kind === 'json-preview' || dst?.data.kind === 'json-cache') && e.targetHandle !== 'visualConfig'
+      return dst?.data.kind === 'json-preview' && e.targetHandle !== 'visualConfig'
     })
     const resp = await fetch(`${settings.normalizedUrl}/api/agent/system-prompt-preview`, {
       method: 'POST',

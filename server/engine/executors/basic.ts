@@ -290,19 +290,61 @@ function enforceLockedJsonPreviewFields(
 
 async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
-  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
+  void runId; void onStreamText; void onStepOutputs; void runSubStep
+      const isCacheMode = step.params?.cacheMode === true
+      const existingRaw = isCacheMode ? paramStr(step, '__existingCacheJson', '').trim() : ''
       const raw = (resolvedInputs.in ?? resolvedInputs.text ?? '').trim()
       const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
+
+      if (isCacheMode && !raw) {
+        return {
+          handled: true,
+          outputs: {
+            ...(existingRaw ? { OUT: existingRaw, JSON: existingRaw, TEXT: existingRaw } : {}),
+            ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
+          },
+          previewText: existingRaw || undefined,
+          logMessage: existingRaw ? '缓存模式：保留已有数据' : '缓存为空',
+        }
+      }
+
       const extracted = extractStrictJson(raw)
+      let nextValue: unknown = extracted.ok ? extracted.value : undefined
       let formatted = extracted.ok ? extracted.formatted : raw
       if (extracted.ok) {
         const enforced = enforceLockedJsonPreviewFields(extracted.value, visualCfgOut, step.title || 'JSON 预览')
         if ('error' in enforced) {
           throw new Error(enforced.error)
         }
+        nextValue = enforced.value
         formatted = JSON.stringify(enforced.value, null, 2)
       }
-      const isJson = extracted.ok
+
+      let logMessage = extracted.ok ? '已更新 JSON 预览' : '已更新文本预览'
+      if (isCacheMode && existingRaw && extracted.ok) {
+        const existingExtracted = extractStrictJson(existingRaw)
+        if (existingExtracted.ok && Array.isArray(existingExtracted.value) && Array.isArray(nextValue)) {
+          if (nextValue.length === 0) {
+            formatted = JSON.stringify(existingExtracted.value, null, 2)
+            logMessage = `缓存模式：上游为空，已保留原有 ${existingExtracted.value.length} 条数据`
+          } else {
+            const seen = new Set(existingExtracted.value.map((item) => JSON.stringify(item)))
+            const merged = [...existingExtracted.value]
+            let added = 0
+            for (const item of nextValue) {
+              const key = JSON.stringify(item)
+              if (!seen.has(key)) {
+                seen.add(key)
+                merged.push(item)
+                added += 1
+              }
+            }
+            formatted = JSON.stringify(merged, null, 2)
+            logMessage = `缓存模式：已追加 ${added} 条（共 ${merged.length} 条）`
+          }
+        }
+      }
+
       return {
         handled: true,
         outputs: {
@@ -310,81 +352,8 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
           ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
         },
         previewText: formatted || undefined,
-        logMessage: isJson ? '已更新 JSON 预览' : '已更新文本预览',
+        logMessage,
       }
-}
-
-async function execJsonCache(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const { step, resolvedInputs } = ctx
-  const existingRaw = paramStr(step, '__existingCacheJson', '').trim()
-  const incomingRaw = (resolvedInputs.in ?? resolvedInputs.text ?? '').trim()
-  const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
-
-  // 上游无输入时原样保留已有缓存数据，不清空，并继续透传给下游
-  if (!incomingRaw) {
-    return {
-      handled: true,
-      outputs: {
-        ...(existingRaw ? { OUT: existingRaw, JSON: existingRaw, TEXT: existingRaw } : {}),
-        ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
-      },
-      previewText: existingRaw || undefined,
-      logMessage: existingRaw ? '保留已缓存数据' : '缓存为空',
-    }
-  }
-
-  const extracted = extractStrictJson(incomingRaw)
-  let nextValue: unknown = extracted.ok ? extracted.value : undefined
-  if (extracted.ok) {
-    const enforced = enforceLockedJsonPreviewFields(
-      extracted.value,
-      visualCfgOut,
-      step.title || '数据缓存',
-    )
-    if ('error' in enforced) {
-      throw new Error(enforced.error)
-    }
-    nextValue = enforced.value
-  }
-
-  let formatted = extracted.ok ? JSON.stringify(nextValue, null, 2) : incomingRaw
-  let mergedLog = extracted.ok ? '已写入数据缓存' : '已缓存文本数据'
-
-  if (existingRaw && extracted.ok) {
-    const existingExtracted = extractStrictJson(existingRaw)
-    if (existingExtracted.ok) {
-      if (Array.isArray(existingExtracted.value) && Array.isArray(nextValue)) {
-        if (nextValue.length === 0) {
-          formatted = JSON.stringify(existingExtracted.value, null, 2)
-          mergedLog = `上游为空数组，已保留原有 ${existingExtracted.value.length} 条缓存`
-        } else {
-          const seen = new Set(existingExtracted.value.map((item) => JSON.stringify(item)))
-          const merged = [...existingExtracted.value]
-          let added = 0
-          for (const item of nextValue) {
-            const key = JSON.stringify(item)
-            if (!seen.has(key)) {
-              seen.add(key)
-              merged.push(item)
-              added += 1
-            }
-          }
-          formatted = JSON.stringify(merged, null, 2)
-          mergedLog = `已追加 ${added} 条至缓存（共 ${merged.length} 条）`
-        }
-      }
-    }
-  }
-
-  return {
-    handled: true,
-    outputs: {
-      ...(formatted ? { OUT: formatted, JSON: formatted, TEXT: formatted } : {}),
-      ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
-    },
-    previewText: formatted || undefined,
-    logMessage: mergedLog,
-  }
 }
 
 async function execSaveFile(ctx: ExecutorContext): Promise<AutoExecuteResult> {
@@ -646,7 +615,6 @@ export const basicExecutors: Record<string, NodeExecutor> = {
   'prompt-template': execPromptTemplate,
   preview: execPreview,
   'json-preview': execJsonPreview,
-  'json-cache': execJsonCache,
   'save-file': execSaveFile,
   'skill-ref': execSkillRef,
   'text-tree': execTextTree,

@@ -69,7 +69,7 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
   // Detect any upstream node whose output flows into a `json-preview` node (directly or via preview passthrough)
   const jsonConsumerIds = new Set<string>()
   const jsonQueue: string[] = outerNodes
-    .filter((n) => n.data.kind === 'json-preview' || n.data.kind === 'json-cache')
+    .filter((n) => n.data.kind === 'json-preview')
     .map((n) => n.id)
   while (jsonQueue.length > 0) {
     const targetId = jsonQueue.shift()!
@@ -84,12 +84,7 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       if (jsonConsumerIds.has(e.source)) continue
       jsonConsumerIds.add(e.source)
       const srcNode = byId.get(e.source)
-      if (
-        srcNode &&
-        (srcNode.data.kind === 'preview' ||
-          srcNode.data.kind === 'json-preview' ||
-          srcNode.data.kind === 'json-cache')
-      ) {
+      if (srcNode && (srcNode.data.kind === 'preview' || srcNode.data.kind === 'json-preview')) {
         jsonQueue.push(srcNode.id)
       }
     }
@@ -111,7 +106,7 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
       for (const e of outerEdges) {
         if (e.source !== node.id) continue
         const down = byId.get(e.target)
-        if (!down || (down.data.kind !== 'json-preview' && down.data.kind !== 'json-cache')) continue
+        if (!down || down.data.kind !== 'json-preview') continue
         const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
         if (!cfgRaw) continue
         try {

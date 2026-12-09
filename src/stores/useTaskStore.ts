@@ -522,7 +522,7 @@ export const useTaskStore = defineStore('task', () => {
     const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'prompt-template'])
     const isPureAggregator = (type: PlanStep['type']) =>
       PURE_TYPES.has(type) || isPreviewWorkNodeKind(type)
-    const OUTPUT_TYPES = new Set<PlanStep['type']>(['preview', 'json-preview', 'json-cache', 'save-file'])
+    const OUTPUT_TYPES = new Set<PlanStep['type']>(['preview', 'json-preview', 'save-file'])
 
     // Determine which nodes MUST re-run fresh (never served from cache):
     const forceRerun = new Set<string>([nodeId])

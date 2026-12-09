@@ -93,7 +93,6 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'web-search') return '联网'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
-  if (kind === 'json-cache') return '数据缓存'
   if (kind === 'task-list') return '任务列表'
   if (kind === 'vector-kb') return '知识库'
   if (kind === 'api-request') return 'API'
@@ -103,7 +102,7 @@ function kindLabel(kind: NodeKind): string {
 }
 
 function supportsReadOnlyToggle(kind: NodeKind): boolean {
-  return kind === 'json-preview' || kind === 'json-cache' || kind === 'task-list' || kind === 'agent-memory'
+  return kind === 'json-preview' || kind === 'task-list' || kind === 'agent-memory'
 }
 
 function onNoteUpdate(toolId: string, value: string) {
@@ -154,7 +153,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
                   <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli'" :size="9" />
                   <Globe v-else-if="t.kind === 'ego-skill' || t.kind === 'web-search'" :size="9" />
-                  <Braces v-else-if="t.kind === 'json-preview' || t.kind === 'json-cache'" :size="9" />
+                  <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
                   <Webhook v-else-if="t.kind === 'api-request'" :size="9" />
                   <Film v-else-if="t.kind === 'video-read'" :size="9" />
@@ -198,7 +197,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <span>创建</span>
                 </button>
                 <button
-                  v-if="(t.kind === 'json-preview' || t.kind === 'json-cache') && setCanManageJson"
+                  v-if="t.kind === 'json-preview' && setCanManageJson"
                   type="button"
                   class="flex h-5 items-center justify-center gap-0.5 rounded-md px-1.5 text-[9.5px] transition"
                   :class="

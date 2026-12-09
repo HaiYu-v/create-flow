@@ -12,7 +12,6 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   if (
     (node.data.kind === 'preview' ||
       node.data.kind === 'json-preview' ||
-      node.data.kind === 'json-cache' ||
       isPreviewWorkNodeKind(node.data.kind)) &&
     !out.OUT
   ) {
@@ -229,8 +228,9 @@ export function buildStepForNode(
   if (promptInputMeta.length > 0) {
     params.__inputMetaJson = JSON.stringify(promptInputMeta)
   }
-  // 数据缓存节点：把当前已缓存的 JSON 传给后端执行器，运行流水线时保留旧数据并增量合并
-  if (node.data.kind === 'json-cache') {
+  // JSON 预览开启缓存模式时：把当前已有数据传给后端执行器，重跑流水线时不清空旧数据并增量追加
+  if (node.data.kind === 'json-preview' && node.data.widgets?.cacheMode === true) {
+    params.cacheMode = true
     const existing = String(
       node.data.previewText ?? node.data.outputs?.JSON ?? node.data.outputs?.OUT ?? '',
     ).trim()

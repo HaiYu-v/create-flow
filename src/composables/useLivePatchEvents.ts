@@ -203,13 +203,7 @@ export function applyNodeWidgetPatches(
             if (inactive.has(outKey)) continue
             const down = graph.nodes.find((n) => n.id === edge.target)
             if (!down) continue
-            if (
-              down.data.kind !== 'json-preview' &&
-              down.data.kind !== 'json-cache' &&
-              down.data.kind !== 'preview'
-            ) {
-              continue
-            }
+            if (down.data.kind !== 'json-preview' && down.data.kind !== 'preview') continue
             const val =
               outMap[outKey] ??
               outMap.OUT ??
@@ -220,7 +214,7 @@ export function applyNodeWidgetPatches(
               outMap.AUDIO
             if (typeof val !== 'string' || !val.trim()) continue
             let finalVal = val
-            if (down.data.kind === 'json-preview' || down.data.kind === 'json-cache') {
+            if (down.data.kind === 'json-preview') {
               const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
               if (cfgRaw) {
                 try {
@@ -267,8 +261,8 @@ export function applyNodeWidgetPatches(
                   /* ignore non-json or malformed config */
                 }
               }
-              // 数据缓存节点：保留已有缓存并增量追加新数组项（去重），绝不清空旧数据
-              if (down.data.kind === 'json-cache') {
+              // JSON 预览开启缓存模式时：保留已有缓存并增量追加去重，不覆盖清空旧数据
+              if (down.data.widgets?.cacheMode === true) {
                 const existingRaw = String(down.data.previewText ?? '').trim()
                 if (existingRaw) {
                   try {

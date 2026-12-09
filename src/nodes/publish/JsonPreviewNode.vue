@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Database } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import JsonPreviewPanel from '@/components/JsonPreviewPanel.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
@@ -38,6 +39,11 @@ const isVisualConfigLocked = computed(() => {
   } catch {
     return false
   }
+})
+
+const cacheMode = computed<boolean>({
+  get: () => props.data.widgets?.cacheMode === true,
+  set: (v) => graph.updateWidget(props.id, 'cacheMode', v),
 })
 
 const panelRef = ref<InstanceType<typeof JsonPreviewPanel> | null>(null)
@@ -237,8 +243,28 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 右上角 AI 配置表格预览 -->
+    <!-- 右上角操作：缓存模式开关 + AI 配置表格预览 -->
     <template #header-actions>
+      <button
+        type="button"
+        class="nodrag nopan flex size-5 items-center justify-center rounded-md transition-colors"
+        :class="
+          cacheMode
+            ? 'bg-accent/20 text-accent-hi'
+            : 'text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+        "
+        :title="
+          cacheMode
+            ? '缓存模式已开启：重跑流水线时不清空旧数据并自动增量追加（点击关闭）'
+            : '开启缓存模式（开启后重跑流水线不清空已有数据）'
+        "
+        aria-label="切换缓存模式"
+        @mousedown.stop
+        @click.stop="cacheMode = !cacheMode"
+      >
+        <Database :size="11" />
+      </button>
+
       <NodeAiConfigButton
         v-model:open="aiModalOpen"
         v-model:prompt="aiPrompt"

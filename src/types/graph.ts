@@ -75,7 +75,6 @@ export type NodeKind =
   | 'prompt-template'
   | 'preview'
   | 'json-preview'
-  | 'json-cache'
   | 'save-file'
   | 'group'
 

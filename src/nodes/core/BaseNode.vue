@@ -55,7 +55,6 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   storyboard: { w: 460, h: 240 },
   preview: { w: 210, h: 140 },
   'json-preview': { w: 300, h: 200 },
-  'json-cache': { w: 300, h: 200 },
 }
 
 const minBounds = computed(

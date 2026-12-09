@@ -379,7 +379,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         continue
       }
 
-      if (src.data.kind === 'json-preview' || src.data.kind === 'json-cache') {
+      if (src.data.kind === 'json-preview') {
         const rawVisualConfig = String(src.data.widgets?.visualConfig ?? '')
         let configLocked = false
         if (rawVisualConfig.trim()) {
@@ -621,7 +621,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           if (e.source !== src.id) continue
           if (e.sourceHandle === 'TOOL' || e.targetHandle === 'TOOL' || e.targetHandle === 'VISUAL_CONFIG') continue
           const down = byId.get(e.target)
-          if (!down || (down.data.kind !== 'json-preview' && down.data.kind !== 'json-cache')) continue
+          if (!down || down.data.kind !== 'json-preview') continue
           const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
           if (!cfgRaw) continue
           try {
