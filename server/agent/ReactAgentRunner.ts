@@ -918,8 +918,8 @@ export class ReactAgentRunner {
       const parts = [
         `### Python 脚本库 · ${p.name}`,
         `- **目录**：\`${dir}\`（${p.locked ? '已锁定 · 仅可执行' : '可新建 / 修改 / 删除 / 执行'}）`,
-        `- **临时脚本（不落盘、跑完即弃）**：\`run_python_code({ boxName: "${p.name}", code, args?, stdin? })\``,
-        `- **长期脚本（持久化 .py）**：\`list_python_scripts\` / \`read_python_script\` / \`run_python_script({ boxName: "${p.name}", scriptName, args?, stdin? })\`${p.locked ? '' : ' / `save_python_script`（仅保存需长期复用的脚本） / `delete_python_script`'}`,
+        `- **临时脚本（不落盘、跑完即弃）**：\`run_python_code({ boxName: "${p.name}", purpose: "用一句话说明本次执行目的", code, args?, stdin? })\``,
+        `- **长期脚本（持久化 .py）**：\`list_python_scripts\` / \`read_python_script\` / \`run_python_script({ boxName: "${p.name}", scriptName, purpose: "用一句话说明本次执行目的", args?, stdin? })\`${p.locked ? '' : ' / `save_python_script`（仅保存需长期复用的脚本） / `delete_python_script`'}`,
       ]
       if (p.usageNote) parts.push(`- **使用备注**：${p.usageNote}`)
       if (p.scripts.length === 0) {

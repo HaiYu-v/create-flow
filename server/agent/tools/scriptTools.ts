@@ -76,18 +76,24 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
 
     tools.run_python_code = tool({
       description:
-        '直接执行一次性临时 Python 代码（通过 python -c 内存运行，不保存 .py 文件、跑完即弃），适合临时计算、解析、验证或一次性处理。',
+        '直接执行一次性临时 Python 代码（通过 python -c 内存运行，不保存 .py 文件、跑完即弃），适合临时计算、解析、验证或一次性处理。调用时必须填写 purpose，用一句话说明本次执行目的。',
       inputSchema: z.object({
         boxName: z.string().optional(),
+        purpose: z
+          .string()
+          .describe('必填：用一句简洁中文说明本次执行该 Python 代码的目的（会直接展示在聊天记录中）'),
         code: z.string().describe('要立即执行的临时 Python 代码'),
         args: z.array(z.string()).optional().describe('命令行参数列表（对应 sys.argv[1:]）'),
         stdin: z.string().optional().describe('传给脚本的标准输入文本'),
       }),
-      execute: async ({ boxName, code, args, stdin }) => {
+      execute: async ({ boxName, purpose, code, args, stdin }) => {
         const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
         if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
         if (!code.trim()) return { ok: false, error: 'Python 代码不能为空' }
-        host.pushLog('[Python] 运行临时代码…')
+        const cleanPurpose = (purpose ?? '').replace(/\s+/g, ' ').trim()
+        host.pushLog(
+          cleanPurpose ? `[Python] ${cleanPurpose}（运行临时代码…）` : '[Python] 运行临时代码…',
+        )
         const pyRes = await runPythonScript(code, {
           args,
           stdin,
@@ -95,7 +101,11 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           nodeId: box.nodeId,
           timeoutMs: 60_000,
         })
-        host.updateLastLog(`[Python] 运行临时代码(${pyRes.ok ? '成功' : '失败'})`)
+        host.updateLastLog(
+          cleanPurpose
+            ? `[Python] ${cleanPurpose}（${pyRes.ok ? '成功' : '失败'}）`
+            : `[Python] 运行临时代码（${pyRes.ok ? '成功' : '失败'}）`,
+        )
         return pyRes
       },
     })
@@ -162,14 +172,18 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
 
     tools.run_python_script = tool({
-      description: '执行 Python 脚本节点目录中已保存的长期 .py 脚本（锁定状态下仍可执行），返回 stdout / stderr / exitCode。',
+      description:
+        '执行 Python 脚本节点目录中已保存的长期 .py 脚本（锁定状态下仍可执行），返回 stdout / stderr / exitCode。调用时必须填写 purpose，用一句话说明本次执行目的。',
       inputSchema: z.object({
         boxName: z.string().optional(),
         scriptName: z.string().describe('要执行的脚本名称'),
+        purpose: z
+          .string()
+          .describe('必填：用一句简洁中文说明本次执行该脚本的目的（会直接展示在聊天记录中）'),
         args: z.array(z.string()).optional().describe('命令行参数列表'),
         stdin: z.string().optional().describe('传给脚本的标准输入文本'),
       }),
-      execute: async ({ boxName, scriptName, args, stdin }) => {
+      execute: async ({ boxName, scriptName, purpose, args, stdin }) => {
         const box = (boxName ? host.pyStates.get(boxName) : undefined) ?? host.pyStates.get(defaultPyName)
         if (!box) return { ok: false, error: '未找到 Python 脚本节点' }
         await refreshPyBox(box)
@@ -177,7 +191,12 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           (s) => s.name === scriptName || s.name === `${scriptName}.py`,
         )
         if (!found) return { ok: false, error: `未找到脚本「${scriptName}」` }
-        host.pushLog(`[Python] 运行「${found.name}」…`)
+        const cleanPurpose = (purpose ?? '').replace(/\s+/g, ' ').trim()
+        host.pushLog(
+          cleanPurpose
+            ? `[Python] ${cleanPurpose}（运行「${found.name}」…）`
+            : `[Python] 运行「${found.name}」…`,
+        )
         const pyRes = await runPythonFileInDir(box.scriptsDir, found.name, {
           args,
           stdin,
@@ -192,7 +211,11 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             timeoutMs: 60_000,
           }),
         )
-        host.updateLastLog(`[Python] 运行「${found.name}」(${pyRes.ok ? '成功' : '失败'})`)
+        host.updateLastLog(
+          cleanPurpose
+            ? `[Python] ${cleanPurpose}（运行「${found.name}」${pyRes.ok ? '成功' : '失败'}）`
+            : `[Python] 运行「${found.name}」（${pyRes.ok ? '成功' : '失败'}）`,
+        )
         return pyRes
       },
     })
