@@ -173,8 +173,79 @@ export const useGraphStore = defineStore('graph', () => {
     if (selectedNodeId.value && !validIds.has(selectedNodeId.value)) {
       selectedNodeId.value = null
     }
+    unifyAllVisualConfigClusters()
     lastCoalesceKey = ''
     touch()
+  }
+
+  function isVisualConfigEdgeLocal(edge: { sourceHandle?: string | null; targetHandle?: string | null }): boolean {
+    return (
+      edge.sourceHandle === 'VISUAL_CONFIG' ||
+      edge.targetHandle === 'VISUAL_CONFIG' ||
+      edge.targetHandle === 'visualConfig'
+    )
+  }
+
+  function getVisualConfigClusterIds(startNodeId: string): string[] {
+    const visited = new Set<string>([startNodeId])
+    const queue = [startNodeId]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const edge of edges.value) {
+        if (!isVisualConfigEdgeLocal(edge)) continue
+        let neighbor: string | null = null
+        if (edge.source === cur) neighbor = edge.target
+        else if (edge.target === cur) neighbor = edge.source
+        if (neighbor && !visited.has(neighbor)) {
+          visited.add(neighbor)
+          queue.push(neighbor)
+        }
+      }
+    }
+    return Array.from(visited)
+  }
+
+  function applyVisualConfigToCluster(startNodeId: string, configValue: WidgetValue) {
+    const clusterIds = getVisualConfigClusterIds(startNodeId)
+    for (const cid of clusterIds) {
+      const member = nodes.value.find((item) => item.id === cid)
+      if (!member) continue
+      if (member.data.widgets.visualConfig !== configValue) {
+        member.data.widgets = { ...member.data.widgets, visualConfig: configValue }
+      }
+    }
+  }
+
+  function unifyAllVisualConfigClusters() {
+    const seen = new Set<string>()
+    for (const edge of edges.value) {
+      if (!isVisualConfigEdgeLocal(edge)) continue
+      if (seen.has(edge.source)) continue
+      const clusterIds = getVisualConfigClusterIds(edge.source)
+      for (const cid of clusterIds) seen.add(cid)
+      if (clusterIds.length <= 1) continue
+      // 优先选择已锁定且非空的配置，否则取第一个非空配置，统一整组共用
+      let canonical = ''
+      let canonicalLocked = false
+      for (const cid of clusterIds) {
+        const n = nodes.value.find((item) => item.id === cid)
+        const raw = String(n?.data.widgets?.visualConfig ?? '').trim()
+        if (!raw) continue
+        let isLocked = false
+        try {
+          isLocked = (JSON.parse(raw) as { locked?: unknown })?.locked === true
+        } catch {
+          isLocked = false
+        }
+        if (!canonical || (isLocked && !canonicalLocked)) {
+          canonical = raw
+          canonicalLocked = isLocked
+        }
+      }
+      if (canonical) {
+        applyVisualConfigToCluster(edge.source, canonical)
+      }
+    }
   }
 
   function undo(): boolean {
@@ -499,6 +570,18 @@ export const useGraphStore = defineStore('graph', () => {
   function updateWidget(id: string, key: string, value: WidgetValue) {
     const node = nodes.value.find((item) => item.id === id)
     if (!node) return
+    if (key === 'visualConfig') {
+      const clusterIds = getVisualConfigClusterIds(id)
+      const hasDiff = clusterIds.some((cid) => {
+        const member = nodes.value.find((item) => item.id === cid)
+        return member && member.data.widgets.visualConfig !== value
+      })
+      if (!hasDiff) return
+      captureHistorySnapshot(`widget:${id}:${key}`)
+      applyVisualConfigToCluster(id, value)
+      touch()
+      return
+    }
     if (node.data.widgets[key] === value) return
     captureHistorySnapshot(`widget:${id}:${key}`)
     node.data.widgets = { ...node.data.widgets, [key]: value }
@@ -604,6 +687,13 @@ export const useGraphStore = defineStore('graph', () => {
             'CONFIG',
           ),
         ]
+        // 连线建立后立即共用同一份表格配置（优先源节点非空配置，否则采用目标节点配置）
+        const srcCfg = String(nodeA.data.widgets?.visualConfig ?? '').trim()
+        const dstCfg = String(nodeB.data.widgets?.visualConfig ?? '').trim()
+        const sharedCfg = srcCfg || dstCfg
+        if (sharedCfg) {
+          applyVisualConfigToCluster(nodeA.id, sharedCfg)
+        }
         touch()
         return { ok: true }
       }
