@@ -51,6 +51,7 @@ export interface ChatMessageItem {
 }
 
 const activeAgentStopFns = new Set<() => void>()
+const agentIncomingMessageHandlers = new Map<string, (content: string, sessionId?: string) => void>()
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
 export function stopAllFrontendAgentChats(): void {
@@ -61,6 +62,18 @@ export function stopAllFrontendAgentChats(): void {
       /* ignore */
     }
   }
+}
+
+/** 外部（如子智能体汇报）向指定智能体发送消息：走与用户发消息完全相同的 sendMessage 队列 */
+export function triggerFrontendAgentMessage(
+  nodeId: string,
+  content: string,
+  sessionId?: string,
+): boolean {
+  const handler = agentIncomingMessageHandlers.get(nodeId)
+  if (!handler) return false
+  handler(content, sessionId)
+  return true
 }
 
 export interface ChatSessionItem {
@@ -609,7 +622,32 @@ export function useAgentChat(props: UseAgentChatProps) {
     }))
   }
 
+  const incomingQueue: Array<{ content: string; sessionId?: string }> = []
+
+  function drainIncomingQueue() {
+    if (sending.value || compacting.value || incomingQueue.length === 0) return
+    const next = incomingQueue.shift()
+    if (!next?.content.trim()) {
+      if (incomingQueue.length > 0) drainIncomingQueue()
+      return
+    }
+    if (next.sessionId && sessions.value.some((s) => s.id === next.sessionId)) {
+      if (activeSessionId.value !== next.sessionId) {
+        activeSessionId.value = next.sessionId
+      }
+    }
+    void sendMessage(next.content)
+  }
+
+  function enqueueIncomingMessage(content: string, sessionId?: string) {
+    const clean = content.trim()
+    if (!clean) return
+    incomingQueue.push({ content: clean, sessionId })
+    drainIncomingQueue()
+  }
+
   function stopGeneration() {
+    incomingQueue.length = 0
     if (activeAbortController) {
       activeAbortController.abort()
       activeAbortController = null
@@ -619,9 +657,13 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   activeAgentStopFns.add(stopGeneration)
+  agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
 
   onBeforeUnmount(() => {
     activeAgentStopFns.delete(stopGeneration)
+    if (agentIncomingMessageHandlers.get(props.nodeId) === enqueueIncomingMessage) {
+      agentIncomingMessageHandlers.delete(props.nodeId)
+    }
     stopGeneration()
   })
 
@@ -874,6 +916,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (activeAbortController === controller) activeAbortController = null
       sending.value = false
       liveLog.value = ''
+      if (incomingQueue.length > 0) {
+        setTimeout(drainIncomingQueue, 0)
+      }
     }
   }
 
@@ -899,9 +944,10 @@ export function useAgentChat(props: UseAgentChatProps) {
     void sendMessage()
   }
 
-  async function sendMessage() {
-    const text = inputText.value.trim()
-    const atts = [...draftAttachments.value]
+  async function sendMessage(overrideText?: unknown) {
+    const isProgrammatic = typeof overrideText === 'string'
+    const text = (isProgrammatic ? overrideText : inputText.value).trim()
+    const atts = isProgrammatic ? [] : [...draftAttachments.value]
     if ((!text && atts.length === 0) || sending.value || compacting.value) return
     if (!props.model.trim()) {
       toast.push('warning', '请先选择执行模型')
@@ -969,9 +1015,11 @@ export function useAgentChat(props: UseAgentChatProps) {
       ],
     }))
 
-    inputText.value = ''
-    draftsBySession.value[cur.id] = ''
-    draftAttachments.value = []
+    if (!isProgrammatic) {
+      inputText.value = ''
+      draftsBySession.value[cur.id] = ''
+      draftAttachments.value = []
+    }
 
     await runAgentStreamTurn({
       message: msgText,

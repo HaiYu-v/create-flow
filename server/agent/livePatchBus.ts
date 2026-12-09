@@ -69,6 +69,10 @@ export function isNodeTaskRunning(nodeId: string): boolean {
   return (activeRunningCounts.get(nodeId) ?? 0) > 0
 }
 
+export function hasLiveEventClients(): boolean {
+  return clients.size > 0
+}
+
 /** 强制清空所有后端节点运行态，并向前端广播熄灭运行状态 */
 export function clearAllRunningNodeTasks(): number {
   const runningIds = Array.from(activeRunningCounts.keys())

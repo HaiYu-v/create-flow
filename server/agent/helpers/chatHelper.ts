@@ -35,6 +35,7 @@ import { getAutoCompactTokens, toPiMessages } from '../piRuntime'
 import {
   broadcastLivePatches,
   clearAllRunningNodeTasks,
+  hasLiveEventClients,
   markNodeTaskRunning,
   unmarkNodeTaskRunning,
 } from '../livePatchBus'
@@ -162,6 +163,22 @@ export function deliverChildReportToParent(opts: {
   const incomingMessage = ok
     ? `[子智能体「${childName}」完成汇报]\n\n${reportText || '（已完成）'}`
     : `[子智能体「${childName}」执行异常汇报]\n\n${reportText || '执行失败'}`
+
+  // 当有前端画布在线时，直接触发父智能体与「用户发消息」完全相同的 sendMessage 队列函数，
+  // 保证即使父节点此前未运行过、或服务端刚重启，也能用画布最新模型/工具/会话完整唤醒父智能体
+  if (hasLiveEventClients()) {
+    broadcastLivePatches([
+      {
+        nodeId: parentNodeId,
+        key: '__TRIGGER_AGENT_MESSAGE__',
+        value: JSON.stringify({
+          content: incomingMessage,
+          ...(parentSessionId ? { sessionId: parentSessionId } : {}),
+        }),
+      },
+    ])
+    return
+  }
 
   const emitParentChatMsg = (msg: {
     id: string

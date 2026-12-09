@@ -3,6 +3,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 import { extractEmbeddedJson } from '@/utils/extractJson'
+import { triggerFrontendAgentMessage } from '@/composables/useAgentChat'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -63,6 +64,20 @@ export function applyNodeWidgetPatches(
       target.data.error = p.value
       activeSubNodeIds?.delete(target.id)
       bgRunningNodeIds.delete(target.id)
+      continue
+    }
+
+    if (p.key === '__TRIGGER_AGENT_MESSAGE__') {
+      try {
+        const payload = JSON.parse(p.value) as { content?: string; sessionId?: string }
+        const content = typeof payload?.content === 'string' ? payload.content.trim() : ''
+        const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : undefined
+        if (content) {
+          triggerFrontendAgentMessage(target.id, content, sessionId)
+        }
+      } catch {
+        /* ignore malformed trigger message patch */
+      }
       continue
     }
 
