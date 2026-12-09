@@ -4,13 +4,15 @@ import {
   Braces,
   ChevronDown,
   Cloud,
+  MessageSquareOff,
   Play,
   Save,
-  Sparkles,
   Square,
   Zap,
 } from '@lucide/vue'
+import { deleteAgentSession } from '@/services/agentApi'
 import { pingServer } from '@/services/cloudApi'
+import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -19,6 +21,7 @@ import { useToastStore } from '@/stores/useToastStore'
 
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
+const confirm = useConfirmStore()
 const graph = useGraphStore()
 const projects = useProjectStore()
 const task = useTaskStore()
@@ -27,7 +30,7 @@ const toast = useToastStore()
 
 const serverOpen = ref(false)
 
-const running = computed(() => task.status === 'running')
+const running = computed(() => task.anyRunning)
 const canRun = computed(() => Boolean(projects.active) || running.value)
 
 function runTask() {
@@ -39,9 +42,50 @@ const badgeStatus = computed<'success' | 'error' | 'warning'>(() => {
   return 'warning'
 })
 
-function loadExample() {
-  graph.loadExample()
-  toast.push('info', '已载入示例工作流', 'lighthouse-xl · 4 个节点')
+async function clearAllAgentSessions() {
+  const agentNodes = graph.nodes.filter(
+    (n) =>
+      n.data.kind === 'chat-agent' ||
+      n.data.kind === 'storyboard' ||
+      n.data.kind === 'canvas-storyboard' ||
+      typeof n.data.widgets?.sessionsJson === 'string',
+  )
+  if (agentNodes.length === 0) {
+    toast.push('info', '当前画布没有智能体会话')
+    return
+  }
+  const ok = await confirm.ask({
+    title: '清空所有智能体会话？',
+    message: `将清空当前画布 ${agentNodes.length} 个智能体节点的全部聊天记录与历史摘要，无法恢复。`,
+    confirmLabel: '清空会话',
+    danger: true,
+  })
+  if (!ok) return
+
+  const now = Date.now()
+  for (const node of agentNodes) {
+    const raw = node.data.widgets?.sessionsJson
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as Array<{ id?: unknown }>
+        if (Array.isArray(parsed)) {
+          for (const s of parsed) {
+            if (typeof s?.id === 'string' && s.id.trim()) {
+              void deleteAgentSession(settings.normalizedUrl, s.id.trim()).catch(() => {})
+            }
+          }
+        }
+      } catch {
+        /* ignore malformed sessionsJson */
+      }
+    }
+    const freshId = `sess-${now}-${Math.random().toString(36).slice(2, 6)}`
+    const initial = [{ id: freshId, title: '会话 1', messages: [], createdAt: now }]
+    graph.updateWidget(node.id, 'sessionsJson', JSON.stringify(initial))
+    graph.updateWidget(node.id, 'activeSessionId', freshId)
+  }
+  projects.syncActive(graph.toJSON())
+  toast.push('success', '已清空所有智能体会话', `共重置 ${agentNodes.length} 个节点`)
 }
 
 function save() {
@@ -116,25 +160,33 @@ async function testConnection() {
 
     <span class="mx-0.5" />
 
-    <a-tooltip title="载入示例工作流">
-      <a-button type="text" size="small" class="size-7 p-0" aria-label="载入示例工作流" @click="loadExample">
-        <Sparkles :size="13" />
+    <!-- 清空所有智能体会话 -->
+    <a-tooltip title="清空所有智能体会话">
+      <a-button
+        type="text"
+        size="small"
+        class="flex size-7 items-center justify-center p-0"
+        aria-label="清空会话"
+        @click="clearAllAgentSessions"
+      >
+        <MessageSquareOff :size="13" />
       </a-button>
     </a-tooltip>
 
     <a-tooltip title="保存当前流水线 (Ctrl+S)">
-      <a-button type="text" size="small" class="size-7 p-0" aria-label="保存当前流水线" @click="save">
+      <a-button type="text" size="small" class="flex size-7 items-center justify-center p-0" aria-label="保存当前流水线" @click="save">
         <Save :size="13" />
       </a-button>
     </a-tooltip>
 
     <a-tooltip title="查看执行计划 (Ctrl+E)">
-      <a-button type="text" size="small" class="size-7 p-0" aria-label="查看执行计划" @click="emit('open-json')">
+      <a-button type="text" size="small" class="flex size-7 items-center justify-center p-0" aria-label="查看执行计划" @click="emit('open-json')">
         <Braces :size="13" />
       </a-button>
     </a-tooltip>
 
-    <a-tooltip :title="running ? '取消执行' : '运行工作流 (Ctrl+Enter)'">
+    <!-- 全局运行 / 停止所有运行 -->
+    <a-tooltip :title="running ? '停止所有运行中的工作流与智能体' : '运行工作流 (Ctrl+Enter)'">
       <a-button
         size="small"
         class="ml-1 min-w-[90px]"
@@ -145,7 +197,7 @@ async function testConnection() {
       >
         <template v-if="running">
           <Square :size="10" fill="currentColor" />
-          <span>取消</span>
+          <span>停止</span>
         </template>
         <template v-else>
           <Play :size="11" fill="currentColor" />

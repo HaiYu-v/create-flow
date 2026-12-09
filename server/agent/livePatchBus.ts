@@ -69,6 +69,23 @@ export function isNodeTaskRunning(nodeId: string): boolean {
   return (activeRunningCounts.get(nodeId) ?? 0) > 0
 }
 
+/** 强制清空所有后端节点运行态，并向前端广播熄灭运行状态 */
+export function clearAllRunningNodeTasks(): number {
+  const runningIds = Array.from(activeRunningCounts.keys())
+  activeRunningCounts.clear()
+  if (runningIds.length > 0) {
+    const patches: LiveWidgetPatch[] = []
+    for (const nodeId of runningIds) {
+      patches.push(
+        { nodeId, key: '__BG_RUNNING__', value: '0' },
+        { nodeId, key: '__NODE_STATE__', value: 'idle' },
+      )
+    }
+    broadcastLivePatches(patches)
+  }
+  return runningIds.length
+}
+
 /** 前端画布常驻订阅的 SSE 通道：接收后台子任务的状态、日志、聊天记录等实时补丁 */
 export function subscribeLiveEvents(req: IncomingMessage, res: ServerResponse): void {
   res.writeHead(200, {

@@ -20,14 +20,14 @@ onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer)
 })
 
-const running = computed(() => task.status === 'running')
+const running = computed(() => task.anyRunning)
 const elapsed = computed(() => {
   if (!task.startedAt) return 0
   return (task.finishedAt ?? now.value) - task.startedAt
 })
 
 const dotClass = computed(() => {
-  if (task.status === 'running') return 'bg-accent'
+  if (task.anyRunning) return 'bg-accent'
   if (task.status === 'success') return 'bg-success'
   if (task.status === 'error') return 'bg-danger'
   return 'bg-ui-600'

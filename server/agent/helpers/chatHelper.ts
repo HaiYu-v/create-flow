@@ -32,7 +32,12 @@ import {
   type StoryboardShotRecord,
 } from '../index'
 import { getAutoCompactTokens, toPiMessages } from '../piRuntime'
-import { broadcastLivePatches, markNodeTaskRunning, unmarkNodeTaskRunning } from '../livePatchBus'
+import {
+  broadcastLivePatches,
+  clearAllRunningNodeTasks,
+  markNodeTaskRunning,
+  unmarkNodeTaskRunning,
+} from '../livePatchBus'
 
 export interface ChatAgentTurnRequest {
   nodeId: string
@@ -92,6 +97,26 @@ export interface ChatAgentTurnResult {
 const latestAgentTurnContext = new Map<string, ChatAgentTurnRequest>()
 /** 按智能体节点 ID 维护统一的消息执行队列（用户发消息、父派发子任务、子向父汇报均入队串行处理） */
 const nodeTurnQueue = new Map<string, Promise<unknown>>()
+/** 所有进行中的智能体对话/子智能体任务的中止控制器，用于全局一键停止 */
+const activeTurnControllers = new Set<AbortController>()
+let cancelEpoch = 0
+
+/** 立即中止所有进行中的智能体、子智能体与后台汇报任务 */
+export function cancelAllAgentTurns(): number {
+  cancelEpoch += 1
+  let count = 0
+  for (const ctrl of Array.from(activeTurnControllers)) {
+    try {
+      ctrl.abort()
+      count += 1
+    } catch {
+      /* ignore */
+    }
+  }
+  activeTurnControllers.clear()
+  const clearedNodes = clearAllRunningNodeTasks()
+  return Math.max(count, clearedNodes)
+}
 
 function enqueueNodeTurn<T>(nodeId: string, fn: () => Promise<T>): Promise<T> {
   const key = (nodeId || '').trim()
@@ -151,7 +176,9 @@ export function deliverChildReportToParent(opts: {
     ])
   }
 
+  const scheduledEpoch = cancelEpoch
   void enqueueNodeTurn(parentNodeId, async () => {
+    if (scheduledEpoch !== cancelEpoch) return
     const baseReq = latestAgentTurnContext.get(parentNodeId)
     const targetSessionId = (parentSessionId || baseReq?.sessionId || '').trim() || undefined
     const now = Date.now()
@@ -215,6 +242,10 @@ export function deliverChildReportToParent(opts: {
       unmarkNodeTaskRunning(parentNodeId, 'done')
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
+      if (scheduledEpoch !== cancelEpoch || /abort/i.test(msg)) {
+        unmarkNodeTaskRunning(parentNodeId, 'done')
+        return
+      }
       emitParentChatMsg({
         id: assistantMsgId,
         role: 'assistant',
@@ -493,7 +524,11 @@ export async function runChatAgentTurn(
     abortSignal?: AbortSignal
   } = {},
 ): Promise<ChatAgentTurnResult> {
+  const scheduledEpoch = cancelEpoch
   return enqueueNodeTurn(req.nodeId, async () => {
+    if (scheduledEpoch !== cancelEpoch || callbacks.abortSignal?.aborted) {
+      throw new Error('已取消执行')
+    }
     const res = await executeChatAgentTurn(req, callbacks)
     recordCompletedTurnContext(req, res.reply)
     return res
@@ -501,6 +536,31 @@ export async function runChatAgentTurn(
 }
 
 async function executeChatAgentTurn(
+  req: ChatAgentTurnRequest,
+  callbacks: {
+    onProgress?: (logText: string) => void
+    onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
+    abortSignal?: AbortSignal
+  } = {},
+): Promise<ChatAgentTurnResult> {
+  const localCtrl = new AbortController()
+  const onParentAbort = () => localCtrl.abort()
+  if (callbacks.abortSignal?.aborted) {
+    localCtrl.abort()
+  } else {
+    callbacks.abortSignal?.addEventListener('abort', onParentAbort, { once: true })
+  }
+  activeTurnControllers.add(localCtrl)
+  const effectiveCallbacks = { ...callbacks, abortSignal: localCtrl.signal }
+  try {
+    return await executeChatAgentTurnInner(req, effectiveCallbacks)
+  } finally {
+    activeTurnControllers.delete(localCtrl)
+    callbacks.abortSignal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+async function executeChatAgentTurnInner(
   req: ChatAgentTurnRequest,
   callbacks: {
     onProgress?: (logText: string) => void

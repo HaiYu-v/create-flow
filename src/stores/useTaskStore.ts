@@ -3,7 +3,8 @@ import { computed, ref } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { collectCachedOutputs } from '@/mappers/workflowMapper'
-import { applyNodeWidgetPatches } from '@/composables/useLivePatchEvents'
+import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
+import { stopAllFrontendAgentChats } from '@/composables/useAgentChat'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -56,10 +57,20 @@ export const useTaskStore = defineStore('task', () => {
     return graph.nodes.filter((n) => n.data.state === 'waiting').length
   })
 
+  /** 只要有工作流、智能体、子智能体或 ReAct 等任意节点处于运行态，即视为全局运行中 */
+  const anyRunning = computed(
+    () =>
+      status.value === 'running' ||
+      useGraphStore().nodes.some((n) => n.data.state === 'running'),
+  )
+
   const statusLabel = computed(() => {
+    if (anyRunning.value) {
+      return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '运行中'
+    }
     switch (status.value) {
       case 'running':
-        return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '执行中'
+        return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '运行中'
       case 'success':
         return '执行完成'
       case 'error':
@@ -97,7 +108,7 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function cancel() {
-    if (status.value !== 'running') return
+    if (!anyRunning.value) return
     const currentId = taskId.value
     const settings = useSettingsStore()
     closeStream()
@@ -105,13 +116,17 @@ export const useTaskStore = defineStore('task', () => {
     if (currentId) {
       void cancelRun(settings.normalizedUrl, currentId)
     }
+    // 同步中止所有前端智能体流与后端智能体/子智能体/工作流运行
+    stopAllFrontendAgentChats()
+    void fetch(`${settings.normalizedUrl}/api/agent/cancel-all`, { method: 'POST' }).catch(() => {})
+    bgRunningNodeIds.clear()
     useGraphStore().stopRunningState()
     status.value = 'idle'
     activeNodeId.value = null
     progress.value = 0
     finishedAt.value = Date.now()
-    log('warn', '已取消执行')
-    useToastStore().push('warning', '执行已取消')
+    log('warn', '已停止所有运行')
+    useToastStore().push('warning', '已停止所有运行')
   }
 
   function handleEvent(token: number, event: TaskProgressEvent) {
@@ -448,7 +463,7 @@ export const useTaskStore = defineStore('task', () => {
     const settings = useSettingsStore()
     const toast = useToastStore()
 
-    if (status.value === 'running') {
+    if (anyRunning.value) {
       cancel()
       return
     }
@@ -709,6 +724,7 @@ export const useTaskStore = defineStore('task', () => {
     logOpen,
     elapsed,
     waitingCount,
+    anyRunning,
     statusLabel,
     log,
     run,

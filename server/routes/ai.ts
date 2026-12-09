@@ -1,5 +1,6 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
+  cancelAllAgentTurns,
   generateApiRequestConfig,
   generateDataFilterConfig,
   generateJevRuleConfig,
@@ -133,6 +134,20 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
   // --- Global Live Widget Patch Stream (SSE for background subtasks) ---
   if (req.method === 'GET' && pathname === '/api/agent/live-events') {
     subscribeLiveEvents(req, res)
+    return true
+  }
+
+  // --- Cancel All Running Agents, Sub-agents & Active Workflow Runs ---
+  if (req.method === 'POST' && pathname === '/api/agent/cancel-all') {
+    const agentCancelled = cancelAllAgentTurns()
+    let workflowCancelled = 0
+    for (const run of ctx.engine.listRuns()) {
+      if (run.status === 'running' || run.status === 'waiting') {
+        const rid = typeof run.runId === 'string' ? run.runId : String(run.runId ?? '')
+        if (rid && ctx.engine.cancel(rid)) workflowCancelled += 1
+      }
+    }
+    sendJson(res, 200, { ok: true, cancelled: agentCancelled + workflowCancelled })
     return true
   }
 

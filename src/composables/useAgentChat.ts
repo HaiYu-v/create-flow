@@ -50,6 +50,19 @@ export interface ChatMessageItem {
   createdAt: number
 }
 
+const activeAgentStopFns = new Set<() => void>()
+
+/** 中止画布上所有正在进行中的前端智能体流式对话 */
+export function stopAllFrontendAgentChats(): void {
+  for (const fn of Array.from(activeAgentStopFns)) {
+    try {
+      fn()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export interface ChatSessionItem {
   id: string
   title: string
@@ -605,7 +618,10 @@ export function useAgentChat(props: UseAgentChatProps) {
     finishRunningStates('idle')
   }
 
+  activeAgentStopFns.add(stopGeneration)
+
   onBeforeUnmount(() => {
+    activeAgentStopFns.delete(stopGeneration)
     stopGeneration()
   })
 
