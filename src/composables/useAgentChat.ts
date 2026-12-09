@@ -107,59 +107,6 @@ export function useAgentChat(props: UseAgentChatProps) {
     extractUpstreamInputsForNode(graph.nodes, graph.edges, props.nodeId),
   )
 
-  const connectedMemoryBlocks = computed(() => {
-    const blocks: Array<{ name: string; items: Array<{ id: string; content: string; locked: boolean }> }> = []
-    for (const edge of graph.edges) {
-      if (edge.target !== props.nodeId || edge.targetHandle !== 'tools') continue
-      const src = graph.nodes.find((n) => n.id === edge.source)
-      if (!src || src.data.kind !== 'agent-memory') continue
-      let items: Array<{ id: string; content: string; locked: boolean }> = []
-      const raw = src.data.widgets?.items
-      if (typeof raw === 'string' && raw.trim()) {
-        try {
-          const parsed = JSON.parse(raw) as unknown
-          if (Array.isArray(parsed)) {
-            items = parsed
-              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-              .map((x, idx) => ({
-                id: String(x.id ?? `mem-${idx + 1}`),
-                content: String(x.content ?? x.title ?? '').trim(),
-                locked: x.locked === true,
-              }))
-              .filter((x) => Boolean(x.content))
-          }
-        } catch {
-          items = []
-        }
-      }
-      if (items.length > 0) {
-        blocks.push({ name: src.data.title.trim() || '记忆', items })
-      }
-    }
-    return blocks
-  })
-
-  function buildMemorySeedMessage(
-    blocks: Array<{ name: string; items: Array<{ id: string; content: string; locked: boolean }> }>,
-  ): ChatMessageItem | null {
-    if (blocks.length === 0) return null
-    const text = blocks
-      .map((b) => {
-        const body = b.items.map((it) => it.content).join('\n\n')
-        return `[记忆 · ${b.name}]\n${body}`
-      })
-      .join('\n\n')
-    if (!text.trim()) return null
-    return {
-      id: `msg-memory-${Date.now()}`,
-      role: 'user',
-      source: 'memory',
-      upstreamSignature: JSON.stringify(blocks),
-      content: text,
-      createdAt: Date.now(),
-    }
-  }
-
   function buildUpstreamSeedMessage(inputs: UpstreamInputPayload[]): ChatMessageItem | null {
     const values = inputs.map((i) => i.value.trim()).filter(Boolean)
     if (values.length === 0) return null
@@ -941,22 +888,17 @@ export function useAgentChat(props: UseAgentChatProps) {
     const cur = activeSession.value
     if (!cur) return
 
-    // 每次发送时都刷新「记忆」与「上游输入（含已渲染的提示词模板）」为当前最新版本
-    const memSeed = buildMemorySeedMessage(connectedMemoryBlocks.value)
+    // 记忆已统一注入系统提示词；每次发送仅刷新「上游输入（含已渲染的提示词模板）」为当前最新版本
     const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
-    const refreshedExisting = cur.messages.map((m) => {
-      if (m.source === 'memory' && memSeed) {
-        return { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
-      }
-      if (m.source === 'upstream' && upSeed) {
-        return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
-      }
-      return m
-    })
+    const refreshedExisting = cur.messages
+      .filter((m) => m.source !== 'memory')
+      .map((m) => {
+        if (m.source === 'upstream' && upSeed) {
+          return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+        }
+        return m
+      })
     const seedHead: ChatMessageItem[] = []
-    if (memSeed && !refreshedExisting.some((m) => m.source === 'memory')) {
-      seedHead.push(memSeed)
-    }
     if (upSeed && !refreshedExisting.some((m) => m.source === 'upstream')) {
       seedHead.push(upSeed)
     }
@@ -993,15 +935,14 @@ export function useAgentChat(props: UseAgentChatProps) {
       title: shouldAutoTitle ? autoTitle : s.title,
       messages: [
         ...seedHead,
-        ...s.messages.map((m) => {
-          if (m.source === 'memory' && memSeed) {
-            return { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
-          }
-          if (m.source === 'upstream' && upSeed) {
-            return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
-          }
-          return m
-        }),
+        ...s.messages
+          .filter((m) => m.source !== 'memory')
+          .map((m) => {
+            if (m.source === 'upstream' && upSeed) {
+              return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+            }
+            return m
+          }),
         userMsg,
       ],
     }))

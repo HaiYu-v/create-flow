@@ -364,35 +364,13 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     }
   }
 
-  const memSeed = buildMemorySeedFromBoundTools(boundTools)
-  const existingMsgs = activeSession?.messages ?? []
-  const refreshedExisting = existingMsgs.map((m) =>
-    m.source === 'memory' && memSeed
-      ? { ...m, content: memSeed.content, upstreamSignature: memSeed.upstreamSignature }
-      : m,
-  )
+  // 记忆已统一注入系统提示词，不再作为用户消息气泡塞入会话历史
+  const existingMsgs = (activeSession?.messages ?? []).filter((m) => m.source !== 'memory')
   const priorTurns: ChatTurnMessage[] =
-    cachedBinding && cachedBinding.turns.length >= refreshedExisting.length
+    cachedBinding && cachedBinding.turns.length >= existingMsgs.length
       ? cachedBinding.turns
-      : refreshedExisting.map((m) => ({ role: m.role, content: m.content }))
-  const historyWithMemory: ChatTurnMessage[] = [
-    ...(memSeed && !priorTurns.some((m) => m.content === memSeed.content)
-      ? [{ role: 'user' as const, content: memSeed.content }]
-      : []),
-    ...priorTurns,
-  ]
-
-  // 1. 若连入了记忆，先同步写入/刷新会话头部的记忆气泡（与手动对话完全一致）
-  if (memSeed) {
-    emitChatMsg({
-      id: `msg-memory-${now}`,
-      role: 'user',
-      source: 'memory',
-      upstreamSignature: memSeed.upstreamSignature,
-      content: memSeed.content,
-      createdAt: now,
-    })
-  }
+      : existingMsgs.map((m) => ({ role: m.role, content: m.content }))
+  const historyWithMemory: ChatTurnMessage[] = priorTurns
 
   const isChildRole = step.params?.__subAgentRole === 'child'
   const parentName = String(step.params?.__parentAgentName ?? '').trim()

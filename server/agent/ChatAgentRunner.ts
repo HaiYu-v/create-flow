@@ -1351,18 +1351,16 @@ export default makeScene2D(function* (view) {
     }>
   } {
     const cleanHistory = this.chatOpts.history
-      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
+      .filter(
+        (m) =>
+          (m.role === 'user' || m.role === 'assistant') &&
+          m.content.trim() &&
+          !(m.role === 'user' && (m.content.includes('## 已注入的记忆') || m.content.startsWith('[记忆 · '))),
+      )
       .map((m) => ({ role: m.role, content: m.content }))
 
-    // 若前端会话列表尚未预注入记忆消息，则作为首条 user 消息注入（绝不塞进 system prompt）
-    const memoryBlock = this.buildMemoryContextBlock().trim()
-    const hasMemoryInHistory = cleanHistory.some(
-      (m) => m.role === 'user' && (m.content.includes('## 已注入的记忆') || m.content.includes('[记忆 · ')),
-    )
-    const effectiveHistory =
-      memoryBlock && !hasMemoryInHistory
-        ? [{ role: 'user' as const, content: memoryBlock }, ...cleanHistory]
-        : cleanHistory
+    // 记忆已统一通过 buildSystemPrompt 注入系统提示词，不再作为 user 消息塞入对话历史
+    const effectiveHistory = cleanHistory
 
     const atts = this.chatOpts.attachments ?? []
     const textAttachments = atts

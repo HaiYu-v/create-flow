@@ -907,7 +907,7 @@ export class ReactAgentRunner {
       const lockedCnt = m.items.filter((i) => i.locked).length
       const parts = [
         `### 记忆 · ${m.name}`,
-        `- 已作为用户消息注入全部 **${m.items.length}** 条记忆（上限 ${m.maxItems || '不限'} 条，每条 ${m.maxChars || '不限'} 字，已锁定 ${lockedCnt} 条）。`,
+        `- 已注入系统提示词（共 **${m.items.length}** 条记忆，上限 ${m.maxItems || '不限'} 条，每条 ${m.maxChars || '不限'} 字，已锁定 ${lockedCnt} 条）。`,
         `- **工具**：\`add_memory\` / \`update_memory\` / \`delete_memory\``,
       ]
       if (m.usageNote) parts.push(`- **使用备注**：${m.usageNote}`)
@@ -1237,7 +1237,9 @@ export class ReactAgentRunner {
 
   protected async buildDefaultSystemPrompt(): Promise<string> {
     const inventoryLines = this.buildToolInventoryLines()
+    const memoryBlock = this.buildMemoryContextBlock().trim()
     const extraPromptParts = [
+      memoryBlock,
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
     ].filter(Boolean)
@@ -1257,6 +1259,7 @@ export class ReactAgentRunner {
   protected async buildSystemPrompt(): Promise<string> {
     if (this.systemPromptTools.length > 0) {
       const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
+      const memoryBlock = this.buildMemoryContextBlock().trim()
       const parallelHint =
         this.ctx.parallelTools && Object.keys(this.builtTools).length > 0 && !override.includes('并发')
           ? '【执行效率】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务可用 run_subtasks 并发执行。'
@@ -1264,6 +1267,7 @@ export class ReactAgentRunner {
       return buildPiSystemPrompt({
         forceSystemPrompt: [
           override,
+          memoryBlock,
           parallelHint,
           this.ctx.systemPromptExtra?.trim() || '',
           this.childAgentConstraintRule,
@@ -1300,7 +1304,6 @@ export class ReactAgentRunner {
           content: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }>
         }>
       } {
-    const memoryBlock = this.buildMemoryContextBlock().trim()
     const imgs = this.ctx.userImages?.filter((i) => i.image.trim()) ?? []
     const userContent: string | Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> =
       imgs.length > 0
@@ -1310,14 +1313,6 @@ export class ReactAgentRunner {
           ]
         : this.buildUserPrompt()
 
-    if (memoryBlock) {
-      return {
-        messages: [
-          { role: 'user', content: memoryBlock },
-          { role: 'user', content: userContent },
-        ],
-      }
-    }
     if (imgs.length > 0) {
       return {
         messages: [{ role: 'user', content: userContent }],
@@ -1437,7 +1432,6 @@ export class ReactAgentRunner {
     const tools = await this.buildTools()
     this.builtTools = tools
     const systemPrompt = await this.buildSystemPrompt()
-    const memoryBlock = this.buildMemoryContextBlock().trim()
 
     // 序列化每个工具的名称、说明和 JSON Schema
     const toolSchemas: string[] = []
@@ -1488,7 +1482,6 @@ export class ReactAgentRunner {
       const fullPrompt = [
         systemPrompt,
         toolProtocolBlock,
-        memoryBlock && !opts?.historyLines?.includes('## 已注入的记忆') ? `\n${memoryBlock}` : '',
         opts?.historyLines ? `\n【历史对话】\n${opts.historyLines}` : '',
         opts?.textAttachments ? `\n【本轮附件】\n${opts.textAttachments}` : '',
         `\n【用户本轮消息】\n${this.buildUserPrompt()}`,
