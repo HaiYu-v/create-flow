@@ -531,11 +531,6 @@ function collectMediaRefsFromPayload(
         for (const item of v) pushRef(item)
       }
     }
-    const metaCopy: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(obj)) {
-      if (typeof v === 'string' && v.startsWith('data:') && v.length > 200) continue
-      metaCopy[k] = v
-    }
     const pickText = (keys: string[]): string => {
       for (const k of keys) {
         const v = obj[k]
@@ -549,16 +544,24 @@ function collectMediaRefsFromPayload(
     }
     const titleVal = pickText(['title', '标题', 'name', '名称', '素材名称'])
     const descVal = pickText(['description', 'desc', '描述', '说明', '素材说明', '画面描述', 'summary', '摘要'])
-    const catVal = pickText(['category', '分类', 'tags', '标签'])
     const headerLines = [
-      titleVal ? `【标题】${titleVal}` : '',
-      descVal ? `【描述】${descVal}` : '',
-      catVal ? `【分类】${catVal}` : '',
+      titleVal ? `标题：${titleVal}` : '',
+      descVal ? `描述：${descVal}` : '',
     ].filter(Boolean)
-    const metaJson = JSON.stringify(metaCopy, null, 2)
+    if (headerLines.length > 0 || refs.length > 0) {
+      return {
+        mediaRefs: refs,
+        textContext: headerLines.join('\n'),
+      }
+    }
+    const metaCopy: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === 'string' && v.startsWith('data:') && v.length > 200) continue
+      metaCopy[k] = v
+    }
     return {
       mediaRefs: refs,
-      textContext: headerLines.length > 0 ? `${headerLines.join('\n')}\n\n【完整元数据】\n${metaJson}` : metaJson,
+      textContext: JSON.stringify(metaCopy, null, 2),
     }
   }
 
