@@ -92,7 +92,8 @@ interface InlineMediaPart {
   mimeType: string
   base64: string
   source: string
-  kind: 'image' | 'video-grid'
+  kind: 'image' | 'video-grid' | 'corner-grid'
+  localPath?: string
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i
@@ -413,6 +414,88 @@ async function extractVideoPreviewFrame(localVideoPath: string): Promise<InlineM
   }
 }
 
+/**
+ * 将本地图片的四个角落（左上/右上/左下/右下各 35%×35%）拼成 2×2 局部放大图，
+ * 让视觉模型一眼看清角落水印、台标、LOGO 与半透明文字，避免整图缩放后漏检。
+ */
+async function buildCornerCloseupGrid(localImagePath: string): Promise<InlineMediaPart | null> {
+  const ffmpeg = await resolveFfmpeg().catch(() => null)
+  if (!ffmpeg) return null
+  const tmpDir = createMediaTempDir('jev-corners-')
+  const gridPath = join(tmpDir, 'corners.jpg')
+  try {
+    const filter = [
+      'split=4[tl][tr][bl][br]',
+      '[tl]crop=iw*0.35:ih*0.35:0:0,scale=480:360:force_original_aspect_ratio=decrease,pad=480:360:(ow-iw)/2:(oh-ih)/2:black[c1]',
+      '[tr]crop=iw*0.35:ih*0.35:iw*0.65:0,scale=480:360:force_original_aspect_ratio=decrease,pad=480:360:(ow-iw)/2:(oh-ih)/2:black[c2]',
+      '[bl]crop=iw*0.35:ih*0.35:0:ih*0.65,scale=480:360:force_original_aspect_ratio=decrease,pad=480:360:(ow-iw)/2:(oh-ih)/2:black[c3]',
+      '[br]crop=iw*0.35:ih*0.35:iw*0.65:ih*0.65,scale=480:360:force_original_aspect_ratio=decrease,pad=480:360:(ow-iw)/2:(oh-ih)/2:black[c4]',
+      '[c1][c2]hstack=inputs=2[top]',
+      '[c3][c4]hstack=inputs=2[bot]',
+      '[top][bot]vstack=inputs=2',
+    ].join(';')
+    const args = [
+      ...ffmpeg.prefixArgs,
+      '-y',
+      '-i',
+      localImagePath,
+      '-filter_complex',
+      filter,
+      '-frames:v',
+      '1',
+      '-q:v',
+      '3',
+      gridPath,
+    ]
+    const code = await runFfmpegBin(ffmpeg.cmd, args, 15_000).catch(() => 1)
+    if (code === 0 && existsSync(gridPath) && statSync(gridPath).size > 0) {
+      const buf = readFileSync(gridPath)
+      return {
+        mimeType: 'image/jpeg',
+        base64: buf.toString('base64'),
+        source: `${localImagePath}#corners`,
+        kind: 'corner-grid',
+      }
+    }
+    return null
+  } finally {
+    try {
+      rmSync(tmpDir, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function resolveAnyLocalMediaPath(rawRef: string): string | null {
+  const trimmed = rawRef.trim()
+  if (!trimmed) return null
+  const cached = resolveCachedMediaLocalPath(trimmed)
+  if (cached && existsSync(cached)) return cached
+  // 支持 /api/local-file?path=... 或 http://127.0.0.1:xxxx/api/local-file?path=...
+  const localFileMatch = /\/api\/local-file\?[^#]*\bpath=([^&#]+)/i.exec(trimmed)
+  if (localFileMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(localFileMatch[1])
+      if (decoded && existsSync(decoded)) return decoded
+    } catch {
+      /* ignore */
+    }
+  }
+  // 支持 file:///E:/... 或 file:///path/...
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const decoded = decodeURIComponent(trimmed.replace(/^file:\/\/\/?/i, ''))
+      const winPath = /^[A-Za-z]:/.test(decoded) ? decoded : `/${decoded}`
+      if (existsSync(winPath)) return winPath
+    } catch {
+      /* ignore */
+    }
+  }
+  if (existsSync(trimmed)) return trimmed
+  return null
+}
+
 async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | null> {
   const trimmed = rawRef.trim()
   if (!trimmed) return null
@@ -427,14 +510,14 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
     }
   }
 
-  const localPath = resolveCachedMediaLocalPath(trimmed) || (existsSync(trimmed) ? trimmed : null)
+  const localPath = resolveAnyLocalMediaPath(trimmed)
   if (localPath && existsSync(localPath)) {
     const stat = statSync(localPath)
     if (!stat.isFile()) return null
     if (isLikelyVideoRef(localPath)) {
       return await extractVideoPreviewFrame(localPath)
     }
-    if (isLikelyImageRef(localPath) || trimmed.startsWith('/api/media/')) {
+    if (isLikelyImageRef(localPath) || trimmed.startsWith('/api/media/') || trimmed.includes('/api/local-file')) {
       if (stat.size > MAX_MEDIA_BYTES) {
         throw new Error(`图片文件过大（${Math.round(stat.size / 1024 / 1024)}MB > 15MB）：${localPath}`)
       }
@@ -444,17 +527,20 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
         base64: buf.toString('base64'),
         source: localPath,
         kind: 'image',
+        localPath,
       }
     }
   }
 
-  if (/^https?:\/\//i.test(trimmed) && isLikelyImageRef(trimmed)) {
+  if (/^https?:\/\//i.test(trimmed) && !isLikelyVideoRef(trimmed)) {
     try {
       const res = await fetch(trimmed, {
         signal: AbortSignal.timeout(15_000),
         headers: { 'User-Agent': 'CreateFlow-Jev/1.0' },
       })
       if (!res.ok) return null
+      const ct = (res.headers.get('content-type') ?? '').toLowerCase()
+      if (!ct.startsWith('image/') && !isLikelyImageRef(trimmed)) return null
       const arrBuf = await res.arrayBuffer()
       if (arrBuf.byteLength === 0 || arrBuf.byteLength > MAX_MEDIA_BYTES) return null
       const mimeType = inferImageMime(trimmed, res.headers.get('content-type'))
@@ -484,7 +570,14 @@ function collectMediaRefsFromPayload(
     if (typeof val !== 'string') return
     const s = val.trim()
     if (!s || seen.has(s)) return
-    if (isLikelyImageRef(s) || isLikelyVideoRef(s) || s.startsWith('/api/media/') || existsSync(s)) {
+    if (
+      isLikelyImageRef(s) ||
+      isLikelyVideoRef(s) ||
+      s.startsWith('/api/media/') ||
+      s.includes('/api/local-file?path=') ||
+      /^file:\/\//i.test(s) ||
+      existsSync(s)
+    ) {
       seen.add(s)
       refs.push(s)
     }
@@ -525,6 +618,15 @@ function collectMediaRefsFromPayload(
     ]
     for (const key of candidateKeys) {
       const v = obj[key]
+      if (typeof v === 'string') {
+        pushRef(v)
+      } else if (Array.isArray(v)) {
+        for (const item of v) pushRef(item)
+      }
+    }
+    // 兜底扫描对象的全部其他字符串字段（防止自定义列如 abs / url / 素材 等未命中默认键名导致无图送检）
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === '_jev') continue
       if (typeof v === 'string') {
         pushRef(v)
       } else if (Array.isArray(v)) {
@@ -888,8 +990,33 @@ export async function runJevSingleEvaluation(
     if (loaded) mediaParts.push(loaded)
   }
 
+  const hasWatermarkCheck = normalizedQuestions.some((q) =>
+    /watermark|水印|角标|logo/i.test(`${q.key} ${q.label ?? ''} ${q.instructions}`),
+  )
+  const hasVisualCheck =
+    hasWatermarkCheck ||
+    normalizedQuestions.some((q) => /画面|清晰|画质|构图|质感|图片|视频/i.test(`${q.key} ${q.label ?? ''} ${q.instructions}`))
+
+  if (mediaRefs.length > 0 && mediaParts.length === 0) {
+    throw new Error(`无法读取待质检的媒体文件（${mediaRefs[0]}），拒绝在看不到画面的情况下评估`)
+  }
+  if (hasVisualCheck && mediaParts.length === 0) {
+    throw new Error('未检测到有效图片或视频画面（mediaCount=0），无法进行视觉/水印质检')
+  }
   if (!textContext && mediaParts.length === 0) {
     throw new Error('待判断内容为空，请连接上游文本、图片或视频素材')
+  }
+
+  // 当包含水印/角标检测时，为本地图片自动附带「四角 2×2 局部放大图」，让左上/右上/左下/右下水印无处遁形
+  if (hasWatermarkCheck && mediaParts.length > 0) {
+    const cornerExtras: InlineMediaPart[] = []
+    for (const mp of mediaParts) {
+      if (mp.kind === 'image' && mp.localPath) {
+        const cornerGrid = await buildCornerCloseupGrid(mp.localPath)
+        if (cornerGrid) cornerExtras.push(cornerGrid)
+      }
+    }
+    mediaParts.push(...cornerExtras)
   }
 
   // 3. 拼装请求体
@@ -904,9 +1031,20 @@ export async function runJevSingleEvaluation(
       } else {
         inputParts.push({ type: 'text', text: '请根据附带的视觉素材进行结构化质量评估。' })
       }
+      if (hasWatermarkCheck) {
+        inputParts.push({
+          type: 'text',
+          text: '[质检提醒] 请重点逐一检查画面左上角、右上角、左下角、右下角及中央是否存在任何水印、平台LOGO、台标、作者署名、网站域名或半透明文字；只要有明显水印或角标，无水印维度必须判否。',
+        })
+      }
       for (const mp of mediaParts) {
         if (mp.kind === 'video-grid') {
           inputParts.push({ type: 'text', text: '[以下为视频均匀抽取的关键帧 2x2 拼图]' })
+        } else if (mp.kind === 'corner-grid') {
+          inputParts.push({
+            type: 'text',
+            text: '[以下为原图四个角落（左上/右上/左下/右下）的局部放大拼图，请重点检查左上角等角落是否有水印、LOGO或角标文字]',
+          })
         }
         inputParts.push({
           type: 'image',
