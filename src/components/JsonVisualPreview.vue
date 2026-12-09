@@ -15,6 +15,7 @@ import {
   ChevronUp,
   ExternalLink,
   Lock,
+  Plus,
   SlidersHorizontal,
   Trash2,
   Unlock,
@@ -268,19 +269,74 @@ const pickerFields = computed<string[]>(() => {
 })
 
 const selectedFields = computed<string[]>(() => {
-  const configured = Array.isArray(config.value.selectedFields)
-    ? config.value.selectedFields.filter(Boolean)
-    : []
-  // 锁定字段时严格只展示已锁定列，绝不因新数据出现未知键而回退/自动添加新字段
-  if (fieldsLocked.value && configured.length > 0) {
-    return configured
+  if (Array.isArray(config.value.selectedFields)) {
+    return config.value.selectedFields.filter(Boolean)
   }
-  const available = new Set(allFields.value)
-  const saved = configured.filter((f) => available.has(f))
-  if (saved.length > 0) return saved
-  if (configured.length > 0) return configured
   return pickDefaultFields(allFields.value, flatSampleItems.value, 5)
 })
+
+const newFieldKey = ref('')
+const newFieldLabel = ref('')
+
+function addCustomField() {
+  if (fieldsLocked.value) return
+  const key = newFieldKey.value.trim()
+  if (!key) return
+  const cur = [...selectedFields.value]
+  if (!cur.includes(key)) cur.push(key)
+  const labels = { ...(config.value.fieldLabels ?? {}) }
+  const label = newFieldLabel.value.trim()
+  if (label) labels[key] = label
+  saveConfig({
+    selectedFields: cur,
+    ...(label ? { fieldLabels: labels } : {}),
+  })
+  newFieldKey.value = ''
+  newFieldLabel.value = ''
+}
+
+function renameFieldKey(oldField: string, rawNext: string) {
+  if (fieldsLocked.value) return
+  const nextField = rawNext.trim()
+  if (!nextField || nextField === oldField) return
+  const cur = [...selectedFields.value]
+  const idx = cur.indexOf(oldField)
+  let nextSelected = cur
+  if (idx >= 0) {
+    if (cur.includes(nextField)) {
+      nextSelected = cur.filter((f) => f !== oldField)
+    } else {
+      nextSelected = cur.map((f, i) => (i === idx ? nextField : f))
+    }
+  } else if (!cur.includes(nextField)) {
+    nextSelected = [...cur, nextField]
+  }
+  const nextLabels = { ...(config.value.fieldLabels ?? {}) }
+  if (oldField in nextLabels) {
+    if (!(nextField in nextLabels)) nextLabels[nextField] = nextLabels[oldField]
+    delete nextLabels[oldField]
+  }
+  const nextModes = { ...(config.value.fieldModes ?? {}) }
+  if (oldField in nextModes) {
+    if (!(nextField in nextModes)) nextModes[nextField] = nextModes[oldField]
+    delete nextModes[oldField]
+  }
+  const nextWidths = { ...(config.value.colWidths ?? {}) }
+  if (oldField in nextWidths) {
+    if (!(nextField in nextWidths)) nextWidths[nextField] = nextWidths[oldField]
+    delete nextWidths[oldField]
+  }
+  const nextSorts = (config.value.sorts ?? []).map((s) =>
+    s.field === oldField ? { ...s, field: nextField } : s,
+  )
+  saveConfig({
+    selectedFields: nextSelected,
+    fieldLabels: nextLabels,
+    fieldModes: nextModes,
+    colWidths: nextWidths,
+    sorts: nextSorts,
+  })
+}
 
 function deleteField(field: string) {
   if (fieldsLocked.value) return
@@ -320,7 +376,7 @@ function toggleField(field: string) {
 }
 
 function selectAllFields() {
-  saveConfig({ selectedFields: [...allFields.value] })
+  saveConfig({ selectedFields: [...pickerFields.value] })
 }
 
 function resetSmartFields() {
@@ -984,7 +1040,6 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
         </button>
 
         <button
-          v-if="pickerFields.length > 0"
           type="button"
           class="inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[9px] transition"
           :class="
@@ -992,7 +1047,7 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               ? 'bg-accent/15 text-accent-hi'
               : 'bg-ui-900/70 text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
           "
-          title="选择要显示的表格列、自定义列名、删除字段与渲染方式"
+          title="新增、修改、删除表格列、自定义列名与渲染方式"
           @click.stop="showFieldPicker = !showFieldPicker"
         >
           <SlidersHorizontal :size="9" />
@@ -1001,20 +1056,20 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
       </div>
     </div>
 
-    <!-- 字段选择面板（勾选列 + 自定义列名 + 渲染方式 + 删除字段） -->
+    <!-- 字段管理面板（勾选列 + 修改字段名 + 自定义列名 + 渲染方式 + 删除/新增字段） -->
     <div
-      v-if="showFieldPicker && pickerFields.length > 0"
+      v-if="showFieldPicker"
       class="shrink-0 border-b border-line bg-ui-900/85 px-2 py-1.5"
     >
       <div class="mb-1 flex items-center justify-between text-[9px] text-ui-500">
         <span :class="fieldsLocked ? 'text-warn' : ''">
-          {{ fieldsLocked ? '表格配置已锁定，解锁后可修改或删除字段' : '勾选列 · 可自定义列名称 · 点击标签切换预览类型' }}
+          {{ fieldsLocked ? '表格配置已锁定，解锁后可新增、修改或删除字段' : '勾选列 · 可修改字段名与列名 · 源数据无此字段则留空' }}
         </span>
         <div class="flex items-center gap-1.5">
           <button
             type="button"
             class="text-ui-400 hover:text-accent-hi disabled:cursor-not-allowed disabled:opacity-40"
-            :disabled="fieldsLocked"
+            :disabled="fieldsLocked || allFields.length === 0"
             @click.stop="resetSmartFields"
           >
             智能推荐
@@ -1022,28 +1077,29 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
           <button
             type="button"
             class="text-ui-400 hover:text-accent-hi disabled:cursor-not-allowed disabled:opacity-40"
-            :disabled="fieldsLocked"
+            :disabled="fieldsLocked || pickerFields.length === 0"
             @click.stop="selectAllFields"
           >
             全选
           </button>
         </div>
       </div>
-      <div class="max-h-[132px] space-y-0.5 overflow-y-auto pr-0.5">
+      <div v-if="pickerFields.length > 0" class="max-h-[132px] space-y-0.5 overflow-y-auto pr-0.5">
         <div
           v-for="field in pickerFields"
           :key="field"
-          class="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--overlay-hover)]"
+          class="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--overlay-hover)]"
           :class="fieldsLocked ? 'opacity-70' : ''"
         >
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-not-allowed"
+            class="flex size-4 shrink-0 items-center justify-center disabled:cursor-not-allowed"
             :disabled="fieldsLocked"
+            :title="isFieldSelected(field) ? '隐藏该列' : '显示该列'"
             @click.stop="toggleField(field)"
           >
             <span
-              class="flex size-3 shrink-0 items-center justify-center rounded border transition"
+              class="flex size-3 items-center justify-center rounded border transition"
               :class="
                 isFieldSelected(field)
                   ? 'border-accent bg-accent text-white'
@@ -1052,15 +1108,25 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
             >
               <Check v-if="isFieldSelected(field)" :size="8.5" :stroke-width="3" />
             </span>
-            <span class="mono truncate text-[9.5px] text-ui-200" :title="field">
-              {{ field }}
-            </span>
           </button>
+
+          <!-- 可编辑字段 Key（失焦或回车生效） -->
+          <input
+            :value="field"
+            :disabled="fieldsLocked"
+            class="nodrag nopan field mono h-[19px] min-w-0 flex-1 px-1 text-[9.5px] text-ui-200 disabled:cursor-not-allowed disabled:opacity-60"
+            placeholder="字段 key"
+            spellcheck="false"
+            title="修改字段名（回车或失焦生效）"
+            @mousedown.stop
+            @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+            @blur="renameFieldKey(field, ($event.target as HTMLInputElement).value)"
+          />
 
           <input
             :value="fieldLabelOf(field)"
             :disabled="fieldsLocked"
-            class="nodrag nopan field h-[19px] w-[72px] shrink-0 px-1 text-[9px] disabled:cursor-not-allowed disabled:opacity-60"
+            class="nodrag nopan field h-[19px] w-[68px] shrink-0 px-1 text-[9px] disabled:cursor-not-allowed disabled:opacity-60"
             placeholder="自定义列名"
             spellcheck="false"
             @mousedown.stop
@@ -1089,12 +1155,44 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
           </button>
         </div>
       </div>
+
+      <!-- 新增自定义字段行 -->
+      <div
+        v-if="!fieldsLocked"
+        class="mt-1.5 flex items-center gap-1 pt-1"
+      >
+        <input
+          v-model="newFieldKey"
+          class="nodrag nopan field mono h-[20px] min-w-0 flex-1 px-1.5 text-[9.5px]"
+          placeholder="新增字段名（如 remark）"
+          spellcheck="false"
+          @mousedown.stop
+          @keydown.enter.prevent="addCustomField"
+        />
+        <input
+          v-model="newFieldLabel"
+          class="nodrag nopan field h-[20px] w-[68px] shrink-0 px-1.5 text-[9px]"
+          placeholder="列名(可选)"
+          spellcheck="false"
+          @mousedown.stop
+          @keydown.enter.prevent="addCustomField"
+        />
+        <button
+          type="button"
+          class="flex h-[20px] shrink-0 items-center justify-center gap-0.5 rounded bg-accent/20 px-2 text-[9px] font-medium text-accent-hi transition hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="!newFieldKey.trim()"
+          @click.stop="addCustomField"
+        >
+          <Plus :size="9.5" />
+          <span>新增</span>
+        </button>
+      </div>
     </div>
 
     <!-- Ant Table + 虚拟滚动视图 -->
     <div ref="tableWrapRef" class="cf-ant-table min-h-0 flex-1 overflow-hidden">
       <div
-        v-if="!activeSource || activeSource.items.length === 0"
+        v-if="(!activeSource || activeSource.items.length === 0) && selectedFields.length === 0"
         class="flex h-full items-center justify-center py-4"
       >
         <a-empty :image="Empty.PRESENTED_IMAGE_SIMPLE" description="当前 JSON 暂无可可视化的列表或字段" />
