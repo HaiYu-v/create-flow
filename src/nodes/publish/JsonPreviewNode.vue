@@ -175,10 +175,6 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
     aiError.value = '请先输入表格预览配置要求'
     return
   }
-  if (!parsedJson.value.ok) {
-    aiError.value = '当前还没有 JSON 数据，请先运行上游节点'
-    return
-  }
   if (!modelConfig?.model) {
     aiError.value = '未检测到可用文本模型，请先在「设置 → 模型」中配置'
     return
@@ -189,7 +185,7 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
   aiModalOpen.value = false
 
   try {
-    const sources = discoverDataSources(parsedJson.value.value)
+    const sources = parsedJson.value.ok ? discoverDataSources(parsedJson.value.value) : []
     let currentSaved: Record<string, unknown> = {}
     try {
       currentSaved = visualConfig.value ? (JSON.parse(visualConfig.value) as Record<string, unknown>) : {}
@@ -204,6 +200,19 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
       for (const f of availableFields) flat[f] = getByPath(row, f)
       return flat
     })
+    const currentConfig = {
+      selectedFields: Array.isArray(currentSaved.selectedFields)
+        ? (currentSaved.selectedFields as string[])
+        : [],
+      fieldLabels:
+        currentSaved.fieldLabels && typeof currentSaved.fieldLabels === 'object'
+          ? (currentSaved.fieldLabels as Record<string, string>)
+          : {},
+      fieldModes:
+        currentSaved.fieldModes && typeof currentSaved.fieldModes === 'object'
+          ? (currentSaved.fieldModes as Record<string, string>)
+          : {},
+    }
 
     const resp = await fetch(`${settings.normalizedUrl}/api/ai/json-visual-config`, {
       method: 'POST',
@@ -211,9 +220,10 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
       body: JSON.stringify({
         prompt: promptText,
         sources: sources.map((s) => ({ path: s.path, label: s.label })),
-        currentSourcePath: activeSrc?.path ?? '',
+        currentSourcePath: activeSrc?.path ?? savedPath ?? '',
         availableFields,
         sampleRows,
+        currentConfig,
         modelConfig,
       }),
     })
@@ -276,8 +286,6 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
         submit-label="生成配置"
         :loading="aiLoading"
         :disabled="isVisualConfigLocked"
-        :submit-disabled="!parsedJson.ok"
-        :warning="!parsedJson.ok ? '当前还没有 JSON 数据，请先运行上游节点后再配置预览' : ''"
         :error="aiError"
         :examples="AI_PREVIEW_EXAMPLES"
         width-class="w-[330px]"

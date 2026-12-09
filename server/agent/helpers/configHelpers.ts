@@ -10,6 +10,7 @@ import {
   parseCliConfig,
 } from '../../engine/llmClient'
 import { piRunAgent, piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import { extractStrictJson } from '../types'
 
 export interface JsonVisualConfigRequest {
   prompt: string
@@ -17,6 +18,11 @@ export interface JsonVisualConfigRequest {
   currentSourcePath: string
   availableFields: string[]
   sampleRows: Record<string, unknown>[]
+  currentConfig?: {
+    selectedFields?: string[]
+    fieldLabels?: Record<string, string>
+    fieldModes?: Record<string, string>
+  }
   modelConfig: {
     model: string
     modelProvider?: string
@@ -57,17 +63,34 @@ export async function generateJsonVisualConfig(
     throw new Error('请先在「设置 → 模型」配置文本模型')
   }
 
-  const compactSample = JSON.stringify(req.sampleRows.slice(0, 2), null, 2).slice(0, 4500)
+  const compactSample =
+    req.sampleRows.length > 0
+      ? JSON.stringify(req.sampleRows.slice(0, 2), null, 2).slice(0, 4500)
+      : '（当前暂无源数据，可直接按用户要求定义自定义字段列）'
   const sourcesDesc = req.sources.map((s) => `- "${s.path}" (${s.label})`).join('\n')
+  const currentConfigDesc = req.currentConfig
+    ? JSON.stringify(
+        {
+          selectedFields: req.currentConfig.selectedFields ?? [],
+          fieldLabels: req.currentConfig.fieldLabels ?? {},
+          fieldModes: req.currentConfig.fieldModes ?? {},
+        },
+        null,
+        2,
+      )
+    : '（无已有配置）'
 
   const systemPrompt = [
-    '你是一个 JSON 表格预览配置助手。请根据用户的要求和给定的 JSON 字段/示例数据，返回一个 JSON 配置对象，用于决定表格展示哪些列、每列的中文/自定义表头名称、以及每列的渲染类型。',
+    '你是一个 JSON 表格预览配置助手。请根据用户的要求、当前已有表格配置、以及给定的 JSON 字段/示例数据，返回一个 JSON 配置对象，用于决定表格展示哪些列、每列的表头名称、以及每列的渲染类型。',
     '',
     '可选数据源路径 (sources):',
     sourcesDesc || '- "" (根数组)',
     `当前数据源路径: "${req.currentSourcePath}"`,
     '',
-    `当前数据源可用字段路径 (availableFields): ${JSON.stringify(req.availableFields)}`,
+    `当前源数据已有字段路径 (availableFields): ${JSON.stringify(req.availableFields)}`,
+    '',
+    '当前表格已有配置 (currentConfig):',
+    currentConfigDesc,
     '',
     '示例数据（前 2 条）:',
     compactSample,
@@ -77,15 +100,16 @@ export async function generateJsonVisualConfig(
     '请严格只输出一个合法 JSON 对象（不要任何多余说明或 Markdown 包裹），格式如下：',
     '{',
     '  "sourcePath": "数据源路径（从 sources 中选，若不切换则保持当前路径）",',
-    '  "selectedFields": ["字段路径1", "字段路径2"],',
-    '  "fieldLabels": { "字段路径1": "列标题1", "字段路径2": "列标题2" },',
-    '  "fieldModes": { "字段路径1": "image", "字段路径2": "markdown" }',
+    '  "selectedFields": ["字段键1", "字段键2"],',
+    '  "fieldLabels": { "字段键1": "列标题1", "字段键2": "列标题2" },',
+    '  "fieldModes": { "字段键1": "image", "字段键2": "markdown" }',
     '}',
     '',
-    '规则：',
-    '1. selectedFields 中的每一项必须严格取自 availableFields（若切换了 sourcePath，可取该数据源下真实存在的字段路径），按用户希望的列顺序排列。',
-    '2. fieldLabels 为对应字段设置简洁易读的列标题（如中文名称）。',
-    '3. fieldModes 只能使用以下枚举值之一："auto" | "image" | "markdown" | "text" | "link" | "video" | "audio" | "tags"。',
+    '必须严格遵守以下规则：',
+    '1. 【允许新增自定义字段，严禁偷换已有字段改名顶替】selectedFields 不必局限于 availableFields！如果用户要求添加/包含某个源数据中尚不存在的新字段（例如「分镜序号」「备注」「主选/备选」等），必须直接在 selectedFields 中新增一个独立的字段键（如 "shotIndex" 或 "分镜序号"，并在 fieldLabels 中映射对应中文表头，如 `"shotIndex": "分镜序号"`）；源数据缺失该字段时表格会自动显示空白列。严禁把语义不同的已有字段（如 title、description、category 等）强行改名来冒充用户要求的新字段！',
+    '2. 【已有字段重命名原则】只有当源数据中确实存在语义完全一致的字段（如 title→标题、image→图片），或用户明确指定把某列改名时，才修改该字段的 fieldLabels。',
+    '3. 【增量修改保留原有配置】当 currentConfig 已有配置且用户只是做局部增删改（例如“加一个分镜序号字段”“删除某列”“把某列改成视频预览”）时，必须完整保留其余未提及的列及其 fieldLabels 和 fieldModes，不要擅自丢弃或改名原有列。',
+    '4. selectedFields 去重并按用户希望的列顺序排列；fieldModes 只能使用枚举值："auto" | "image" | "markdown" | "text" | "link" | "video" | "audio" | "tags"。',
   ].join('\n')
 
   const syntheticStep: PlanStep = {
@@ -115,20 +139,11 @@ export async function generateJsonVisualConfig(
     throw new Error('模型未返回有效配置')
   }
 
-  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const candidate = fenceMatch ? fenceMatch[1].trim() : rawText
-  const firstBrace = candidate.indexOf('{')
-  const lastBrace = candidate.lastIndexOf('}')
-  if (firstBrace < 0 || lastBrace <= firstBrace) {
-    throw new Error(`模型返回格式无法解析为 JSON：${rawText.slice(0, 160)}`)
+  const extracted = extractStrictJson(rawText)
+  if (!extracted.ok || !extracted.value || typeof extracted.value !== 'object' || Array.isArray(extracted.value)) {
+    throw new Error(`模型返回格式无法解析为 JSON 对象：${rawText.slice(0, 160)}`)
   }
-
-  let parsed: Record<string, unknown>
-  try {
-    parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>
-  } catch {
-    throw new Error(`模型返回了无效 JSON：${candidate.slice(0, 160)}`)
-  }
+  const parsed = extracted.value as Record<string, unknown>
 
   const validSources = new Set(req.sources.map((s) => s.path))
   const sourcePath =
@@ -136,9 +151,17 @@ export async function generateJsonVisualConfig(
       ? parsed.sourcePath
       : req.currentSourcePath
 
-  const selectedFields = Array.isArray(parsed.selectedFields)
-    ? parsed.selectedFields.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
-    : []
+  const seenFields = new Set<string>()
+  const selectedFields: string[] = []
+  if (Array.isArray(parsed.selectedFields)) {
+    for (const f of parsed.selectedFields) {
+      if (typeof f !== 'string') continue
+      const trimmedField = f.trim()
+      if (!trimmedField || seenFields.has(trimmedField)) continue
+      seenFields.add(trimmedField)
+      selectedFields.push(trimmedField)
+    }
+  }
 
   const fieldLabels: Record<string, string> = {}
   if (parsed.fieldLabels && typeof parsed.fieldLabels === 'object' && !Array.isArray(parsed.fieldLabels)) {
