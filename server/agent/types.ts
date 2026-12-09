@@ -68,6 +68,7 @@ export interface ReactSubStepResult {
   handled: boolean
   reason?: string
   outputs?: Record<string, string>
+  inactivePorts?: string[]
   previewUrl?: string
   previewText?: string
   logMessage?: string

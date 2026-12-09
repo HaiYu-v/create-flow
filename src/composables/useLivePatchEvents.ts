@@ -2,6 +2,7 @@ import { onBeforeUnmount, watch } from 'vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
+import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
 export interface LiveWidgetPatch {
@@ -169,6 +170,69 @@ export function applyNodeWidgetPatches(
         graph.updateWidget(p.nodeId, 'sessionsJson', JSON.stringify(nextSessions))
       } catch {
         /* ignore malformed chat msg patch */
+      }
+      continue
+    }
+
+    if (p.key === '__NODE_OUTPUTS__') {
+      try {
+        const parsed = JSON.parse(p.value) as {
+          outputs?: Record<string, string>
+          inactivePorts?: string[]
+        }
+        const outMap = parsed?.outputs
+        const inactive = new Set(Array.isArray(parsed?.inactivePorts) ? parsed.inactivePorts : [])
+        if (outMap && typeof outMap === 'object') {
+          target.data.outputs = {
+            ...(target.data.outputs ?? {}),
+            ...outMap,
+          }
+          graph.dirty = true
+          // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）
+          for (const edge of graph.edges) {
+            if (edge.source !== target.id) continue
+            if (
+              edge.sourceHandle === 'TOOL' ||
+              edge.targetHandle === 'TOOL' ||
+              edge.targetHandle === 'VISUAL_CONFIG' ||
+              edge.targetHandle === 'visualConfig'
+            ) {
+              continue
+            }
+            const outKey = outputPortId(target, edge.sourceHandle)
+            if (inactive.has(outKey)) continue
+            const down = graph.nodes.find((n) => n.id === edge.target)
+            if (!down) continue
+            if (down.data.kind !== 'json-preview' && down.data.kind !== 'preview') continue
+            const val =
+              outMap[outKey] ??
+              outMap.OUT ??
+              outMap.JSON ??
+              outMap.TEXT ??
+              outMap.IMAGE ??
+              outMap.VIDEO ??
+              outMap.AUDIO
+            if (typeof val !== 'string' || !val.trim()) continue
+            down.data.previewText = val
+            down.data.outputs = {
+              ...(down.data.outputs ?? {}),
+              JSON: val,
+              OUT: val,
+              TEXT: val,
+            }
+            if (
+              down.data.kind === 'preview' &&
+              (outKey === 'IMAGE' || outKey === 'VIDEO' || outKey === 'AUDIO')
+            ) {
+              down.data.preview = val
+            }
+            down.data.state = 'done'
+            down.data.error = undefined
+            graph.dirty = true
+          }
+        }
+      } catch {
+        /* ignore malformed node outputs patch */
       }
       continue
     }

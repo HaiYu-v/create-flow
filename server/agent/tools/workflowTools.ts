@@ -710,6 +710,23 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             ? (fullText) => safeEmit(target.nodeId, '__NODE_LOG__', fullText)
             : undefined,
         )
+        if (res.outputs && Object.keys(res.outputs).length > 0) {
+          const cleanOutputs: Record<string, string> = {}
+          for (const [k, v] of Object.entries(res.outputs)) {
+            if (k === '__SYNC_WIDGETS__') continue
+            if (typeof v === 'string') cleanOutputs[k] = v
+          }
+          if (Object.keys(cleanOutputs).length > 0) {
+            safeEmit(
+              target.nodeId,
+              '__NODE_OUTPUTS__',
+              JSON.stringify({
+                outputs: cleanOutputs,
+                inactivePorts: Array.isArray(res.inactivePorts) ? res.inactivePorts : [],
+              }),
+            )
+          }
+        }
         if (trackRunning) {
           if (res.previewText) {
             safeEmit(target.nodeId, '__NODE_LOG__', res.previewText)
