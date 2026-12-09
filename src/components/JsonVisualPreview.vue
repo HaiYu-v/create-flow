@@ -157,6 +157,30 @@ function hideHoverPreview() {
   hoverPreview.value = null
 }
 
+function onVideoHoverPlay(ev: MouseEvent) {
+  const el = ev.currentTarget as HTMLVideoElement | null
+  if (!el) return
+  el.muted = true
+  void el.play().catch(() => {})
+}
+
+function onVideoHoverPause(ev: MouseEvent) {
+  const el = ev.currentTarget as HTMLVideoElement | null
+  if (!el) return
+  el.pause()
+}
+
+function onVideoClickToggle(ev: MouseEvent) {
+  const el = ev.currentTarget as HTMLVideoElement | null
+  if (!el) return
+  if (el.paused) {
+    el.muted = true
+    void el.play().catch(() => {})
+  } else {
+    el.pause()
+  }
+}
+
 watch(
   () => props.configJson,
   (next) => {
@@ -1241,19 +1265,24 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
                   :key="vIdx"
                 >
-                  <div v-if="!brokenVideos[vidUrl]" class="group/vid relative w-full">
+                  <!-- 表格内视频预览：无进度条，鼠标悬浮自动静音循环播放，移开暂停 -->
+                  <div v-if="!brokenVideos[vidUrl]" class="group/vid relative w-full overflow-hidden rounded-md bg-black">
                     <video
                       :src="resolveMediaSrc(vidUrl)"
-                      controls
+                      muted
+                      loop
                       preload="metadata"
                       playsinline
-                      class="block h-auto w-full rounded bg-black"
+                      class="block h-auto w-full cursor-pointer rounded-md bg-black"
                       @mousedown.stop
+                      @mouseenter="onVideoHoverPlay"
+                      @mouseleave="onVideoHoverPause"
+                      @click.stop="onVideoClickToggle"
                       @error="brokenVideos[vidUrl] = true"
                     />
                     <button
                       type="button"
-                      class="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
+                      class="absolute right-1.5 top-1.5 flex size-5 items-center justify-center rounded-md bg-black/65 text-white/90 opacity-0 transition group-hover/vid:opacity-100 hover:bg-black/85"
                       title="放大播放"
                       @mousedown.stop
                       @click.stop="emit('preview-media', { kind: 'video', url: resolveMediaSrc(vidUrl) })"
