@@ -1,4 +1,5 @@
 import { extractStrictJson, parseBoundAgentTools } from '../../agent/index'
+import { consumeJevVerdicts, extractJevMatchKeys } from './jev'
 import {
   collectStepMultimodalInputs,
   paramStr,
@@ -163,6 +164,8 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
     boundTools,
   })
 
+  const jevVerdicts = consumeJevVerdicts(ctx.runId)
+
   if (!agentRes.handled) return agentRes
 
   const rawReply = String(agentRes.outputs?.TEXT ?? agentRes.outputs?.OUT ?? '').trim()
@@ -171,7 +174,32 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
   let passed = parsed?.passed ?? []
   let rejected = parsed?.rejected ?? []
 
-  // 硬兜底：若某条数据携带了评估错误标记，强制移入淘汰，绝不允许异常数据进入 passed
+  // 代码级硬拦截：
+  // 1) 若某条数据携带了 _jev 失败/异常标记，直接移入淘汰
+  // 2) 若本轮调用过 jev_judge 且该素材在 Jev 判决中为 passed === false（如必过项「无水印」未过），
+  //    即便大模型擅自丢弃 _jev 字段并试图放行到 passed，也强制移入 rejected
+  const findLatestVerdict = (item: unknown) => {
+    if (jevVerdicts.length === 0) return undefined
+    const itemKeys = extractJevMatchKeys(item)
+    if (itemKeys.length === 0) return undefined
+    const itemKeySet = new Set(itemKeys)
+    // 从后往前匹配最新一次 Jev 判决（优先匹配路径/文件名，再匹配标题）
+    for (let i = jevVerdicts.length - 1; i >= 0; i -= 1) {
+      const v = jevVerdicts[i]
+      if (v.keys.some((k) => !k.startsWith('title:') && itemKeySet.has(k))) {
+        return v
+      }
+    }
+    for (let i = jevVerdicts.length - 1; i >= 0; i -= 1) {
+      const v = jevVerdicts[i]
+      if (v.keys.some((k) => k.startsWith('title:') && itemKeySet.has(k))) {
+        return v
+      }
+    }
+    return undefined
+  }
+
+  let hardInterceptedCount = 0
   const cleanPassed: unknown[] = []
   for (const item of passed) {
     const jevMeta =
@@ -179,10 +207,30 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
         ? ((item as Record<string, unknown>)._jev as Record<string, unknown> | undefined)
         : undefined
     if (jevMeta && (jevMeta.error || jevMeta.passed === false)) {
+      hardInterceptedCount += 1
       rejected.push(item)
-    } else {
-      cleanPassed.push(item)
+      continue
     }
+    const verdict = findLatestVerdict(item)
+    if (verdict && !verdict.passed) {
+      hardInterceptedCount += 1
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const obj = item as Record<string, unknown>
+        const interceptMsg =
+          verdict.failedRequired.length > 0
+            ? `[Jev 必过项硬拦截] 未通过：${verdict.failedRequired.join('、')}`
+            : `[Jev 质检硬拦截] ${verdict.label || '未通过质检'}`
+        const prevReason = typeof obj.reason === 'string' ? obj.reason.trim() : ''
+        rejected.push({
+          ...obj,
+          reason: prevReason ? `${interceptMsg}；${prevReason}` : interceptMsg,
+        })
+      } else {
+        rejected.push(item)
+      }
+      continue
+    }
+    cleanPassed.push(item)
   }
   passed = cleanPassed
 
@@ -192,9 +240,11 @@ export async function executeDataFilter(ctx: ExecutorContext): Promise<AutoExecu
   }
 
   const total = passed.length + rejected.length
+  const interceptNote =
+    hardInterceptedCount > 0 ? `（系统硬拦截 ${hardInterceptedCount} 条 Jev 未通过素材）` : ''
   const summaryText =
-    parsed?.summary ||
-    (parsed ? `ReAct 过滤完成：通过 ${passed.length}/${total} 条` : 'ReAct 过滤完成')
+    (parsed?.summary ? `${parsed.summary}${interceptNote}` : '') ||
+    (parsed ? `ReAct 过滤完成：通过 ${passed.length}/${total} 条${interceptNote}` : 'ReAct 过滤完成')
 
   const summaryPayload = {
     engine: 'react',

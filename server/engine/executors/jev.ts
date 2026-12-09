@@ -1116,6 +1116,97 @@ export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOp
   }
 }
 
+export interface JevVerdictRecord {
+  passed: boolean
+  label: string
+  failedRequired: string[]
+  keys: string[]
+  ts: number
+}
+
+const jevVerdictLedger = new Map<string, JevVerdictRecord[]>()
+
+function normalizePathOrUrlKey(raw: string): string[] {
+  const s = raw.trim()
+  if (!s || s.length > 1000) return []
+  const norm = s.replace(/\\/g, '/').toLowerCase()
+  const out = [norm]
+  const clean = norm.split('?')[0].split('#')[0]
+  if (clean && clean !== norm) out.push(clean)
+  const lastSlash = clean.lastIndexOf('/')
+  if (lastSlash >= 0 && lastSlash < clean.length - 1) {
+    const base = clean.slice(lastSlash + 1)
+    if (base.length >= 4 && /\.[a-z0-9]{2,5}$/i.test(base)) {
+      out.push(`file:${base}`)
+    }
+  }
+  return out
+}
+
+/** 从候选对象或文本/媒体路径中提取用于精确关联 Jev 判决结果的指纹键（路径、文件名、标题） */
+export function extractJevMatchKeys(item: unknown, extraMediaRefs?: string[]): string[] {
+  const keys = new Set<string>()
+  const addMedia = (val: string) => {
+    for (const k of normalizePathOrUrlKey(val)) keys.add(k)
+  }
+  if (Array.isArray(extraMediaRefs)) {
+    for (const ref of extraMediaRefs) {
+      if (typeof ref === 'string' && ref.trim()) addMedia(ref)
+    }
+  }
+  if (typeof item === 'string') {
+    addMedia(item)
+    const fileMatches = item.match(/(?:[A-Za-z]:[\\/][^\s"'`<>|]+|https?:\/\/[^\s"'`<>|]+|\/api\/[^\s"'`<>|]+)/g)
+    if (fileMatches) {
+      for (const m of fileMatches) addMedia(m)
+    }
+    return Array.from(keys)
+  }
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    const obj = item as Record<string, unknown>
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === '_jev') continue
+      if (typeof v === 'string' && v.trim()) {
+        const trimmed = v.trim()
+        const lowerK = k.toLowerCase()
+        if (
+          DEFAULT_MEDIA_KEYS.some((mk) => mk.toLowerCase() === lowerK) ||
+          isLikelyImageRef(trimmed) ||
+          isLikelyVideoRef(trimmed) ||
+          /^https?:\/\//i.test(trimmed) ||
+          /^[A-Za-z]:[\\/]/.test(trimmed)
+        ) {
+          addMedia(trimmed)
+        } else if (lowerK === 'title' || lowerK === 'name' || k === '标题' || k === '名称') {
+          if (trimmed.length >= 2) keys.add(`title:${trimmed.toLowerCase()}`)
+        }
+      }
+    }
+  }
+  return Array.from(keys)
+}
+
+export function recordJevVerdict(runId: string, record: Omit<JevVerdictRecord, 'ts'>): void {
+  if (!runId || record.keys.length === 0) return
+  const now = Date.now()
+  if (jevVerdictLedger.size > 64) {
+    for (const [rid, list] of jevVerdictLedger.entries()) {
+      const latest = list[list.length - 1]?.ts ?? 0
+      if (now - latest > 10 * 60_000) jevVerdictLedger.delete(rid)
+    }
+  }
+  const list = jevVerdictLedger.get(runId) ?? []
+  list.push({ ...record, ts: now })
+  jevVerdictLedger.set(runId, list)
+}
+
+export function consumeJevVerdicts(runId: string): JevVerdictRecord[] {
+  if (!runId) return []
+  const list = jevVerdictLedger.get(runId) ?? []
+  jevVerdictLedger.delete(runId)
+  return list
+}
+
 /** 批量并发评估并按 score100 从高到低排序，可选 Top-K 精选 */
 export async function runJevBatchEvaluation(
   items: unknown[],

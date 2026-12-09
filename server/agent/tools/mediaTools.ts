@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import {
+  extractJevMatchKeys,
   readJevOptionsFromStep,
+  recordJevVerdict,
   runJevBatchEvaluation,
   runJevSingleEvaluation,
   type JevEvalOptions,
@@ -477,6 +479,30 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           if (Array.isArray(items) && items.length > 0) {
             host.pushLog(`[Jev 质检] 正在批量评估 ${items.length} 条素材…`)
             const batch = await runJevBatchEvaluation(items, opts, concurrency ?? 3)
+            // 按 runId 记录每条素材的真实 Jev 判决，供数据过滤执行器做代码级硬拦截
+            for (const enriched of batch.items) {
+              const jevMeta =
+                enriched && typeof enriched === 'object' && !Array.isArray(enriched)
+                  ? ((enriched as Record<string, unknown>)._jev as
+                      | {
+                          passed?: boolean
+                          label?: string
+                          error?: string
+                          dimensions?: Array<{ label: string; required: boolean; passed: boolean }>
+                        }
+                      | undefined)
+                  : undefined
+              if (!jevMeta) continue
+              const failedRequired = Array.isArray(jevMeta.dimensions)
+                ? jevMeta.dimensions.filter((d) => d.required && !d.passed).map((d) => d.label)
+                : []
+              recordJevVerdict(host.ctx.runId, {
+                passed: jevMeta.passed === true && !jevMeta.error,
+                label: jevMeta.error ? `评估异常：${jevMeta.error}` : (jevMeta.label ?? ''),
+                failedRequired,
+                keys: extractJevMatchKeys(enriched),
+              })
+            }
             const topTag = batch.topK > 0 ? ` · Top ${batch.topK}` : ''
             host.updateLastLog(
               `[Jev 质检] 批量完成：通过 ${batch.passedCount}/${batch.total}${topTag}（已按分排序）`,
@@ -500,6 +526,15 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
           host.pushLog(`[Jev 质检] 正在评估素材${mediaRefs.length > 0 ? `（${mediaRefs.length} 个媒体）` : ''}…`)
           const result = await runJevSingleEvaluation(rawText, opts, mediaRefs)
+          const failedRequired = Array.isArray(result.dimensions)
+            ? result.dimensions.filter((d) => d.required && !d.passed).map((d) => d.label)
+            : []
+          recordJevVerdict(host.ctx.runId, {
+            passed: result.passed,
+            label: result.label,
+            failedRequired,
+            keys: extractJevMatchKeys(rawText, mediaRefs),
+          })
           host.updateLastLog(`[Jev 质检] ${result.label}`)
           return {
             ok: true,
