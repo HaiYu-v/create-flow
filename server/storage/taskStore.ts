@@ -503,3 +503,12 @@ export function renameTaskTable(oldTableName: string, newTableName: string): num
   db.prepare(`UPDATE workflow_tasks SET pre_task_table = ? WHERE pre_task_table = ?`).run(to, from)
   return Number(res.changes ?? 0)
 }
+
+/** 清空指定任务表中的所有任务记录 */
+export function clearTaskTable(tableName: string): { deleted: number } {
+  const clean = tableName.trim()
+  if (!clean) return { deleted: 0 }
+  const db = getTaskDb()
+  const res = db.prepare(`DELETE FROM workflow_tasks WHERE table_name = ?`).run(clean)
+  return { deleted: Number(res.changes ?? 0) }
+}

@@ -1,5 +1,6 @@
 import type { ExecutionPlan } from '../../src/types/plan'
 import {
+  clearTaskTable,
   createTask,
   createTasksBatch,
   deleteTask,
@@ -135,6 +136,18 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
       }
       const { updated, missingIds } = updateTasksBatch(entries)
       sendJson(res, 200, { ok: true, count: updated.length, items: updated, missingIds })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // 清空指定任务表全部任务
+  if (pathname === '/api/tasks/clear' && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as { tableName?: string }
+    try {
+      const resClear = clearTaskTable(String(body?.tableName ?? ''))
+      sendJson(res, 200, { ok: true, ...resClear })
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }

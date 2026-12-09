@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
   Copy,
+  Eraser,
   Eye,
   Pencil,
   Plus,
@@ -518,6 +519,36 @@ async function batchRemoveTasks() {
   }
 }
 
+const clearingAll = ref(false)
+
+async function clearAllTasks() {
+  if (locked.value || clearingAll.value) return
+  const ok = await confirm.ask({
+    title: '清空当前任务列表？',
+    message: '将删除该任务表中的所有任务记录且无法恢复，请确认。',
+    confirmLabel: '确认清空',
+    danger: true,
+  })
+  if (!ok) return
+  clearingAll.value = true
+  try {
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/clear`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tableName: tableName.value }),
+    })
+    const data = (await resp.json().catch(() => ({}))) as { deleted?: number; error?: string }
+    if (!resp.ok) throw new Error(data.error || `清空失败 (${resp.status})`)
+    selectedRowKeys.value = []
+    toast.push('info', `已清空任务列表（共 ${data.deleted ?? 0} 条）`)
+    await fetchTasks(true)
+  } catch (err) {
+    toast.push('error', '清空失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    clearingAll.value = false
+  }
+}
+
 // JSON 预览弹窗（按字段独立预览，支持切换与一键复制）
 type JsonFieldKey = 'input_data' | 'output_data' | 'extra_dict'
 const JSON_FIELD_LABELS: Record<JsonFieldKey, string> = {
@@ -625,6 +656,20 @@ async function copyActiveJson() {
           >
             <template #icon>
               <RefreshCw :size="11" />
+            </template>
+          </a-button>
+
+          <a-button
+            v-if="!locked"
+            size="small"
+            class="shrink-0"
+            :loading="clearingAll"
+            :disabled="clearingAll"
+            title="清空当前任务列表"
+            @click="clearAllTasks"
+          >
+            <template #icon>
+              <Eraser :size="11" />
             </template>
           </a-button>
 
