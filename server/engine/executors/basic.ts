@@ -194,13 +194,114 @@ async function execPreview(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       }
 }
 
+function enforceLockedJsonPreviewFields(
+  value: unknown,
+  visualConfigRaw: string,
+  nodeTitle: string,
+): { ok: true; value: unknown } | { ok: false; error: string } {
+  if (!visualConfigRaw.trim()) return { ok: true, value }
+  try {
+    const cfg = JSON.parse(visualConfigRaw) as {
+      locked?: unknown
+      sourcePath?: string
+      selectedFields?: unknown
+      fieldLabels?: Record<string, string>
+    }
+    if (cfg?.locked !== true || !Array.isArray(cfg.selectedFields) || cfg.selectedFields.length === 0) {
+      return { ok: true, value }
+    }
+    const lockedFields = cfg.selectedFields
+      .map((f) => (typeof f === 'string' ? f.trim() : ''))
+      .filter(Boolean)
+    if (lockedFields.length === 0) return { ok: true, value }
+    const allowedTopKeys = new Set(lockedFields.map((f) => f.split('.')[0]))
+
+    const filterArray = (arr: unknown[]): { ok: true; arr: unknown[] } | { ok: false; error: string } => {
+      let matchedAny = false
+      let hadObject = false
+      const extraKeys = new Set<string>()
+      const next = arr.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+        hadObject = true
+        const filtered: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
+          if (allowedTopKeys.has(k)) {
+            filtered[k] = v
+            matchedAny = true
+          } else {
+            extraKeys.add(k)
+          }
+        }
+        return filtered
+      })
+      if (hadObject && !matchedAny && extraKeys.size > 0) {
+        const allowedDesc = lockedFields
+          .map((f) => {
+            const label = cfg.fieldLabels?.[f]?.trim()
+            return label ? `${f}(${label})` : f
+          })
+          .join('、')
+        return {
+          ok: false,
+          error: `JSON 预览「${nodeTitle}」已锁定字段，禁止新增列（上游输出字段 ${Array.from(extraKeys).slice(0, 6).join('、')} 均不在锁定列中）。请按已锁定字段输出：${allowedDesc}`,
+        }
+      }
+      return { ok: true, arr: next }
+    }
+
+    if (Array.isArray(value)) {
+      const res = filterArray(value)
+      return 'error' in res ? { ok: false, error: res.error } : { ok: true, value: res.arr }
+    }
+    if (value && typeof value === 'object') {
+      const cloned = JSON.parse(JSON.stringify(value)) as Record<string, unknown>
+      const sourcePath = typeof cfg.sourcePath === 'string' ? cfg.sourcePath.trim() : ''
+      if (sourcePath) {
+        const segs = sourcePath.split('.').filter(Boolean)
+        let cur: Record<string, unknown> = cloned
+        for (let i = 0; i < segs.length - 1; i += 1) {
+          const nextObj = cur[segs[i]]
+          if (!nextObj || typeof nextObj !== 'object' || Array.isArray(nextObj)) return { ok: true, value }
+          cur = nextObj as Record<string, unknown>
+        }
+        const last = segs[segs.length - 1]
+        if (Array.isArray(cur[last])) {
+          const res = filterArray(cur[last] as unknown[])
+          if ('error' in res) return { ok: false, error: res.error }
+          cur[last] = res.arr
+          return { ok: true, value: cloned }
+        }
+      } else {
+        for (const [k, v] of Object.entries(cloned)) {
+          if (Array.isArray(v)) {
+            const res = filterArray(v)
+            if ('error' in res) return { ok: false, error: res.error }
+            cloned[k] = res.arr
+            return { ok: true, value: cloned }
+          }
+        }
+      }
+    }
+  } catch {
+    /* ignore malformed visualConfig */
+  }
+  return { ok: true, value }
+}
+
 async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
   void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
       const raw = (resolvedInputs.in ?? resolvedInputs.text ?? '').trim()
       const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
       const extracted = extractStrictJson(raw)
-      const formatted = extracted.ok ? extracted.formatted : raw
+      let formatted = extracted.ok ? extracted.formatted : raw
+      if (extracted.ok) {
+        const enforced = enforceLockedJsonPreviewFields(extracted.value, visualCfgOut, step.title || 'JSON 预览')
+        if ('error' in enforced) {
+          throw new Error(enforced.error)
+        }
+        formatted = JSON.stringify(enforced.value, null, 2)
+      }
       const isJson = extracted.ok
       return {
         handled: true,

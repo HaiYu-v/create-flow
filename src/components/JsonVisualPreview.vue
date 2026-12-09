@@ -222,9 +222,6 @@ const pickerFields = computed<string[]>(() => {
   const configured = Array.isArray(config.value.selectedFields)
     ? config.value.selectedFields.filter(Boolean)
     : []
-  if (fieldsLocked.value && configured.length > 0) {
-    return configured
-  }
   const out: string[] = []
   const seen = new Set<string>()
   for (const f of configured) {

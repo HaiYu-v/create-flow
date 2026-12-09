@@ -213,18 +213,67 @@ export function applyNodeWidgetPatches(
               outMap.VIDEO ??
               outMap.AUDIO
             if (typeof val !== 'string' || !val.trim()) continue
-            down.data.previewText = val
+            let finalVal = val
+            if (down.data.kind === 'json-preview') {
+              const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
+              if (cfgRaw) {
+                try {
+                  const cfg = JSON.parse(cfgRaw) as {
+                    locked?: unknown
+                    selectedFields?: unknown
+                    fieldLabels?: Record<string, string>
+                  }
+                  const lockedFields =
+                    cfg?.locked === true && Array.isArray(cfg.selectedFields)
+                      ? cfg.selectedFields.map((f) => (typeof f === 'string' ? f.trim() : '')).filter(Boolean)
+                      : []
+                  if (lockedFields.length > 0) {
+                    const parsedVal = JSON.parse(val) as unknown
+                    if (Array.isArray(parsedVal)) {
+                      const allowedTopKeys = new Set(lockedFields.map((f) => f.split('.')[0]))
+                      let matchedAny = false
+                      let hadObj = false
+                      const extraKeys = new Set<string>()
+                      const filteredArr = parsedVal.map((item) => {
+                        if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+                        hadObj = true
+                        const obj: Record<string, unknown> = {}
+                        for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
+                          if (allowedTopKeys.has(k)) {
+                            obj[k] = v
+                            matchedAny = true
+                          } else {
+                            extraKeys.add(k)
+                          }
+                        }
+                        return obj
+                      })
+                      if (hadObj && !matchedAny && extraKeys.size > 0) {
+                        down.data.state = 'error'
+                        down.data.error = `已锁定字段，禁止新增列（上游字段 ${Array.from(extraKeys).slice(0, 5).join('、')} 不在锁定列中）`
+                        graph.touch()
+                        continue
+                      }
+                      finalVal = JSON.stringify(filteredArr, null, 2)
+                    }
+                  }
+                } catch {
+                  /* ignore non-json or malformed config */
+                }
+              }
+            }
+            down.data.previewText = finalVal
             down.data.outputs = {
               ...(down.data.outputs ?? {}),
-              JSON: val,
-              OUT: val,
-              TEXT: val,
+              JSON: finalVal,
+              OUT: finalVal,
+              TEXT: finalVal,
             }
             if (
               down.data.kind === 'preview' &&
               (outKey === 'IMAGE' || outKey === 'VIDEO' || outKey === 'AUDIO')
             ) {
-              down.data.preview = val
+              down.data.preview = finalVal
             }
             down.data.state = 'done'
             down.data.error = undefined
