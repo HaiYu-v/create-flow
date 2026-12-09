@@ -166,6 +166,7 @@ export async function saveStoredProject<T extends { id: string }>(
   baseUrl: string,
   project: T,
   activeId?: string,
+  options?: { keepalive?: boolean },
 ): Promise<boolean> {
   const root = cleanBaseUrl(baseUrl)
   try {
@@ -173,6 +174,7 @@ export async function saveStoredProject<T extends { id: string }>(
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ project, activeId }),
+      ...(options?.keepalive ? { keepalive: true } : {}),
     })
     return response.ok
   } catch {

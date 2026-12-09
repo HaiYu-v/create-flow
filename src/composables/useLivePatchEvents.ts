@@ -187,7 +187,7 @@ export function applyNodeWidgetPatches(
             ...(target.data.outputs ?? {}),
             ...outMap,
           }
-          graph.dirty = true
+          graph.touch()
           // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）
           for (const edge of graph.edges) {
             if (edge.source !== target.id) continue
@@ -228,7 +228,7 @@ export function applyNodeWidgetPatches(
             }
             down.data.state = 'done'
             down.data.error = undefined
-            graph.dirty = true
+            graph.touch()
           }
         }
       } catch {
@@ -246,7 +246,7 @@ export function applyNodeWidgetPatches(
         TEXT: p.value,
       }
       target.data.state = 'done'
-      graph.dirty = true
+      graph.touch()
       continue
     }
 

@@ -128,12 +128,22 @@ export const useProjectStore = defineStore('projects', () => {
   }
 
   /** 增量保存当前单个项目（避免全量序列化与上传所有工作流） */
-  function persistActiveProject(): Promise<void> {
+  function persistActiveProject(keepalive = false): Promise<void> {
     if (!ready.value || hydrating || !dbHydrated.value) return Promise.resolve()
     const project = active.value
     if (!project) return Promise.resolve()
     const settings = useSettingsStore()
-    return saveStoredProject(settings.normalizedUrl, project, activeId.value).then(() => undefined)
+    return saveStoredProject(settings.normalizedUrl, project, activeId.value, { keepalive }).then(
+      () => undefined,
+    )
+  }
+
+  function clearLegacyLocalStorage() {
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      /* ignore */
+    }
   }
 
   async function hydrateFromDb() {
@@ -167,25 +177,51 @@ export const useProjectStore = defineStore('projects', () => {
           tabs.reset()
           tabs.open(current.id, current.name)
         }
+        clearLegacyLocalStorage()
       } finally {
         hydrating = false
         dbHydrated.value = true
       }
       return
     }
-    // First run with an empty SQLite DB: migrate current projects into SQLite.
-    dbHydrated.value = true
-    persist()
+    // 首次启动且 SQLite 为空：仅此时尝试迁移旧 localStorage 或创建示例工作流
+    hydrating = true
+    try {
+      const legacy = read()
+      if (legacy) {
+        projects.value = legacy.projects
+        activeId.value = legacy.projects.some((item) => item.id === legacy.activeId)
+          ? legacy.activeId
+          : legacy.projects[0].id
+        clearLegacyLocalStorage()
+      } else {
+        const workflow = createExampleWorkflow()
+        const project = makeProject(workflow.name, workflow)
+        projects.value = [project]
+        activeId.value = project.id
+      }
+      const current = active.value
+      if (current) {
+        useGraphStore().loadWorkflow(current.workflow)
+        const tabs = useTabsStore()
+        tabs.reset()
+        tabs.open(current.id, current.name)
+      }
+    } finally {
+      hydrating = false
+      dbHydrated.value = true
+    }
+    void persist()
   }
 
   function schedulePersist(incremental = false) {
-    if (hydrating) return
+    if (hydrating || !dbHydrated.value) return
     if (persistTimer) clearTimeout(persistTimer)
     persistTimer = setTimeout(() => {
       persistTimer = null
       if (incremental) void persistActiveProject()
       else void persist()
-    }, 800)
+    }, 400)
   }
 
   function read(): PersistedProjects | null {
@@ -201,31 +237,13 @@ export const useProjectStore = defineStore('projects', () => {
   }
 
   function init() {
-    hydrating = true
-    try {
-      const saved = read()
-      if (saved) {
-        projects.value = saved.projects
-        activeId.value = saved.projects.some((item) => item.id === saved.activeId)
-          ? saved.activeId
-          : saved.projects[0].id
-      } else {
-        const workflow = createExampleWorkflow()
-        const project = makeProject(workflow.name, workflow)
-        projects.value = [project]
-        activeId.value = project.id
-      }
-      ready.value = true
-      useGraphStore().loadWorkflow(active.value!.workflow)
-      useTabsStore().open(active.value!.id, active.value!.name)
-    } finally {
-      hydrating = false
-    }
+    // 不再在启动时回显过期的 localStorage 旧快照，等待后端 SQLite hydrateFromDb 载入真实最新数据
+    ready.value = true
   }
 
   /** Write the canvas back into the active project (called on debounced change). */
   function syncActive(workflow: SerializedWorkflow, immediate = false) {
-    if (hydrating) return
+    if (hydrating || !dbHydrated.value) return
     const project = active.value
     if (!project) return
     project.workflow = workflow
@@ -235,14 +253,15 @@ export const useProjectStore = defineStore('projects', () => {
     if (!immediate) schedulePersist(true)
   }
 
-  function flush() {
+  function flush(keepalive = false) {
+    if (!dbHydrated.value || !active.value) return false
     if (persistTimer) {
       clearTimeout(persistTimer)
       persistTimer = null
     }
     const graph = useGraphStore()
     syncActive(graph.toJSON(), true)
-    void persistActiveProject()
+    void persistActiveProject(keepalive)
     return true
   }
 

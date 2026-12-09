@@ -82,7 +82,7 @@ function onNodeDragStop(node: { parentNode?: string }) {
   scheduleSyncActive(120)
 }
 
-function scheduleSyncActive(delayMs = 450) {
+function scheduleSyncActive(delayMs = 300) {
   if (!projects.ready || isDraggingNode) return
   if (syncActiveTimer) clearTimeout(syncActiveTimer)
   syncActiveTimer = setTimeout(() => {
@@ -95,7 +95,7 @@ function scheduleSyncActive(delayMs = 450) {
 watch(
   () => graph.revision,
   () => {
-    scheduleSyncActive(450)
+    scheduleSyncActive(300)
   },
 )
 
@@ -104,7 +104,17 @@ function onBeforeUnload() {
     clearTimeout(syncActiveTimer)
     syncActiveTimer = null
   }
-  projects.flush()
+  projects.flush(true)
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    if (syncActiveTimer) {
+      clearTimeout(syncActiveTimer)
+      syncActiveTimer = null
+    }
+    projects.flush(true)
+  }
 }
 
 const flow = shallowRef<VueFlowStore | null>(null)
@@ -346,15 +356,19 @@ watch(
 )
 
 let stopWorkspaceEvents: (() => void) | null = null
+let engineStatusDisposed = false
 
 async function checkEngineStatus() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  let attempt = 0
+  while (!engineStatusDisposed) {
     const res = await pingServer(settings.normalizedUrl)
+    if (engineStatusDisposed) return
     settings.serverOnline = res.ok
     settings.serverDetail = res.detail
     if (res.ok) {
       if (res.dbPath) settings.dbPath = res.dbPath
       await Promise.all([settings.hydrateFromDb(), projects.hydrateFromDb(), media.refresh()])
+      if (engineStatusDisposed) return
       stopWorkspaceEvents?.()
       stopWorkspaceEvents = subscribeWorkspaceEvents(settings.normalizedUrl, (ev) => {
         if (ev.type === 'workspace_updated') {
@@ -365,16 +379,23 @@ async function checkEngineStatus() {
       })
       return
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 300))
+    attempt += 1
+    // 前 10 次快速探测（每 300ms），之后每 2 秒持续重试直到后端就绪，避免冷启动慢于 1.5s 导致停在旧数据
+    const delayMs = attempt < 10 ? 300 : 2000
+    await new Promise((resolve) => window.setTimeout(resolve, delayMs))
   }
 }
 
 onMounted(() => {
+  engineStatusDisposed = false
   void checkEngineStatus()
   window.addEventListener('beforeunload', onBeforeUnload)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 onBeforeUnmount(() => {
+  engineStatusDisposed = true
   window.removeEventListener('beforeunload', onBeforeUnload)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   if (syncActiveTimer) {
     clearTimeout(syncActiveTimer)
     syncActiveTimer = null
