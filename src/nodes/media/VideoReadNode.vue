@@ -75,11 +75,11 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
+      <div class="nodrag nopan mt-2 flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
         <!-- 视觉模型选择 -->
         <select
           v-model="model"
-          class="field h-[26px] w-full px-2 text-[10.5px]"
+          class="field h-[26px] w-full shrink-0 px-2 text-[10.5px]"
           title="视觉分析模型"
         >
           <option v-if="visionModelGroups.length === 0" value="">未配置视觉模型</option>
@@ -96,12 +96,12 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
           :auto-size="{ minRows: 2, maxRows: 4 }"
           size="small"
           placeholder="分析要求（可选）"
-          class="text-[11px]"
+          class="shrink-0 text-[11px]"
         />
 
-        <!-- 抽帧宫格缩略图预览区 -->
-        <div v-if="sheets.length > 0" class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between text-[10px] text-ui-400">
+        <!-- 抽帧宫格缩略图预览区（随节点宽高拉伸，超出时内部滚动） -->
+        <div v-if="sheets.length > 0" class="flex min-h-0 flex-1 flex-col gap-1.5">
+          <div class="flex shrink-0 items-center justify-between text-[10px] text-ui-400">
             <div class="flex items-center gap-1">
               <span class="flex items-center justify-center text-sky-400">
                 <Grid2x2 :size="11" />
@@ -111,33 +111,35 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
             <span class="text-ui-500">点击放大</span>
           </div>
 
-          <a-image-preview-group>
-            <div class="grid grid-cols-2 gap-1.5">
-              <div
-                v-for="(sheet, idx) in sheets"
-                :key="sheet.url + idx"
-                class="relative overflow-hidden rounded-lg bg-ui-950/90"
-              >
-                <a-image
-                  :src="sheet.url"
-                  :alt="`宫格 ${idx + 1}`"
-                  class="block h-[76px] w-full object-cover"
-                />
+          <div class="min-h-0 flex-1 overflow-y-auto pr-0.5" @wheel.stop>
+            <a-image-preview-group>
+              <div class="grid grid-cols-2 gap-1.5">
                 <div
-                  class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 py-0.5 text-[9px] text-white/90"
+                  v-for="(sheet, idx) in sheets"
+                  :key="sheet.url + idx"
+                  class="relative aspect-video overflow-hidden rounded-lg bg-ui-950/90"
                 >
-                  <span class="mono">{{ sheet.startLabel }}-{{ sheet.endLabel }}</span>
-                  <span>{{ sheet.frameCount }}帧</span>
+                  <a-image
+                    :src="sheet.url"
+                    :alt="`宫格 ${idx + 1}`"
+                    class="block h-full w-full object-cover"
+                  />
+                  <div
+                    class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 py-0.5 text-[9px] text-white/90"
+                  >
+                    <span class="mono">{{ sheet.startLabel }}-{{ sheet.endLabel }}</span>
+                    <span>{{ sheet.frameCount }}帧</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </a-image-preview-group>
+            </a-image-preview-group>
+          </div>
         </div>
 
         <!-- 视觉分析结果预览 -->
         <div
           v-if="analysisText"
-          class="max-h-[180px] overflow-y-auto rounded-lg bg-ui-900/75 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
+          class="max-h-[180px] shrink-0 overflow-y-auto rounded-lg bg-ui-900/75 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
           @wheel.stop
         >
           <div class="mb-1 flex items-center gap-1 text-[10px] font-medium text-sky-400">

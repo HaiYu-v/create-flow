@@ -128,6 +128,14 @@ function startResize(axis: 'e' | 's' | 'se', event: MouseEvent) {
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
 }
+
+function onWidgetsWheel(e: WheelEvent) {
+  const el = e.currentTarget as HTMLElement | null
+  if (!el) return
+  if (el.scrollHeight > el.clientHeight + 1) {
+    e.stopPropagation()
+  }
+}
 const accent = computed(() => CATEGORY_META[def.value.category].accent)
 const isSelected = computed(() => props.selected === true || graph.selectedNodeId === props.id)
 const waiting = computed(() => props.data.state === 'waiting')
@@ -354,10 +362,10 @@ const summary = computed(() => {
       </div>
     </header>
 
-    <div class="relative flex min-h-0 flex-1 flex-col px-2.5 pb-2 pt-1">
+    <div class="relative flex min-h-0 flex-1 flex-col pt-1">
       <div
         v-if="sideInputs.length > 0 || sideOutputs.length > 0 || $slots['ports-left'] || $slots['ports-right']"
-        class="flex shrink-0 items-start justify-between gap-2"
+        class="flex shrink-0 items-start justify-between gap-2 px-2.5"
       >
         <div class="flex flex-col gap-0.5">
           <div v-for="port in sideInputs" :key="port.id" class="relative flex h-[15px] items-center">
@@ -392,12 +400,19 @@ const summary = computed(() => {
 
       <div
         v-if="summary && !$slots.widgets"
-        class="mono mt-1.5 truncate rounded-md border border-line bg-[var(--overlay-faint)] px-1.5 py-[3px] text-[9.5px] text-ui-400"
+        class="mono mx-2.5 mb-2 mt-1.5 truncate rounded-md border border-line bg-[var(--overlay-faint)] px-1.5 py-[3px] text-[9.5px] text-ui-400"
       >
         {{ summary }}
       </div>
 
-      <slot name="widgets" />
+      <!-- 统一内容容器：随节点宽高拉伸，超出组件框时内部滚动，绝不溢出组件边框外 -->
+      <div
+        v-if="$slots.widgets"
+        class="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-2.5 pb-2"
+        @wheel="onWidgetsWheel"
+      >
+        <slot name="widgets" />
+      </div>
     </div>
 
     <div
