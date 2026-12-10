@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import { Lock, Plus, Trash2, Unlock } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Sortable from 'sortablejs'
+import { ArrowDown, ArrowUp, GripVertical, Lock, Plus, Trash2, Unlock } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { renderMarkdown } from '@/utils/markdown'
+import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { GraphNodeData } from '@/types/graph'
 
 export interface MemoryItem {
@@ -96,6 +98,64 @@ const reachedMaxItems = computed(
 const editingId = ref<string | null>(null)
 const draftContent = ref('')
 const listContainerRef = ref<HTMLElement | null>(null)
+let sortableInstance: Sortable | null = null
+
+function initSortable() {
+  sortableInstance?.destroy()
+  sortableInstance = null
+  const el = listContainerRef.value
+  if (!el) return
+  sortableInstance = Sortable.create(el, {
+    animation: 150,
+    handle: '.mem-drag-handle',
+    draggable: '[data-mem-item]',
+    forceFallback: true,
+    fallbackOnBody: true,
+    disabled: nodeLocked.value,
+    onStart: () => {
+      lockSortableFallbackAxis('y')
+    },
+    onEnd: (evt) => {
+      const { oldIndex, newIndex } = evt
+      if (
+        nodeLocked.value ||
+        oldIndex === undefined ||
+        newIndex === undefined ||
+        oldIndex === newIndex
+      ) {
+        return
+      }
+      const list = [...items.value]
+      if (oldIndex < 0 || oldIndex >= list.length || newIndex < 0 || newIndex >= list.length) return
+      const [moved] = list.splice(oldIndex, 1)
+      list.splice(newIndex, 0, moved)
+      saveItems(list)
+    },
+  })
+}
+
+onMounted(() => {
+  initSortable()
+})
+
+watch(nodeLocked, (locked) => {
+  sortableInstance?.option('disabled', locked)
+})
+
+onBeforeUnmount(() => {
+  sortableInstance?.destroy()
+  sortableInstance = null
+})
+
+function moveItem(index: number, delta: -1 | 1) {
+  if (nodeLocked.value) return
+  const target = index + delta
+  if (target < 0 || target >= items.value.length) return
+  const next = [...items.value]
+  const [moved] = next.splice(index, 1)
+  next.splice(target, 0, moved)
+  saveItems(next)
+}
 
 function saveItems(next: MemoryItem[]) {
   graph.updateWidget(props.id, 'items', JSON.stringify(next))
@@ -297,6 +357,7 @@ async function removeItem(item: MemoryItem, index: number) {
           <div
             v-for="(item, idx) in items"
             :key="item.id"
+            data-mem-item
             class="group/mem relative shrink-0 rounded-md border px-2 py-1.5 transition"
             :class="
               item.locked
@@ -307,18 +368,50 @@ async function removeItem(item: MemoryItem, index: number) {
             "
             @dblclick.stop="startEdit(item)"
           >
-            <!-- 右上角操作：字数 + 用户锁定 + 删除 -->
+            <!-- 顶部操作栏：拖拽手柄 + 序号字数 + 上下移动 + 锁定 + 删除 -->
             <div class="mb-1 flex items-center justify-between gap-1 text-[8.5px] text-ui-500">
-              <span class="mono">
-                #{{ idx + 1 }} ·
-                {{ (editingId === item.id ? draftContent : item.content).length
-                }}{{ maxChars > 0 ? `/${maxChars}` : '' }}字
-              </span>
+              <div class="flex items-center gap-1">
+                <span
+                  v-if="!nodeLocked && items.length > 1"
+                  class="mem-drag-handle flex size-4 cursor-grab items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200 active:cursor-grabbing"
+                  title="拖动调整记忆顺序"
+                  @mousedown.stop
+                >
+                  <GripVertical :size="10" />
+                </span>
+                <span class="mono">
+                  #{{ idx + 1 }} ·
+                  {{ (editingId === item.id ? draftContent : item.content).length
+                  }}{{ maxChars > 0 ? `/${maxChars}` : '' }}字
+                </span>
+              </div>
 
               <div class="flex items-center gap-0.5">
                 <button
+                  v-if="!nodeLocked && items.length > 1"
                   type="button"
-                  class="grid size-4 place-items-center rounded transition"
+                  class="flex size-4 items-center justify-center rounded text-ui-500 opacity-0 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-25 group-hover/mem:opacity-100"
+                  :disabled="idx === 0"
+                  title="上移一条"
+                  @mousedown.stop.prevent
+                  @click.stop="moveItem(idx, -1)"
+                >
+                  <ArrowUp :size="9" />
+                </button>
+                <button
+                  v-if="!nodeLocked && items.length > 1"
+                  type="button"
+                  class="flex size-4 items-center justify-center rounded text-ui-500 opacity-0 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-25 group-hover/mem:opacity-100"
+                  :disabled="idx === items.length - 1"
+                  title="下移一条"
+                  @mousedown.stop.prevent
+                  @click.stop="moveItem(idx, 1)"
+                >
+                  <ArrowDown :size="9" />
+                </button>
+                <button
+                  type="button"
+                  class="flex size-4 items-center justify-center rounded transition"
                   :class="
                     item.locked
                       ? 'bg-warn/15 text-warn hover:bg-warn/25'
