@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import { broadcastLivePatches } from '../livePatchBus'
 import { getSkillDetail, readSkillFile } from '../../storage/skillStore'
 import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
@@ -320,6 +321,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         const tbl = target?.tableName ?? tableName ?? '任务列表'
         const items = createTasksBatch(tasks.map((t) => ({ ...t, table_name: tbl })))
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+        broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl }])
         host.pushLog(`[任务列表] 批量新增 ${items.length} 条任务到「${tbl}」`)
         return { ok: true, count: items.length, tasks: items }
       },
@@ -379,7 +381,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
           return { ok: false, error: '请提供 items 或 ids + patch' }
         }
         const { updated, missingIds } = updateTasksBatch(entries)
+        const tbl = target?.tableName ?? tableName ?? ''
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+        broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl || '*' }])
         host.pushLog(`[任务列表] 批量修改 ${updated.length} 条任务${missingIds.length ? `（${missingIds.length} 条未找到）` : ''}`)
         return { ok: true, count: updated.length, tasks: updated, missingIds }
       },
@@ -401,7 +405,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
           return { ok: false, error: `任务列表「${target.name}」未开启「创建任务」权限，仅允许查询和修改任务` }
         }
         const res = deleteTasksBatch(ids)
+        const tbl = target?.tableName ?? tableName ?? ''
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+        broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl || '*' }])
         host.pushLog(`[任务列表] 批量删除 ${res.deleted} 条任务`)
         return { ok: true, ...res }
       },

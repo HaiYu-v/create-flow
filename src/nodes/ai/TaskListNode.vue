@@ -205,7 +205,13 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  [tableName, stateFilter, retentionHours, () => props.data.widgets.taskRev],
+  [
+    tableName,
+    stateFilter,
+    retentionHours,
+    () => props.data.widgets.taskRev,
+    () => settings.serverOnline,
+  ],
   () => {
     void fetchTasks(true)
   },

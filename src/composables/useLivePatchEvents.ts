@@ -24,6 +24,18 @@ export function applyNodeWidgetPatches(
 ): void {
   for (const p of patches) {
     if (!p?.nodeId || !p.key) continue
+    if (p.key === '__TASKS_CHANGED__') {
+      const changedTable = (p.value ?? '').trim()
+      const rev = String(Date.now())
+      for (const n of graph.nodes) {
+        if (n.data.kind !== 'task-list') continue
+        const nTable = String(n.data.widgets?.tableName ?? '').trim() || `task-${n.id}`
+        if (!changedTable || changedTable === '*' || nTable === changedTable) {
+          graph.updateWidget(n.id, 'taskRev', rev)
+        }
+      }
+      continue
+    }
     const target = graph.nodes.find((n) => n.id === p.nodeId)
     if (!target) continue
 
@@ -394,6 +406,10 @@ export function applyNodeWidgetPatches(
         p.key === 'resolution' ||
         p.key === 'fps' ||
         p.key === 'background')
+    if (p.key === 'taskRev' && target.data.kind === 'task-list') {
+      graph.updateWidget(p.nodeId, 'taskRev', p.value)
+      continue
+    }
     if (target.data.locked === true && !isSelfStoryboardPatch) continue
     if (p.key === 'visualConfig') {
       if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
