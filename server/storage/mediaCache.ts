@@ -363,3 +363,158 @@ export function syncResourcesHtmlCache(db: Database): void {
     /* ignore */
   }
 }
+
+/** 清洗路径分段：移除 Windows 非法字符与路径穿越符号 */
+export function sanitizePathSegment(raw: string | undefined, fallback: string): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.+/g, (m) => (m.length > 1 ? '_' : m))
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .slice(0, 80)
+  return cleaned || fallback
+}
+
+/** 清洗素材文件名（保留扩展名，移除路径分隔符与非法字符） */
+function sanitizeMaterialFilename(raw: string): string {
+  const base = basename(String(raw ?? '').trim())
+  const cleaned = base
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .slice(0, 120)
+  return cleaned || `material-${Date.now()}`
+}
+
+/** 生成 yyyy-mm-dd~HH-mm-ss 格式的本地时间戳 */
+export function formatMaterialTimestamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}~${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`
+}
+
+export interface StructuredMaterialPathOptions {
+  workflowName?: string
+  dataFlow?: string
+  componentName?: string
+  componentId?: string
+  filename: string
+  timestamp?: string
+}
+
+/**
+ * 按统一规则生成素材落盘路径：
+ * <素材目录>/工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称
+ */
+export function resolveStructuredMaterialPath(opts: StructuredMaterialPathOptions): {
+  fullPath: string
+  relativePath: string
+  dirPath: string
+  timestamp: string
+} {
+  const rootDir = resolveMediaDir()
+  const wf = sanitizePathSegment(opts.workflowName, '默认工作流')
+  const df = opts.dataFlow?.trim() ? sanitizePathSegment(opts.dataFlow, '') : ''
+  const compName = sanitizePathSegment(opts.componentName, '智能体')
+  const compId = sanitizePathSegment(opts.componentId, 'node')
+  const compDir = `${compName}-${compId}`
+  const tsRaw = (opts.timestamp ?? '').trim()
+  const timestamp = /^\d{4}-\d{2}-\d{2}~\d{2}-\d{2}-\d{2}$/.test(tsRaw)
+    ? tsRaw
+    : formatMaterialTimestamp()
+  const file = sanitizeMaterialFilename(opts.filename)
+
+  const segments = [wf, ...(df ? [df] : []), compDir, timestamp]
+  const dirPath = join(rootDir, ...segments)
+  mkdirSync(dirPath, { recursive: true })
+  const fullPath = join(dirPath, file)
+  const relativePath = [...segments, file].join('/')
+  return { fullPath, relativePath, dirPath, timestamp }
+}
+
+/**
+ * 将素材（本地文件、/api/media/ 缓存、data URL、远程 URL、base64 或文本）
+ * 按「工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称」保存到素材目录。
+ */
+export async function saveStructuredMaterial(opts: {
+  filename: string
+  source?: string
+  content?: string
+  base64?: string
+  workflowName?: string
+  dataFlow?: string
+  componentName?: string
+  componentId?: string
+  timestamp?: string
+}): Promise<{
+  fullPath: string
+  relativePath: string
+  dirPath: string
+  timestamp: string
+  sizeBytes: number
+}> {
+  let buffer: Buffer
+  let inferredExt = ''
+  const src = (opts.source ?? '').trim()
+
+  if (src) {
+    // 1. Data URL
+    if (/^data:([^;,]+);base64,/i.test(src)) {
+      const m = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(src)
+      if (!m) throw new Error('无效的 data URL')
+      const mime = m[1].toLowerCase()
+      inferredExt = `.${extFromMime(mime, mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : mime.includes('html') ? 'html' : 'image')}`
+      buffer = Buffer.from(m[2], 'base64')
+    } else {
+      // 2. 本地路径或 /api/media/... 缓存路径
+      const cached = resolveCachedMediaLocalPath(src)
+      const unquoted = src.replace(/^["']|["']$/g, '')
+      const localFile = cached && existsSync(cached) ? cached : existsSync(unquoted) ? unquoted : null
+      if (localFile) {
+        buffer = await readFile(localFile)
+        inferredExt = extname(localFile)
+      } else if (/^https?:\/\//i.test(src)) {
+        // 3. 远程 HTTP/HTTPS URL
+        const resp = await fetch(src, { redirect: 'follow', signal: AbortSignal.timeout(60_000) })
+        if (!resp.ok) throw new Error(`下载远程素材失败：HTTP ${resp.status}`)
+        const ct = resp.headers.get('content-type') || ''
+        if (ct) {
+          const kind: MediaKind = ct.startsWith('video/')
+            ? 'video'
+            : ct.startsWith('audio/')
+              ? 'audio'
+              : ct.includes('html')
+                ? 'html'
+                : 'image'
+          inferredExt = `.${extFromMime(ct, kind)}`
+        }
+        buffer = Buffer.from(await resp.arrayBuffer())
+      } else {
+        throw new Error(`找不到源素材文件或链接：${src.slice(0, 120)}`)
+      }
+    }
+  } else if (typeof opts.base64 === 'string' && opts.base64.trim()) {
+    buffer = Buffer.from(opts.base64.trim(), 'base64')
+  } else if (typeof opts.content === 'string') {
+    buffer = Buffer.from(opts.content, 'utf-8')
+    inferredExt = '.txt'
+  } else {
+    throw new Error('请至少提供 source（文件路径/URL）、content（文本）或 base64 之一')
+  }
+
+  let finalFilename = opts.filename.trim()
+  if (inferredExt && !extname(finalFilename)) {
+    finalFilename = `${finalFilename}${inferredExt}`
+  }
+
+  const resolved = resolveStructuredMaterialPath({
+    workflowName: opts.workflowName,
+    dataFlow: opts.dataFlow,
+    componentName: opts.componentName,
+    componentId: opts.componentId,
+    filename: finalFilename,
+    timestamp: opts.timestamp,
+  })
+  await writeFile(resolved.fullPath, buffer)
+  return {
+    ...resolved,
+    sizeBytes: buffer.length,
+  }
+}

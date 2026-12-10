@@ -817,7 +817,10 @@ export function useAgentChat(props: UseAgentChatProps) {
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
           parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools === true,
-          ...(opts.subAgentParams ? { subAgentParams: opts.subAgentParams } : {}),
+          subAgentParams: {
+            ...(opts.subAgentParams ?? {}),
+            __workflowName: graph.workflowName || '默认工作流',
+          },
           boundTools,
           ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),
           attachments: opts.attachments?.map((a) => ({

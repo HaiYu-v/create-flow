@@ -1513,10 +1513,16 @@ export class ReactAgentRunner {
 
   protected get resourceDirRule(): string {
     const dir = resolveMediaDir().replace(/\\/g, '/')
+    const wfName = String(this.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
+    const compName = (this.ctx.step.title || this.ctx.step.id || '智能体').trim()
+    const compId = (this.ctx.step.id || 'node').trim()
     return [
-      '【文件与素材保存目录（必须严格遵守）】',
-      `- 所有下载、抓取、生成、导出、缓存或中间产物文件（图片、视频、音频、HTML、JSON、分镜产物等），**必须统一保存到设置里配置的素材目录**：\`${dir}\`（如需分组可在该目录下建子文件夹）。`,
-      '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；Python 脚本与命令行可直接读取环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`。',
+      '【素材存储与命名规则（必须严格遵守）】',
+      `- 所有下载、抓取、生成、导出、缓存或中间产物文件（图片、视频、音频、HTML、JSON、分镜产物等），**必须统一保存到设置里配置的素材目录**：\`${dir}\`。`,
+      '- **目录与命名规则**：`工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称`',
+      `  - 当前节点默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（若存在数据流则在工作流名称后追加 \`/数据流名称\`，没有则省略该层级）。`,
+      '- **优先使用内置 `save_material` 工具保存素材**：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })` 会自动按上述规则生成规范路径并落盘；同一批次多个素材可复用首次返回的 `timestamp` 作为 `batchTimestamp` 存入同一时间目录。',
+      '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
     ].join('\n')
   }
 

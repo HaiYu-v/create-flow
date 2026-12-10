@@ -11,10 +11,68 @@ import {
 } from '../../engine/executors/jev'
 import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
+import { saveStructuredMaterial } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
 
 export function registerMediaTools(host: AgentToolHost, tools: Record<string, Tool>) {
+  // 2.0 通用「保存素材」工具（所有智能体默认可用，自动按统一目录规则落盘）
+  tools.save_material = tool({
+    description:
+      '按统一规范将素材保存到设置里的素材目录：工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称。支持从本地路径、/api/media/ 缓存链接、远程 URL、DataURL 或文本内容保存。',
+    inputSchema: z.object({
+      filename: z.string().describe('素材名称（建议带扩展名，如 开场空镜.mp4、封面图.jpg、摘要.md）'),
+      source: z
+        .string()
+        .optional()
+        .describe('可选：待保存的本地文件路径、/api/media/... 缓存 URL、data URL 或 http(s):// 远程素材链接'),
+      content: z.string().optional().describe('可选：直接写入的 UTF-8 文本内容（如 JSON / Markdown / TXT / HTML）'),
+      base64: z.string().optional().describe('可选：原始 Base64 编码二进制内容'),
+      dataFlow: z.string().optional().describe('可选：所属数据流名称；如果没有数据流则不要传'),
+      workflowName: z.string().optional().describe('可选：工作流名称；不传自动使用当前工作流名称'),
+      batchTimestamp: z
+        .string()
+        .optional()
+        .describe('可选：yyyy-mm-dd~HH-mm-ss；同一批次保存多个素材到同一目录时，可复用首次返回的 timestamp'),
+    }),
+    execute: async ({ filename, source, content, base64, dataFlow, workflowName, batchTimestamp }) => {
+      const wf =
+        workflowName?.trim() ||
+        String(host.ctx.step.params?.__workflowName ?? '').trim() ||
+        '默认工作流'
+      const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
+      const compId = host.ctx.step.id || 'node'
+      host.pushLog(`[保存素材] 正在保存「${filename}」…`)
+      try {
+        const saved = await saveStructuredMaterial({
+          filename,
+          source,
+          content,
+          base64,
+          workflowName: wf,
+          dataFlow: dataFlow?.trim() || undefined,
+          componentName: compName,
+          componentId: compId,
+          timestamp: batchTimestamp?.trim() || undefined,
+        })
+        host.updateLastLog(
+          `[保存素材] 已保存：${saved.relativePath} (${(saved.sizeBytes / 1024).toFixed(1)} KB)`,
+        )
+        return {
+          ok: true,
+          fullPath: saved.fullPath,
+          relativePath: saved.relativePath,
+          dirPath: saved.dirPath,
+          timestamp: saved.timestamp,
+          sizeBytes: saved.sizeBytes,
+        }
+      } catch (err) {
+        host.updateLastLog(`[保存素材] 保存失败`)
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
   // 2.8 Material Library (素材列表) browse & select tools
   if (host.materialListTools.length > 0) {
     const resolveMatList = (listName?: string) =>

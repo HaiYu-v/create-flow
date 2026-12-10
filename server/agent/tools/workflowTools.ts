@@ -693,6 +693,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const senderNodeId = host.ctx.step.id || 'default'
         const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
         const goalSid = String(host.ctx.step.params?.__goalSessionId ?? senderSid).trim()
+        const wfName = String(host.ctx.step.params?.__workflowName ?? '').trim()
         const cleanMsg = String(message ?? '').trim()
         if (!cleanMsg) return { ok: false, error: '消息内容不能为空' }
         const snippet = cleanMsg.length > 160 ? `${cleanMsg.slice(0, 160)}…` : cleanMsg
@@ -729,6 +730,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                   __subAgentDepth: currentDepth + 1,
                   __peerSenderName: senderName,
                   ...(goalSid ? { __goalSessionId: goalSid } : {}),
+                  ...(wfName ? { __workflowName: wfName } : {}),
                 },
                 ...(senderNodeId && senderNodeId !== 'default'
                   ? {
@@ -1099,6 +1101,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           )
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           const goalSid = String(host.ctx.step.params?.__goalSessionId ?? parentSid).trim()
+          const wfName = String(host.ctx.step.params?.__workflowName ?? '').trim()
           const parentName = host.ctx.step.title || host.ctx.step.id
           const treeNode = recordGoalDispatch({
             sessionId: goalSid || undefined,
@@ -1136,6 +1139,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                     ...(ownerId && ownerId !== 'default' ? { __parentNodeId: ownerId } : {}),
                     ...(parentSid ? { __parentSessionId: parentSid } : {}),
                     ...(goalSid ? { __goalSessionId: goalSid } : {}),
+                    ...(wfName ? { __workflowName: wfName } : {}),
                   },
                   ...(ownerId && ownerId !== 'default'
                     ? {
