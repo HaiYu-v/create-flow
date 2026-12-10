@@ -60,6 +60,19 @@ const activeTab = ref<ModelTabId>('api')
 const apiProviders = computed(() =>
   models.providers.filter((provider) => provider.protocol !== 'local-cli' && provider.protocol !== 'acp'),
 )
+const onlineTextModelGroups = computed(() =>
+  apiProviders.value
+    .map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      models: provider.models.filter((m) => !m.outImage),
+    }))
+    .filter((g) => g.models.length > 0),
+)
+const defaultModelValue = computed<string | undefined>({
+  get: () => models.defaultTextModelId || undefined,
+  set: (v) => models.setDefaultTextModel(v ?? ''),
+})
 const apiProtocols = PROTOCOLS.filter((protocol) => protocol.id !== 'local-cli' && protocol.id !== 'acp')
 
 const editingId = ref<string | null>(null)
@@ -585,6 +598,37 @@ function setProtocol(value: string) {
     <a-tabs v-model:activeKey="activeTab" size="small">
       <!-- Tab 1：在线 API 模型 -->
       <a-tab-pane key="api" tab="在线模型">
+        <!-- 默认模型选择栏（所有新建智能体自动使用） -->
+        <div class="mb-3 flex items-center justify-between gap-3 rounded-lg bg-[var(--overlay-faint)] px-3 py-2">
+          <div class="min-w-0">
+            <div class="text-[12px] font-medium text-ui-100">默认模型</div>
+            <div class="text-[10.5px] text-ui-500">新建智能体与 ReAct 节点时自动选用</div>
+          </div>
+          <a-select
+            v-model:value="defaultModelValue"
+            size="small"
+            allow-clear
+            show-search
+            placeholder="自动使用首个可用模型"
+            class="w-[240px] shrink-0"
+          >
+            <a-select-opt-group
+              v-for="group in onlineTextModelGroups"
+              :key="group.id"
+              :label="group.name"
+            >
+              <a-select-option
+                v-for="m in group.models"
+                :key="m.id"
+                :value="m.id"
+                :label="m.name || m.id"
+              >
+                {{ m.name || m.id }}
+              </a-select-option>
+            </a-select-opt-group>
+          </a-select>
+        </div>
+
         <p class="pb-3 text-[11px] leading-[18px] text-ui-500">填入各提供商的 API 密钥即可使用其模型。</p>
 
     <div class="border-t border-line">

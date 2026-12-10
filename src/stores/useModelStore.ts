@@ -154,21 +154,34 @@ function ensureAgyAcpMigrated(list: ModelProvider[]): ModelProvider[] {
   return [...cleaned, normalizeProvider(createDefaultAgyAcpProvider())]
 }
 
-function load(): ModelProvider[] {
-  const defaults = () => ensureAgyAcpMigrated(createDefaultProviders().map(normalizeProvider))
+function load(): { providers: ModelProvider[]; defaultTextModelId: string } {
+  const defaults = () => ({
+    providers: ensureAgyAcpMigrated(createDefaultProviders().map(normalizeProvider)),
+    defaultTextModelId: '',
+  })
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return defaults()
-    const saved = JSON.parse(raw) as { providers?: Partial<ModelProvider>[] }
+    const saved = JSON.parse(raw) as {
+      providers?: Partial<ModelProvider>[]
+      defaultTextModelId?: unknown
+    }
     const providers = (saved.providers ?? []).map(normalizeProvider)
-    return providers.length > 0 ? ensureAgyAcpMigrated(providers) : defaults()
+    const defaultTextModelId =
+      typeof saved.defaultTextModelId === 'string' ? saved.defaultTextModelId.trim() : ''
+    return {
+      providers: providers.length > 0 ? ensureAgyAcpMigrated(providers) : defaults().providers,
+      defaultTextModelId,
+    }
   } catch {
     return defaults()
   }
 }
 
 export const useModelStore = defineStore('models', () => {
-  const providers = ref<ModelProvider[]>(load())
+  const initial = load()
+  const providers = ref<ModelProvider[]>(initial.providers)
+  const defaultTextModelId = ref<string>(initial.defaultTextModelId)
 
   /** Every model flattened with its provider — the unit a node actually selects. */
   const entries = computed(() =>
@@ -265,9 +278,19 @@ export const useModelStore = defineStore('models', () => {
     return entry.model.name || entry.model.id
   }
 
-  /** New nodes fall back to the first model that fits the port type. */
+  /** 新建智能体/文本节点优先使用设置里选中的默认模型，否则回退首个匹配模型 */
   function defaultId(kind: ModelKind) {
-    return modelsFor(kind)[0]?.model.id ?? ''
+    const list = modelsFor(kind)
+    if ((kind === 'text' || kind === 'vision') && defaultTextModelId.value) {
+      if (list.some((item) => item.model.id === defaultTextModelId.value)) {
+        return defaultTextModelId.value
+      }
+    }
+    return list[0]?.model.id ?? ''
+  }
+
+  function setDefaultTextModel(id: string | undefined | null) {
+    defaultTextModelId.value = typeof id === 'string' ? id.trim() : ''
   }
 
   function idAvailable(id: string, exceptId?: string) {
@@ -295,10 +318,16 @@ export const useModelStore = defineStore('models', () => {
   }
 
   watch(
-    providers,
+    [providers, defaultTextModelId],
     () => {
       try {
-        localStorage.setItem(KEY, JSON.stringify({ providers: providers.value }))
+        localStorage.setItem(
+          KEY,
+          JSON.stringify({
+            providers: providers.value,
+            defaultTextModelId: defaultTextModelId.value,
+          }),
+        )
       } catch {
         /* storage unavailable */
       }
@@ -308,6 +337,8 @@ export const useModelStore = defineStore('models', () => {
 
   return {
     providers,
+    defaultTextModelId,
+    setDefaultTextModel,
     entries,
     modelsFor,
     groupedModelsFor,
