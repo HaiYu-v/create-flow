@@ -634,12 +634,29 @@ export async function recordWebVideo(opts: {
     throw new Error('本机未检测到 FFmpeg，请先安装 FFmpeg 后再录制视频片段')
   }
 
-  // 硬限制：单次最多下载/录制 30 秒，防止拉取过长视频
+  // 硬限制：单次最多下载/录制 30 秒，超限直接报错拒绝，不做静默截断
   const maxAllowedSec = Math.min(30, Math.max(5, Math.round(opts.maxDurationSec ?? 30)))
+  const rawStart = Math.max(0, Number(opts.startSec) || 0)
+  if (opts.endSec != null && Number.isFinite(opts.endSec) && opts.endSec <= rawStart) {
+    throw new Error(`参数错误：endSec(${opts.endSec}s) 必须大于 startSec(${rawStart}s)`)
+  }
+  const requestedDur =
+    opts.endSec != null && Number.isFinite(opts.endSec)
+      ? opts.endSec - rawStart
+      : opts.durationSec != null && Number.isFinite(opts.durationSec)
+        ? opts.durationSec
+        : Math.min(20, maxAllowedSec)
+  if (requestedDur <= 0) {
+    throw new Error(`参数错误：下载时长必须大于 0 秒（当前为 ${requestedDur}s）`)
+  }
+  if (requestedDur > maxAllowedSec) {
+    throw new Error(
+      `下载区间超限：请求下载 ${requestedDur.toFixed(1)}s（${rawStart}s ~ ${(rawStart + requestedDur).toFixed(1)}s），超过允许的最大下载区间 ${maxAllowedSec}s（硬上限 30s）。请先精读缩小范围，确保下载时长 ≤${maxAllowedSec}s 后重新调用。`,
+    )
+  }
   const { startSec, durationSec, endSec } = normalizeClipRange({
-    startSec: opts.startSec ?? 0,
-    durationSec: opts.durationSec,
-    endSec: opts.endSec,
+    startSec: rawStart,
+    durationSec: requestedDur,
     defaultDurationSec: Math.min(20, maxAllowedSec),
     maxDurationSec: maxAllowedSec,
   })

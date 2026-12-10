@@ -291,12 +291,19 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         paramStr(step, 'prompt') ||
         '请按时间线梳理这个视频的核心内容、画面变化、文字信息与重点总结。'
 
+      const rawFineMaxSec = Number(step.params?.fineScanMaxSec)
+      const fineScanMaxSec =
+        Number.isFinite(rawFineMaxSec) && rawFineMaxSec >= 15
+          ? Math.min(180, Math.round(rawFineMaxSec))
+          : 60
+
       onStreamText?.('正在快速抽帧并拼装宫格图…')
       const extracted = await extractVideoContactSheets({
         videoSource,
         startSec,
         endSec,
         detail,
+        fineScanMaxSec,
         quality,
         mode,
         maxSheets,

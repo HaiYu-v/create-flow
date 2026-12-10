@@ -334,40 +334,47 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           }
         }
 
-        // 精看区间硬约束：最多在 fineScanMaxSec（默认 60s）区间内精看
+        // 精读区间硬约束（代码层严格校验，超限直接报错拒绝，让 AI 按要求重新调用）
         const mcNode = host.mediaCaptureTools.find((m) => m.nodeId === target.nodeId)
         const fineMaxSec = mcNode?.fineScanMaxSec ?? 60
-        let effStart = startSec
-        let effEnd = endSec
-        let clampedNotice = ''
+        if (startSec != null && endSec != null && endSec <= startSec) {
+          return {
+            ok: false,
+            error: `参数错误：endSec(${endSec}s) 必须大于 startSec(${startSec}s)，请修正起止时间后重新调用。`,
+          }
+        }
         if (detail === 'fine') {
-          if (isWebPageVideoUrl(source)) {
-            if (effStart == null || effEnd == null || effEnd <= effStart) {
-              return {
-                ok: false,
-                error: `网页视频精看（detail="fine"）必须指定不超过 ${fineMaxSec}s 的区间 [startSec, endSec]。请先用 detail="coarse" 粗看全片确认一个 ≤${fineMaxSec}s 的区间后再精看。`,
-              }
+          if (isWebPageVideoUrl(source) && (startSec == null || endSec == null)) {
+            return {
+              ok: false,
+              error: `网页视频精读（detail="fine"）必须显式传入不超过 ${fineMaxSec}s 的区间 [startSec, endSec]。请先用 detail="coarse" 粗看全片确认一个 ≤${fineMaxSec}s 的区间后再精读。`,
             }
           }
-          if (effStart != null && effEnd != null && effEnd - effStart > fineMaxSec) {
-            effEnd = Number((effStart + fineMaxSec).toFixed(2))
-            clampedNotice = `（精看区间已按配置上限自动限制为 ${effStart}s-${effEnd}s，共 ${fineMaxSec}s）`
+          if (startSec != null && endSec != null) {
+            const reqSpan = Number((endSec - startSec).toFixed(2))
+            if (reqSpan > fineMaxSec) {
+              return {
+                ok: false,
+                error: `精读区间超限：你请求了 ${reqSpan}s（${startSec}s ~ ${endSec}s），超过允许的最大精读区间 ${fineMaxSec}s。请缩小区间至 ≤${fineMaxSec}s 后重新调用。`,
+              }
+            }
           }
         }
 
         const rangeLabel =
-          effStart != null || effEnd != null
-            ? `（${effStart ?? 0}s-${effEnd != null ? `${effEnd}s` : '尾'}）`
+          startSec != null || endSec != null
+            ? `（${startSec ?? 0}s-${endSec != null ? `${endSec}s` : '尾'}）`
             : '（全量）'
-        host.pushLog(`[读视频] 正在${detail === 'fine' ? '精看' : detail === 'coarse' ? '粗看' : '分析'}${rangeLabel}…`)
+        host.pushLog(`[读视频] 正在${detail === 'fine' ? '精读' : detail === 'coarse' ? '粗看' : '分析'}${rangeLabel}…`)
         try {
           const callStep: PlanStep = {
             ...target.step,
             params: {
               ...target.step.params,
               __action: 'overview',
-              ...(effStart != null ? { __startSec: effStart } : {}),
-              ...(effEnd != null ? { __endSec: effEnd } : {}),
+              fineScanMaxSec: fineMaxSec,
+              ...(startSec != null ? { __startSec: startSec } : {}),
+              ...(endSec != null ? { __endSec: endSec } : {}),
               ...(detail ? { detail } : {}),
               ...(quality ? { quality } : {}),
               ...(mode ? { mode } : {}),
@@ -386,7 +393,6 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           host.updateLastLog(`[读视频] 视频分析完成（${analysis.length} 字）`)
           return {
             ok: true,
-            ...(clampedNotice ? { notice: clampedNotice } : {}),
             analysis: analysis.slice(0, 16_000),
             sheets: res.outputs?.SHEETS ? JSON.parse(res.outputs.SHEETS) : [],
           }
@@ -495,13 +501,13 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.record_web_video = tool({
       description:
-        '下载/录制网上视频的指定区间（严禁整片下载，单次最多 30 秒，受节点最大下载区间限制），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 存入素材目录。下载后可继续调用 clip_local_video 精剪为 10~20s 素材。',
+        '下载/录制网上视频的指定区间（严禁整片下载，单次最多 30 秒，超限直接报错拒绝），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 存入素材目录。下载后可继续精读并调用 clip_local_video 精剪为 10~20s 素材。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('视图抓取节点名称；仅连接 1 个时可省略'),
         url: z.string().describe('网页视频链接或视频流 URL'),
         startSec: z.number().min(0).describe('起始时间（秒）'),
-        durationSec: z.number().min(1).max(30).optional().describe('下载/录制时长（秒，上限 30 秒），不传默认取 20 秒或节点上限'),
-        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则按 endSec - startSec 计算（超出最大下载区间会自动截断）'),
+        durationSec: z.number().min(1).optional().describe('下载/录制时长（秒，不得超过最大下载区间，硬上限 30 秒）'),
+        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则按 endSec - startSec 计算，超限直接报错'),
         minHeight: z.number().min(0).max(2160).optional().describe('画质下限（480 / 720 / 1080 / 1440=2K / 0=原画），不传默认用节点配置'),
         maxHeight: z.number().min(0).max(2160).optional().describe('画质上限（480 / 720 / 1080 / 1440=2K / 0=原画），不传默认用节点配置'),
         withAudio: z.boolean().optional().describe('是否保留原声，不传默认用节点配置'),
@@ -510,23 +516,42 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         const target = resolveCaptureTool(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「视图抓取」节点' }
         const maxDl = Math.min(30, target.maxDownloadSec)
+        if (endSec != null && endSec <= startSec) {
+          return {
+            ok: false,
+            error: `参数错误：endSec(${endSec}s) 必须大于 startSec(${startSec}s)，请修正起止时间后重新调用。`,
+          }
+        }
         const rawDur =
-          endSec != null && endSec > startSec
-            ? endSec - startSec
-            : (durationSec ?? Math.min(20, maxDl))
-        const clampedDur = Math.min(maxDl, Math.max(1, Number(rawDur.toFixed(2))))
+          endSec != null
+            ? Number((endSec - startSec).toFixed(2))
+            : durationSec != null
+              ? Number(durationSec.toFixed(2))
+              : Math.min(20, maxDl)
+        if (rawDur <= 0) {
+          return {
+            ok: false,
+            error: `参数错误：下载时长必须大于 0 秒（当前为 ${rawDur}s）。`,
+          }
+        }
+        if (rawDur > maxDl) {
+          return {
+            ok: false,
+            error: `下载区间超限：你请求下载 ${rawDur}s（${startSec}s ~ ${Number((startSec + rawDur).toFixed(2))}s），超过允许的最大下载区间 ${maxDl}s（硬上限 30s）。请先用 read_video_overview(detail="fine") 精读缩小范围，确保下载时长 ≤${maxDl}s 后重新调用。`,
+          }
+        }
         const minH = minHeight ?? target.clipMinHeight
         const maxH = maxHeight ?? target.clipMaxHeight
         const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
         const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
         host.pushLog(
-          `[视图抓取] 正在获取网上视频区间 ${startSec}s 起 ${clampedDur}s (${resLabel}，上限 ${maxDl}s)…`,
+          `[视图抓取] 正在获取网上视频区间 ${startSec}s 起 ${rawDur}s (${resLabel}，上限 ${maxDl}s)…`,
         )
         try {
           const res = await recordWebVideo({
             url,
             startSec,
-            durationSec: clampedDur,
+            durationSec: rawDur,
             maxDurationSec: maxDl,
             minHeight: minH,
             maxHeight: maxH,

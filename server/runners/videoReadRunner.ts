@@ -317,6 +317,7 @@ export async function extractVideoContactSheets(opts: {
   startSec?: number
   endSec?: number
   detail?: VideoReadDetail
+  fineScanMaxSec?: number
   quality?: VideoReadQuality
   mode?: VideoReadMode
   maxSheets?: number
@@ -326,6 +327,25 @@ export async function extractVideoContactSheets(opts: {
   const ffmpegBin = await resolveFfmpeg()
   if (!ffmpegBin) {
     throw new Error('本机未检测到 FFmpeg，请先安装 FFmpeg 后再使用「读视频」')
+  }
+
+  const fineMaxSec = Math.min(180, Math.max(15, Math.round(opts.fineScanMaxSec ?? 60)))
+  if (opts.startSec != null && opts.endSec != null && opts.endSec <= opts.startSec) {
+    throw new Error(`参数错误：endSec(${opts.endSec}s) 必须大于 startSec(${opts.startSec}s)`)
+  }
+  if (opts.detail === 'fine') {
+    if (opts.startSec != null && opts.endSec != null) {
+      const reqSpan = Number((opts.endSec - opts.startSec).toFixed(2))
+      if (reqSpan > fineMaxSec) {
+        throw new Error(
+          `精读区间超限：请求了 ${reqSpan}s（${opts.startSec}s ~ ${opts.endSec}s），超过允许的最大精读区间 ${fineMaxSec}s。请缩小区间至 ≤${fineMaxSec}s 后重新调用。`,
+        )
+      }
+    } else if (isWebPageVideoUrl(opts.videoSource)) {
+      throw new Error(
+        `网页视频精读（detail="fine"）必须显式指定不超过 ${fineMaxSec}s 的区间 [startSec, endSec]。请先用 detail="coarse" 粗看全片定位区间后再精读。`,
+      )
+    }
   }
 
   const preset = resolveDetailPreset(opts.detail, opts.quality, opts.maxSheets)
@@ -387,6 +407,12 @@ export async function extractVideoContactSheets(opts: {
           ? Math.min(durationSec > 0 ? durationSec : opts.endSec, opts.endSec)
           : durationSec
       const segSpan = segEnd > segStart ? segEnd - segStart : durationSec
+
+      if (opts.detail === 'fine' && segSpan > fineMaxSec) {
+        throw new Error(
+          `精读区间超限：当前视频/区间时长为 ${segSpan.toFixed(1)}s，超过允许的最大精读区间 ${fineMaxSec}s。请先用 detail="coarse" 粗看全片定位，再传入不超过 ${fineMaxSec}s 的 [startSec, endSec] 进行精读。`,
+        )
+      }
 
       // 根据分析区间时长与细度档位自适应采样帧率
       const baseFps =
