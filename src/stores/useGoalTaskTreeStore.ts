@@ -1,7 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-export type GoalTreeNodeStatus = 'running' | 'done' | 'error' | 'cancelled'
+export type GoalTreeNodeStatus = 'running' | 'waiting_children' | 'done' | 'error' | 'cancelled'
 
 export interface GoalTreeNode {
   id: string

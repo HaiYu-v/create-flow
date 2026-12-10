@@ -109,6 +109,7 @@ const flatTreeRows = computed<FlatTreeRow[]>(() => {
 
 function statusMeta(status: GoalTreeNodeStatus): { label: string; cls: string } {
   if (status === 'running') return { label: '运行中', cls: 'bg-accent/15 text-accent-hi' }
+  if (status === 'waiting_children') return { label: '等子任务', cls: 'bg-cyan-500/15 text-cyan-300' }
   if (status === 'done') return { label: '完成', cls: 'bg-emerald-500/15 text-emerald-400' }
   if (status === 'error') return { label: '失败', cls: 'bg-danger/15 text-danger' }
   return { label: '已打断', cls: 'bg-amber-500/15 text-amber-300' }

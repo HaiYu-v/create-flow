@@ -1,6 +1,6 @@
 import { broadcastLivePatches } from './livePatchBus'
 
-export type GoalTreeNodeStatus = 'running' | 'done' | 'error' | 'cancelled'
+export type GoalTreeNodeStatus = 'running' | 'waiting_children' | 'done' | 'error' | 'cancelled'
 
 export interface GoalTreeNode {
   id: string
@@ -12,6 +12,8 @@ export interface GoalTreeNode {
   task: string
   reply: string
   status: GoalTreeNodeStatus
+  /** 本节点自身执行轮次是否已正常完成（只有自身完成且全部子节点也完成时，status 才能标为 done） */
+  selfDone?: boolean
   createdAt: number
   updatedAt: number
   finishedAt?: number
@@ -21,6 +23,45 @@ const treeNodes: GoalTreeNode[] = []
 /** 每个节点当前正在执行的最新任务树节点 ID（用于多级嵌套：父 -> 子 -> 孙） */
 const activeTreeIdByNode = new Map<string, string>()
 let treeSeq = 0
+
+function getDirectChildren(parentId: string): GoalTreeNode[] {
+  return treeNodes.filter((n) => n.parentId === parentId)
+}
+
+/** 只有当直接子节点全部为 done（因为每个子节点自身也递归遵循此规则）时，才视为子任务全部完成 */
+function areAllChildrenDone(parentId: string): boolean {
+  const children = getDirectChildren(parentId)
+  return children.every((c) => c.status === 'done')
+}
+
+/** 向上联动刷新父/祖先节点状态：绝不允许在仍有未完成子任务时标为 done */
+function reconcileAncestors(startParentId: string | null, now: number): void {
+  const visited = new Set<string>()
+  let curId = startParentId
+  while (curId && !visited.has(curId)) {
+    visited.add(curId)
+    const parent = treeNodes.find((n) => n.id === curId)
+    if (!parent) break
+    const allDone = areAllChildrenDone(parent.id)
+    if (parent.status === 'done' && !allDone) {
+      parent.selfDone = true
+      parent.status = 'waiting_children'
+      parent.finishedAt = undefined
+      parent.updatedAt = now
+      if (parent.toNodeId) {
+        activeTreeIdByNode.set(parent.toNodeId, parent.id)
+      }
+    } else if (parent.status === 'waiting_children' && parent.selfDone && allDone) {
+      parent.status = 'done'
+      parent.finishedAt = now
+      parent.updatedAt = now
+      if (activeTreeIdByNode.get(parent.toNodeId) === parent.id) {
+        activeTreeIdByNode.delete(parent.toNodeId)
+      }
+    }
+    curId = parent.parentId
+  }
+}
 
 function syncTreeToFrontend(): void {
   broadcastLivePatches([
@@ -82,6 +123,9 @@ export function recordGoalDispatch(opts: {
   if (opts.toNodeId) {
     activeTreeIdByNode.set(opts.toNodeId, node.id)
   }
+  if (resolvedParentId) {
+    reconcileAncestors(resolvedParentId, now)
+  }
   syncTreeToFrontend()
   return { ...node }
 }
@@ -116,7 +160,6 @@ export function updateGoalTreeNode(opts: {
   }
   if (!target) return null
   const now = Date.now()
-  if (opts.status) target.status = opts.status
   if (typeof opts.reply === 'string') {
     const clean = opts.reply.trim()
     if (clean) {
@@ -126,12 +169,40 @@ export function updateGoalTreeNode(opts: {
           : clean
     }
   }
-  target.updatedAt = now
-  if (opts.status && opts.status !== 'running') {
+  if (opts.status === 'done') {
+    target.selfDone = true
+    if (areAllChildrenDone(target.id)) {
+      target.status = 'done'
+      target.finishedAt = now
+      if (activeTreeIdByNode.get(target.toNodeId) === target.id) {
+        activeTreeIdByNode.delete(target.toNodeId)
+      }
+    } else {
+      // 子任务尚未全部完成（仍在运行、无回复、失败或被打断），绝不提前标为 done
+      target.status = 'waiting_children'
+      target.finishedAt = undefined
+      if (target.toNodeId) {
+        activeTreeIdByNode.set(target.toNodeId, target.id)
+      }
+    }
+  } else if (opts.status === 'error' || opts.status === 'cancelled') {
+    target.selfDone = false
+    target.status = opts.status
     target.finishedAt = now
     if (activeTreeIdByNode.get(target.toNodeId) === target.id) {
       activeTreeIdByNode.delete(target.toNodeId)
     }
+  } else if (opts.status === 'running' || opts.status === 'waiting_children') {
+    target.selfDone = opts.status === 'waiting_children'
+    target.status = opts.status
+    target.finishedAt = undefined
+    if (target.toNodeId) {
+      activeTreeIdByNode.set(target.toNodeId, target.id)
+    }
+  }
+  target.updatedAt = now
+  if (target.parentId) {
+    reconcileAncestors(target.parentId, now)
   }
   syncTreeToFrontend()
   return { ...target }
@@ -153,6 +224,7 @@ export function formatCompactGoalTree(maxSnippet = 180): string {
   }
   const statusLabel: Record<GoalTreeNodeStatus, string> = {
     running: '进行中',
+    waiting_children: '等子任务',
     done: '已完成',
     error: '失败',
     cancelled: '已打断',
