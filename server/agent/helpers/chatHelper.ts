@@ -72,6 +72,19 @@ export interface ChatAgentTurnRequest {
     script?: string
     prompt?: string
   }
+  /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
+  goalMode?: {
+    goalText: string
+    canvasNodes: Array<{
+      id: string
+      kind: string
+      title: string
+      state: string
+      summary: string
+      tableName?: string
+      detail?: string
+    }>
+  }
   modelConfig: {
     model: string
     modelProvider?: string
@@ -725,6 +738,7 @@ async function executeChatAgentTurnInner(
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
+        goalMode: req.goalMode,
       },
     )
 
@@ -880,6 +894,7 @@ async function executeChatAgentTurnInner(
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
+        goalMode: req.goalMode,
       },
     )
     const res = await runner.execute()
@@ -972,6 +987,19 @@ export interface CompactChatRequest {
   sessionId?: string
   previousSummary?: string
   messages: ChatTurnMessage[]
+  /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
+  goalMode?: {
+    goalText: string
+    canvasNodes: Array<{
+      id: string
+      kind: string
+      title: string
+      state: string
+      summary: string
+      tableName?: string
+      detail?: string
+    }>
+  }
   modelConfig: {
     model: string
     modelProvider?: string

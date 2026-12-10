@@ -305,6 +305,7 @@ export function useCanvasContextMenu(opts: {
       const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
       const agentKinds: NodeKind[] = [
         'chat-agent',
+        'goal-agent',
         'agent',
         'system-prompt',
         'tool-manager',

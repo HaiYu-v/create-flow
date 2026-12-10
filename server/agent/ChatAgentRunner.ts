@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  formatCompactGoalTree,
+  getGoalTreeNode,
+  listGoalTreeNodes,
+} from './goalTaskTree'
+import { listTasks } from '../storage/taskStore'
 import { generateSynthSfx } from '../runners/audioSynthRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../runners/gitRunner'
 import { compileMotionCanvasScene } from '../runners/motionCanvasRunner'
@@ -93,6 +99,18 @@ export interface ChatAgentOptions {
     bgmVolume?: number
     script?: string
     prompt?: string
+  }
+  goalMode?: {
+    goalText: string
+    canvasNodes: Array<{
+      id: string
+      kind: string
+      title: string
+      state: string
+      summary: string
+      tableName?: string
+      detail?: string
+    }>
   }
 }
 
@@ -1297,6 +1315,110 @@ export default makeScene2D(function* (view) {
       })
     }
 
+    // 「目标」监督节点专属工具：查看全局任务树、查看某条任务详情、查看任意节点内部数据、结束或暂停目标
+    if (this.chatOpts.goalMode) {
+      const gm = this.chatOpts.goalMode
+      tools.get_goal_task_tree = tool({
+        description:
+          '查看当前自动记录的父子任务树（包含所有父节点派发的消息、子节点回复摘要与执行状态 running/done/error/cancelled）。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          const nodes = listGoalTreeNodes()
+          return {
+            ok: true,
+            total: nodes.length,
+            running: nodes.filter((n) => n.status === 'running').length,
+            done: nodes.filter((n) => n.status === 'done').length,
+            error: nodes.filter((n) => n.status === 'error').length,
+            cancelled: nodes.filter((n) => n.status === 'cancelled').length,
+            treeText: formatCompactGoalTree(200),
+          }
+        },
+      })
+
+      tools.read_goal_task_node = tool({
+        description: '按任务树节点 ID 读取某条父子派发任务和子节点回复的完整原文。',
+        inputSchema: z.object({
+          id: z.string().describe('任务树节点 ID（如 gt-xxx-1）'),
+        }),
+        execute: async ({ id }) => {
+          const found = getGoalTreeNode(id.trim())
+          if (!found) return { ok: false, error: `未找到任务树节点「${id}」` }
+          return { ok: true, node: found }
+        },
+      })
+
+      tools.inspect_canvas_node = tool({
+        description:
+          '查看画布上某个节点的内部数据（如 JSON 预览数据、任务列表实时状态与明细、分镜表、文本树、记忆、节点输出等），用于核实目标完成情况。',
+        inputSchema: z.object({
+          nodeName: z.string().describe('节点名称或节点 ID'),
+        }),
+        execute: async ({ nodeName }) => {
+          const key = nodeName.trim()
+          const target =
+            gm.canvasNodes.find((n) => n.title === key || n.id === key) ??
+            gm.canvasNodes.find((n) => n.title.includes(key))
+          if (!target) {
+            return {
+              ok: false,
+              error: `未找到节点「${nodeName}」，当前画布节点：${gm.canvasNodes.map((n) => `${n.title}(${n.kind})`).join('、')}`,
+            }
+          }
+          if (target.kind === 'task-list' && target.tableName) {
+            const liveTasks = listTasks({ tableName: target.tableName, limit: 100 })
+            return {
+              ok: true,
+              nodeId: target.id,
+              title: target.title,
+              kind: target.kind,
+              state: target.state,
+              tableName: target.tableName,
+              taskCount: liveTasks.length,
+              tasks: liveTasks,
+            }
+          }
+          return {
+            ok: true,
+            nodeId: target.id,
+            title: target.title,
+            kind: target.kind,
+            state: target.state,
+            summary: target.summary,
+            detail: target.detail ?? '',
+          }
+        },
+      })
+
+      tools.finish_goal = tool({
+        description:
+          '当你已通过任务树与节点内部数据核实目标彻底完成时调用本工具：将目标状态标记为「已完成」并自动停止每分钟定时巡检。',
+        inputSchema: z.object({
+          summary: z.string().describe('简洁清晰的最终验收总结（说明达成了哪些成果）'),
+        }),
+        execute: async ({ summary }) => {
+          this.emitWidgetSync(this.ctx.step.id, 'goalActive', 'false')
+          this.emitWidgetSync(this.ctx.step.id, 'goalStatus', 'completed')
+          this.pushLog(`[目标达成] ${summary.slice(0, 120)}`)
+          return { ok: true, status: 'completed', summary }
+        },
+      })
+
+      tools.pause_goal = tool({
+        description:
+          '当发现持续阻塞、缺少人工决策或必须用户介入处理的问题时调用本工具：暂停定时巡检并向用户说明原因。',
+        inputSchema: z.object({
+          reason: z.string().describe('暂停监工的原因与需要用户协助处理的事项'),
+        }),
+        execute: async ({ reason }) => {
+          this.emitWidgetSync(this.ctx.step.id, 'goalActive', 'false')
+          this.emitWidgetSync(this.ctx.step.id, 'goalStatus', 'paused')
+          this.pushLog(`[目标暂停] ${reason.slice(0, 120)}`)
+          return { ok: true, status: 'paused', reason }
+        },
+      })
+    }
+
     return this.filterDisabledTools(tools)
   }
 
@@ -1321,11 +1443,29 @@ export default makeScene2D(function* (view) {
           .join('\n\n')}\n</canvas_storyboard>`
       : ''
 
+    const gm = this.chatOpts.goalMode
+    const goalBlock = gm
+      ? `<goal_supervisor>\n${[
+          '你当前是「目标监督」智能体，负责持续监督并推进工作流直到达成最终目标。',
+          gm.goalText?.trim() ? `### 当前目标\n${gm.goalText.trim()}` : '### 当前目标\n（用户尚未在目标框填写固定目标，请以用户最新对话指令为准）',
+          `### 当前父子任务树快照\n${formatCompactGoalTree(180)}`,
+          gm.canvasNodes.length > 0
+            ? `### 当前画布节点概览\n${gm.canvasNodes.map((n) => `- 「${n.title}」(${n.kind}, 状态:${n.state})${n.summary ? ` — ${n.summary}` : ''}`).join('\n')}`
+            : '',
+          '### 监督工作规范',
+          '- 每次巡检先结合「当前父子任务树快照」和 `inspect_canvas_node` 核实目标是否已真正达成（不要只听口头汇报，要看实际产出数据）。',
+          '- 如果目标尚未完成，请向对应的子智能体派发下一步明确任务或修复阻塞；派发后本轮直接回复当前推进说明即可，等待后续定时巡检。',
+          '- 如果目标已彻底完成，必须调用 `finish_goal({ summary })` 结束监工；如果遇到必须人工决策/无法自动突破的阻塞，调用 `pause_goal({ reason })` 暂停并告知用户。',
+        ]
+          .filter(Boolean)
+          .join('\n\n')}\n</goal_supervisor>`
+      : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, csbBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, goalBlock, csbBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -1339,7 +1479,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, sbBlock, csbBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, goalBlock, sbBlock, csbBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {

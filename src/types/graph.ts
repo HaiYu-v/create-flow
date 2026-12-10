@@ -64,6 +64,7 @@ export type NodeKind =
   | 'ego-skill'
   | 'agent'
   | 'chat-agent'
+  | 'goal-agent'
   | 'agent-memory'
   | 'system-prompt'
   | 'tool-manager'

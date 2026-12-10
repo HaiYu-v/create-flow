@@ -155,12 +155,24 @@ export function buildManagedToolTreeForAgent(
   ]
   if (
     agent.data.kind === 'chat-agent' ||
+    agent.data.kind === 'goal-agent' ||
     agent.data.kind === 'storyboard' ||
     agent.data.kind === 'canvas-storyboard'
   ) {
     builtinTools.unshift({ name: 'ask_user_options', label: '向用户发选项卡片' })
   }
   pushCat('builtin', '内置协作', builtinTools)
+
+  // 1b. 目标监工专属工具
+  if (agent.data.kind === 'goal-agent') {
+    pushCat('goal-supervisor', '目标监督与任务树', [
+      { name: 'get_goal_task_tree', label: '查看全局任务树' },
+      { name: 'read_goal_task_node', label: '查看任务树节点详情' },
+      { name: 'inspect_canvas_node', label: '查看节点内部数据' },
+      { name: 'finish_goal', label: '标记目标已完成' },
+      { name: 'pause_goal', label: '暂停目标监工' },
+    ])
+  }
 
   // 2. 分镜 / Canvas 分镜专属工具
   if (agent.data.kind === 'storyboard') {

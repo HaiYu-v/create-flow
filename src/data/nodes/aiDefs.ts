@@ -11,6 +11,7 @@ import {
   ScrollText,
   SlidersHorizontal,
   Sparkles,
+  Target,
   Volume2,
 } from '@lucide/vue'
 import type { NodeDefinition } from '@/types/graph'
@@ -183,6 +184,29 @@ export const AI_NODE_DEFS = {
     widgets: [
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+    ],
+  }),
+  'goal-agent': defineAgentNode({
+    kind: 'goal-agent',
+    title: '目标',
+    typeName: 'GoalAgent',
+    category: 'generate',
+    icon: Target,
+    description:
+      '基于智能体的目标监督组件：设定目标后自动定时巡检画布运行状态，结合父子任务树与节点内部数据判断进度并持续推进，直至目标完成。',
+    width: 460,
+    inputs: [
+      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
+    ],
+    outputs: [],
+    widgets: [
+      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+      { key: 'goalText', label: '目标内容', kind: 'textarea', rows: 2, default: '' },
+      { key: 'goalActive', label: '监工中', kind: 'toggle', default: false },
+      { key: 'goalStatus', label: '目标状态', kind: 'text', default: 'idle' },
+      { key: 'checkIntervalSec', label: '巡检间隔(秒)', kind: 'number', default: 60 },
+      { key: 'maxStagnantChecks', label: '无进展暂停次数', kind: 'number', default: 3 },
     ],
   }),
   'agent-memory': {

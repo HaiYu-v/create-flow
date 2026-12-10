@@ -1,0 +1,514 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Eraser,
+  GitBranch,
+  Pause,
+  Play,
+  RefreshCw,
+  XCircle,
+} from '@lucide/vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
+import { triggerFrontendAgentMessage } from '@/composables/useAgentChat'
+import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
+import { useGoalTaskTreeStore, type GoalTreeNode, type GoalTreeNodeStatus } from '@/stores/useGoalTaskTreeStore'
+import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { useTaskStore } from '@/stores/useTaskStore'
+import { useToastStore } from '@/stores/useToastStore'
+import type { GraphNodeData } from '@/types/graph'
+
+const props = defineProps<{
+  id: string
+  data: GraphNodeData
+  selected?: boolean
+}>()
+
+const graph = useGraphStore()
+const settings = useSettingsStore()
+const task = useTaskStore()
+const toast = useToastStore()
+const goalTree = useGoalTaskTreeStore()
+
+const locked = computed(() => props.data.locked === true)
+
+const goalText = computed({
+  get: () => String(props.data.widgets?.goalText ?? ''),
+  set: (v: string) => graph.updateWidget(props.id, 'goalText', v),
+})
+
+const goalActive = computed({
+  get: () => props.data.widgets?.goalActive === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'goalActive', v),
+})
+
+const goalStatus = computed({
+  get: () => String(props.data.widgets?.goalStatus ?? 'idle'),
+  set: (v: string) => graph.updateWidget(props.id, 'goalStatus', v),
+})
+
+const checkIntervalSec = computed({
+  get: () => {
+    const n = Number(props.data.widgets?.checkIntervalSec)
+    return Number.isFinite(n) && n >= 15 ? Math.round(n) : 60
+  },
+  set: (v: number) => {
+    const n = Number(v)
+    graph.updateWidget(props.id, 'checkIntervalSec', Number.isFinite(n) && n >= 15 ? Math.round(n) : 60)
+  },
+})
+
+const maxStagnantChecks = computed(() => {
+  const n = Number(props.data.widgets?.maxStagnantChecks)
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : 3
+})
+
+const INTERVAL_OPTIONS = [
+  { label: '30秒', value: 30 },
+  { label: '1分钟', value: 60 },
+  { label: '3分钟', value: 180 },
+]
+
+const treeOpen = ref(true)
+const expandedTreeNodeIds = ref<Record<string, boolean>>({})
+const countdownSec = ref(checkIntervalSec.value)
+const lastCheckNote = ref('')
+let tickTimer: ReturnType<typeof setInterval> | null = null
+let stagnantCount = 0
+let lastSignature = ''
+
+interface FlatTreeRow {
+  node: GoalTreeNode
+  depth: number
+}
+
+const flatTreeRows = computed<FlatTreeRow[]>(() => {
+  const list = goalTree.nodes
+  if (list.length === 0) return []
+  const idSet = new Set(list.map((n) => n.id))
+  const byParent = new Map<string | null, GoalTreeNode[]>()
+  for (const n of list) {
+    const key = n.parentId && idSet.has(n.parentId) ? n.parentId : null
+    const arr = byParent.get(key) ?? []
+    arr.push(n)
+    byParent.set(key, arr)
+  }
+  const rows: FlatTreeRow[] = []
+  const walk = (pid: string | null, depth: number) => {
+    for (const child of byParent.get(pid) ?? []) {
+      rows.push({ node: child, depth })
+      walk(child.id, depth + 1)
+    }
+  }
+  walk(null, 0)
+  return rows
+})
+
+function statusMeta(status: GoalTreeNodeStatus): { label: string; cls: string } {
+  if (status === 'running') return { label: '运行中', cls: 'bg-accent/15 text-accent-hi' }
+  if (status === 'done') return { label: '完成', cls: 'bg-emerald-500/15 text-emerald-400' }
+  if (status === 'error') return { label: '失败', cls: 'bg-danger/15 text-danger' }
+  return { label: '已打断', cls: 'bg-amber-500/15 text-amber-300' }
+}
+
+function toggleTreeNodeDetail(id: string) {
+  expandedTreeNodeIds.value = {
+    ...expandedTreeNodeIds.value,
+    [id]: !expandedTreeNodeIds.value[id],
+  }
+}
+
+/** 采集当前画布各节点的精简快照，供目标监督智能体调用 inspect_canvas_node 核实内部数据 */
+function buildCanvasNodesSnapshot() {
+  return graph.nodes
+    .filter((n) => n.id !== props.id && n.data.kind !== 'group')
+    .map((n) => {
+      const kind = n.data.kind
+      const title = n.data.title || n.id
+      const state = n.data.state || 'idle'
+      let summary = ''
+      let detail = ''
+      let tableName: string | undefined
+
+      if (kind === 'json-preview') {
+        const raw = String(n.data.previewText ?? n.data.outputs?.JSON ?? n.data.outputs?.OUT ?? '').trim()
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as unknown
+            if (Array.isArray(parsed)) {
+              summary = `共 ${parsed.length} 条记录`
+            } else if (parsed && typeof parsed === 'object') {
+              const keys = Object.keys(parsed as Record<string, unknown>)
+              summary = `JSON 对象（字段：${keys.slice(0, 6).join(', ')}）`
+            }
+          } catch {
+            summary = `文本 ${raw.length} 字`
+          }
+          detail = raw.slice(0, 8000)
+        } else {
+          summary = '空'
+        }
+      } else if (kind === 'task-list') {
+        tableName = String(n.data.widgets?.tableName ?? '').trim() || `task-${n.id}`
+        summary = `任务表 ${tableName}`
+      } else if (kind === 'storyboard' || kind === 'canvas-storyboard') {
+        const rawItems = String(n.data.widgets?.items ?? '').trim()
+        if (rawItems) {
+          try {
+            const arr = JSON.parse(rawItems) as Array<{ name?: string; subtitle?: string; mediaUrl?: string }>
+            if (Array.isArray(arr)) {
+              summary = `共 ${arr.length} 个分镜`
+              detail = JSON.stringify(
+                arr.map((it, idx) => ({
+                  index: idx + 1,
+                  name: it.name ?? '',
+                  subtitle: (it.subtitle ?? '').slice(0, 80),
+                  hasMedia: Boolean(it.mediaUrl),
+                })),
+                null,
+                2,
+              ).slice(0, 6000)
+            }
+          } catch {
+            summary = '分镜数据'
+          }
+        } else {
+          summary = '暂无分镜'
+        }
+      } else if (kind === 'agent-memory') {
+        const rawItems = String(n.data.widgets?.items ?? '').trim()
+        try {
+          const arr = JSON.parse(rawItems || '[]') as Array<{ content?: string }>
+          summary = `共 ${Array.isArray(arr) ? arr.length : 0} 条记忆`
+          detail = rawItems.slice(0, 4000)
+        } catch {
+          summary = '记忆'
+        }
+      } else if (kind === 'text-tree') {
+        const rawTree = String(n.data.widgets?.treeJson ?? '').trim()
+        summary = rawTree ? `文本树（${rawTree.length} 字符）` : '空'
+        detail = rawTree.slice(0, 6000)
+      } else if (kind === 'chat-agent') {
+        const rawSess = String(n.data.widgets?.sessionsJson ?? '').trim()
+        try {
+          const sessions = JSON.parse(rawSess || '[]') as Array<{
+            id?: string
+            title?: string
+            messages?: Array<{ role?: string; content?: string }>
+          }>
+          const activeId = String(n.data.widgets?.activeSessionId ?? '')
+          const cur = sessions.find((s) => s.id === activeId) ?? sessions[0]
+          const msgs = cur?.messages ?? []
+          summary = `当前会话 ${msgs.length} 条消息`
+          detail = msgs
+            .slice(-6)
+            .map((m) => `[${m.role}] ${(m.content ?? '').slice(0, 600)}`)
+            .join('\n\n')
+        } catch {
+          summary = '智能体'
+        }
+      } else {
+        const txt = String(n.data.previewText ?? n.data.outputs?.TEXT ?? n.data.outputs?.OUT ?? '').trim()
+        summary = txt ? `输出 ${txt.length} 字` : '无输出'
+        detail = txt.slice(0, 4000)
+      }
+
+      return {
+        id: n.id,
+        kind,
+        title,
+        state,
+        summary,
+        ...(tableName ? { tableName } : {}),
+        ...(detail ? { detail } : {}),
+      }
+    })
+}
+
+function buildGoalExtraPayload() {
+  return {
+    goalMode: {
+      goalText: goalText.value.trim(),
+      canvasNodes: buildCanvasNodesSnapshot(),
+    },
+  }
+}
+
+function triggerPatrolCheck(manual = false) {
+  if (!manual && task.anyRunning) {
+    lastCheckNote.value = '有节点运行中，跳过本轮巡检'
+    return
+  }
+  if (!manual) {
+    const curSig = goalTree.signature
+    if (curSig === lastSignature && goalTree.nodes.length > 0) {
+      stagnantCount += 1
+      if (stagnantCount >= maxStagnantChecks.value) {
+        goalActive.value = false
+        goalStatus.value = 'paused'
+        lastCheckNote.value = `连续 ${stagnantCount} 次巡检无新进展，已自动暂停`
+        toast.push('warning', '目标监工已自动暂停', `连续 ${stagnantCount} 次巡检无新进展，请人工检查`)
+        return
+      }
+    } else {
+      stagnantCount = 0
+      lastSignature = curSig
+    }
+  } else {
+    stagnantCount = 0
+    lastSignature = goalTree.signature
+  }
+
+  const g = goalText.value.trim()
+  const patrolMsg = [
+    manual ? '[手动巡检]' : '[定时巡检]',
+    '当前画布所有节点均已空闲。请结合当前任务树与节点内部数据（必要时调用 inspect_canvas_node 核实产出），判断目标是否已完成：',
+    g ? `目标：${g}` : '（请以当前会话里用户设定的目标为准）',
+    '若已完成请调用 finish_goal；若未完成请继续向对应子智能体派发下一步任务；若遇持续阻塞请调用 pause_goal 说明原因。',
+  ].join('\n')
+
+  lastCheckNote.value = manual ? '已发起手动巡检' : '已发起定时巡检'
+  triggerFrontendAgentMessage(props.id, patrolMsg)
+}
+
+function toggleGoalActive() {
+  if (locked.value) return
+  if (goalActive.value) {
+    goalActive.value = false
+    if (goalStatus.value === 'supervising') goalStatus.value = 'paused'
+    lastCheckNote.value = '已暂停监工'
+    return
+  }
+  if (!goalText.value.trim()) {
+    toast.push('warning', '请先填写目标内容')
+    return
+  }
+  goalActive.value = true
+  goalStatus.value = 'supervising'
+  stagnantCount = 0
+  lastSignature = ''
+  countdownSec.value = checkIntervalSec.value
+  // 启动监工时若画布空闲，立即发起首轮检查推进
+  if (!task.anyRunning) {
+    triggerPatrolCheck(true)
+  } else {
+    lastCheckNote.value = '监工已启动，等待当前运行节点完成后巡检'
+  }
+}
+
+async function handleClearTree() {
+  await goalTree.clearAll(settings.normalizedUrl)
+  stagnantCount = 0
+  lastSignature = ''
+  toast.push('info', '已清空任务树')
+}
+
+function startTimer() {
+  if (tickTimer) clearInterval(tickTimer)
+  countdownSec.value = checkIntervalSec.value
+  tickTimer = setInterval(() => {
+    if (!goalActive.value) return
+    if (countdownSec.value > 1) {
+      countdownSec.value -= 1
+      return
+    }
+    countdownSec.value = checkIntervalSec.value
+    triggerPatrolCheck(false)
+  }, 1000)
+}
+
+function stopTimer() {
+  if (tickTimer) {
+    clearInterval(tickTimer)
+    tickTimer = null
+  }
+}
+
+watch(goalActive, (active) => {
+  if (active) startTimer()
+  else stopTimer()
+})
+
+watch(checkIntervalSec, (sec) => {
+  if (countdownSec.value > sec) countdownSec.value = sec
+})
+
+onMounted(() => {
+  void goalTree.fetchFromServer(settings.normalizedUrl)
+  if (goalActive.value) startTimer()
+})
+
+onBeforeUnmount(() => {
+  stopTimer()
+})
+</script>
+
+<template>
+  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
+      <!-- 顶部：目标监督控制栏 -->
+      <div class="flex shrink-0 flex-wrap items-center justify-between gap-1 rounded-lg bg-ui-950/70 px-2 py-1 text-[10px]">
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="inline-flex items-center justify-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium transition"
+            :class="
+              goalActive
+                ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                : 'bg-accent text-white hover:opacity-90'
+            "
+            :disabled="locked"
+            @click.stop="toggleGoalActive"
+          >
+            <Pause v-if="goalActive" :size="10" />
+            <Play v-else :size="10" />
+            <span>{{ goalActive ? '暂停监工' : '启动监工' }}</span>
+          </button>
+
+          <span
+            v-if="goalStatus === 'completed'"
+            class="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] text-emerald-400"
+          >
+            <CheckCircle2 :size="9.5" />
+            已完成
+          </span>
+          <span
+            v-else-if="goalActive"
+            class="mono text-[9.5px] text-ui-400"
+          >
+            {{ countdownSec }}s 后巡检
+          </span>
+          <span
+            v-else-if="goalStatus === 'paused'"
+            class="inline-flex items-center gap-0.5 rounded bg-ui-800 px-1.5 py-0.5 text-[9px] text-ui-400"
+          >
+            <XCircle :size="9.5" />
+            已暂停
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1">
+          <a-select
+            v-model:value="checkIntervalSec"
+            size="small"
+            class="w-[68px]"
+            :options="INTERVAL_OPTIONS"
+            :disabled="locked"
+          />
+          <button
+            type="button"
+            class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            title="立即巡检一次"
+            @click.stop="triggerPatrolCheck(true)"
+          >
+            <RefreshCw :size="10.5" />
+          </button>
+          <button
+            type="button"
+            class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] transition"
+            :class="treeOpen ? 'bg-accent/15 text-accent-hi' : 'text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'"
+            title="展开/收起父子任务树"
+            @click.stop="treeOpen = !treeOpen"
+          >
+            <GitBranch :size="10" />
+            <span>任务树 {{ goalTree.nodes.length }}</span>
+          </button>
+          <button
+            v-if="goalTree.nodes.length > 0 && !locked"
+            type="button"
+            class="flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger"
+            title="清空任务树"
+            @click.stop="handleClearTree"
+          >
+            <Eraser :size="10" />
+          </button>
+        </div>
+      </div>
+
+      <!-- 目标描述输入框 -->
+      <div class="shrink-0">
+        <a-textarea
+          v-model:value="goalText"
+          :auto-size="{ minRows: 2, maxRows: 4 }"
+          size="small"
+          :disabled="locked"
+          placeholder="输入最终目标，例如：完成前 10 个分镜的素材抓取、去水印质检并写入分镜表…"
+          class="text-[10.5px]"
+        />
+        <div v-if="lastCheckNote" class="mt-0.5 truncate px-0.5 text-[9px] text-ui-500">
+          {{ lastCheckNote }}
+        </div>
+      </div>
+
+      <!-- 可折叠父子任务树视图（自动记录父节点派发与子节点回复） -->
+      <div
+        v-if="treeOpen"
+        class="max-h-[150px] shrink-0 overflow-y-auto rounded-lg bg-ui-950/70 p-1.5 text-[9.5px]"
+        @wheel.stop
+      >
+        <div
+          v-if="flatTreeRows.length === 0"
+          class="py-2 text-center text-[9.5px] text-ui-500"
+        >
+          暂无任务树记录（父子智能体互发消息后自动生成）
+        </div>
+        <div v-else class="space-y-1">
+          <div
+            v-for="row in flatTreeRows"
+            :key="row.node.id"
+            class="rounded-md bg-ui-900/60 px-1.5 py-1"
+            :style="{ marginLeft: `${Math.min(row.depth, 4) * 12}px` }"
+          >
+            <button
+              type="button"
+              class="flex w-full items-center gap-1 text-left"
+              @click.stop="toggleTreeNodeDetail(row.node.id)"
+            >
+              <span class="flex size-3.5 shrink-0 items-center justify-center text-ui-500">
+                <ChevronDown v-if="expandedTreeNodeIds[row.node.id]" :size="9.5" />
+                <ChevronRight v-else :size="9.5" />
+              </span>
+              <span
+                class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px]"
+                :class="statusMeta(row.node.status).cls"
+              >
+                {{ statusMeta(row.node.status).label }}
+              </span>
+              <span class="shrink-0 font-medium text-ui-200">
+                {{ row.node.fromName }} → {{ row.node.toName }}
+              </span>
+              <span class="min-w-0 flex-1 truncate text-ui-400">
+                {{ row.node.task }}
+              </span>
+            </button>
+
+            <div
+              v-if="expandedTreeNodeIds[row.node.id]"
+              class="mt-1 space-y-1 pl-4 text-[9px] leading-relaxed"
+            >
+              <div class="rounded bg-ui-950/80 p-1.5 text-ui-300">
+                <span class="text-ui-500">派发：</span>{{ row.node.task }}
+              </div>
+              <div v-if="row.node.reply" class="rounded bg-ui-950/80 p-1.5 text-ui-200">
+                <span class="text-emerald-400">回复：</span>{{ row.node.reply }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 智能体多轮对话面板 -->
+      <AgentChatPanel
+        :node-id="id"
+        :node-title="data.title"
+        :data="data"
+        :model="model"
+        :extra-payload="buildGoalExtraPayload"
+        placeholder="直接向目标监工对话，或点击上方「启动监工」自动巡检…"
+      />
+    </div>
+  </AgentNodeShell>
+</template>

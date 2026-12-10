@@ -9,6 +9,10 @@ import {
   type AgentToolHost,
 } from '../types'
 import {
+  recordGoalDispatch,
+  updateGoalTreeNode,
+} from '../goalTaskTree'
+import {
   broadcastLivePatches,
   getLiveNodeOutput,
   hasLiveEventClients,
@@ -612,6 +616,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   const AGENT_BASED_KINDS = new Set([
     'agent',
     'chat-agent',
+    'goal-agent',
     'data-filter',
     'api-filter',
     'video-download',
@@ -783,6 +788,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const parentSessionId = String(host.ctx.step.params?.__parentSessionId ?? '').trim() || undefined
         const snippet = cleanMsg.length > 120 ? `${cleanMsg.slice(0, 120)}…` : cleanMsg
         host.pushLog(`[汇报] 主动向父智能体「${target.name}」发送汇报：${snippet}`)
+        updateGoalTreeNode({
+          toNodeId: host.ctx.step.id,
+          fromNodeId: target.nodeId,
+          status: ok === false ? 'error' : 'done',
+          reply: cleanMsg,
+          appendReply: true,
+        })
         deliverChildReportToParent({
           parentNodeId: target.nodeId,
           parentSessionId,
@@ -1027,8 +1039,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           )
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           const parentName = host.ctx.step.title || host.ctx.step.id
+          const treeNode = recordGoalDispatch({
+            fromNodeId: ownerId,
+            fromName: parentName,
+            toNodeId: target.nodeId,
+            toName: target.name,
+            task: dispatchedSummary || '执行任务',
+          })
           const isChatUiSubAgent =
             target.nodeKind === 'chat-agent' ||
+            target.nodeKind === 'goal-agent' ||
             target.nodeKind === 'storyboard' ||
             target.nodeKind === 'canvas-storyboard'
 
@@ -1046,6 +1066,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                   content: dispatchedMsg,
                   ...(parentSid ? { sessionId: `sub-${target.nodeId}-${parentSid}` } : {}),
                   createIfMissing: true,
+                  goalTreeNodeId: treeNode.id,
                   subAgentParams: {
                     __subAgentDepth: currentDepth + 1,
                     __subAgentRole: 'child',
@@ -1068,20 +1089,30 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             return {
               ok: true,
               toolName: target.name,
+              goalTreeNodeId: treeNode.id,
               status: 'dispatched',
               ...(dispatchedSummary ? { dispatchedContent: dispatchedSummary } : {}),
-              hint: '已向该子智能体发送任务消息；它正常完成后会自动把结果发回你的对话并排队处理（若被用户手动打断则不会汇报）。',
+              hint: '已向该子智能体发送任务消息并记录到任务树；它正常完成后会自动把结果发回你的对话并排队处理（若被用户手动打断则不会汇报）。',
             }
           }
 
           const startGlobalEpoch = getGlobalCancelEpoch()
           const startNodeEpoch = getNodeCancelEpoch(target.nodeId)
           void runNodeTask(target, true, currentDepth, inputs, params).then((res) => {
-            // 若任务被用户打断/取消，绝不向父节点汇报
+            // 若任务被用户打断/取消，记录到任务树但绝不向父节点汇报
             const wasCancelled =
               getGlobalCancelEpoch() !== startGlobalEpoch ||
               getNodeCancelEpoch(target.nodeId) !== startNodeEpoch ||
               (!res.ok && /已取消|已停止|abort/i.test(res.error ?? ''))
+            updateGoalTreeNode({
+              id: treeNode.id,
+              status: wasCancelled ? 'cancelled' : res.ok ? 'done' : 'error',
+              reply: wasCancelled
+                ? '（用户手动打断）'
+                : res.ok
+                  ? (res.text || '（已完成）')
+                  : (res.error || '执行失败'),
+            })
             if (wasCancelled) return
             // 子智能体正常完成后，以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
             if (ownerId && ownerId !== 'default') {

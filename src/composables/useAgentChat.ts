@@ -12,6 +12,7 @@ import {
   streamAgentChatTurn,
 } from '@/services/agentApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
+import { useGoalTaskTreeStore } from '@/stores/useGoalTaskTreeStore'
 import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -53,6 +54,7 @@ export interface ChatMessageItem {
 export interface IncomingAgentMessageOptions {
   sessionId?: string
   createIfMissing?: boolean
+  goalTreeNodeId?: string
   subAgentParams?: Record<string, string | number | boolean>
   reportBackTo?: {
     parentNodeId: string
@@ -763,6 +765,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     attachments?: ChatAttachmentItem[]
     replaceAssistantId?: string
     resetSessionHistory?: boolean
+    goalTreeNodeId?: string
     subAgentParams?: Record<string, string | number | boolean>
     reportBackTo?: IncomingAgentMessageOptions['reportBackTo']
   }) {
@@ -902,6 +905,14 @@ export function useAgentChat(props: UseAgentChatProps) {
       finishRunningStates('done')
       scrollToBottom(true)
 
+      if (opts.goalTreeNodeId && !controller.signal.aborted) {
+        void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
+          id: opts.goalTreeNodeId,
+          status: 'done',
+          reply: newVersion.content || '（已完成）',
+        })
+      }
+
       // 仅在正常完成（未被用户打断）且尚未主动调用 report_to_parent 时，将结果汇报回父节点
       if (opts.reportBackTo && !controller.signal.aborted) {
         const alreadyReported = finalSteps.some((s) => s.includes('[汇报] 主动向父智能体'))
@@ -943,6 +954,13 @@ export function useAgentChat(props: UseAgentChatProps) {
           }
         }
         finishRunningStates('idle')
+        if (opts.goalTreeNodeId) {
+          void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
+            id: opts.goalTreeNodeId,
+            status: 'cancelled',
+            reply: '（用户手动打断）',
+          })
+        }
         toast.push('info', '已停止生成')
         scrollToBottom(false)
         return
@@ -954,6 +972,13 @@ export function useAgentChat(props: UseAgentChatProps) {
         .filter(Boolean)
       const msg = err instanceof Error ? err.message : String(err)
       finishRunningStates('error', msg)
+      if (opts.goalTreeNodeId) {
+        void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
+          id: opts.goalTreeNodeId,
+          status: 'error',
+          reply: msg,
+        })
+      }
       toast.push('error', '智能体对话失败', msg)
       if (!opts.replaceAssistantId) {
         const errMsgId = `msg-${Date.now()}-err`
@@ -1089,6 +1114,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       history: historySnapshot,
       summary: summarySnapshot,
       attachments: atts,
+      ...(incomingOpts?.goalTreeNodeId ? { goalTreeNodeId: incomingOpts.goalTreeNodeId } : {}),
       ...(incomingOpts?.subAgentParams ? { subAgentParams: incomingOpts.subAgentParams } : {}),
       ...(incomingOpts?.reportBackTo ? { reportBackTo: incomingOpts.reportBackTo } : {}),
     })

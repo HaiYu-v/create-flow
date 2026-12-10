@@ -17,6 +17,12 @@ import {
   type JsonVisualConfigRequest,
 } from '../agent/aiHelpers'
 import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
+import {
+  clearGoalTaskTree,
+  listGoalTreeNodes,
+  updateGoalTreeNode,
+  type GoalTreeNodeStatus,
+} from '../agent/goalTaskTree'
 import { subscribeLiveEvents } from '../agent/livePatchBus'
 import { runWebFetch, runWebSearch } from '../runners/webSearchRunner'
 import { readJsonBody, sendJson, type RouteContext } from './router'
@@ -129,6 +135,32 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }
+    return true
+  }
+
+  // --- Goal Supervisor Task Tree endpoints ---
+  if (req.method === 'GET' && pathname === '/api/goal/task-tree') {
+    sendJson(res, 200, { ok: true, nodes: listGoalTreeNodes() })
+    return true
+  }
+  if (req.method === 'POST' && pathname === '/api/goal/task-tree/clear') {
+    clearGoalTaskTree()
+    sendJson(res, 200, { ok: true })
+    return true
+  }
+  if (req.method === 'POST' && pathname === '/api/goal/task-tree/update') {
+    const body = (await readJsonBody(req)) as
+      | {
+          id?: string
+          toNodeId?: string
+          fromNodeId?: string
+          status?: GoalTreeNodeStatus
+          reply?: string
+          appendReply?: boolean
+        }
+      | undefined
+    const updated = updateGoalTreeNode(body ?? {})
+    sendJson(res, 200, { ok: true, node: updated })
     return true
   }
 

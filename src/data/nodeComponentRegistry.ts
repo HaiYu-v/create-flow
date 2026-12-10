@@ -25,6 +25,7 @@ import SearchWorkNode from '@/nodes/publish/SearchWorkNode.vue'
 import ShellCliNode from '@/nodes/integration/ShellCliNode.vue'
 import SkillRefNode from '@/nodes/ai/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/ai/SmartAgentNode.vue'
+import GoalAgentNode from '@/nodes/ai/GoalAgentNode.vue'
 import StoryboardNode from '@/nodes/media/StoryboardNode.vue'
 import SubtitleAsrNode from '@/nodes/media/SubtitleAsrNode.vue'
 import SystemPromptNode from '@/nodes/ai/SystemPromptNode.vue'
@@ -85,6 +86,7 @@ export const canvasNodeTypes = {
   'ego-skill': markRaw(EgoSkillNode),
   agent: markRaw(AgentNode),
   'chat-agent': markRaw(SmartAgentNode),
+  'goal-agent': markRaw(GoalAgentNode),
   'agent-memory': markRaw(MemoryNode),
   'python-scripts': markRaw(PythonScriptsNode),
   'git-repo': markRaw(GitRepoNode),

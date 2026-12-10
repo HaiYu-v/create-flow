@@ -506,4 +506,5 @@ export const agentExecutors: Record<string, NodeExecutor> = {
   'vector-kb': execVectorKb,
   agent: execAgent,
   'chat-agent': execChatAgent,
+  'goal-agent': execChatAgent,
 }

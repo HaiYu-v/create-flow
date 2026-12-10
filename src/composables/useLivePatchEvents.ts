@@ -1,5 +1,6 @@
 import { onBeforeUnmount, watch } from 'vue'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useGoalTaskTreeStore, type GoalTreeNode } from '@/stores/useGoalTaskTreeStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 import { extractEmbeddedJson } from '@/utils/extractJson'
@@ -29,6 +30,17 @@ export function applyNodeWidgetPatches(
 ): void {
   for (const p of patches) {
     if (!p?.nodeId || !p.key) continue
+    if (p.key === '__GOAL_TREE_SYNC__') {
+      try {
+        const parsed = JSON.parse(p.value) as GoalTreeNode[]
+        if (Array.isArray(parsed)) {
+          useGoalTaskTreeStore().replaceAll(parsed)
+        }
+      } catch {
+        /* ignore malformed goal tree sync */
+      }
+      continue
+    }
     if (p.key === '__TASKS_CHANGED__') {
       const changedTable = (p.value ?? '').trim()
       const rev = String(Date.now())
@@ -90,6 +102,7 @@ export function applyNodeWidgetPatches(
           content?: string
           sessionId?: string
           createIfMissing?: boolean
+          goalTreeNodeId?: string
           subAgentParams?: Record<string, string | number | boolean>
           reportBackTo?: {
             parentNodeId: string
@@ -103,6 +116,7 @@ export function applyNodeWidgetPatches(
           triggerFrontendAgentMessage(target.id, content, {
             ...(sessionId ? { sessionId } : {}),
             ...(payload.createIfMissing ? { createIfMissing: true } : {}),
+            ...(payload.goalTreeNodeId ? { goalTreeNodeId: payload.goalTreeNodeId } : {}),
             ...(payload.subAgentParams ? { subAgentParams: payload.subAgentParams } : {}),
             ...(payload.reportBackTo ? { reportBackTo: payload.reportBackTo } : {}),
           })
@@ -444,6 +458,10 @@ export function applyNodeWidgetPatches(
     if (p.key === 'visualConfig') {
       if (isVisualConfigLocked(target.data.widgets?.visualConfig)) continue
       syncConnectedVisualConfig(graph, p.nodeId, p.value)
+      continue
+    }
+    if (p.key === 'goalActive' && target.data.kind === 'goal-agent') {
+      graph.updateWidget(p.nodeId, 'goalActive', p.value === 'true')
       continue
     }
     graph.updateWidget(p.nodeId, p.key, p.value)

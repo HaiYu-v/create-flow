@@ -81,6 +81,7 @@ onBeforeUnmount(() => {
 function kindLabel(kind: NodeKind): string {
   if (kind === 'agent') return 'ReAct'
   if (kind === 'chat-agent') return '智能体'
+  if (kind === 'goal-agent') return '目标'
   if (kind === 'data-filter') return '数据过滤'
   if (kind === 'api-filter') return 'API 筛选'
   if (kind === 'video-download') return '视频下载'

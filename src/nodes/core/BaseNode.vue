@@ -348,7 +348,7 @@ const summary = computed(() => {
           </button>
 
           <button
-            v-if="data.kind !== 'chat-agent'"
+            v-if="data.kind !== 'chat-agent' && data.kind !== 'goal-agent'"
             class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
             :title="locked ? '节点已锁定，请先解锁后再刷新' : '重新生成输出'"
             aria-label="重新生成输出"
