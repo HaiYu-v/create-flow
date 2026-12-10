@@ -125,7 +125,7 @@ export class ReactAgentRunner {
     usageNote?: string
     timeoutMs: number
     note: string
-    clipDurationSec: number
+    maxDownloadSec: number
     clipMinHeight: number
     clipMaxHeight: number
     clipWithAudio: boolean
@@ -437,10 +437,10 @@ export class ReactAgentRunner {
           typeof t.timeoutSec === 'number' && t.timeoutSec > 0
             ? Math.min(Math.max(t.timeoutSec, 10), 600)
             : 300
-        const clipDurationSec =
-          typeof t.clipDurationSec === 'number' && t.clipDurationSec >= 1
-            ? Math.min(120, Math.round(t.clipDurationSec))
-            : 15
+        const maxDownloadSec =
+          typeof t.maxDownloadSec === 'number' && t.maxDownloadSec >= 5
+            ? Math.min(30, Math.round(t.maxDownloadSec))
+            : 30
         const clipMinHeight =
           typeof t.clipMinHeight === 'number' && t.clipMinHeight >= 0
             ? Math.round(t.clipMinHeight)
@@ -471,7 +471,7 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           timeoutMs: sec * 1000,
           note,
-          clipDurationSec,
+          maxDownloadSec,
           clipMinHeight,
           clipMaxHeight,
           clipWithAudio,
@@ -1341,14 +1341,14 @@ export class ReactAgentRunner {
       const audioLabel = mc.clipWithAudio ? '保留原声' : '静音'
       const details = [
         `### 图文抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,
-        `- 默认录屏规格：\`${mc.clipDurationSec}s / ${resLabel} / ${audioLabel}\`，所有抓取素材统一存入设置里的素材目录。`,
+        `- 规格限制：单次最多下载/录制 \`${mc.maxDownloadSec}s\`（硬上限 30s），画质 \`${resLabel}\`，\`${audioLabel}\`，所有素材统一存入设置里的素材目录。`,
         mc.note ? `- **抓取偏好**：${mc.note}` : '',
         mc.usageNote ? `- **使用备注**：${mc.usageNote}` : '',
-        `- **推荐工作流（严禁盲目下载整条长视频）**：`,
-        `  1. 网页图文/图片：用 \`run_ego_script\` 直接提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
-        `  2. 快速过视频选段：用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, startSec?, endSec?, detail?: "coarse"|"standard"|"fine", prompt? })\` 先粗过全片（必要时指定片段用 \`fine\` 细看卡准起止秒数）。`,
-        `  3. 截取本地视频片段：\`clip_local_video({ source, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\`。`,
-        `  4. 录制网上视频片段：\`record_web_video({ url, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\`（自动截流 / Ego 内录 / CDP 兜底）。`,
+        `- **视频素材标准流程（严禁整片下载）**：`,
+        `  1. **快速扫全片定位区间**：调用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, detail: "coarse", prompt })\` 快速扫整个视频，找出目标画面所在的大致时间区间（需要卡准秒数时，可对该区间再调一次 \`detail: "fine"\`）。`,
+        `  2. **只下载/录制目标区间（≤${mc.maxDownloadSec}s）**：调用 \`record_web_video({ url, startSec, durationSec?, endSec?, minHeight?, maxHeight?, withAudio? })\` 仅取定位到的那一段（最多 ${mc.maxDownloadSec} 秒）。`,
+        `  3. **精剪为 10~20s 最终素材**：拿到本地片段后，调用 \`clip_local_video({ source, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\` 去掉首尾冗余，裁剪为 **10~20 秒** 的干净素材。`,
+        `  4. 网页图文/图片：直接用 \`run_ego_script\` 提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

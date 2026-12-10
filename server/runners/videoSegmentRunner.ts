@@ -617,6 +617,7 @@ export async function recordWebVideo(opts: {
   startSec?: number
   durationSec?: number
   endSec?: number
+  maxDurationSec?: number
   minHeight?: number
   maxHeight?: number
   withAudio?: boolean
@@ -633,12 +634,14 @@ export async function recordWebVideo(opts: {
     throw new Error('本机未检测到 FFmpeg，请先安装 FFmpeg 后再录制视频片段')
   }
 
+  // 硬限制：单次最多下载/录制 30 秒，防止拉取过长视频
+  const maxAllowedSec = Math.min(30, Math.max(5, Math.round(opts.maxDurationSec ?? 30)))
   const { startSec, durationSec, endSec } = normalizeClipRange({
     startSec: opts.startSec ?? 0,
     durationSec: opts.durationSec,
     endSec: opts.endSec,
-    defaultDurationSec: 15,
-    maxDurationSec: 120,
+    defaultDurationSec: Math.min(20, maxAllowedSec),
+    maxDurationSec: maxAllowedSec,
   })
   const minHeight = opts.minHeight != null && Number.isFinite(opts.minHeight) && opts.minHeight >= 0
     ? Math.round(opts.minHeight)

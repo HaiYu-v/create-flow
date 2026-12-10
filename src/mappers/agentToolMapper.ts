@@ -36,7 +36,7 @@ export interface AgentToolEntry {
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
-  clipDurationSec?: number
+  maxDownloadSec?: number
   clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
@@ -735,10 +735,10 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
                   ? Math.min(600, Math.round(Number(src.data.widgets?.timeoutSec)))
                   : 300,
               note: String(src.data.widgets?.note ?? ''),
-              clipDurationSec:
-                Number.isFinite(Number(src.data.widgets?.clipDurationSec)) && Number(src.data.widgets?.clipDurationSec) >= 1
-                  ? Math.round(Number(src.data.widgets?.clipDurationSec))
-                  : 15,
+              maxDownloadSec:
+                Number.isFinite(Number(src.data.widgets?.maxDownloadSec)) && Number(src.data.widgets?.maxDownloadSec) >= 5
+                  ? Math.min(30, Math.round(Number(src.data.widgets?.maxDownloadSec)))
+                  : 30,
               clipMinHeight:
                 Number.isFinite(Number(src.data.widgets?.clipMinHeight)) && Number(src.data.widgets?.clipMinHeight) >= 0
                   ? Math.round(Number(src.data.widgets?.clipMinHeight))

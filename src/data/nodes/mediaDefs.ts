@@ -145,7 +145,7 @@ export const MEDIA_NODE_DEFS = {
     ],
     widgets: [
       { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'clipDurationSec', label: '默认时长(秒)', kind: 'number', default: 15, min: 1, max: 120, step: 1 },
+      { key: 'maxDownloadSec', label: '最大下载区间(秒)', kind: 'number', default: 30, min: 5, max: 30, step: 1 },
       { key: 'clipMinHeight', label: '画质下限', kind: 'number', default: 720, min: 0, max: 2160, step: 1 },
       { key: 'clipMaxHeight', label: '画质上限', kind: 'number', default: 1080, min: 0, max: 2160, step: 1 },
       { key: 'clipWithAudio', label: '保留原声', kind: 'toggle', default: true },

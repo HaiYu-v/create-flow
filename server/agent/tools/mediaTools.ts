@@ -424,21 +424,21 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.clip_local_video = tool({
       description:
-        '截取本地视频的指定片段（FFmpeg 秒级精准裁剪），输出标准 MP4 并统一保存到素材目录。',
+        '截取本地视频的指定片段（FFmpeg 秒级精准裁剪），常用于将下载好的 ≤30s 区间视频精剪为 10~20s 的干净素材，输出标准 MP4 并统一保存到素材目录。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
         source: z.string().describe('本地视频路径或 /api/media/... 缓存 URL'),
         startSec: z.number().min(0).describe('起始时间（秒）'),
-        durationSec: z.number().min(1).max(180).optional().describe('截取时长（秒），不传则默认用节点配置的时长（如 15s）'),
+        durationSec: z.number().min(1).max(60).optional().describe('裁剪时长（秒），建议 10~20 秒，默认 15 秒'),
         endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则优先按 endSec - startSec 计算时长'),
-        maxHeight: z.number().min(0).max(2160).optional().describe('清晰度上限（如 720 / 480 / 0=原画），不传默认用节点配置'),
+        maxHeight: z.number().min(0).max(2160).optional().describe('画质上限（如 720 / 1080 / 0=原画），不传默认用节点配置'),
         withAudio: z.boolean().optional().describe('是否保留原声，不传默认用节点配置'),
       }),
       execute: async ({ toolName, source, startSec, durationSec, endSec, maxHeight, withAudio }) => {
         const target = resolveCaptureTool(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
-        const dur = durationSec ?? target.clipDurationSec
-        host.pushLog(`[图文抓取] 正在截取本地视频 ${startSec}s 起约 ${endSec ? (endSec - startSec).toFixed(1) : dur}s…`)
+        const dur = durationSec ?? 15
+        host.pushLog(`[图文抓取] 正在裁剪本地视频 ${startSec}s 起约 ${endSec ? (endSec - startSec).toFixed(1) : dur}s…`)
         try {
           const res = await clipLocalVideo({
             source,
@@ -450,11 +450,11 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             nodeTitle: target.name,
           })
           host.updateLastLog(
-            `[图文抓取] 本地截取完成：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
+            `[图文抓取] 本地裁剪完成：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
           )
           return { ok: true, ...res }
         } catch (err) {
-          host.updateLastLog(`[图文抓取] 本地截取失败`)
+          host.updateLastLog(`[图文抓取] 本地裁剪失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },
@@ -462,13 +462,13 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.record_web_video = tool({
       description:
-        '录制/截录网上视频的指定片段（免下载整片），默认按节点配置（如 15s / 720p~1080p），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 并统一保存到素材目录。',
+        '下载/录制网上视频的指定区间（严禁整片下载，单次最多 30 秒，受节点最大下载区间限制），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 存入素材目录。下载后可继续调用 clip_local_video 精剪为 10~20s 素材。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
         url: z.string().describe('网页视频链接或视频流 URL'),
         startSec: z.number().min(0).describe('起始时间（秒）'),
-        durationSec: z.number().min(1).max(120).optional().describe('录制时长（秒），不传默认用节点配置（15s）'),
-        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则优先按 endSec - startSec 计算时长'),
+        durationSec: z.number().min(1).max(30).optional().describe('下载/录制时长（秒，上限 30 秒），不传默认取 20 秒或节点上限'),
+        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则按 endSec - startSec 计算（超出最大下载区间会自动截断）'),
         minHeight: z.number().min(0).max(2160).optional().describe('画质下限（480 / 720 / 1080 / 1440=2K / 0=原画），不传默认用节点配置'),
         maxHeight: z.number().min(0).max(2160).optional().describe('画质上限（480 / 720 / 1080 / 1440=2K / 0=原画），不传默认用节点配置'),
         withAudio: z.boolean().optional().describe('是否保留原声，不传默认用节点配置'),
@@ -476,20 +476,25 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       execute: async ({ toolName, url, startSec, durationSec, endSec, minHeight, maxHeight, withAudio }) => {
         const target = resolveCaptureTool(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
-        const dur = durationSec ?? target.clipDurationSec
+        const maxDl = Math.min(30, target.maxDownloadSec)
+        const rawDur =
+          endSec != null && endSec > startSec
+            ? endSec - startSec
+            : (durationSec ?? Math.min(20, maxDl))
+        const clampedDur = Math.min(maxDl, Math.max(1, Number(rawDur.toFixed(2))))
         const minH = minHeight ?? target.clipMinHeight
         const maxH = maxHeight ?? target.clipMaxHeight
         const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
         const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
         host.pushLog(
-          `[图文抓取] 正在录制网上视频 ${startSec}s 起 ${endSec ? (endSec - startSec).toFixed(1) : dur}s (${resLabel})…`,
+          `[图文抓取] 正在获取网上视频区间 ${startSec}s 起 ${clampedDur}s (${resLabel}，上限 ${maxDl}s)…`,
         )
         try {
           const res = await recordWebVideo({
             url,
             startSec,
-            durationSec: dur,
-            endSec,
+            durationSec: clampedDur,
+            maxDurationSec: maxDl,
             minHeight: minH,
             maxHeight: maxH,
             withAudio: withAudio ?? target.clipWithAudio,
