@@ -1085,34 +1085,6 @@ export class ReactAgentRunner {
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
-    for (const sr of this.skillRefTools) {
-      const flattenFiles = (entries: SkillTreeEntry[]): string[] => {
-        const out: string[] = []
-        for (const e of entries) {
-          if (e.isDir && e.children) out.push(...flattenFiles(e.children))
-          else if (!e.isDir && e.path !== 'SKILL.md') out.push(e.path)
-        }
-        return out
-      }
-      for (const sid of sr.skillIds) {
-        try {
-          const detail = getSkillDetail(sid, sr.skillsDir)
-          const extraFiles = flattenFiles(detail.tree)
-          const block = [
-            `### Skill 技能 · ${detail.meta.name} (\`${sid}\`)`,
-            detail.meta.description ? `> ${detail.meta.description}` : '',
-            sr.usageNote ? `- **使用备注**：${sr.usageNote}` : '',
-            extraFiles.length > 0
-              ? `- **附属资源**（可用 \`read_skill_file({ skillId: "${sid}", path })\` 按需读取）：${extraFiles.slice(0, 20).map((f) => `\`${f}\``).join('、')}`
-              : '',
-            `\n${detail.skillMd.slice(0, 6000)}`,
-          ].filter(Boolean)
-          lines.push(block.join('\n'))
-        } catch {
-          lines.push(`### Skill 技能 · \`${sid}\`\n- _未找到或目录不可读_`)
-        }
-      }
-    }
     for (const asr of this.subtitleAsrTools) {
       const m = String(asr.step.params?.model ?? 'small')
       const lang = String(asr.step.params?.language ?? 'auto')
@@ -1308,6 +1280,48 @@ export class ReactAgentRunner {
     ].join('\n')
   }
 
+  /** 构建系统提示词第 5 段：SKILL 列表（仅列元数据与按需载入方式，具体内容通过 load_skill 按需载入） */
+  protected buildSkillListSection(): string {
+    if (this.skillRefTools.length === 0) return ''
+    if (this.disabledToolNames.has('load_skill') && this.disabledToolNames.has('read_skill_file')) {
+      return ''
+    }
+    const flattenFiles = (entries: SkillTreeEntry[]): string[] => {
+      const out: string[] = []
+      for (const e of entries) {
+        if (e.isDir && e.children) out.push(...flattenFiles(e.children))
+        else if (!e.isDir && e.path !== 'SKILL.md') out.push(e.path)
+      }
+      return out
+    }
+    const items: string[] = []
+    const seen = new Set<string>()
+    for (const sr of this.skillRefTools) {
+      for (const sid of sr.skillIds) {
+        if (seen.has(sid)) continue
+        seen.add(sid)
+        try {
+          const detail = getSkillDetail(sid, sr.skillsDir)
+          const extraFiles = flattenFiles(detail.tree)
+          const desc = detail.meta.description ? ` — ${detail.meta.description}` : ''
+          const note = sr.usageNote ? `（备注：${sr.usageNote}）` : ''
+          const filesPart =
+            extraFiles.length > 0 && !this.disabledToolNames.has('read_skill_file')
+              ? `\n  - 附属文件（\`read_skill_file\` 按需读取）：${extraFiles.slice(0, 15).map((f) => `\`${f}\``).join('、')}`
+              : ''
+          items.push(`- **\`${sid}\`**（${detail.meta.name}）${desc}${note}${filesPart}`)
+        } catch {
+          items.push(`- **\`${sid}\`** — _未找到或目录不可读_`)
+        }
+      }
+    }
+    if (items.length === 0) return ''
+    const loadHint = !this.disabledToolNames.has('load_skill')
+      ? '当当前任务与下列某个 Skill 相关时，请先调用 `load_skill({ skillId })` 载入完整技能说明后再按规范执行。'
+      : ''
+    return [loadHint, ...items].filter(Boolean).join('\n')
+  }
+
   protected async buildDefaultSystemPrompt(): Promise<string> {
     const globalText = getGlobalSystemPrompt().trim()
     const globalSectionParts = [
@@ -1345,6 +1359,7 @@ export class ReactAgentRunner {
       rawInventory.push(this.sanitizeToolDocByManager(this.egoSkillGuideBlock))
     }
     const toolDocsText = rawInventory.join('\n\n').trim()
+    const skillListText = this.buildSkillListSection().trim()
     const memoryText = this.buildMemoryContextBlock().trim()
 
     const sections: string[] = [
@@ -1354,6 +1369,7 @@ export class ReactAgentRunner {
         : []),
       `## 工具列表\n\n${toolListText}`,
       ...(toolDocsText ? [`## 工具说明\n\n${toolDocsText}`] : []),
+      ...(skillListText ? [`## SKILL列表\n\n${skillListText}`] : []),
       ...(memoryText ? [`## 记忆组件所记录的记忆\n\n${memoryText}`] : []),
     ]
 

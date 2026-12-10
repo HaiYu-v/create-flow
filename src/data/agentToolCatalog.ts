@@ -49,7 +49,10 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
   },
   'skill-ref': {
     label: '技能参考',
-    tools: [{ name: 'read_skill_file', label: '读取技能文件' }],
+    tools: [
+      { name: 'load_skill', label: '载入技能说明' },
+      { name: 'read_skill_file', label: '读取技能文件' },
+    ],
   },
   'python-scripts': {
     label: 'Python 脚本',
