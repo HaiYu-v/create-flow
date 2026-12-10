@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { resolveTempRootDir } from '../storage/mediaCache'
+import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 import { basename, dirname, join, resolve } from 'node:path'
 
 export interface PythonRunResult {
@@ -207,7 +207,16 @@ async function spawnPythonArgs(
       const child = spawn(cmd, [...extraArgs, ...cliArgs], {
         cwd,
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+        env: {
+          ...process.env,
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+          CREATEFLOW_MEDIA_DIR: resolveMediaDir(),
+          CREATEFLOW_RESOURCE_DIR: resolveMediaDir(),
+          TMP: resolveTempRootDir(),
+          TEMP: resolveTempRootDir(),
+          TMPDIR: resolveTempRootDir(),
+        },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
 

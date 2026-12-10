@@ -10,6 +10,7 @@ import {
 } from './piRuntime'
 import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
 import { broadcastLivePatches } from './livePatchBus'
+import { resolveMediaDir } from '../storage/mediaCache'
 import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
 import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
@@ -1234,6 +1235,15 @@ export class ReactAgentRunner {
 
   protected builtTools: Record<string, Tool> = {}
 
+  protected get resourceDirRule(): string {
+    const dir = resolveMediaDir().replace(/\\/g, '/')
+    return [
+      '【文件与素材保存目录（必须严格遵守）】',
+      `- 所有下载、抓取、生成、导出、缓存或中间产物文件（图片、视频、音频、HTML、JSON、分镜产物等），**必须统一保存到设置里配置的素材目录**：\`${dir}\`（如需分组可在该目录下建子文件夹）。`,
+      '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；Python 脚本与命令行可直接读取环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`。',
+    ].join('\n')
+  }
+
   protected get childAgentConstraintRule(): string {
     if (this.ctx.step.params?.__subAgentRole !== 'child') return ''
     const parentName = String(this.ctx.step.params?.__parentAgentName ?? '').trim() || '父节点'
@@ -1248,6 +1258,7 @@ export class ReactAgentRunner {
     const inventoryLines = this.buildToolInventoryLines()
     const memoryBlock = this.buildMemoryContextBlock().trim()
     const extraPromptParts = [
+      this.resourceDirRule,
       memoryBlock,
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
@@ -1256,7 +1267,7 @@ export class ReactAgentRunner {
       tools: this.builtTools,
       promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
       appendSystemPrompt: extraPromptParts.length > 0 ? extraPromptParts.join('\n\n') : undefined,
-      cwd: process.cwd(),
+      cwd: resolveMediaDir(),
       parallelTools: this.ctx.parallelTools === true,
       sections: {
         tool_context: inventoryLines.length > 0 ? inventoryLines.join('\n\n') : undefined,
@@ -1276,6 +1287,7 @@ export class ReactAgentRunner {
       return buildPiSystemPrompt({
         forceSystemPrompt: [
           override,
+          this.resourceDirRule,
           memoryBlock,
           parallelHint,
           this.ctx.systemPromptExtra?.trim() || '',
