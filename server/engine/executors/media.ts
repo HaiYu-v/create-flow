@@ -588,8 +588,10 @@ async function execMediaCapture(ctx: ExecutorContext): Promise<AutoExecuteResult
     return await execVideoRead(ctx)
   }
   const dur = Number(ctx.step.params?.clipDurationSec) || 15
-  const maxH = Number(ctx.step.params?.clipMaxHeight)
-  const resLabel = maxH === 0 ? '原画' : `${maxH || 720}p`
+  const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
+  const minH = Number.isFinite(Number(ctx.step.params?.clipMinHeight)) ? Number(ctx.step.params?.clipMinHeight) : 720
+  const maxH = Number.isFinite(Number(ctx.step.params?.clipMaxHeight)) ? Number(ctx.step.params?.clipMaxHeight) : 1080
+  const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
   const audioLabel = ctx.step.params?.clipWithAudio === false ? '静音' : '保留原声'
   const summary = `图文抓取技能已就绪（默认 ${dur}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
   return {

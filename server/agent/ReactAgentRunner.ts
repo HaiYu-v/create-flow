@@ -126,6 +126,7 @@ export class ReactAgentRunner {
     timeoutMs: number
     note: string
     clipDurationSec: number
+    clipMinHeight: number
     clipMaxHeight: number
     clipWithAudio: boolean
     step: PlanStep
@@ -440,10 +441,14 @@ export class ReactAgentRunner {
           typeof t.clipDurationSec === 'number' && t.clipDurationSec >= 1
             ? Math.min(120, Math.round(t.clipDurationSec))
             : 15
+        const clipMinHeight =
+          typeof t.clipMinHeight === 'number' && t.clipMinHeight >= 0
+            ? Math.round(t.clipMinHeight)
+            : 720
         const clipMaxHeight =
           typeof t.clipMaxHeight === 'number' && t.clipMaxHeight >= 0
             ? Math.round(t.clipMaxHeight)
-            : 720
+            : 1080
         const clipWithAudio = t.clipWithAudio !== false
         const note = String(t.note ?? '').trim()
 
@@ -467,6 +472,7 @@ export class ReactAgentRunner {
           timeoutMs: sec * 1000,
           note,
           clipDurationSec,
+          clipMinHeight,
           clipMaxHeight,
           clipWithAudio,
           step: t.step,
@@ -1327,7 +1333,11 @@ export class ReactAgentRunner {
       lines.push(details.join('\n'))
     }
     for (const mc of this.mediaCaptureTools) {
-      const resLabel = mc.clipMaxHeight === 0 ? '原画' : `${mc.clipMaxHeight}p`
+      const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
+      const resLabel =
+        mc.clipMinHeight === mc.clipMaxHeight
+          ? fmtH(mc.clipMaxHeight)
+          : `${fmtH(mc.clipMinHeight)}~${fmtH(mc.clipMaxHeight)}`
       const audioLabel = mc.clipWithAudio ? '保留原声' : '静音'
       const details = [
         `### 图文抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,

@@ -51,12 +51,48 @@ const clipDurationSec = computed({
   },
 })
 
+const QUALITY_OPTIONS = [
+  { value: 480, label: '480p' },
+  { value: 720, label: '720p' },
+  { value: 1080, label: '1080p' },
+  { value: 1440, label: '2K' },
+  { value: 0, label: '原画' },
+] as const
+
+const VALID_HEIGHTS = new Set([480, 720, 1080, 1440, 0])
+
+const clipMinHeight = computed({
+  get: () => {
+    const n = Number(props.data.widgets.clipMinHeight)
+    return VALID_HEIGHTS.has(n) ? n : 720
+  },
+  set: (v: number) => {
+    const next = VALID_HEIGHTS.has(Number(v)) ? Number(v) : 720
+    graph.updateWidget(props.id, 'clipMinHeight', next)
+    // 若下限超过上限（且上限非原画），同步抬高上限
+    const curMax = clipMaxHeight.value
+    if (next === 0 && curMax !== 0) {
+      graph.updateWidget(props.id, 'clipMaxHeight', 0)
+    } else if (next > 0 && curMax > 0 && next > curMax) {
+      graph.updateWidget(props.id, 'clipMaxHeight', next)
+    }
+  },
+})
+
 const clipMaxHeight = computed({
   get: () => {
     const n = Number(props.data.widgets.clipMaxHeight)
-    return n === 480 || n === 720 || n === 0 ? n : 720
+    return VALID_HEIGHTS.has(n) ? n : 1080
   },
-  set: (v: number) => graph.updateWidget(props.id, 'clipMaxHeight', Number(v)),
+  set: (v: number) => {
+    const next = VALID_HEIGHTS.has(Number(v)) ? Number(v) : 1080
+    graph.updateWidget(props.id, 'clipMaxHeight', next)
+    // 若上限低于下限（且上限非原画），同步压低下限
+    const curMin = clipMinHeight.value
+    if (next > 0 && (curMin === 0 || curMin > next)) {
+      graph.updateWidget(props.id, 'clipMinHeight', next)
+    }
+  },
 })
 
 const clipWithAudio = computed({
@@ -137,16 +173,29 @@ const totalFrames = computed(() =>
             <span class="text-ui-500">秒</span>
           </div>
 
-          <select
-            :value="clipMaxHeight"
-            class="field h-[20px] rounded px-1 text-[10px]"
-            title="录屏清晰度上限"
-            @change="clipMaxHeight = Number(($event.target as HTMLSelectElement).value)"
-          >
-            <option :value="720">720p</option>
-            <option :value="480">480p</option>
-            <option :value="0">原画</option>
-          </select>
+          <div class="flex items-center gap-1" title="画质范围（下限 ~ 上限）">
+            <select
+              :value="clipMinHeight"
+              class="field h-[20px] rounded px-1 text-[10px]"
+              title="画质下限"
+              @change="clipMinHeight = Number(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="opt in QUALITY_OPTIONS" :key="'min-' + opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
+            <span class="text-ui-500">-</span>
+            <select
+              :value="clipMaxHeight"
+              class="field h-[20px] rounded px-1 text-[10px]"
+              title="画质上限"
+              @change="clipMaxHeight = Number(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="opt in QUALITY_OPTIONS" :key="'max-' + opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
+          </div>
 
           <label class="flex cursor-pointer items-center gap-1 text-[10px] text-ui-400">
             <span>原声</span>

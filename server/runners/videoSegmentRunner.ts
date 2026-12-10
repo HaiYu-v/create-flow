@@ -617,6 +617,7 @@ export async function recordWebVideo(opts: {
   startSec?: number
   durationSec?: number
   endSec?: number
+  minHeight?: number
   maxHeight?: number
   withAudio?: boolean
   timeoutMs?: number
@@ -639,7 +640,14 @@ export async function recordWebVideo(opts: {
     defaultDurationSec: 15,
     maxDurationSec: 120,
   })
-  const maxHeight = opts.maxHeight && opts.maxHeight >= 240 ? Math.round(opts.maxHeight) : 720
+  const minHeight = opts.minHeight != null && Number.isFinite(opts.minHeight) && opts.minHeight >= 0
+    ? Math.round(opts.minHeight)
+    : 720
+  const maxHeight = opts.maxHeight != null && Number.isFinite(opts.maxHeight) && opts.maxHeight >= 0
+    ? Math.round(opts.maxHeight)
+    : 1080
+  const scaleArgs = maxHeight > 0 ? ['-vf', `scale=-2:'min(ih,${maxHeight})'`] : []
+  const resTag = maxHeight === 0 ? '原画' : `${minHeight}-${maxHeight}p`
   const withAudio = opts.withAudio !== false
   const stage = createMediaTempDir('cf-rec-web-')
 
@@ -657,7 +665,7 @@ export async function recordWebVideo(opts: {
       kind: 'video',
       buffer: buf,
       mime: 'video/mp4',
-      prompt: `网页视频录屏 ${startSec}s-${endSec}s (${maxHeight}p) ${url}`,
+      prompt: `网页视频录屏 ${startSec}s-${endSec}s (${resTag}) ${url}`,
       model: method,
       nodeTitle: opts.nodeTitle || '图文抓取',
     })
@@ -687,14 +695,13 @@ export async function recordWebVideo(opts: {
         url,
         '-t',
         String(durationSec),
-        '-vf',
-        `scale=-2:'min(ih,${maxHeight})'`,
+        ...scaleArgs,
         '-c:v',
         'libx264',
         '-preset',
         'veryfast',
         '-crf',
-        '25',
+        '24',
         '-pix_fmt',
         'yuv420p',
         ...(withAudio ? ['-c:a', 'aac', '-b:a', '96k'] : ['-an']),
@@ -708,13 +715,32 @@ export async function recordWebVideo(opts: {
       }
     }
 
-    // Tier 1B: 尝试 yt-dlp --download-sections 极速低清截段（超时短，失败立刻降级 Ego）
+    // Tier 1B: 尝试 yt-dlp --download-sections 按画质范围极速截段（超时短，失败立刻降级 Ego）
     const ytDlp = await resolveYtDlp()
     if (ytDlp) {
       const ytOutTemplate = join(stage, 'yt_clip.%(ext)s')
+      const minFilter = minHeight > 0 ? `[height>=${minHeight}]` : ''
+      const maxFilter = maxHeight > 0 ? `[height<=${maxHeight}]` : ''
+      const rangeFilter = `${minFilter}${maxFilter}`
       const fmt = withAudio
-        ? `bestvideo[height<=${maxHeight}][ext=mp4]+bestaudio[ext=m4a]/best[height<=${maxHeight}][ext=mp4]/best[height<=${maxHeight}]/best`
-        : `bestvideo[height<=${maxHeight}][ext=mp4]/best[height<=${maxHeight}]/best`
+        ? [
+            rangeFilter ? `bestvideo${rangeFilter}[ext=mp4]+bestaudio[ext=m4a]` : '',
+            rangeFilter ? `best${rangeFilter}[ext=mp4]` : '',
+            rangeFilter ? `bestvideo${rangeFilter}+bestaudio` : '',
+            maxFilter ? `bestvideo${maxFilter}[ext=mp4]+bestaudio[ext=m4a]` : '',
+            maxFilter ? `best${maxFilter}` : '',
+            'bestvideo+bestaudio/best',
+          ]
+            .filter(Boolean)
+            .join('/')
+        : [
+            rangeFilter ? `bestvideo${rangeFilter}[ext=mp4]` : '',
+            rangeFilter ? `bestvideo${rangeFilter}` : '',
+            maxFilter ? `bestvideo${maxFilter}` : '',
+            'bestvideo/best',
+          ]
+            .filter(Boolean)
+            .join('/')
       const ytArgs = [
         ...ytDlp.prefixArgs,
         '--no-playlist',
@@ -746,14 +772,13 @@ export async function recordWebVideo(opts: {
                 rawPath,
                 '-t',
                 String(durationSec + 0.5),
-                '-vf',
-                `scale=-2:'min(ih,${maxHeight})'`,
+                ...scaleArgs,
                 '-c:v',
                 'libx264',
                 '-preset',
                 'veryfast',
                 '-crf',
-                '25',
+                '24',
                 '-pix_fmt',
                 'yuv420p',
                 ...(withAudio ? ['-c:a', 'aac', '-b:a', '96k'] : ['-an']),
@@ -777,7 +802,14 @@ export async function recordWebVideo(opts: {
     const webmPath = join(stage, 'ego_rec.webm')
     const framesDir = join(stage, 'cdp_frames')
     const egoTimeoutMs = Math.max(opts.timeoutMs ?? 300_000, (durationSec + 20) * 1000)
-    const videoBps = maxHeight <= 480 ? 900_000 : 1_600_000
+    const videoBps =
+      maxHeight === 0 || maxHeight >= 1440
+        ? 5_500_000
+        : maxHeight >= 1080
+          ? 3_200_000
+          : maxHeight >= 720
+            ? 1_800_000
+            : 900_000
 
     const egoScript = `
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -971,14 +1003,13 @@ if (mrResult && mrResult.ok && mrResult.base64) {
         '-y',
         '-i',
         webmPath,
-        '-vf',
-        `scale=-2:'min(ih,${maxHeight})'`,
+        ...scaleArgs,
         '-c:v',
         'libx264',
         '-preset',
         'veryfast',
         '-crf',
-        '25',
+        '24',
         '-pix_fmt',
         'yuv420p',
         ...(withAudio && recInfo.hasAudio ? ['-c:a', 'aac', '-b:a', '96k'] : ['-an']),
@@ -1007,8 +1038,7 @@ if (mrResult && mrResult.ok && mrResult.base64) {
       achievedFps.toFixed(2),
       '-i',
       join(framesDir, 'f_%05d.jpg'),
-      '-vf',
-      `scale=-2:'min(ih,${maxHeight})'`,
+      ...scaleArgs,
       '-r',
       '24',
       '-c:v',
@@ -1016,7 +1046,7 @@ if (mrResult && mrResult.ok && mrResult.base64) {
       '-preset',
       'veryfast',
       '-crf',
-      '25',
+      '24',
       '-pix_fmt',
       'yuv420p',
       '-an',

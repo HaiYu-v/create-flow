@@ -400,6 +400,7 @@ export interface AgentToolRecord {
   timeoutSec?: number
   note?: string
   clipDurationSec?: number
+  clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
   webSearchConfig?: {
@@ -610,6 +611,7 @@ export interface AgentToolHost {
     timeoutMs: number
     note: string
     clipDurationSec: number
+    clipMinHeight: number
     clipMaxHeight: number
     clipWithAudio: boolean
     step: PlanStep

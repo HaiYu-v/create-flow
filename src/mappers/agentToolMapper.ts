@@ -37,6 +37,7 @@ export interface AgentToolEntry {
   timeoutSec?: number
   note?: string
   clipDurationSec?: number
+  clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
   webSearchConfig?: {
@@ -738,10 +739,14 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
                 Number.isFinite(Number(src.data.widgets?.clipDurationSec)) && Number(src.data.widgets?.clipDurationSec) >= 1
                   ? Math.round(Number(src.data.widgets?.clipDurationSec))
                   : 15,
+              clipMinHeight:
+                Number.isFinite(Number(src.data.widgets?.clipMinHeight)) && Number(src.data.widgets?.clipMinHeight) >= 0
+                  ? Math.round(Number(src.data.widgets?.clipMinHeight))
+                  : 720,
               clipMaxHeight:
                 Number.isFinite(Number(src.data.widgets?.clipMaxHeight)) && Number(src.data.widgets?.clipMaxHeight) >= 0
                   ? Math.round(Number(src.data.widgets?.clipMaxHeight))
-                  : 720,
+                  : 1080,
               clipWithAudio: src.data.widgets?.clipWithAudio !== false,
             }
           : {}
