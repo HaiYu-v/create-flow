@@ -9,6 +9,7 @@ import {
   type JevEvalOptions,
   type JevMode,
 } from '../../engine/executors/jev'
+import { runSandboxedFfmpeg, runSandboxedFfprobe } from '../../runners/ffmpegSandboxRunner'
 import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
 import { saveStructuredMaterial } from '../../storage/mediaCache'
@@ -623,6 +624,97 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           return { ok: true, ...res }
         } catch (err) {
           host.updateLastLog(`[视图抓取] 网上视频录制失败`)
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+  }
+
+  // 2.12c Sandboxed FFmpeg / FFprobe skill tools (no shell, no network, media-dir only)
+  if (host.ffmpegTools.length > 0) {
+    const resolveFfmpegTool = (toolName?: string) =>
+      (toolName ? host.ffmpegTools.find((t) => t.name === toolName) : undefined) ??
+      host.ffmpegTools[0]
+
+    tools.ffprobe_media = tool({
+      description:
+        '【FFmpeg 沙箱】探测素材目录内音视频文件的时长、分辨率、帧率、编码格式与音轨信息（禁止访问外部磁盘与网络地址）。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('FFmpeg 技能节点名称；仅连接 1 个时可省略'),
+        inputPath: z.string().describe('素材目录内的本地文件路径、相对路径或 /api/media/... 缓存 URL'),
+      }),
+      execute: async ({ toolName, inputPath }) => {
+        const target = resolveFfmpegTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「FFmpeg 技能」节点' }
+        host.pushLog(`[FFmpeg] 探测媒体信息：${inputPath.slice(-60)}`)
+        try {
+          const info = await runSandboxedFfprobe({
+            inputPath,
+            timeoutMs: Math.min(30_000, target.timeoutMs),
+          })
+          host.updateLastLog(
+            `[FFmpeg] 探测完成：${info.durationSec}s · ${info.width}x${info.height} · ${info.hasAudio ? '有声' : '无声'}`,
+          )
+          return { ok: true, ...info }
+        } catch (err) {
+          host.updateLastLog(`[FFmpeg] 探测失败`)
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+
+    tools.run_ffmpeg = tool({
+      description:
+        '【FFmpeg 沙箱】安全执行 FFmpeg 视频/音频裁剪、拼接、画面裁切（crop）、缩放（scale）、静音、变速、转码等操作。严禁在 args 中传入 -i 或输出路径；输入文件通过 inputs 传入（仅限素材目录内），输出由沙箱按素材命名规则自动生成。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('FFmpeg 技能节点名称；仅连接 1 个时可省略'),
+        inputs: z
+          .array(z.string())
+          .min(1)
+          .max(12)
+          .describe('输入文件列表（素材目录内路径或 /api/media/... 缓存 URL），沙箱会依次转为 -i 参数'),
+        inputArgs: z
+          .array(z.string())
+          .optional()
+          .describe('可选：放在第一个 -i 之前的输入选项数组（如快速定位 ["-ss", "12.5"]）'),
+        args: z
+          .array(z.string())
+          .describe(
+            '放在 -i 之后、输出文件之前的 FFmpeg 处理参数数组，例如 ["-t", "15", "-vf", "scale=-2:1080", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-movflags", "+faststart"]',
+          ),
+        outputFilename: z.string().describe('输出素材文件名（带扩展名，如 裁剪片段_01.mp4）'),
+        dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
+        batchTimestamp: z
+          .string()
+          .optional()
+          .describe('可选：yyyy-mm-dd~HH-mm-ss；同批次输出想放进同一目录时复用'),
+      }),
+      execute: async ({ toolName, inputs, inputArgs, args, outputFilename, dataFlow, batchTimestamp }) => {
+        const target = resolveFfmpegTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「FFmpeg 技能」节点' }
+        const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
+        const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
+        const compId = host.ctx.step.id || 'node'
+        host.pushLog(`[FFmpeg] 正在处理并输出「${outputFilename}」…`)
+        try {
+          const res = await runSandboxedFfmpeg({
+            inputs,
+            inputArgs,
+            args,
+            outputFilename,
+            workflowName: wf,
+            dataFlow: dataFlow?.trim() || undefined,
+            componentName: compName,
+            componentId: compId,
+            batchTimestamp: batchTimestamp?.trim() || undefined,
+            timeoutMs: target.timeoutMs,
+          })
+          host.updateLastLog(
+            `[FFmpeg] 处理完成：${res.relativePath}（${res.durationSec}s / ${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB）`,
+          )
+          return { ok: true, ...res }
+        } catch (err) {
+          host.updateLastLog(`[FFmpeg] 执行失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },

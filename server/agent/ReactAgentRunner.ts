@@ -132,6 +132,13 @@ export class ReactAgentRunner {
     clipWithAudio: boolean
     step: PlanStep
   }> = []
+  protected readonly ffmpegTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    timeoutMs: number
+    note: string
+  }> = []
   protected readonly subtitleAsrTools: Array<{
     nodeId: string
     name: string
@@ -333,6 +340,18 @@ export class ReactAgentRunner {
             ? Math.min(Math.max(t.timeoutSec, 15), 300)
             : 90
         this.egoSkills.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          timeoutMs: sec * 1000,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'ffmpeg-skill') {
+        const sec =
+          typeof t.timeoutSec === 'number' && t.timeoutSec >= 15
+            ? Math.min(600, Math.round(t.timeoutSec))
+            : 120
+        this.ffmpegTools.push({
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
@@ -643,6 +662,7 @@ export class ReactAgentRunner {
       skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
       mediaCaptureTools: this.mediaCaptureTools,
+      ffmpegTools: this.ffmpegTools,
       subtitleAsrTools: this.subtitleAsrTools,
       jevJudgeTools: this.jevJudgeTools,
       kbTools: this.kbTools,
@@ -1357,6 +1377,17 @@ export class ReactAgentRunner {
         `  4. **精准裁剪为最终素材**：调用 \`clip_local_video({ source: localPath, startSec, endSec })\` 裁剪为 **10~20 秒** 的干净素材。`,
         `- **注意**：定位片段一律用 \`read_video_overview(detail: "fine")\` 一次看宫格，**不要反复调用 \`inspect_video_frame\` 逐秒查帧**（仅在极少数需要辨认小字/水印时偶尔调用，最多 3 次）。`,
         `- 网页图文/图片：直接用 \`run_ego_script\` 提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const ff of this.ffmpegTools) {
+      const details = [
+        `### FFmpeg 沙箱技能 · ${ff.name}`,
+        `- 严格沙箱执行（超时 \`${Math.round(ff.timeoutMs / 1000)}s\`，无 Shell 注入、禁止联网、输入仅限素材目录内文件、输出自动按素材命名规则落盘）。`,
+        ff.note ? `- **处理偏好**：${ff.note}` : '',
+        ff.usageNote ? `- **使用备注**：${ff.usageNote}` : '',
+        `- **探测信息**：\`ffprobe_media({ inputPath })\` 查看时长、分辨率、帧率、编码与音轨。`,
+        `- **执行裁剪/处理**：\`run_ffmpeg({ inputs: [...], inputArgs?, args: [...], outputFilename, dataFlow?, batchTimestamp? })\`（不要在 \`args\` 中传 \`-i\` 或输出路径，由沙箱自动拼接与落盘）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

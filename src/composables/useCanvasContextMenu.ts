@@ -315,6 +315,7 @@ export function useCanvasContextMenu(opts: {
         'skill-ref',
         'video-read',
         'media-capture',
+        'ffmpeg-skill',
         'subtitle-asr',
         'python-scripts',
         'shell-cli',

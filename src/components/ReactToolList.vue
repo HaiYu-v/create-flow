@@ -110,6 +110,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'api-request') return 'API'
   if (kind === 'video-read') return '读视频'
   if (kind === 'media-capture') return '视图抓取'
+  if (kind === 'ffmpeg-skill') return 'FFmpeg'
   if (kind === 'jev-judge') return 'Jev'
   return '节点'
 }
@@ -169,7 +170,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
                   <Webhook v-else-if="t.kind === 'api-request'" :size="9" />
-                  <Film v-else-if="t.kind === 'video-read' || t.kind === 'media-capture'" :size="9" />
+                  <Film v-else-if="t.kind === 'video-read' || t.kind === 'media-capture' || t.kind === 'ffmpeg-skill'" :size="9" />
                   <Wrench v-else :size="9" />
                   <span>{{ kindLabel(t.kind) }}</span>
                 </span>

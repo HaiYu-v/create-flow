@@ -8,6 +8,7 @@ import CanvasStoryboardNode from '@/nodes/media/CanvasStoryboardNode.vue'
 import DataFilterNode from '@/nodes/integration/DataFilterNode.vue'
 import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
 import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
+import FfmpegSkillNode from '@/nodes/media/FfmpegSkillNode.vue'
 import GitRepoNode from '@/nodes/integration/GitRepoNode.vue'
 import GroupNode from '@/nodes/core/GroupNode.vue'
 import ImageInputNode from '@/nodes/core/ImageInputNode.vue'
@@ -64,6 +65,7 @@ export const canvasNodeTypes = {
   'video-download': markRaw(VideoDownloadNode),
   'video-read': markRaw(VideoReadNode),
   'media-capture': markRaw(MediaCaptureNode),
+  'ffmpeg-skill': markRaw(FfmpegSkillNode),
   'subtitle-asr': markRaw(SubtitleAsrNode),
   'system-prompt': markRaw(SystemPromptNode),
   'tool-manager': markRaw(ToolManagerNode),

@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -437,6 +437,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 10 ? Math.round(rawTimeout) : 60,
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'ffmpeg-skill') {
+        const rawTimeout = Number(src.data.widgets?.timeoutSec)
+        entries.push({
+          toolKind: 'ffmpeg-skill',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 15 ? Math.min(600, Math.round(rawTimeout)) : 120,
           note: String(src.data.widgets?.note ?? ''),
           forwardedInputs: {},
         })

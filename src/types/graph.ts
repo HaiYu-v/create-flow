@@ -29,6 +29,7 @@ export type NodeKind =
   | 'video-download'
   | 'video-read'
   | 'media-capture'
+  | 'ffmpeg-skill'
   | 'subtitle-asr'
   | 'publish-kuaishou'
   | 'publish-xiaohongshu'

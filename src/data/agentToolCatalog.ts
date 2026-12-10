@@ -112,6 +112,13 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'record_web_video', label: '录制网上视频片段' },
     ],
   },
+  'ffmpeg-skill': {
+    label: 'FFmpeg 技能',
+    tools: [
+      { name: 'ffprobe_media', label: '探测音视频信息' },
+      { name: 'run_ffmpeg', label: '安全执行 FFmpeg' },
+    ],
+  },
   'subtitle-asr': {
     label: '语音转字幕',
     tools: [{ name: 'transcribe_subtitles', label: '音频/视频转字幕' }],

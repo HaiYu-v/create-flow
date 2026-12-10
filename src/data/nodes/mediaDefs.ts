@@ -155,6 +155,24 @@ export const MEDIA_NODE_DEFS = {
       { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
     ],
   },
+  'ffmpeg-skill': {
+    kind: 'ffmpeg-skill',
+    title: 'FFmpeg 技能',
+    typeName: 'FfmpegSkill',
+    category: 'generate',
+    icon: Scissors,
+    description:
+      '受控 FFmpeg / FFprobe 沙箱技能：连入智能体工具口后，仅允许处理素材目录内文件、禁止联网与 Shell 注入，用于安全裁剪、拼接、缩放、去水印与转码，输出自动按素材命名规则落盘。',
+    width: 276,
+    inputs: [],
+    outputs: [
+      { id: 'FFMPEG', label: 'FFmpeg 工具', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 120, min: 15, max: 600, step: 15 },
+      { key: 'note', label: '处理偏好', kind: 'textarea', rows: 2, default: '' },
+    ],
+  },
   'subtitle-asr': {
     kind: 'subtitle-asr',
     title: '字幕识别',
