@@ -737,6 +737,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                       reportBackTo: {
                         parentNodeId: senderNodeId,
                         ...(senderSid ? { parentSessionId: senderSid } : {}),
+                        ...(goalSid ? { goalSessionId: goalSid } : {}),
                         childName: target.name,
                         relation: 'peer',
                       },
@@ -1146,6 +1147,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                         reportBackTo: {
                           parentNodeId: ownerId,
                           ...(parentSid ? { parentSessionId: parentSid } : {}),
+                          ...(goalSid ? { goalSessionId: goalSid } : {}),
                           childName: target.name,
                         },
                       }

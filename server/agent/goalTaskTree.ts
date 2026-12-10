@@ -13,7 +13,7 @@ export interface GoalTreeNode {
   task: string
   reply: string
   status: GoalTreeNodeStatus
-  /** 本节点自身执行轮次是否已正常完成（只有自身完成且全部子节点也完成时，status 才能标为 done） */
+  /** 本节点自身执行轮次是否已回复完成（所有子节点也完成后，status 变为 done） */
   selfDone?: boolean
   createdAt: number
   updatedAt: number
@@ -21,13 +21,11 @@ export interface GoalTreeNode {
 }
 
 const DEFAULT_SESSION_KEY = '__default__'
-const MAX_NODES_PER_SESSION = 300
+const MAX_NODES_PER_SESSION = 200
 const MAX_SESSIONS = 60
 
-/** 按会话 ID 组织的计划树：一个会话对应一棵独立计划树 */
+/** 按会话 ID 组织的计划树：一个会话严格对应一棵独立计划树 */
 const treesBySession = new Map<string, GoalTreeNode[]>()
-/** 每个「会话 + 节点」当前正在执行的最新任务树节点 ID（用于多级嵌套：父 -> 子 -> 孙） */
-const activeTreeIdBySessionNode = new Map<string, string>()
 /** 任务树节点 ID -> 所属会话 ID 的反查索引 */
 const nodeSessionIndex = new Map<string, string>()
 let treeSeq = 0
@@ -37,16 +35,11 @@ function normalizeSessionKey(sessionId?: string | null): string {
   return s || DEFAULT_SESSION_KEY
 }
 
-function sessionNodeKey(sessionId: string, nodeId: string): string {
-  return `${sessionId}::${nodeId}`
-}
-
 function getOrCreateSessionTree(sessionId: string): GoalTreeNode[] {
   let list = treesBySession.get(sessionId)
   if (!list) {
     list = []
     treesBySession.set(sessionId, list)
-    // 超出最大会话缓存数时淘汰最早的非活跃会话
     if (treesBySession.size > MAX_SESSIONS) {
       const oldestKey = treesBySession.keys().next().value
       if (oldestKey && oldestKey !== sessionId) {
@@ -65,27 +58,19 @@ function deleteSessionInternal(sessionId: string): void {
     }
   }
   treesBySession.delete(sessionId)
-  const prefix = `${sessionId}::`
-  for (const key of Array.from(activeTreeIdBySessionNode.keys())) {
-    if (key.startsWith(prefix)) {
-      activeTreeIdBySessionNode.delete(key)
-    }
-  }
 }
 
 function getDirectChildren(treeNodes: GoalTreeNode[], parentId: string): GoalTreeNode[] {
   return treeNodes.filter((n) => n.parentId === parentId)
 }
 
-/** 只有当直接子节点全部为 done（因为每个子节点自身也递归遵循此规则）时，才视为子任务全部完成 */
 function areAllChildrenDone(treeNodes: GoalTreeNode[], parentId: string): boolean {
   const children = getDirectChildren(treeNodes, parentId)
-  return children.every((c) => c.status === 'done')
+  return children.length > 0 && children.every((c) => c.status === 'done')
 }
 
-/** 向上联动刷新父/祖先节点状态：绝不允许在仍有未完成子任务时标为 done */
+/** 向上联动刷新父/祖先状态：有子未完成则父保持进行态；所有子完成后父自动完成 */
 function reconcileAncestors(
-  sessionId: string,
   treeNodes: GoalTreeNode[],
   startParentId: string | null,
   now: number,
@@ -96,22 +81,24 @@ function reconcileAncestors(
     visited.add(curId)
     const parent = treeNodes.find((n) => n.id === curId)
     if (!parent) break
-    const allDone = areAllChildrenDone(treeNodes, parent.id)
-    const activeKey = sessionNodeKey(sessionId, parent.toNodeId)
-    if (parent.status === 'done' && !allDone) {
-      parent.selfDone = true
-      parent.status = 'waiting_children'
-      parent.finishedAt = undefined
-      parent.updatedAt = now
-      if (parent.toNodeId) {
-        activeTreeIdBySessionNode.set(activeKey, parent.id)
+    const children = getDirectChildren(treeNodes, parent.id)
+    const allChildrenDone = children.length > 0 && children.every((c) => c.status === 'done')
+
+    if (!allChildrenDone) {
+      // 只要还有子任务在进行/未完成，父节点就处于进行态
+      if (parent.status === 'done') {
+        parent.status = 'running'
+        parent.finishedAt = undefined
+        parent.updatedAt = now
       }
-    } else if (parent.status === 'waiting_children' && parent.selfDone && allDone) {
-      parent.status = 'done'
-      parent.finishedAt = now
-      parent.updatedAt = now
-      if (activeTreeIdBySessionNode.get(activeKey) === parent.id) {
-        activeTreeIdBySessionNode.delete(activeKey)
+    } else {
+      // 所有子任务都已回复完成：
+      // - 根节点（总父节点，fromNodeId === toNodeId）或自身已回复的中间父节点，直接自动标为 done
+      const isRootParent = parent.parentId === null && parent.fromNodeId === parent.toNodeId
+      if (isRootParent || parent.selfDone) {
+        parent.status = 'done'
+        parent.finishedAt = now
+        parent.updatedAt = now
       }
     }
     curId = parent.parentId
@@ -162,12 +149,17 @@ export function clearGoalTaskTree(sessionId?: string): void {
     deleteSessionInternal(cleanSid)
   } else {
     treesBySession.clear()
-    activeTreeIdBySessionNode.clear()
     nodeSessionIndex.clear()
   }
   syncTreeToFrontend()
 }
 
+/**
+ * 父智能体向子智能体发消息（或同级协作发消息）时记录到当前会话的唯一计划树：
+ * 1. 同一个会话只维护一棵树；
+ * 2. 若父节点尚未入树，自动建立唯一父根节点，父、子同时进入 running（进行态）；
+ * 3. 同一父节点下对同一子节点的重复对话复用同一个任务节点（更新通信内容并重新进入 running），不再堆出一堆重复任务。
+ */
 export function recordGoalDispatch(opts: {
   sessionId?: string
   parentTreeId?: string | null
@@ -177,60 +169,120 @@ export function recordGoalDispatch(opts: {
   toName: string
   task: string
 }): GoalTreeNode {
-  treeSeq += 1
   const now = Date.now()
+  const cleanTask = (opts.task ?? '').trim()
 
-  // 确定所属会话 ID：优先显式 sessionId -> 其次沿用 parentTreeId 所属会话 -> 否则按发送方活跃会话兜底
+  // 确定所属会话 ID：优先显式 sessionId -> 其次 parentTreeId 所属会话 -> 否则按发送方已有节点所在会话兜底
   let sid = opts.sessionId?.trim() || ''
   if (!sid && opts.parentTreeId) {
     sid = nodeSessionIndex.get(opts.parentTreeId) || ''
   }
   if (!sid && opts.fromNodeId) {
-    const suffix = `::${opts.fromNodeId}`
-    for (const key of activeTreeIdBySessionNode.keys()) {
-      if (key.endsWith(suffix)) {
-        sid = key.slice(0, key.length - suffix.length)
+    for (const [candSid, list] of Array.from(treesBySession.entries()).reverse()) {
+      if (list.some((n) => n.toNodeId === opts.fromNodeId || n.fromNodeId === opts.fromNodeId)) {
+        sid = candSid
+        break
       }
     }
   }
   sid = normalizeSessionKey(sid)
 
   const treeNodes = getOrCreateSessionTree(sid)
-  const resolvedParentId =
-    opts.parentTreeId !== undefined
-      ? opts.parentTreeId
-      : (activeTreeIdBySessionNode.get(sessionNodeKey(sid, opts.fromNodeId)) ?? null)
 
-  const node: GoalTreeNode = {
-    id: `gt-${now.toString(36)}-${treeSeq}`,
-    sessionId: sid,
-    parentId: resolvedParentId,
-    fromNodeId: opts.fromNodeId,
-    fromName: opts.fromName || opts.fromNodeId,
-    toNodeId: opts.toNodeId,
-    toName: opts.toName || opts.toNodeId,
-    task: (opts.task ?? '').trim(),
-    reply: '',
-    status: 'running',
-    createdAt: now,
-    updatedAt: now,
+  // 1. 定位或创建父节点（保证发送方在当前会话树中有唯一父节点，并置为进行态）
+  let parentNode: GoalTreeNode | undefined
+  if (opts.parentTreeId) {
+    parentNode = treeNodes.find((n) => n.id === opts.parentTreeId)
   }
-  treeNodes.push(node)
-  nodeSessionIndex.set(node.id, sid)
-  if (treeNodes.length > MAX_NODES_PER_SESSION) {
-    const removed = treeNodes.splice(0, treeNodes.length - MAX_NODES_PER_SESSION)
-    for (const r of removed) nodeSessionIndex.delete(r.id)
+  if (!parentNode && opts.fromNodeId) {
+    // 优先找「正在作为子节点执行中」的对应节点，其次找任意已有节点
+    parentNode =
+      [...treeNodes].reverse().find((n) => n.toNodeId === opts.fromNodeId && n.status !== 'done') ??
+      [...treeNodes].reverse().find((n) => n.toNodeId === opts.fromNodeId)
   }
-  if (opts.toNodeId) {
-    activeTreeIdBySessionNode.set(sessionNodeKey(sid, opts.toNodeId), node.id)
+  if (!parentNode && opts.fromNodeId) {
+    // 当前会话的根父节点尚未入树：自动创建唯一根节点
+    treeSeq += 1
+    parentNode = {
+      id: `gt-${now.toString(36)}-${treeSeq}`,
+      sessionId: sid,
+      parentId: null,
+      fromNodeId: opts.fromNodeId,
+      fromName: opts.fromName || opts.fromNodeId,
+      toNodeId: opts.fromNodeId,
+      toName: opts.fromName || opts.fromNodeId,
+      task: cleanTask,
+      reply: '',
+      status: 'running',
+      selfDone: true,
+      createdAt: now,
+      updatedAt: now,
+    }
+    treeNodes.push(parentNode)
+    nodeSessionIndex.set(parentNode.id, sid)
+  } else if (parentNode) {
+    // 父节点发起新对话：父节点同步进入进行态
+    parentNode.status = 'running'
+    parentNode.finishedAt = undefined
+    parentNode.updatedAt = now
   }
-  if (resolvedParentId) {
-    reconcileAncestors(sid, treeNodes, resolvedParentId, now)
+
+  const parentId = parentNode?.id ?? null
+
+  // 2. 复用同一父节点下的同一子节点（避免同一对父子反复聊天生成一堆重复条目）
+  let childNode = treeNodes.find(
+    (n) => n.parentId === parentId && n.toNodeId === opts.toNodeId,
+  )
+
+  if (childNode) {
+    childNode.fromName = opts.fromName || childNode.fromName
+    childNode.toName = opts.toName || childNode.toName
+    if (cleanTask) {
+      childNode.task = cleanTask
+    }
+    childNode.status = 'running'
+    childNode.selfDone = false
+    childNode.finishedAt = undefined
+    childNode.updatedAt = now
+  } else {
+    treeSeq += 1
+    childNode = {
+      id: `gt-${now.toString(36)}-${treeSeq}`,
+      sessionId: sid,
+      parentId,
+      fromNodeId: opts.fromNodeId,
+      fromName: opts.fromName || opts.fromNodeId,
+      toNodeId: opts.toNodeId,
+      toName: opts.toName || opts.toNodeId,
+      task: cleanTask,
+      reply: '',
+      status: 'running',
+      selfDone: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    treeNodes.push(childNode)
+    nodeSessionIndex.set(childNode.id, sid)
+    if (treeNodes.length > MAX_NODES_PER_SESSION) {
+      const removed = treeNodes.splice(0, treeNodes.length - MAX_NODES_PER_SESSION)
+      for (const r of removed) nodeSessionIndex.delete(r.id)
+    }
   }
+
+  // 3. 向上确保所有祖先父节点都同步进入进行态
+  if (parentId) {
+    reconcileAncestors(treeNodes, parentId, now)
+  }
+
   syncTreeToFrontend()
-  return { ...node }
+  return { ...childNode }
 }
 
+/**
+ * 子节点回复/完成/失败/被打断时更新节点状态，并自动向上检查：
+ * - 若子节点没有未完成的子任务 -> 子节点直接标为 done；
+ * - 若父节点下所有子节点都已 done -> 父节点自动标为 done。
+ */
 export function updateGoalTreeNode(opts: {
   id?: string
   sessionId?: string
@@ -257,15 +309,6 @@ export function updateGoalTreeNode(opts: {
     for (const candSid of candidateSids) {
       const list = treesBySession.get(candSid)
       if (!list) continue
-      const activeId = activeTreeIdBySessionNode.get(sessionNodeKey(candSid, opts.toNodeId))
-      if (activeId) {
-        const found = list.find((n) => n.id === activeId)
-        if (found) {
-          sid = candSid
-          target = found
-          break
-        }
-      }
       for (let i = list.length - 1; i >= 0; i -= 1) {
         const cur = list[i]
         if (
@@ -295,41 +338,33 @@ export function updateGoalTreeNode(opts: {
           : clean
     }
   }
-  const activeKey = sessionNodeKey(sid, target.toNodeId)
+
+  const directChildren = getDirectChildren(treeNodes, target.id)
+  const hasPendingChildren = directChildren.length > 0 && !areAllChildrenDone(treeNodes, target.id)
+
   if (opts.status === 'done') {
     target.selfDone = true
-    if (areAllChildrenDone(treeNodes, target.id)) {
+    if (!hasPendingChildren) {
       target.status = 'done'
       target.finishedAt = now
-      if (activeTreeIdBySessionNode.get(activeKey) === target.id) {
-        activeTreeIdBySessionNode.delete(activeKey)
-      }
     } else {
-      // 子任务尚未全部完成（仍在运行、无回复、失败或被打断），绝不提前标为 done
-      target.status = 'waiting_children'
+      // 下面还有孙节点未回复，保持进行态，等全部孙节点回复后再自动完成
+      target.status = 'running'
       target.finishedAt = undefined
-      if (target.toNodeId) {
-        activeTreeIdBySessionNode.set(activeKey, target.id)
-      }
     }
   } else if (opts.status === 'error' || opts.status === 'cancelled') {
     target.selfDone = false
     target.status = opts.status
     target.finishedAt = now
-    if (activeTreeIdBySessionNode.get(activeKey) === target.id) {
-      activeTreeIdBySessionNode.delete(activeKey)
-    }
   } else if (opts.status === 'running' || opts.status === 'waiting_children') {
     target.selfDone = opts.status === 'waiting_children'
-    target.status = opts.status
+    target.status = 'running'
     target.finishedAt = undefined
-    if (target.toNodeId) {
-      activeTreeIdBySessionNode.set(activeKey, target.id)
-    }
   }
+
   target.updatedAt = now
   if (target.parentId) {
-    reconcileAncestors(sid, treeNodes, target.parentId, now)
+    reconcileAncestors(treeNodes, target.parentId, now)
   }
   syncTreeToFrontend()
   return { ...target }
@@ -355,7 +390,7 @@ export function formatCompactGoalTree(maxSnippet = 180, sessionId?: string): str
   }
   const statusLabel: Record<GoalTreeNodeStatus, string> = {
     running: '进行中',
-    waiting_children: '等子任务',
+    waiting_children: '进行中',
     done: '已完成',
     error: '失败',
     cancelled: '已打断',
@@ -365,8 +400,11 @@ export function formatCompactGoalTree(maxSnippet = 180, sessionId?: string): str
     const children = byParent.get(parentId) ?? []
     const indent = '  '.repeat(depth)
     for (const c of children) {
+      const label = c.parentId === null && c.fromNodeId === c.toNodeId
+        ? c.toName
+        : `${c.fromName} → ${c.toName}`
       lines.push(
-        `${indent}- [${statusLabel[c.status]}] (${c.id}) ${c.fromName} → ${c.toName}：${clip(c.task) || '（无内容）'}`,
+        `${indent}- [${statusLabel[c.status]}] (${c.id}) ${label}：${clip(c.task) || '（无内容）'}`,
       )
       if (c.reply) {
         lines.push(`${indent}  ↳ 回复：${clip(c.reply)}`)

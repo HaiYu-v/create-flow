@@ -107,6 +107,7 @@ export function applyNodeWidgetPatches(
           reportBackTo?: {
             parentNodeId: string
             parentSessionId?: string
+            goalSessionId?: string
             childName: string
             relation?: 'child' | 'peer'
           }

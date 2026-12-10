@@ -496,7 +496,11 @@ onBeforeUnmount(() => {
                 {{ statusMeta(row.node.status).label }}
               </span>
               <span class="shrink-0 font-medium text-ui-200">
-                {{ row.node.fromName }} → {{ row.node.toName }}
+                {{
+                  row.node.parentId === null && row.node.fromNodeId === row.node.toNodeId
+                    ? row.node.toName
+                    : `${row.node.fromName} → ${row.node.toName}`
+                }}
               </span>
               <span class="min-w-0 flex-1 truncate text-ui-400">
                 {{ row.node.task }}

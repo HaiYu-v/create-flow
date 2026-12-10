@@ -59,6 +59,7 @@ export interface IncomingAgentMessageOptions {
   reportBackTo?: {
     parentNodeId: string
     parentSessionId?: string
+    goalSessionId?: string
     childName: string
     relation?: 'child' | 'peer'
   }
@@ -936,7 +937,12 @@ export function useAgentChat(props: UseAgentChatProps) {
           triggerFrontendAgentMessage(
             opts.reportBackTo.parentNodeId,
             `${prefix}\n\n${newVersion.content || '（已完成）'}`,
-            { sessionId: opts.reportBackTo.parentSessionId },
+            {
+              sessionId: opts.reportBackTo.parentSessionId,
+              ...(opts.reportBackTo.goalSessionId
+                ? { subAgentParams: { __goalSessionId: opts.reportBackTo.goalSessionId } }
+                : {}),
+            },
           )
         }
       }
