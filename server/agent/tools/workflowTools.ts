@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
-import { extractStrictJson, type AgentToolHost } from '../types'
+import {
+  dedupeJsonValueByUniqueKeys,
+  extractStrictJson,
+  mergeArraysWithUniqueKeys,
+  parseVisualConfigUniqueKeys,
+  type AgentToolHost,
+} from '../types'
 import {
   broadcastLivePatches,
   getLiveNodeOutput,
@@ -44,6 +50,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         .describe('字段渲染方式：auto/resource/image/markdown/text/link/video/audio/tags'),
       alignX: z.enum(['left', 'center', 'right']).optional().describe('水平对齐方式'),
       alignY: z.enum(['top', 'middle', 'bottom']).optional().describe('垂直对齐方式'),
+      uniqueKeys: z.array(z.string()).optional().describe('可选：唯一键字段列表（支持单字段或多字段联合去重）'),
     })
 
     const applyVisualConfigPatch = (
@@ -90,6 +97,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       }
       if (patch.alignY !== undefined) {
         base.alignY = patch.alignY
+      }
+      if (patch.uniqueKeys !== undefined) {
+        base.uniqueKeys = Array.from(
+          new Set(patch.uniqueKeys.map((k) => k.trim()).filter(Boolean)),
+        )
       }
 
       return { serialized: JSON.stringify(base), merged: base }
@@ -173,8 +185,15 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           const lockErr = validateLockedFields(target, checkItems)
           if (lockErr) return { ok: false, error: lockErr }
         }
-        target.content = parsed.formatted
-        host.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', parsed.formatted)
+        const effectiveVisualCfg =
+          !target.locked && visualConfig && Object.keys(visualConfig).length > 0
+            ? applyVisualConfigPatch(target.visualConfig, visualConfig).serialized
+            : target.visualConfig
+        const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(effectiveVisualCfg)
+        const deduped = dedupeJsonValueByUniqueKeys(parsed.value, uniqueKeys, sourcePath)
+        const finalFormatted = JSON.stringify(deduped.value, null, 2)
+        target.content = finalFormatted
+        host.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', finalFormatted)
 
         let configUpdated = false
         let configSkipped = false
@@ -389,16 +408,35 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (lockErr) return { ok: false, error: lockErr }
 
         const { list, setList } = getArrayContainer(target)
-        const next = [...list]
-        if (insertAt !== undefined) {
-          const pos = Math.max(0, Math.min(next.length, insertAt - 1))
-          next.splice(pos, 0, ...toAdd)
+        const { uniqueKeys } = parseVisualConfigUniqueKeys(target.visualConfig)
+        let next: unknown[]
+        let addedCount = toAdd.length
+        let skippedCount = 0
+        if (uniqueKeys.length > 0) {
+          const merged = mergeArraysWithUniqueKeys(list, toAdd, uniqueKeys)
+          next = merged.items
+          addedCount = merged.added
+          skippedCount = merged.skipped
         } else {
-          next.push(...toAdd)
+          next = [...list]
+          if (insertAt !== undefined) {
+            const pos = Math.max(0, Math.min(next.length, insertAt - 1))
+            next.splice(pos, 0, ...toAdd)
+          } else {
+            next.push(...toAdd)
+          }
         }
         saveJsonContainer(target, setList(next))
-        host.pushLog(`[JSON预览] 向「${target.name}」新增 ${toAdd.length} 条记录（共 ${next.length} 条）`)
-        return { ok: true, previewName: target.name, added: toAdd.length, total: next.length }
+        host.pushLog(
+          `[JSON预览] 向「${target.name}」新增 ${addedCount} 条记录${skippedCount > 0 ? `（按唯一键去重跳过 ${skippedCount} 条）` : ''}（共 ${next.length} 条）`,
+        )
+        return {
+          ok: true,
+          previewName: target.name,
+          added: addedCount,
+          ...(skippedCount > 0 ? { skipped: skippedCount } : {}),
+          total: next.length,
+        }
       },
     })
     }

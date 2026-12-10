@@ -2,7 +2,12 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
-import { extractStrictJson } from '../../agent/index'
+import {
+  dedupeJsonValueByUniqueKeys,
+  extractStrictJson,
+  mergeArraysWithUniqueKeys,
+  parseVisualConfigUniqueKeys,
+} from '../../agent/index'
 import { getSkillDetail } from '../../storage/skillStore'
 import { listTasks } from '../../storage/taskStore'
 import {
@@ -309,18 +314,26 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
       }
 
       const extracted = extractStrictJson(raw)
+      const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(visualCfgOut)
       let nextValue: unknown = extracted.ok ? extracted.value : undefined
       let formatted = extracted.ok ? extracted.formatted : raw
+      let dedupRemoved = 0
       if (extracted.ok) {
         const enforced = enforceLockedJsonPreviewFields(extracted.value, visualCfgOut, step.title || 'JSON 预览')
         if ('error' in enforced) {
           throw new Error(enforced.error)
         }
-        nextValue = enforced.value
-        formatted = JSON.stringify(enforced.value, null, 2)
+        const deduped = dedupeJsonValueByUniqueKeys(enforced.value, uniqueKeys, sourcePath)
+        nextValue = deduped.value
+        dedupRemoved = deduped.removed
+        formatted = JSON.stringify(nextValue, null, 2)
       }
 
-      let logMessage = extracted.ok ? '已更新 JSON 预览' : '已更新文本预览'
+      let logMessage = extracted.ok
+        ? dedupRemoved > 0
+          ? `已更新 JSON 预览（按唯一键去重 ${dedupRemoved} 条）`
+          : '已更新 JSON 预览'
+        : '已更新文本预览'
       if (isCacheMode && existingRaw && extracted.ok) {
         const existingExtracted = extractStrictJson(existingRaw)
         if (existingExtracted.ok && Array.isArray(existingExtracted.value) && Array.isArray(nextValue)) {
@@ -328,19 +341,13 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
             formatted = JSON.stringify(existingExtracted.value, null, 2)
             logMessage = `缓存模式：上游为空，已保留原有 ${existingExtracted.value.length} 条数据`
           } else {
-            const seen = new Set(existingExtracted.value.map((item) => JSON.stringify(item)))
-            const merged = [...existingExtracted.value]
-            let added = 0
-            for (const item of nextValue) {
-              const key = JSON.stringify(item)
-              if (!seen.has(key)) {
-                seen.add(key)
-                merged.push(item)
-                added += 1
-              }
-            }
+            const { items: merged, added, skipped } = mergeArraysWithUniqueKeys(
+              existingExtracted.value,
+              nextValue,
+              uniqueKeys,
+            )
             formatted = JSON.stringify(merged, null, 2)
-            logMessage = `缓存模式：已追加 ${added} 条（共 ${merged.length} 条）`
+            logMessage = `缓存模式：已追加 ${added} 条${skipped > 0 ? `（去重跳过 ${skipped} 条）` : ''}（共 ${merged.length} 条）`
           }
         }
       }

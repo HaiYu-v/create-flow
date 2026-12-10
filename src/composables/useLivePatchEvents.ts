@@ -3,6 +3,11 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
 import { extractEmbeddedJson } from '@/utils/extractJson'
+import {
+  dedupeJsonValueByUniqueKeys,
+  mergeArraysWithUniqueKeys,
+  parseVisualConfigUniqueKeys,
+} from '@/utils/jsonPreviewHelper'
 import { triggerFrontendAgentMessage } from '@/composables/useAgentChat'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
@@ -313,6 +318,19 @@ export function applyNodeWidgetPatches(
                   /* ignore non-json or malformed config */
                 }
               }
+              // 按唯一键自动去重（支持单字段或多字段联合唯一键）
+              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(cfgRaw)
+              if (uniqueKeys.length > 0) {
+                try {
+                  const parsedForDedup = JSON.parse(finalVal) as unknown
+                  const deduped = dedupeJsonValueByUniqueKeys(parsedForDedup, uniqueKeys, sourcePath)
+                  if (deduped.removed > 0) {
+                    finalVal = JSON.stringify(deduped.value, null, 2)
+                  }
+                } catch {
+                  /* ignore non-json */
+                }
+              }
               // JSON 预览开启缓存模式时：保留已有缓存并增量追加去重，不覆盖清空旧数据
               if (down.data.widgets?.cacheMode === true) {
                 const existingRaw = String(down.data.previewText ?? '').trim()
@@ -321,15 +339,11 @@ export function applyNodeWidgetPatches(
                     const existingParsed = JSON.parse(existingRaw) as unknown
                     const incomingParsed = JSON.parse(finalVal) as unknown
                     if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
-                      const seen = new Set(existingParsed.map((x) => JSON.stringify(x)))
-                      const merged = [...existingParsed]
-                      for (const item of incomingParsed) {
-                        const key = JSON.stringify(item)
-                        if (!seen.has(key)) {
-                          seen.add(key)
-                          merged.push(item)
-                        }
-                      }
+                      const { items: merged } = mergeArraysWithUniqueKeys(
+                        existingParsed,
+                        incomingParsed,
+                        uniqueKeys,
+                      )
                       finalVal = JSON.stringify(merged, null, 2)
                     }
                   } catch {
@@ -364,10 +378,15 @@ export function applyNodeWidgetPatches(
 
     if (p.key === '__PREVIEW_TEXT__') {
       let nextVal = p.value
+      const { uniqueKeys, sourcePath } =
+        target.data.kind === 'json-preview'
+          ? parseVisualConfigUniqueKeys(String(target.data.widgets?.visualConfig ?? ''))
+          : { uniqueKeys: [], sourcePath: undefined }
       if (target.data.kind === 'json-preview') {
         const extractedIncoming = extractEmbeddedJson(nextVal)
         if (extractedIncoming.ok) {
-          nextVal = extractedIncoming.formatted
+          const deduped = dedupeJsonValueByUniqueKeys(extractedIncoming.value, uniqueKeys, sourcePath)
+          nextVal = JSON.stringify(deduped.value, null, 2)
         }
       }
       // 开启缓存模式的 JSON 预览收到实时推送时，对数组数据做增量合并去重，防止并发子智能体互相覆盖或空数组冲掉旧数据
@@ -381,15 +400,11 @@ export function applyNodeWidgetPatches(
               if (incomingParsed.length === 0 && existingParsed.length > 0) {
                 nextVal = JSON.stringify(existingParsed, null, 2)
               } else {
-                const seen = new Set(existingParsed.map((x) => JSON.stringify(x)))
-                const merged = [...existingParsed]
-                for (const item of incomingParsed) {
-                  const key = JSON.stringify(item)
-                  if (!seen.has(key)) {
-                    seen.add(key)
-                    merged.push(item)
-                  }
-                }
+                const { items: merged } = mergeArraysWithUniqueKeys(
+                  existingParsed,
+                  incomingParsed,
+                  uniqueKeys,
+                )
                 nextVal = JSON.stringify(merged, null, 2)
               }
             }

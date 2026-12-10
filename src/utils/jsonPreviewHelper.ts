@@ -454,3 +454,143 @@ export function collectFieldPaths(items: Record<string, unknown>[]): string[] {
   }
   return out
 }
+
+function normalizeUniqueKeyPart(val: unknown): string {
+  if (val === undefined || val === null) return ''
+  if (typeof val === 'string') {
+    const trimmed = val.trim()
+    if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return trimmed.replace(/\\/g, '/').toLowerCase()
+    return trimmed
+  }
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val)
+  try {
+    return JSON.stringify(val)
+  } catch {
+    return String(val)
+  }
+}
+
+export function buildUniqueKeySignature(item: unknown, uniqueKeys: string[]): string | null {
+  if (uniqueKeys.length === 0) return null
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+  const rec = item as Record<string, unknown>
+  const parts = uniqueKeys.map((k) => normalizeUniqueKeyPart(getByPath(rec, k)))
+  if (parts.every((p) => p === '')) return null
+  return JSON.stringify(parts)
+}
+
+export function parseVisualConfigUniqueKeys(visualConfigRaw?: string): {
+  uniqueKeys: string[]
+  sourcePath?: string
+} {
+  const raw = (visualConfigRaw ?? '').trim()
+  if (!raw) return { uniqueKeys: [] }
+  try {
+    const cfg = JSON.parse(raw) as { uniqueKeys?: unknown; sourcePath?: unknown }
+    const uniqueKeys = Array.isArray(cfg?.uniqueKeys)
+      ? Array.from(
+          new Set(
+            cfg.uniqueKeys
+              .map((k) => (typeof k === 'string' ? k.trim() : ''))
+              .filter(Boolean),
+          ),
+        )
+      : []
+    const sourcePath = typeof cfg?.sourcePath === 'string' ? cfg.sourcePath : undefined
+    return { uniqueKeys, sourcePath }
+  } catch {
+    return { uniqueKeys: [] }
+  }
+}
+
+export function dedupeArrayByUniqueKeys(
+  items: unknown[],
+  uniqueKeys: string[],
+): { items: unknown[]; removed: number } {
+  if (uniqueKeys.length === 0 || items.length <= 1) return { items, removed: 0 }
+  const seen = new Set<string>()
+  const out: unknown[] = []
+  let removed = 0
+  for (const item of items) {
+    const sig = buildUniqueKeySignature(item, uniqueKeys)
+    if (sig !== null) {
+      if (seen.has(sig)) {
+        removed += 1
+        continue
+      }
+      seen.add(sig)
+    }
+    out.push(item)
+  }
+  return { items: out, removed }
+}
+
+export function mergeArraysWithUniqueKeys(
+  existing: unknown[],
+  incoming: unknown[],
+  uniqueKeys: string[],
+): { items: unknown[]; added: number; skipped: number } {
+  const seen = new Set<string>()
+  const merged: unknown[] = []
+  for (const item of existing) {
+    const sig = uniqueKeys.length > 0 ? buildUniqueKeySignature(item, uniqueKeys) : JSON.stringify(item)
+    if (sig !== null) {
+      if (seen.has(sig)) continue
+      seen.add(sig)
+    }
+    merged.push(item)
+  }
+  let added = 0
+  let skipped = 0
+  for (const item of incoming) {
+    const sig = uniqueKeys.length > 0 ? buildUniqueKeySignature(item, uniqueKeys) : JSON.stringify(item)
+    if (sig !== null) {
+      if (seen.has(sig)) {
+        skipped += 1
+        continue
+      }
+      seen.add(sig)
+    }
+    merged.push(item)
+    added += 1
+  }
+  return { items: merged, added, skipped }
+}
+
+export function dedupeJsonValueByUniqueKeys(
+  value: unknown,
+  uniqueKeys: string[],
+  sourcePath?: string,
+): { value: unknown; removed: number } {
+  if (uniqueKeys.length === 0) return { value, removed: 0 }
+  if (Array.isArray(value)) {
+    const { items, removed } = dedupeArrayByUniqueKeys(value, uniqueKeys)
+    return { value: items, removed }
+  }
+  if (value && typeof value === 'object') {
+    const root = value as Record<string, unknown>
+    if (sourcePath && sourcePath.trim()) {
+      const segs = sourcePath.trim().split('.').filter(Boolean)
+      const target = getByPath(root, sourcePath.trim())
+      if (Array.isArray(target) && segs.length > 0) {
+        const { items, removed } = dedupeArrayByUniqueKeys(target, uniqueKeys)
+        if (removed === 0) return { value, removed: 0 }
+        const clone = structuredClone(root)
+        let cur: Record<string, unknown> = clone
+        for (let i = 0; i < segs.length - 1; i += 1) {
+          cur = cur[segs[i]] as Record<string, unknown>
+        }
+        cur[segs[segs.length - 1]] = items
+        return { value: clone, removed }
+      }
+    }
+    for (const [k, v] of Object.entries(root)) {
+      if (Array.isArray(v) && v.some((x) => x && typeof x === 'object' && !Array.isArray(x))) {
+        const { items, removed } = dedupeArrayByUniqueKeys(v, uniqueKeys)
+        if (removed === 0) return { value, removed: 0 }
+        return { value: { ...root, [k]: items }, removed }
+      }
+    }
+  }
+  return { value, removed: 0 }
+}

@@ -15,6 +15,7 @@ import {
   ChevronUp,
   Code2,
   ExternalLink,
+  KeyRound,
   Lock,
   Plus,
   SlidersHorizontal,
@@ -58,6 +59,7 @@ interface VisualConfig {
   alignX?: AlignX
   alignY?: AlignY
   sorts?: SortRule[]
+  uniqueKeys?: string[]
   locked?: boolean
 }
 
@@ -344,12 +346,16 @@ function renameFieldKey(oldField: string, rawNext: string) {
   const nextSorts = (config.value.sorts ?? []).map((s) =>
     s.field === oldField ? { ...s, field: nextField } : s,
   )
+  const nextUniqueKeys = Array.from(
+    new Set(uniqueKeys.value.map((k) => (k === oldField ? nextField : k))),
+  )
   saveConfig({
     selectedFields: nextSelected,
     fieldLabels: nextLabels,
     fieldModes: nextModes,
     colWidths: nextWidths,
     sorts: nextSorts,
+    uniqueKeys: nextUniqueKeys,
   })
 }
 
@@ -363,12 +369,14 @@ function deleteField(field: string) {
   const nextWidths = { ...(config.value.colWidths ?? {}) }
   delete nextWidths[field]
   const nextSorts = (config.value.sorts ?? []).filter((s) => s.field !== field)
+  const nextUniqueKeys = uniqueKeys.value.filter((k) => k !== field)
   saveConfig({
     selectedFields: nextSelected,
     fieldLabels: nextLabels,
     fieldModes: nextModes,
     colWidths: nextWidths,
     sorts: nextSorts,
+    uniqueKeys: nextUniqueKeys,
   })
   if (props.deletable && activeSource.value) {
     emit('delete-field', { sourcePath: activeSource.value.path, field })
@@ -377,6 +385,24 @@ function deleteField(field: string) {
 
 function isFieldSelected(field: string): boolean {
   return selectedFields.value.includes(field)
+}
+
+const uniqueKeys = computed<string[]>(() =>
+  Array.isArray(config.value.uniqueKeys)
+    ? config.value.uniqueKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)
+    : [],
+)
+
+function isUniqueKey(field: string): boolean {
+  return uniqueKeys.value.includes(field)
+}
+
+function toggleUniqueKey(field: string) {
+  if (fieldsLocked.value) return
+  const cur = new Set(uniqueKeys.value)
+  if (cur.has(field)) cur.delete(field)
+  else cur.add(field)
+  saveConfig({ uniqueKeys: Array.from(cur) })
 }
 
 function toggleField(field: string) {
@@ -1066,11 +1092,22 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               ? 'bg-accent/15 text-accent-hi'
               : 'bg-ui-900/70 text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
           "
-          title="新增、修改、删除表格列、自定义列名与渲染方式"
+          :title="
+            uniqueKeys.length > 0
+              ? `管理列与唯一键（当前唯一键：${uniqueKeys.join(' + ')}）`
+              : '新增、修改、删除表格列、自定义列名、渲染方式与唯一键去重'
+          "
           @click.stop="showFieldPicker = !showFieldPicker"
         >
           <SlidersHorizontal :size="9" />
           <span>字段 {{ selectedFields.length }}/{{ pickerFields.length }}</span>
+          <span
+            v-if="uniqueKeys.length > 0"
+            class="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[8px] text-amber-300"
+          >
+            <KeyRound :size="8" />
+            {{ uniqueKeys.length }}
+          </span>
         </button>
       </div>
     </div>
@@ -1165,6 +1202,25 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
 
           <button
             type="button"
+            class="flex size-[18px] shrink-0 items-center justify-center rounded transition disabled:cursor-not-allowed disabled:opacity-40"
+            :class="
+              isUniqueKey(field)
+                ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+            "
+            :disabled="fieldsLocked"
+            :title="
+              isUniqueKey(field)
+                ? '已设为唯一键（点击取消）'
+                : '设为唯一键（支持多选组成联合唯一键，输入时自动去重）'
+            "
+            @click.stop="toggleUniqueKey(field)"
+          >
+            <KeyRound :size="9.5" />
+          </button>
+
+          <button
+            type="button"
             class="flex size-[18px] shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger disabled:cursor-not-allowed disabled:opacity-35"
             :disabled="fieldsLocked"
             :title="fieldsLocked ? '已锁定，解锁后可删除字段' : `删除字段「${field}」`"
@@ -1253,10 +1309,16 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
             />
             <span
               v-else
-              class="min-w-0 flex-1 cursor-text truncate text-[10px]"
+              class="inline-flex min-w-0 flex-1 cursor-text items-center gap-0.5 truncate text-[10px]"
               @dblclick.stop="startEditCol(String(column.key))"
             >
-              {{ displayColumnTitle(String(column.key)) }}
+              <KeyRound
+                v-if="isUniqueKey(String(column.key))"
+                :size="8.5"
+                class="shrink-0 text-amber-400"
+                title="唯一键字段（输入自动去重）"
+              />
+              <span class="truncate">{{ displayColumnTitle(String(column.key)) }}</span>
             </span>
 
             <!-- Up / Down multi-column sort buttons -->

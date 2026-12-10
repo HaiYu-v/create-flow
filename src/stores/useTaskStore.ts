@@ -13,6 +13,10 @@ import type { ExecutionPlan, PlanStep, TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
 import { extractEmbeddedJson } from '@/utils/extractJson'
 import {
+  dedupeJsonValueByUniqueKeys,
+  parseVisualConfigUniqueKeys,
+} from '@/utils/jsonPreviewHelper'
+import {
   buildEffectiveShotCode,
   isShotRenderable,
   renderHtmlVideoToMp4,
@@ -152,12 +156,18 @@ export const useTaskStore = defineStore('task', () => {
           let mutated = false
           if (event.outputs) {
             if (node.data.kind === 'json-preview') {
+              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(
+                String(node.data.widgets?.visualConfig ?? ''),
+              )
               const normalizedOutputs = { ...event.outputs }
               for (const k of ['JSON', 'OUT', 'TEXT'] as const) {
                 const rawVal = normalizedOutputs[k]
                 if (typeof rawVal === 'string' && rawVal.trim()) {
                   const ext = extractEmbeddedJson(rawVal)
-                  if (ext.ok) normalizedOutputs[k] = ext.formatted
+                  if (ext.ok) {
+                    const deduped = dedupeJsonValueByUniqueKeys(ext.value, uniqueKeys, sourcePath)
+                    normalizedOutputs[k] = JSON.stringify(deduped.value, null, 2)
+                  }
                 }
               }
               node.data.outputs = normalizedOutputs
@@ -172,8 +182,16 @@ export const useTaskStore = defineStore('task', () => {
           }
           if (event.previewText !== undefined) {
             if (node.data.kind === 'json-preview' && event.previewText.trim()) {
+              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(
+                String(node.data.widgets?.visualConfig ?? ''),
+              )
               const ext = extractEmbeddedJson(event.previewText)
-              node.data.previewText = ext.ok ? ext.formatted : event.previewText
+              if (ext.ok) {
+                const deduped = dedupeJsonValueByUniqueKeys(ext.value, uniqueKeys, sourcePath)
+                node.data.previewText = JSON.stringify(deduped.value, null, 2)
+              } else {
+                node.data.previewText = event.previewText
+              }
             } else {
               node.data.previewText = event.previewText
             }
