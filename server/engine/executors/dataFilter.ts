@@ -51,11 +51,10 @@ function tryExtractFilterJson(rawText: string): ParsedFilterReply | null {
   }
   for (const list of [jsonFences, otherFences]) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
-      try {
-        const res = toFilterReply(JSON.parse(list[i]))
+      const ext = extractStrictJson(list[i])
+      if (ext.ok) {
+        const res = toFilterReply(ext.value)
         if (res) return res
-      } catch {
-        /* ignore */
       }
     }
   }

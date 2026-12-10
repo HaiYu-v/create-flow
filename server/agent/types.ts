@@ -61,8 +61,90 @@ function scanBalancedJsonCandidates(text: string): string[] {
 }
 
 /**
+ * 修复大模型输出 JSON 中最常见的语法瑕疵：
+ * 1) 字符串内部未转义的双引号（如 `"输出"具体内容"结论"`）
+ * 2) 字符串内部未转义的裸换行/制表符
+ * 3) 非法反斜杠转义（如 Windows 路径 `E:\foo`）
+ * 4) 对象/数组末尾多余逗号
+ */
+export function repairLlmJson(input: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+  const len = input.length
+
+  const peekNextNonWs = (from: number): string => {
+    for (let k = from; k < len; k += 1) {
+      const ch = input[k]
+      if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') return ch
+    }
+    return ''
+  }
+
+  for (let i = 0; i < len; i += 1) {
+    const ch = input[i]
+    if (inString) {
+      if (escaped) {
+        out += ch
+        escaped = false
+        continue
+      }
+      if (ch === '\\') {
+        const next = i + 1 < len ? input[i + 1] : ''
+        if ('"\\/bfnrtu'.includes(next)) {
+          out += ch
+          escaped = true
+        } else {
+          // 非法反斜杠转义（如 Windows 路径未双写），自动补全转义
+          out += '\\\\'
+        }
+        continue
+      }
+      if (ch === '\n') {
+        out += '\\n'
+        continue
+      }
+      if (ch === '\r') {
+        out += '\\r'
+        continue
+      }
+      if (ch === '\t') {
+        out += '\\t'
+        continue
+      }
+      if (ch === '"') {
+        const nextNonWs = peekNextNonWs(i + 1)
+        // 合法字符串结束引号后面只能是 : , } ] 或文本末尾
+        if (
+          nextNonWs === '' ||
+          nextNonWs === ':' ||
+          nextNonWs === ',' ||
+          nextNonWs === '}' ||
+          nextNonWs === ']'
+        ) {
+          inString = false
+          out += ch
+        } else {
+          out += '\\"'
+        }
+        continue
+      }
+      out += ch
+    } else {
+      if (ch === '"') {
+        inString = true
+      }
+      out += ch
+    }
+  }
+
+  // 去除对象/数组末尾多余逗号
+  return out.replace(/,\s*([}\]])/g, '$1')
+}
+
+/**
  * Extracts and validates strict JSON from model text (tolerating multiple markdown code fences
- * such as plain ASCII tables before a ```json block, or leading/trailing prose around `{...}` / `[...]`).
+ * such as plain ASCII tables before a ```json block, unescaped inner quotes, or leading/trailing prose).
  */
 export function extractStrictJson(
   raw: string,
@@ -71,15 +153,18 @@ export function extractStrictJson(
   if (!trimmed) return { ok: false }
 
   const tryParse = (candidate: string): { ok: true; formatted: string; value: unknown } | null => {
-    try {
-      const parsed = JSON.parse(candidate) as unknown
-      if (parsed !== null && typeof parsed === 'object') {
-        return { ok: true, formatted: JSON.stringify(parsed, null, 2), value: parsed }
+    const attempt = (str: string) => {
+      try {
+        const parsed = JSON.parse(str) as unknown
+        if (parsed !== null && typeof parsed === 'object') {
+          return { ok: true as const, formatted: JSON.stringify(parsed, null, 2), value: parsed }
+        }
+        return null
+      } catch {
+        return null
       }
-      return null
-    } catch {
-      return null
     }
+    return attempt(candidate) ?? attempt(repairLlmJson(candidate))
   }
 
   // 1. Direct parse
