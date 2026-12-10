@@ -92,10 +92,8 @@ function reconcileAncestors(
         parent.updatedAt = now
       }
     } else {
-      // 所有子任务都已回复完成：
-      // - 根节点（总父节点，fromNodeId === toNodeId）或自身已回复的中间父节点，直接自动标为 done
-      const isRootParent = parent.parentId === null && parent.fromNodeId === parent.toNodeId
-      if (isRootParent || parent.selfDone) {
+      // 所有子任务都已回复完成：若该父节点自身也已回复，自动标为 done
+      if (parent.selfDone) {
         parent.status = 'done'
         parent.finishedAt = now
         parent.updatedAt = now
@@ -189,39 +187,18 @@ export function recordGoalDispatch(opts: {
 
   const treeNodes = getOrCreateSessionTree(sid)
 
-  // 1. 定位或创建父节点（保证发送方在当前会话树中有唯一父节点，并置为进行态）
+  // 1. 若发送方本身已经是当前会话树中的某个子节点（例如中间层「任务调度」），则挂在它下面并让它进入进行态；
+  //    若发送方是顶层发起方（例如「目标」组件），不再把「目标」自己作为一行塞进计划表，直接作为顶层条目（parentId = null）。
   let parentNode: GoalTreeNode | undefined
   if (opts.parentTreeId) {
     parentNode = treeNodes.find((n) => n.id === opts.parentTreeId)
   }
   if (!parentNode && opts.fromNodeId) {
-    // 优先找「正在作为子节点执行中」的对应节点，其次找任意已有节点
     parentNode =
       [...treeNodes].reverse().find((n) => n.toNodeId === opts.fromNodeId && n.status !== 'done') ??
       [...treeNodes].reverse().find((n) => n.toNodeId === opts.fromNodeId)
   }
-  if (!parentNode && opts.fromNodeId) {
-    // 当前会话的根父节点尚未入树：自动创建唯一根节点
-    treeSeq += 1
-    parentNode = {
-      id: `gt-${now.toString(36)}-${treeSeq}`,
-      sessionId: sid,
-      parentId: null,
-      fromNodeId: opts.fromNodeId,
-      fromName: opts.fromName || opts.fromNodeId,
-      toNodeId: opts.fromNodeId,
-      toName: opts.fromName || opts.fromNodeId,
-      task: cleanTask,
-      reply: '',
-      status: 'running',
-      selfDone: true,
-      createdAt: now,
-      updatedAt: now,
-    }
-    treeNodes.push(parentNode)
-    nodeSessionIndex.set(parentNode.id, sid)
-  } else if (parentNode) {
-    // 父节点发起新对话：父节点同步进入进行态
+  if (parentNode) {
     parentNode.status = 'running'
     parentNode.finishedAt = undefined
     parentNode.updatedAt = now
