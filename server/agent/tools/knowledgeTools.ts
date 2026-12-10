@@ -242,6 +242,63 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         ? host.taskListTools.find((t) => t.tableName === tableName || t.name === tableName)
         : undefined) ?? host.taskListTools[0]
 
+    const deleteByPath = (target: unknown, segments: string[], idx: number): void => {
+      if (target == null || typeof target !== 'object') return
+      if (Array.isArray(target)) {
+        for (const item of target) deleteByPath(item, segments, idx)
+        return
+      }
+      const obj = target as Record<string, unknown>
+      const key = segments[idx]
+      if (!key) return
+      if (idx === segments.length - 1) {
+        delete obj[key]
+        return
+      }
+      if (key in obj) {
+        deleteByPath(obj[key], segments, idx + 1)
+      }
+    }
+
+    const stripInputDataFields = (raw: string, excludeFields?: string[]): string => {
+      if (!excludeFields || excludeFields.length === 0) return raw
+      if (excludeFields.includes('*')) return '{}'
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        return raw
+      }
+      if (parsed == null || typeof parsed !== 'object') return raw
+      for (const field of excludeFields) {
+        const segments = field
+          .split('.')
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (segments.length > 0) {
+          deleteByPath(parsed, segments, 0)
+        }
+      }
+      return JSON.stringify(parsed)
+    }
+
+    const sanitizeTasks = <T extends { table_name?: string; input_data: string }>(
+      items: T[],
+      fallbackTool?: (typeof host.taskListTools)[number],
+    ): T[] =>
+      items.map((item) => {
+        const matched =
+          (item.table_name
+            ? host.taskListTools.find((t) => t.tableName === item.table_name)
+            : undefined) ?? fallbackTool
+        const excludes = matched?.excludeInputFields
+        if (!excludes || excludes.length === 0) return item
+        return {
+          ...item,
+          input_data: stripInputDataFields(item.input_data, excludes),
+        }
+      })
+
     const taskStateEnum = z.enum(['pending', 'running', 'success', 'failed', 'expired', 'canceled'])
 
     tools.batch_query_tasks = tool({
@@ -277,8 +334,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
           readyOnly,
           limit,
         })
-        host.pushLog(`[任务列表] 批量查询「${resolvedTables?.join(', ') || tbl}」命中 ${items.length} 条`)
-        return { ok: true, tableName: resolvedTables?.join(', ') || tbl, count: items.length, tasks: items }
+        const sanitized = sanitizeTasks(items, target)
+        host.pushLog(`[任务列表] 批量查询「${resolvedTables?.join(', ') || tbl}」命中 ${sanitized.length} 条`)
+        return { ok: true, tableName: resolvedTables?.join(', ') || tbl, count: sanitized.length, tasks: sanitized }
       },
     })
 
@@ -322,8 +380,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         const items = createTasksBatch(tasks.map((t) => ({ ...t, table_name: tbl })))
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
         broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl }])
-        host.pushLog(`[任务列表] 批量新增 ${items.length} 条任务到「${tbl}」`)
-        return { ok: true, count: items.length, tasks: items }
+        const sanitized = sanitizeTasks(items, target)
+        host.pushLog(`[任务列表] 批量新增 ${sanitized.length} 条任务到「${tbl}」`)
+        return { ok: true, count: sanitized.length, tasks: sanitized }
       },
     })
     }
@@ -384,8 +443,9 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         const tbl = target?.tableName ?? tableName ?? ''
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
         broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl || '*' }])
-        host.pushLog(`[任务列表] 批量修改 ${updated.length} 条任务${missingIds.length ? `（${missingIds.length} 条未找到）` : ''}`)
-        return { ok: true, count: updated.length, tasks: updated, missingIds }
+        const sanitized = sanitizeTasks(updated, target)
+        host.pushLog(`[任务列表] 批量修改 ${sanitized.length} 条任务${missingIds.length ? `（${missingIds.length} 条未找到）` : ''}`)
+        return { ok: true, count: sanitized.length, tasks: sanitized, missingIds }
       },
     })
 

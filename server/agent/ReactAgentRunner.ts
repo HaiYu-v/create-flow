@@ -96,6 +96,7 @@ export class ReactAgentRunner {
     tableName: string
     locked: boolean
     canCreateTask: boolean
+    excludeInputFields?: string[]
     usageNote?: string
   }> = []
   protected readonly textTreeTools: Array<{
@@ -383,12 +384,16 @@ export class ReactAgentRunner {
         })
       } else if (t.toolKind === 'task-list') {
         const isLocked = t.locked === true || t.readOnly === true
+        const excludeInputFields = Array.isArray(t.taskExcludeInputFields)
+          ? t.taskExcludeInputFields.map((s) => String(s).trim()).filter(Boolean)
+          : []
         this.taskListTools.push({
           nodeId: t.nodeId,
           name: t.name,
           tableName: String(t.taskTableName ?? '').trim() || t.name,
           locked: isLocked,
           canCreateTask: !isLocked && t.canCreateTask === true,
+          ...(excludeInputFields.length > 0 ? { excludeInputFields } : {}),
           usageNote: t.usageNote?.trim() || undefined,
         })
       } else if (t.toolKind === 'text-tree') {
@@ -1219,6 +1224,9 @@ export class ReactAgentRunner {
       const details = [
         `### 任务列表 · ${tl.tableName}`,
         `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${permLabel}）。`,
+        tl.excludeInputFields?.length
+          ? `- **已屏蔽输入字段**：查询返回中已自动移除 \`input_data\` 的 ${tl.excludeInputFields.map((f) => `\`${f}\``).join('、')} 字段。`
+          : '',
         tl.usageNote ? `- **使用备注**：${tl.usageNote}` : '',
         `- **调用**：\`batch_query_tasks({ tableName: "${tl.tableName}", states?, ids?, date?, readyOnly? })\`${allowedCalls}`,
       ].filter(Boolean)

@@ -81,6 +81,8 @@ const {
   setToolReadOnly,
   canCreateTask,
   setCanCreateTask,
+  getTaskExcludeInputFields,
+  setTaskExcludeInputFields,
   canManageJson,
   setCanManageJson,
 } = useReactNode(
@@ -1436,6 +1438,8 @@ async function handleRenderVideo() {
         :set-tool-read-only="setToolReadOnly"
         :can-create-task="canCreateTask"
         :set-can-create-task="setCanCreateTask"
+        :get-task-exclude-input-fields="getTaskExcludeInputFields"
+        :set-task-exclude-input-fields="setTaskExcludeInputFields"
         :can-manage-json="canManageJson"
         :set-can-manage-json="setCanManageJson"
         empty-text="暂未连入工具"

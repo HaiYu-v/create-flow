@@ -382,6 +382,8 @@ export interface AgentToolRecord {
   readOnly?: boolean
   /** 任务列表工具是否开启「创建任务」权限（默认 false，未开启时仅允许查询和修改任务） */
   canCreateTask?: boolean
+  /** 任务列表工具禁止获取的任务输入 (input_data) 字段路径列表 */
+  taskExcludeInputFields?: string[]
   /** JSON 预览工具是否开启「管理」权限（默认 false，未开启时仅允许预览和新增记录） */
   canManageJson?: boolean
   writePrompt?: string
@@ -575,6 +577,7 @@ export interface AgentToolHost {
     tableName: string
     locked: boolean
     canCreateTask: boolean
+    excludeInputFields?: string[]
     usageNote?: string
   }>
   readonly textTreeTools: Array<{

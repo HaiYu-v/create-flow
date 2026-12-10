@@ -19,6 +19,8 @@ export interface AgentToolEntry {
   readOnly?: boolean
   /** 任务列表工具是否允许创建任务（默认 false，仅允许查询和修改） */
   canCreateTask?: boolean
+  /** 任务列表工具禁止获取的任务输入 (input_data) 字段路径列表 */
+  taskExcludeInputFields?: string[]
   /** JSON 预览工具是否允许管理（修改/删除/清空/覆写；默认 false，仅允许预览和新增） */
   canManageJson?: boolean
   writePrompt?: string
@@ -201,6 +203,27 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
       } catch {
         toolCanManageJsonMap = {}
+      }
+    }
+
+    let toolTaskExcludeInputFieldsMap: Record<string, string[]> = {}
+    const rawTaskExclude = agentNode.data.widgets?.toolTaskExcludeInputFields
+    if (typeof rawTaskExclude === 'string' && rawTaskExclude.trim()) {
+      try {
+        const parsed = JSON.parse(rawTaskExclude) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof v === 'string' && v.trim()) {
+              const fields = v
+                .split(/[,，\s]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+              if (fields.length > 0) toolTaskExcludeInputFieldsMap[k] = fields
+            }
+          }
+        }
+      } catch {
+        toolTaskExcludeInputFieldsMap = {}
       }
     }
 
@@ -462,6 +485,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       if (src.data.kind === 'task-list') {
         const isLocked = src.data.locked === true || toolReadOnly
         const allowCreate = !isLocked && toolCanCreateTaskMap[src.id] === true
+        const excludeInputFields = toolTaskExcludeInputFieldsMap[src.id]
         entries.push({
           toolKind: 'task-list',
           nodeId: src.id,
@@ -471,6 +495,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           locked: isLocked,
           ...(toolReadOnly ? { readOnly: true } : {}),
           canCreateTask: allowCreate,
+          ...(excludeInputFields?.length ? { taskExcludeInputFields: excludeInputFields } : {}),
           taskTableName: String(src.data.widgets?.tableName ?? '').trim() || `task-${src.id}`,
           forwardedInputs: {},
         })

@@ -358,6 +358,38 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolCanManageJson', JSON.stringify(next))
   }
 
+  const toolTaskExcludeInputFieldsMap = computed<Record<string, string>>(() => {
+    const raw = getData().widgets.toolTaskExcludeInputFields
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim()) out[k] = v
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function getTaskExcludeInputFields(toolNodeId: string): string {
+    return toolTaskExcludeInputFieldsMap.value[toolNodeId] ?? ''
+  }
+
+  function setTaskExcludeInputFields(toolNodeId: string, rawFields: string) {
+    const next = { ...toolTaskExcludeInputFieldsMap.value }
+    if (rawFields.trim()) {
+      next[toolNodeId] = rawFields
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolTaskExcludeInputFields', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -375,5 +407,7 @@ export function useReactNode(
     setCanCreateTask,
     canManageJson,
     setCanManageJson,
+    getTaskExcludeInputFields,
+    setTaskExcludeInputFields,
   }
 }

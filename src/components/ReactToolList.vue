@@ -6,6 +6,7 @@ import {
   Braces,
   Database,
   Eye,
+  EyeOff,
   Film,
   Globe,
   ImagePlus,
@@ -32,6 +33,8 @@ const props = withDefaults(
     setToolReadOnly?: (toolNodeId: string, readOnly: boolean) => void
     canCreateTask?: (toolNodeId: string) => boolean
     setCanCreateTask?: (toolNodeId: string, allow: boolean) => void
+    getTaskExcludeInputFields?: (toolNodeId: string) => string
+    setTaskExcludeInputFields?: (toolNodeId: string, fields: string) => void
     canManageJson?: (toolNodeId: string) => boolean
     setCanManageJson?: (toolNodeId: string, allow: boolean) => void
     emptyText?: string
@@ -245,6 +248,28 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
               </div>
             </div>
+
+            <!-- 任务列表：禁止获取的任务输入字段（逗号分隔，支持点路径） -->
+            <a-input
+              v-if="t.kind === 'task-list' && setTaskExcludeInputFields"
+              size="small"
+              :value="getTaskExcludeInputFields?.(t.id) ?? ''"
+              placeholder="禁止获取的输入字段（逗号分隔，如 body, meta.token）"
+              spellcheck="false"
+              @update:value="(v: string) => setTaskExcludeInputFields?.(t.id, v)"
+            >
+              <template #prefix>
+                <span
+                  class="flex items-center justify-center"
+                  :class="
+                    getTaskExcludeInputFields?.(t.id)?.trim() ? 'text-amber-300' : 'text-ui-500'
+                  "
+                  title="禁止获取的任务输入 (input_data) 字段"
+                >
+                  <EyeOff :size="11" />
+                </span>
+              </template>
+            </a-input>
 
             <a-input
               size="small"
