@@ -80,13 +80,17 @@ let tickTimer: ReturnType<typeof setInterval> | null = null
 let stagnantCount = 0
 let lastSignature = ''
 
+const activeSessionId = computed(() => String(props.data.widgets?.activeSessionId ?? '').trim())
+const currentTreeNodes = computed(() => goalTree.nodesForSession(activeSessionId.value))
+const currentTreeSignature = computed(() => goalTree.signatureForSession(activeSessionId.value))
+
 interface FlatTreeRow {
   node: GoalTreeNode
   depth: number
 }
 
 const flatTreeRows = computed<FlatTreeRow[]>(() => {
-  const list = goalTree.nodes
+  const list = currentTreeNodes.value
   if (list.length === 0) return []
   const idSet = new Set(list.map((n) => n.id))
   const byParent = new Map<string | null, GoalTreeNode[]>()
@@ -244,8 +248,8 @@ function triggerPatrolCheck(manual = false) {
     return
   }
   if (!manual) {
-    const curSig = goalTree.signature
-    if (curSig === lastSignature && goalTree.nodes.length > 0) {
+    const curSig = currentTreeSignature.value
+    if (curSig === lastSignature && currentTreeNodes.value.length > 0) {
       stagnantCount += 1
       if (stagnantCount >= maxStagnantChecks.value) {
         goalActive.value = false
@@ -260,7 +264,7 @@ function triggerPatrolCheck(manual = false) {
     }
   } else {
     stagnantCount = 0
-    lastSignature = goalTree.signature
+    lastSignature = currentTreeSignature.value
   }
 
   const g = goalText.value.trim()
@@ -303,10 +307,10 @@ function toggleGoalActive() {
 }
 
 async function handleClearTree() {
-  await goalTree.clearAll(settings.normalizedUrl)
+  await goalTree.clearSession(settings.normalizedUrl, activeSessionId.value)
   stagnantCount = 0
   lastSignature = ''
-  toast.push('info', '已清空任务树')
+  toast.push('info', '已清空当前会话任务树')
 }
 
 function startTimer() {
@@ -338,6 +342,12 @@ watch(goalActive, (active) => {
       lastCheckNote.value = '已停止监工'
     }
   }
+})
+
+watch(activeSessionId, () => {
+  stagnantCount = 0
+  lastSignature = currentTreeSignature.value
+  expandedTreeNodeIds.value = {}
 })
 
 watch(checkIntervalSec, (sec) => {
@@ -422,13 +432,13 @@ onBeforeUnmount(() => {
             @click.stop="treeOpen = !treeOpen"
           >
             <GitBranch :size="10" />
-            <span>任务树 {{ goalTree.nodes.length }}</span>
+            <span>任务树 {{ currentTreeNodes.length }}</span>
           </button>
           <button
-            v-if="goalTree.nodes.length > 0 && !locked"
+            v-if="currentTreeNodes.length > 0 && !locked"
             type="button"
             class="flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger"
-            title="清空任务树"
+            title="清空当前会话任务树"
             @click.stop="handleClearTree"
           >
             <Eraser :size="10" />

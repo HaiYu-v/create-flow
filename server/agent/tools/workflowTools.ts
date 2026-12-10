@@ -692,12 +692,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const senderName = host.ctx.step.title || host.ctx.step.id
         const senderNodeId = host.ctx.step.id || 'default'
         const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+        const goalSid = String(host.ctx.step.params?.__goalSessionId ?? senderSid).trim()
         const cleanMsg = String(message ?? '').trim()
         if (!cleanMsg) return { ok: false, error: '消息内容不能为空' }
         const snippet = cleanMsg.length > 160 ? `${cleanMsg.slice(0, 160)}…` : cleanMsg
         host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息：${snippet}`)
 
         const treeNode = recordGoalDispatch({
+          sessionId: goalSid || undefined,
           fromNodeId: senderNodeId,
           fromName: senderName,
           toNodeId: target.nodeId,
@@ -726,6 +728,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                 subAgentParams: {
                   __subAgentDepth: currentDepth + 1,
                   __peerSenderName: senderName,
+                  ...(goalSid ? { __goalSessionId: goalSid } : {}),
                 },
                 ...(senderNodeId && senderNodeId !== 'default'
                   ? {
@@ -1095,8 +1098,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             `[子智能体] 向「${target.name}」发送任务消息${logSnippet ? `：${logSnippet}` : ''}`,
           )
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+          const goalSid = String(host.ctx.step.params?.__goalSessionId ?? parentSid).trim()
           const parentName = host.ctx.step.title || host.ctx.step.id
           const treeNode = recordGoalDispatch({
+            sessionId: goalSid || undefined,
             fromNodeId: ownerId,
             fromName: parentName,
             toNodeId: target.nodeId,
@@ -1130,6 +1135,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                     __parentAgentName: parentName,
                     ...(ownerId && ownerId !== 'default' ? { __parentNodeId: ownerId } : {}),
                     ...(parentSid ? { __parentSessionId: parentSid } : {}),
+                    ...(goalSid ? { __goalSessionId: goalSid } : {}),
                   },
                   ...(ownerId && ownerId !== 'default'
                     ? {

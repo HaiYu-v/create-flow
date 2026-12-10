@@ -5,6 +5,7 @@ export type GoalTreeNodeStatus = 'running' | 'waiting_children' | 'done' | 'erro
 
 export interface GoalTreeNode {
   id: string
+  sessionId?: string
   parentId: string | null
   fromNodeId: string
   fromName: string
@@ -18,32 +19,100 @@ export interface GoalTreeNode {
   finishedAt?: number
 }
 
-export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
-  const nodes = ref<GoalTreeNode[]>([])
+const DEFAULT_SESSION_KEY = '__default__'
 
-  /** 用于判断两轮巡检间任务树是否发生过任何进展 */
+function normalizeSid(sessionId?: string | null): string {
+  const s = typeof sessionId === 'string' ? sessionId.trim() : ''
+  return s || DEFAULT_SESSION_KEY
+}
+
+export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
+  /** 按会话 ID 组织的计划树：一个会话对应一棵独立计划树 */
+  const treesBySession = ref<Record<string, GoalTreeNode[]>>({})
+
+  /** 全部会话节点平铺（兼容旧引用） */
+  const nodes = computed<GoalTreeNode[]>(() => Object.values(treesBySession.value).flat())
+
+  /** 获取指定会话对应的计划树节点列表 */
+  function nodesForSession(sessionId?: string | null): GoalTreeNode[] {
+    const sid = normalizeSid(sessionId)
+    return treesBySession.value[sid] ?? []
+  }
+
+  /** 用于判断两轮巡检间该会话的任务树是否发生过任何进展 */
+  function signatureForSession(sessionId?: string | null): string {
+    return nodesForSession(sessionId)
+      .map((n) => `${n.id}:${n.status}:${n.updatedAt}`)
+      .join('|')
+  }
+
   const signature = computed(() =>
     nodes.value.map((n) => `${n.id}:${n.status}:${n.updatedAt}`).join('|'),
   )
 
-  function replaceAll(list: GoalTreeNode[]) {
-    nodes.value = Array.isArray(list) ? list : []
+  function replaceAllBySession(map: Record<string, GoalTreeNode[]>) {
+    const next: Record<string, GoalTreeNode[]> = {}
+    if (map && typeof map === 'object') {
+      for (const [sid, list] of Object.entries(map)) {
+        if (Array.isArray(list)) {
+          next[normalizeSid(sid)] = list
+        }
+      }
+    }
+    treesBySession.value = next
+  }
+
+  function replaceAll(payload: Record<string, GoalTreeNode[]> | GoalTreeNode[]) {
+    if (Array.isArray(payload)) {
+      const grouped: Record<string, GoalTreeNode[]> = {}
+      for (const item of payload) {
+        const sid = normalizeSid(item.sessionId)
+        const arr = grouped[sid] ?? []
+        arr.push(item)
+        grouped[sid] = arr
+      }
+      treesBySession.value = grouped
+      return
+    }
+    replaceAllBySession(payload)
   }
 
   async function fetchFromServer(baseUrl: string) {
     try {
       const resp = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/goal/task-tree`)
-      const data = (await resp.json().catch(() => ({}))) as { nodes?: GoalTreeNode[] }
-      if (resp.ok && Array.isArray(data.nodes)) {
-        nodes.value = data.nodes
+      const data = (await resp.json().catch(() => ({}))) as {
+        nodes?: GoalTreeNode[]
+        treesBySession?: Record<string, GoalTreeNode[]>
+      }
+      if (!resp.ok) return
+      if (data.treesBySession && typeof data.treesBySession === 'object') {
+        replaceAllBySession(data.treesBySession)
+      } else if (Array.isArray(data.nodes)) {
+        replaceAll(data.nodes)
       }
     } catch {
       /* ignore */
     }
   }
 
+  async function clearSession(baseUrl: string, sessionId?: string | null) {
+    const sid = normalizeSid(sessionId)
+    const next = { ...treesBySession.value }
+    delete next[sid]
+    treesBySession.value = next
+    try {
+      await fetch(`${baseUrl.replace(/\/+$/, '')}/api/goal/task-tree/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid }),
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+
   async function clearAll(baseUrl: string) {
-    nodes.value = []
+    treesBySession.value = {}
     try {
       await fetch(`${baseUrl.replace(/\/+$/, '')}/api/goal/task-tree/clear`, { method: 'POST' })
     } catch {
@@ -55,6 +124,7 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
     baseUrl: string,
     payload: {
       id?: string
+      sessionId?: string
       toNodeId?: string
       fromNodeId?: string
       status?: GoalTreeNodeStatus
@@ -74,10 +144,15 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
   }
 
   return {
+    treesBySession,
     nodes,
     signature,
+    nodesForSession,
+    signatureForSession,
+    replaceAllBySession,
     replaceAll,
     fetchFromServer,
+    clearSession,
     clearAll,
     reportNodeUpdate,
   }

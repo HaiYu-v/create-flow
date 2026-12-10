@@ -291,6 +291,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     if (!ok) return
     delete draftsBySession.value[cur.id]
     void deleteAgentSession(settings.normalizedUrl, cur.id).catch(() => {})
+    if (props.data.kind === 'goal-agent') {
+      void useGoalTaskTreeStore().clearSession(settings.normalizedUrl, cur.id)
+    }
     const remaining = sessions.value.filter((s) => s.id !== cur.id)
     persistSessions(remaining)
     activeSessionId.value = remaining[0]?.id ?? ''
@@ -317,7 +320,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeSessionId.value = freshId
     summaryExpanded.value = false
     if (props.data.kind === 'goal-agent') {
-      void useGoalTaskTreeStore().clearAll(settings.normalizedUrl)
+      void useGoalTaskTreeStore().clearSession(settings.normalizedUrl, cur.id)
     }
     toast.push('info', '已清空当前会话记录')
   }

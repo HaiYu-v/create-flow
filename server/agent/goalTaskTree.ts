@@ -4,6 +4,7 @@ export type GoalTreeNodeStatus = 'running' | 'waiting_children' | 'done' | 'erro
 
 export interface GoalTreeNode {
   id: string
+  sessionId: string
   parentId: string | null
   fromNodeId: string
   fromName: string
@@ -19,48 +20,110 @@ export interface GoalTreeNode {
   finishedAt?: number
 }
 
-const treeNodes: GoalTreeNode[] = []
-/** 每个节点当前正在执行的最新任务树节点 ID（用于多级嵌套：父 -> 子 -> 孙） */
-const activeTreeIdByNode = new Map<string, string>()
+const DEFAULT_SESSION_KEY = '__default__'
+const MAX_NODES_PER_SESSION = 300
+const MAX_SESSIONS = 60
+
+/** 按会话 ID 组织的计划树：一个会话对应一棵独立计划树 */
+const treesBySession = new Map<string, GoalTreeNode[]>()
+/** 每个「会话 + 节点」当前正在执行的最新任务树节点 ID（用于多级嵌套：父 -> 子 -> 孙） */
+const activeTreeIdBySessionNode = new Map<string, string>()
+/** 任务树节点 ID -> 所属会话 ID 的反查索引 */
+const nodeSessionIndex = new Map<string, string>()
 let treeSeq = 0
 
-function getDirectChildren(parentId: string): GoalTreeNode[] {
+function normalizeSessionKey(sessionId?: string | null): string {
+  const s = typeof sessionId === 'string' ? sessionId.trim() : ''
+  return s || DEFAULT_SESSION_KEY
+}
+
+function sessionNodeKey(sessionId: string, nodeId: string): string {
+  return `${sessionId}::${nodeId}`
+}
+
+function getOrCreateSessionTree(sessionId: string): GoalTreeNode[] {
+  let list = treesBySession.get(sessionId)
+  if (!list) {
+    list = []
+    treesBySession.set(sessionId, list)
+    // 超出最大会话缓存数时淘汰最早的非活跃会话
+    if (treesBySession.size > MAX_SESSIONS) {
+      const oldestKey = treesBySession.keys().next().value
+      if (oldestKey && oldestKey !== sessionId) {
+        deleteSessionInternal(oldestKey)
+      }
+    }
+  }
+  return list
+}
+
+function deleteSessionInternal(sessionId: string): void {
+  const list = treesBySession.get(sessionId)
+  if (list) {
+    for (const n of list) {
+      nodeSessionIndex.delete(n.id)
+    }
+  }
+  treesBySession.delete(sessionId)
+  const prefix = `${sessionId}::`
+  for (const key of Array.from(activeTreeIdBySessionNode.keys())) {
+    if (key.startsWith(prefix)) {
+      activeTreeIdBySessionNode.delete(key)
+    }
+  }
+}
+
+function getDirectChildren(treeNodes: GoalTreeNode[], parentId: string): GoalTreeNode[] {
   return treeNodes.filter((n) => n.parentId === parentId)
 }
 
 /** 只有当直接子节点全部为 done（因为每个子节点自身也递归遵循此规则）时，才视为子任务全部完成 */
-function areAllChildrenDone(parentId: string): boolean {
-  const children = getDirectChildren(parentId)
+function areAllChildrenDone(treeNodes: GoalTreeNode[], parentId: string): boolean {
+  const children = getDirectChildren(treeNodes, parentId)
   return children.every((c) => c.status === 'done')
 }
 
 /** 向上联动刷新父/祖先节点状态：绝不允许在仍有未完成子任务时标为 done */
-function reconcileAncestors(startParentId: string | null, now: number): void {
+function reconcileAncestors(
+  sessionId: string,
+  treeNodes: GoalTreeNode[],
+  startParentId: string | null,
+  now: number,
+): void {
   const visited = new Set<string>()
   let curId = startParentId
   while (curId && !visited.has(curId)) {
     visited.add(curId)
     const parent = treeNodes.find((n) => n.id === curId)
     if (!parent) break
-    const allDone = areAllChildrenDone(parent.id)
+    const allDone = areAllChildrenDone(treeNodes, parent.id)
+    const activeKey = sessionNodeKey(sessionId, parent.toNodeId)
     if (parent.status === 'done' && !allDone) {
       parent.selfDone = true
       parent.status = 'waiting_children'
       parent.finishedAt = undefined
       parent.updatedAt = now
       if (parent.toNodeId) {
-        activeTreeIdByNode.set(parent.toNodeId, parent.id)
+        activeTreeIdBySessionNode.set(activeKey, parent.id)
       }
     } else if (parent.status === 'waiting_children' && parent.selfDone && allDone) {
       parent.status = 'done'
       parent.finishedAt = now
       parent.updatedAt = now
-      if (activeTreeIdByNode.get(parent.toNodeId) === parent.id) {
-        activeTreeIdByNode.delete(parent.toNodeId)
+      if (activeTreeIdBySessionNode.get(activeKey) === parent.id) {
+        activeTreeIdBySessionNode.delete(activeKey)
       }
     }
     curId = parent.parentId
   }
+}
+
+export function listGoalTreesBySession(): Record<string, GoalTreeNode[]> {
+  const out: Record<string, GoalTreeNode[]> = {}
+  for (const [sid, list] of treesBySession.entries()) {
+    out[sid] = list.map((n) => ({ ...n }))
+  }
+  return out
 }
 
 function syncTreeToFrontend(): void {
@@ -68,27 +131,45 @@ function syncTreeToFrontend(): void {
     {
       nodeId: '__ALL__',
       key: '__GOAL_TREE_SYNC__',
-      value: JSON.stringify(treeNodes),
+      value: JSON.stringify(listGoalTreesBySession()),
     },
   ])
 }
 
-export function listGoalTreeNodes(): GoalTreeNode[] {
-  return treeNodes.map((n) => ({ ...n }))
+export function listGoalTreeNodes(sessionId?: string): GoalTreeNode[] {
+  if (sessionId && sessionId.trim()) {
+    const sid = normalizeSessionKey(sessionId)
+    return (treesBySession.get(sid) ?? []).map((n) => ({ ...n }))
+  }
+  const all: GoalTreeNode[] = []
+  for (const list of treesBySession.values()) {
+    for (const n of list) all.push({ ...n })
+  }
+  return all
 }
 
 export function getGoalTreeNode(id: string): GoalTreeNode | undefined {
-  const found = treeNodes.find((n) => n.id === id)
+  const sid = nodeSessionIndex.get(id)
+  if (!sid) return undefined
+  const found = treesBySession.get(sid)?.find((n) => n.id === id)
   return found ? { ...found } : undefined
 }
 
-export function clearGoalTaskTree(): void {
-  treeNodes.length = 0
-  activeTreeIdByNode.clear()
+/** 传 sessionId 时仅清空该会话的计划树；不传时清空全部会话计划树 */
+export function clearGoalTaskTree(sessionId?: string): void {
+  const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  if (cleanSid) {
+    deleteSessionInternal(cleanSid)
+  } else {
+    treesBySession.clear()
+    activeTreeIdBySessionNode.clear()
+    nodeSessionIndex.clear()
+  }
   syncTreeToFrontend()
 }
 
 export function recordGoalDispatch(opts: {
+  sessionId?: string
   parentTreeId?: string | null
   fromNodeId: string
   fromName: string
@@ -98,13 +179,31 @@ export function recordGoalDispatch(opts: {
 }): GoalTreeNode {
   treeSeq += 1
   const now = Date.now()
+
+  // 确定所属会话 ID：优先显式 sessionId -> 其次沿用 parentTreeId 所属会话 -> 否则按发送方活跃会话兜底
+  let sid = opts.sessionId?.trim() || ''
+  if (!sid && opts.parentTreeId) {
+    sid = nodeSessionIndex.get(opts.parentTreeId) || ''
+  }
+  if (!sid && opts.fromNodeId) {
+    const suffix = `::${opts.fromNodeId}`
+    for (const key of activeTreeIdBySessionNode.keys()) {
+      if (key.endsWith(suffix)) {
+        sid = key.slice(0, key.length - suffix.length)
+      }
+    }
+  }
+  sid = normalizeSessionKey(sid)
+
+  const treeNodes = getOrCreateSessionTree(sid)
   const resolvedParentId =
     opts.parentTreeId !== undefined
       ? opts.parentTreeId
-      : (activeTreeIdByNode.get(opts.fromNodeId) ?? null)
+      : (activeTreeIdBySessionNode.get(sessionNodeKey(sid, opts.fromNodeId)) ?? null)
 
   const node: GoalTreeNode = {
     id: `gt-${now.toString(36)}-${treeSeq}`,
+    sessionId: sid,
     parentId: resolvedParentId,
     fromNodeId: opts.fromNodeId,
     fromName: opts.fromName || opts.fromNodeId,
@@ -117,14 +216,16 @@ export function recordGoalDispatch(opts: {
     updatedAt: now,
   }
   treeNodes.push(node)
-  if (treeNodes.length > 300) {
-    treeNodes.splice(0, treeNodes.length - 300)
+  nodeSessionIndex.set(node.id, sid)
+  if (treeNodes.length > MAX_NODES_PER_SESSION) {
+    const removed = treeNodes.splice(0, treeNodes.length - MAX_NODES_PER_SESSION)
+    for (const r of removed) nodeSessionIndex.delete(r.id)
   }
   if (opts.toNodeId) {
-    activeTreeIdByNode.set(opts.toNodeId, node.id)
+    activeTreeIdBySessionNode.set(sessionNodeKey(sid, opts.toNodeId), node.id)
   }
   if (resolvedParentId) {
-    reconcileAncestors(resolvedParentId, now)
+    reconcileAncestors(sid, treeNodes, resolvedParentId, now)
   }
   syncTreeToFrontend()
   return { ...node }
@@ -132,33 +233,58 @@ export function recordGoalDispatch(opts: {
 
 export function updateGoalTreeNode(opts: {
   id?: string
+  sessionId?: string
   toNodeId?: string
   fromNodeId?: string
   status?: GoalTreeNodeStatus
   reply?: string
   appendReply?: boolean
 }): GoalTreeNode | null {
+  let sid = ''
   let target: GoalTreeNode | undefined
+
   if (opts.id) {
-    target = treeNodes.find((n) => n.id === opts.id)
+    sid = nodeSessionIndex.get(opts.id) || ''
+    if (sid) {
+      target = treesBySession.get(sid)?.find((n) => n.id === opts.id)
+    }
   }
+
   if (!target && opts.toNodeId) {
-    const activeId = activeTreeIdByNode.get(opts.toNodeId)
-    if (activeId) target = treeNodes.find((n) => n.id === activeId)
-    if (!target) {
-      for (let i = treeNodes.length - 1; i >= 0; i -= 1) {
-        const cur = treeNodes[i]
+    const candidateSids = opts.sessionId?.trim()
+      ? [normalizeSessionKey(opts.sessionId)]
+      : Array.from(treesBySession.keys()).reverse()
+    for (const candSid of candidateSids) {
+      const list = treesBySession.get(candSid)
+      if (!list) continue
+      const activeId = activeTreeIdBySessionNode.get(sessionNodeKey(candSid, opts.toNodeId))
+      if (activeId) {
+        const found = list.find((n) => n.id === activeId)
+        if (found) {
+          sid = candSid
+          target = found
+          break
+        }
+      }
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const cur = list[i]
         if (
           cur.toNodeId === opts.toNodeId &&
           (!opts.fromNodeId || cur.fromNodeId === opts.fromNodeId)
         ) {
+          sid = candSid
           target = cur
           break
         }
       }
+      if (target) break
     }
   }
-  if (!target) return null
+
+  if (!target || !sid) return null
+  const treeNodes = treesBySession.get(sid)
+  if (!treeNodes) return null
+
   const now = Date.now()
   if (typeof opts.reply === 'string') {
     const clean = opts.reply.trim()
@@ -169,51 +295,56 @@ export function updateGoalTreeNode(opts: {
           : clean
     }
   }
+  const activeKey = sessionNodeKey(sid, target.toNodeId)
   if (opts.status === 'done') {
     target.selfDone = true
-    if (areAllChildrenDone(target.id)) {
+    if (areAllChildrenDone(treeNodes, target.id)) {
       target.status = 'done'
       target.finishedAt = now
-      if (activeTreeIdByNode.get(target.toNodeId) === target.id) {
-        activeTreeIdByNode.delete(target.toNodeId)
+      if (activeTreeIdBySessionNode.get(activeKey) === target.id) {
+        activeTreeIdBySessionNode.delete(activeKey)
       }
     } else {
       // 子任务尚未全部完成（仍在运行、无回复、失败或被打断），绝不提前标为 done
       target.status = 'waiting_children'
       target.finishedAt = undefined
       if (target.toNodeId) {
-        activeTreeIdByNode.set(target.toNodeId, target.id)
+        activeTreeIdBySessionNode.set(activeKey, target.id)
       }
     }
   } else if (opts.status === 'error' || opts.status === 'cancelled') {
     target.selfDone = false
     target.status = opts.status
     target.finishedAt = now
-    if (activeTreeIdByNode.get(target.toNodeId) === target.id) {
-      activeTreeIdByNode.delete(target.toNodeId)
+    if (activeTreeIdBySessionNode.get(activeKey) === target.id) {
+      activeTreeIdBySessionNode.delete(activeKey)
     }
   } else if (opts.status === 'running' || opts.status === 'waiting_children') {
     target.selfDone = opts.status === 'waiting_children'
     target.status = opts.status
     target.finishedAt = undefined
     if (target.toNodeId) {
-      activeTreeIdByNode.set(target.toNodeId, target.id)
+      activeTreeIdBySessionNode.set(activeKey, target.id)
     }
   }
   target.updatedAt = now
   if (target.parentId) {
-    reconcileAncestors(target.parentId, now)
+    reconcileAncestors(sid, treeNodes, target.parentId, now)
   }
   syncTreeToFrontend()
   return { ...target }
 }
 
-/** 生成精简版任务树摘要（供目标智能体巡检时阅读，省 Token） */
-export function formatCompactGoalTree(maxSnippet = 180): string {
-  if (treeNodes.length === 0) return '（当前任务树为空，尚未向子智能体派发任务）'
+/** 生成指定会话的精简版任务树摘要（供目标智能体巡检时阅读，省 Token） */
+export function formatCompactGoalTree(maxSnippet = 180, sessionId?: string): string {
+  const treeNodes = sessionId && sessionId.trim()
+    ? (treesBySession.get(normalizeSessionKey(sessionId)) ?? [])
+    : listGoalTreeNodes()
+  if (treeNodes.length === 0) return '（当前会话任务树为空，尚未向子智能体派发任务）'
+  const idSet = new Set(treeNodes.map((n) => n.id))
   const byParent = new Map<string | null, GoalTreeNode[]>()
   for (const n of treeNodes) {
-    const key = n.parentId && treeNodes.some((x) => x.id === n.parentId) ? n.parentId : null
+    const key = n.parentId && idSet.has(n.parentId) ? n.parentId : null
     const list = byParent.get(key) ?? []
     list.push(n)
     byParent.set(key, list)

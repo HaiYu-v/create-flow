@@ -1317,20 +1317,23 @@ export default makeScene2D(function* (view) {
     // 「目标」监督节点专属工具：查看全局任务树、查看某条任务详情、查看任意节点内部数据、结束或暂停目标
     if (this.chatOpts.goalMode) {
       const gm = this.chatOpts.goalMode
+      const goalSessionId =
+        String(this.ctx.step.params?.__goalSessionId ?? this.ctx.step.params?.__activeSessionId ?? '').trim()
       tools.get_goal_task_tree = tool({
         description:
-          '查看当前自动记录的父子任务树（包含所有父节点派发的消息、子节点回复摘要与执行状态 running/done/error/cancelled）。',
+          '查看当前会话自动记录的父子任务树（包含本会话内所有父节点派发的消息、子节点回复摘要与执行状态 running/done/error/cancelled）。',
         inputSchema: z.object({}),
         execute: async () => {
-          const nodes = listGoalTreeNodes()
+          const nodes = listGoalTreeNodes(goalSessionId || undefined)
           return {
             ok: true,
+            sessionId: goalSessionId || undefined,
             total: nodes.length,
             running: nodes.filter((n) => n.status === 'running').length,
             done: nodes.filter((n) => n.status === 'done').length,
             error: nodes.filter((n) => n.status === 'error').length,
             cancelled: nodes.filter((n) => n.status === 'cancelled').length,
-            treeText: formatCompactGoalTree(200),
+            treeText: formatCompactGoalTree(200, goalSessionId || undefined),
           }
         },
       })
@@ -1405,7 +1408,7 @@ export default makeScene2D(function* (view) {
       ? `<goal_supervisor>\n${[
           '你当前是「目标监督」智能体（纯监工角色）。你**不做任何安排、拆解、决策或计划**，不擅自修改或补充计划内容，只负责如实传达与情况汇报。',
           gm.goalText?.trim() ? `### 当前目标 / 计划原文\n${gm.goalText.trim()}` : '### 当前目标 / 计划原文\n（用户尚未在目标框填写固定目标，请以用户最新对话原文为准）',
-          `### 当前父子任务树快照\n${formatCompactGoalTree(180)}`,
+          `### 当前会话父子任务树快照\n${formatCompactGoalTree(180, String(this.ctx.step.params?.__goalSessionId ?? this.ctx.step.params?.__activeSessionId ?? '').trim() || undefined)}`,
           gm.canvasNodes.length > 0
             ? `### 当前画布节点概览\n${gm.canvasNodes.map((n) => `- 「${n.title}」(${n.kind}, 状态:${n.state})${n.summary ? ` — ${n.summary}` : ''}`).join('\n')}`
             : '',

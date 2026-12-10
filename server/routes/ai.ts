@@ -20,6 +20,7 @@ import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/
 import {
   clearGoalTaskTree,
   listGoalTreeNodes,
+  listGoalTreesBySession,
   updateGoalTreeNode,
   type GoalTreeNodeStatus,
 } from '../agent/goalTaskTree'
@@ -140,11 +141,17 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
 
   // --- Goal Supervisor Task Tree endpoints ---
   if (req.method === 'GET' && pathname === '/api/goal/task-tree') {
-    sendJson(res, 200, { ok: true, nodes: listGoalTreeNodes() })
+    const sid = new URL(req.url || '/', 'http://127.0.0.1').searchParams.get('sessionId')?.trim() || ''
+    sendJson(res, 200, {
+      ok: true,
+      nodes: sid ? listGoalTreeNodes(sid) : listGoalTreeNodes(),
+      treesBySession: listGoalTreesBySession(),
+    })
     return true
   }
   if (req.method === 'POST' && pathname === '/api/goal/task-tree/clear') {
-    clearGoalTaskTree()
+    const body = (await readJsonBody(req).catch(() => ({}))) as { sessionId?: string } | undefined
+    clearGoalTaskTree(body?.sessionId)
     sendJson(res, 200, { ok: true })
     return true
   }
@@ -152,6 +159,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     const body = (await readJsonBody(req)) as
       | {
           id?: string
+          sessionId?: string
           toNodeId?: string
           fromNodeId?: string
           status?: GoalTreeNodeStatus

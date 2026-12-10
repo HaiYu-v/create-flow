@@ -32,8 +32,8 @@ export function applyNodeWidgetPatches(
     if (!p?.nodeId || !p.key) continue
     if (p.key === '__GOAL_TREE_SYNC__') {
       try {
-        const parsed = JSON.parse(p.value) as GoalTreeNode[]
-        if (Array.isArray(parsed)) {
+        const parsed = JSON.parse(p.value) as Record<string, GoalTreeNode[]> | GoalTreeNode[]
+        if (parsed && typeof parsed === 'object') {
           useGoalTaskTreeStore().replaceAll(parsed)
         }
       } catch {
