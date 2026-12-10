@@ -307,7 +307,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       description:
         '快速过本地或网上视频（网页视频免整片下载，通过 Ego 跳点抽帧；本地视频用 FFmpeg 场景切分），同质生成带时间码宫格图并调用视觉模型分析。支持可选片段 [startSec, endSec] 与细度 detail：coarse（粗看全片锁定 ≤60s 区间）、standard（标准）、fine（精看，区间长度不可超过精看上限，默认 60s；下载后的 ≤30s 本地视频可直接 fine 全段精看定位精确裁剪点）。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('读视频/视图抓取节点名称；仅连接 1 个时可省略'),
         videoUrl: z
           .string()
           .optional()
@@ -325,7 +325,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       }),
       execute: async ({ toolName, videoUrl, startSec, endSec, detail, prompt, quality, mode, maxSheets }) => {
         const target = resolveVideoReader(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「读视频/图文抓取」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「读视频/视图抓取」节点' }
         const source = resolveVideoSource(target, videoUrl)
         if (!source) {
           return {
@@ -400,7 +400,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       description:
         '【低频兜底工具，单次任务最多调用 3 次】对指定秒数截取单张高清满幅画面，仅用于辨认小字或水印。定位时间段请直接用 read_video_overview(detail="fine", startSec, endSec) 一次看宫格，严禁反复调用本工具逐秒查帧。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('读视频/视图抓取节点名称；仅连接 1 个时可省略'),
         videoUrl: z.string().optional().describe('本地视频路径、缓存 URL 或网页视频链接'),
         timestampSec: z.number().min(0).describe('要精看的视频时间点（单位：秒，例如 42.5）'),
         question: z.string().optional().describe('针对这一帧的具体提问'),
@@ -449,7 +449,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
     })
   }
 
-  // 2.12b Media Capture (图文抓取) local clip & web video segment recording tools
+  // 2.12b Media Capture (视图抓取) local clip & web video segment recording tools
   if (host.mediaCaptureTools.length > 0) {
     const resolveCaptureTool = (toolName?: string) =>
       (toolName ? host.mediaCaptureTools.find((t) => t.name === toolName) : undefined) ??
@@ -459,7 +459,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       description:
         '截取本地视频的指定片段（FFmpeg 秒级精准裁剪），常用于将下载好的 ≤30s 区间视频精剪为 10~20s 的干净素材，输出标准 MP4 并统一保存到素材目录。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('视图抓取节点名称；仅连接 1 个时可省略'),
         source: z.string().describe('本地视频路径或 /api/media/... 缓存 URL'),
         startSec: z.number().min(0).describe('起始时间（秒）'),
         durationSec: z.number().min(1).max(60).optional().describe('裁剪时长（秒），建议 10~20 秒，默认 15 秒'),
@@ -469,9 +469,9 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       }),
       execute: async ({ toolName, source, startSec, durationSec, endSec, maxHeight, withAudio }) => {
         const target = resolveCaptureTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「视图抓取」节点' }
         const dur = durationSec ?? 15
-        host.pushLog(`[图文抓取] 正在裁剪本地视频 ${startSec}s 起约 ${endSec ? (endSec - startSec).toFixed(1) : dur}s…`)
+        host.pushLog(`[视图抓取] 正在裁剪本地视频 ${startSec}s 起约 ${endSec ? (endSec - startSec).toFixed(1) : dur}s…`)
         try {
           const res = await clipLocalVideo({
             source,
@@ -483,11 +483,11 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             nodeTitle: target.name,
           })
           host.updateLastLog(
-            `[图文抓取] 本地裁剪完成：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
+            `[视图抓取] 本地裁剪完成：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
           )
           return { ok: true, ...res }
         } catch (err) {
-          host.updateLastLog(`[图文抓取] 本地裁剪失败`)
+          host.updateLastLog(`[视图抓取] 本地裁剪失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },
@@ -497,7 +497,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       description:
         '下载/录制网上视频的指定区间（严禁整片下载，单次最多 30 秒，受节点最大下载区间限制），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 存入素材目录。下载后可继续调用 clip_local_video 精剪为 10~20s 素材。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('视图抓取节点名称；仅连接 1 个时可省略'),
         url: z.string().describe('网页视频链接或视频流 URL'),
         startSec: z.number().min(0).describe('起始时间（秒）'),
         durationSec: z.number().min(1).max(30).optional().describe('下载/录制时长（秒，上限 30 秒），不传默认取 20 秒或节点上限'),
@@ -508,7 +508,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       }),
       execute: async ({ toolName, url, startSec, durationSec, endSec, minHeight, maxHeight, withAudio }) => {
         const target = resolveCaptureTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「视图抓取」节点' }
         const maxDl = Math.min(30, target.maxDownloadSec)
         const rawDur =
           endSec != null && endSec > startSec
@@ -520,7 +520,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
         const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
         host.pushLog(
-          `[图文抓取] 正在获取网上视频区间 ${startSec}s 起 ${clampedDur}s (${resLabel}，上限 ${maxDl}s)…`,
+          `[视图抓取] 正在获取网上视频区间 ${startSec}s 起 ${clampedDur}s (${resLabel}，上限 ${maxDl}s)…`,
         )
         try {
           const res = await recordWebVideo({
@@ -535,11 +535,11 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             nodeTitle: target.name,
           })
           host.updateLastLog(
-            `[图文抓取] 网上视频录制完成 [${res.method}]：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
+            `[视图抓取] 网上视频录制完成 [${res.method}]：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
           )
           return { ok: true, ...res }
         } catch (err) {
-          host.updateLastLog(`[图文抓取] 网上视频录制失败`)
+          host.updateLastLog(`[视图抓取] 网上视频录制失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },

@@ -102,7 +102,7 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     ],
   },
   'media-capture': {
-    label: '图文抓取',
+    label: '视图抓取',
     tools: [
       { name: 'read_ego_guide', label: '读取浏览器指南' },
       { name: 'run_ego_script', label: '执行浏览器脚本' },

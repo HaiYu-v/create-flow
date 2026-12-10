@@ -109,7 +109,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'vector-kb') return '知识库'
   if (kind === 'api-request') return 'API'
   if (kind === 'video-read') return '读视频'
-  if (kind === 'media-capture') return '图文抓取'
+  if (kind === 'media-capture') return '视图抓取'
   if (kind === 'jev-judge') return 'Jev'
   return '节点'
 }

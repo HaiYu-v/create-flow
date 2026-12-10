@@ -433,7 +433,7 @@ export class ReactAgentRunner {
           step: t.step,
         })
       } else if (t.toolKind === 'media-capture' && t.step) {
-        // 复合技能「图文抓取」：同质继承 Ego 浏览器 + 读视频，并附加本地截取 / 网上录屏能力
+        // 复合技能「视图抓取」：同质继承 Ego 浏览器 + 读视频，并附加本地截取 / 网上录屏能力
         const sec =
           typeof t.timeoutSec === 'number' && t.timeoutSec > 0
             ? Math.min(Math.max(t.timeoutSec, 10), 600)
@@ -1346,7 +1346,7 @@ export class ReactAgentRunner {
           : `${fmtH(mc.clipMinHeight)}~${fmtH(mc.clipMaxHeight)}`
       const audioLabel = mc.clipWithAudio ? '保留原声' : '静音'
       const details = [
-        `### 图文抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,
+        `### 视图抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,
         `- 规格限制：精看最大区间 \`${mc.fineScanMaxSec}s\`，单次最大下载 \`${mc.maxDownloadSec}s\`（硬上限 30s），画质 \`${resLabel}\`，\`${audioLabel}\`，所有素材统一存入设置里的素材目录。`,
         mc.note ? `- **抓取偏好**：${mc.note}` : '',
         mc.usageNote ? `- **使用备注**：${mc.usageNote}` : '',

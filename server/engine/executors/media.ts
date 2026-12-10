@@ -594,7 +594,7 @@ async function execMediaCapture(ctx: ExecutorContext): Promise<AutoExecuteResult
   const maxH = Number.isFinite(Number(ctx.step.params?.clipMaxHeight)) ? Number(ctx.step.params?.clipMaxHeight) : 1080
   const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
   const audioLabel = ctx.step.params?.clipWithAudio === false ? '静音' : '保留原声'
-  const summary = `图文抓取技能已就绪（精看≤${fineMax}s / 最大下载 ${maxDl}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
+  const summary = `视图抓取技能已就绪（精看≤${fineMax}s / 最大下载 ${maxDl}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
   return {
     handled: true,
     outputs: { TEXT: summary },

@@ -132,16 +132,16 @@ export const MEDIA_NODE_DEFS = {
   },
   'media-capture': {
     kind: 'media-capture',
-    title: '图文抓取',
+    title: '视图抓取',
     typeName: 'MediaCapture',
     category: 'generate',
     icon: Clapperboard,
     description:
-      '复合素材抓取技能（继承 Ego 浏览器 + 读视频）：支持网页图文抓取、免整片下载快速过视频选段（支持指定片段与细度）、本地视频精准截取与网上视频片段录制，默认 15s / 720p，产出统一存入素材目录。',
+      '复合素材抓取技能（继承 Ego 浏览器 + 读视频）：支持网页图文与视频抓取、免整片下载快速过视频选段（粗看/精看）、本地视频精准裁剪与网上视频片段录制，默认精看≤60s / 下载≤30s / 720p-1080p，产出统一存入素材目录。',
     width: 344,
     inputs: [],
     outputs: [
-      { id: 'MEDIA_CAPTURE_TOOL', label: '图文抓取技能', type: 'TOOL', placement: 'top' },
+      { id: 'MEDIA_CAPTURE_TOOL', label: '视图抓取技能', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
       { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },

@@ -582,7 +582,7 @@ export async function clipLocalVideo(opts: {
       mime: 'video/mp4',
       prompt: `本地视频截取 ${startSec}s-${endSec}s`,
       model: 'clip-local-video',
-      nodeTitle: opts.nodeTitle || '图文抓取',
+      nodeTitle: opts.nodeTitle || '视图抓取',
     })
     const localPath = resolveCachedMediaLocalPath(mediaUrl) ?? ''
 
@@ -670,7 +670,7 @@ export async function recordWebVideo(opts: {
       mime: 'video/mp4',
       prompt: `网页视频录屏 ${startSec}s-${endSec}s (${resTag}) ${url}`,
       model: method,
-      nodeTitle: opts.nodeTitle || '图文抓取',
+      nodeTitle: opts.nodeTitle || '视图抓取',
     })
     const localPath = resolveCachedMediaLocalPath(mediaUrl) ?? ''
     return {
