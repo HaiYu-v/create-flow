@@ -10,6 +10,7 @@ import {
   Square,
   Zap,
 } from '@lucide/vue'
+import { NODE_DEFS } from '@/data/nodeDefs'
 import { deleteAgentSession } from '@/services/agentApi'
 import { pingServer } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
@@ -45,18 +46,20 @@ const badgeStatus = computed<'success' | 'error' | 'warning'>(() => {
 async function clearAllAgentSessions() {
   const agentNodes = graph.nodes.filter(
     (n) =>
+      NODE_DEFS[n.data.kind]?.isAgentBased === true ||
       n.data.kind === 'chat-agent' ||
+      n.data.kind === 'agent' ||
       n.data.kind === 'storyboard' ||
       n.data.kind === 'canvas-storyboard' ||
       typeof n.data.widgets?.sessionsJson === 'string',
   )
   if (agentNodes.length === 0) {
-    toast.push('info', '当前画布没有智能体会话')
+    toast.push('info', '当前画布没有智能体或 ReAct 节点')
     return
   }
   const ok = await confirm.ask({
     title: '清空所有智能体会话？',
-    message: `将清空当前画布 ${agentNodes.length} 个智能体节点的全部聊天记录与历史摘要，无法恢复。`,
+    message: `将清空当前画布 ${agentNodes.length} 个智能体与 ReAct 相关节点的会话记录、执行日志与运行输出，无法恢复。`,
     confirmLabel: '清空会话',
     danger: true,
   })
@@ -64,26 +67,47 @@ async function clearAllAgentSessions() {
 
   const now = Date.now()
   for (const node of agentNodes) {
-    const raw = node.data.widgets?.sessionsJson
-    if (typeof raw === 'string' && raw.trim()) {
-      try {
-        const parsed = JSON.parse(raw) as Array<{ id?: unknown }>
-        if (Array.isArray(parsed)) {
-          for (const s of parsed) {
-            if (typeof s?.id === 'string' && s.id.trim()) {
-              void deleteAgentSession(settings.normalizedUrl, s.id.trim()).catch(() => {})
+    const hasSessions =
+      node.data.kind === 'chat-agent' ||
+      node.data.kind === 'storyboard' ||
+      node.data.kind === 'canvas-storyboard' ||
+      typeof node.data.widgets?.sessionsJson === 'string'
+
+    if (hasSessions) {
+      const raw = node.data.widgets?.sessionsJson
+      if (typeof raw === 'string' && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw) as Array<{ id?: unknown }>
+          if (Array.isArray(parsed)) {
+            for (const s of parsed) {
+              if (typeof s?.id === 'string' && s.id.trim()) {
+                void deleteAgentSession(settings.normalizedUrl, s.id.trim()).catch(() => {})
+              }
             }
           }
+        } catch {
+          /* ignore malformed sessionsJson */
         }
-      } catch {
-        /* ignore malformed sessionsJson */
       }
+      const freshId = `sess-${now}-${Math.random().toString(36).slice(2, 6)}`
+      const initial = [{ id: freshId, title: '会话 1', messages: [], createdAt: now }]
+      graph.updateWidget(node.id, 'sessionsJson', JSON.stringify(initial))
+      graph.updateWidget(node.id, 'activeSessionId', freshId)
     }
-    const freshId = `sess-${now}-${Math.random().toString(36).slice(2, 6)}`
-    const initial = [{ id: freshId, title: '会话 1', messages: [], createdAt: now }]
-    graph.updateWidget(node.id, 'sessionsJson', JSON.stringify(initial))
-    graph.updateWidget(node.id, 'activeSessionId', freshId)
+
+    // 同步清理 ReAct 及所有智能体派生节点的后端会话、执行日志与输出缓存
+    void deleteAgentSession(settings.normalizedUrl, `${node.id}-agent`).catch(() => {})
+    void deleteAgentSession(settings.normalizedUrl, `${node.id}-chat-agent`).catch(() => {})
+    node.data = {
+      ...node.data,
+      previewText: '',
+      outputs: undefined,
+      error: undefined,
+      state: 'idle',
+      progress: 0,
+    }
   }
+  graph.touch()
   projects.syncActive(graph.toJSON())
   toast.push('success', '已清空所有智能体会话', `共重置 ${agentNodes.length} 个节点`)
 }
