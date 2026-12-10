@@ -16,11 +16,11 @@ const graph = useGraphStore()
 const timeoutSec = computed({
   get: () => {
     const n = Number(props.data.widgets.timeoutSec)
-    return Number.isFinite(n) && n >= 15 ? Math.min(600, Math.round(n)) : 120
+    return Number.isFinite(n) && n >= 15 ? Math.min(600, Math.round(n)) : 300
   },
   set: (v: number) => {
     const n = Number(v)
-    const clamped = Number.isFinite(n) ? Math.max(15, Math.min(600, Math.round(n))) : 120
+    const clamped = Number.isFinite(n) ? Math.max(15, Math.min(600, Math.round(n))) : 300
     graph.updateWidget(props.id, 'timeoutSec', clamped)
   },
 })
@@ -49,7 +49,7 @@ const note = computed({
               type="number"
               min="15"
               max="600"
-              step="15"
+              step="30"
               :value="timeoutSec"
               class="field mono h-[20px] w-[42px] rounded px-1 text-center text-[10px] text-ui-200"
               @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"

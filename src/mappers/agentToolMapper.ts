@@ -451,7 +451,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 15 ? Math.min(600, Math.round(rawTimeout)) : 120,
+          timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 15 ? Math.min(600, Math.round(rawTimeout)) : 300,
           note: String(src.data.widgets?.note ?? ''),
           forwardedInputs: {},
         })

@@ -169,7 +169,7 @@ export const MEDIA_NODE_DEFS = {
       { id: 'FFMPEG', label: 'FFmpeg 工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
-      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 120, min: 15, max: 600, step: 15 },
+      { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 300, min: 15, max: 600, step: 30 },
       { key: 'note', label: '处理偏好', kind: 'textarea', rows: 2, default: '' },
     ],
   },

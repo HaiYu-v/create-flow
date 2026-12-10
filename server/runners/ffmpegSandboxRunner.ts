@@ -361,7 +361,7 @@ export async function runSandboxedFfmpeg(opts: {
   }
   finalArgs.push(...safeArgs, out.fullPath)
 
-  const timeoutMs = Math.min(600_000, Math.max(15_000, opts.timeoutMs ?? 120_000))
+  const timeoutMs = Math.min(600_000, Math.max(15_000, opts.timeoutMs ?? 300_000))
   const res = await runProcess(ffmpeg.cmd, finalArgs, timeoutMs, mediaRoot)
   if (res.code !== 0 || !existsSync(out.fullPath)) {
     throw new Error(`FFmpeg 执行失败（exit=${res.code}）：${(res.stderr || res.stdout).slice(-400)}`)

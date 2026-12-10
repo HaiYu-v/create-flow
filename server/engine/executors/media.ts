@@ -611,7 +611,7 @@ async function execMediaCapture(ctx: ExecutorContext): Promise<AutoExecuteResult
 }
 
 async function execFfmpegSkill(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const timeoutSec = Math.min(600, Math.max(15, Number(ctx.step.params?.timeoutSec) || 120))
+  const timeoutSec = Math.min(600, Math.max(15, Number(ctx.step.params?.timeoutSec) || 300))
   const summary = `FFmpeg 沙箱技能已就绪（超时 ${timeoutSec}s，仅限素材目录内操作），请连入智能体工具端口使用`
   return {
     handled: true,

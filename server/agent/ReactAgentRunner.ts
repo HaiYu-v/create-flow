@@ -350,7 +350,7 @@ export class ReactAgentRunner {
         const sec =
           typeof t.timeoutSec === 'number' && t.timeoutSec >= 15
             ? Math.min(600, Math.round(t.timeoutSec))
-            : 120
+            : 300
         this.ffmpegTools.push({
           nodeId: t.nodeId,
           name: t.name,
