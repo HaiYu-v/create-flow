@@ -100,7 +100,43 @@ const latestAgentTurnContext = new Map<string, ChatAgentTurnRequest>()
 const nodeTurnQueue = new Map<string, Promise<unknown>>()
 /** 所有进行中的智能体对话/子智能体任务的中止控制器，用于全局一键停止 */
 const activeTurnControllers = new Set<AbortController>()
+const activeTurnControllersByNode = new Map<string, Set<AbortController>>()
+const nodeCancelEpochs = new Map<string, number>()
 let cancelEpoch = 0
+
+export function getGlobalCancelEpoch(): number {
+  return cancelEpoch
+}
+
+export function getNodeCancelEpoch(nodeId: string): number {
+  return nodeCancelEpochs.get(nodeId) ?? 0
+}
+
+/** 立即中止指定单个节点正在进行的所有智能体/子智能体任务（不会触发向父节点汇报） */
+export function cancelAgentTurnsForNode(nodeId: string): number {
+  const key = (nodeId || '').trim()
+  if (!key) return 0
+  nodeCancelEpochs.set(key, (nodeCancelEpochs.get(key) ?? 0) + 1)
+  const set = activeTurnControllersByNode.get(key)
+  let count = 0
+  if (set) {
+    for (const ctrl of Array.from(set)) {
+      try {
+        ctrl.abort()
+        count += 1
+      } catch {
+        /* ignore */
+      }
+    }
+    set.clear()
+    activeTurnControllersByNode.delete(key)
+  }
+  broadcastLivePatches([
+    { nodeId: key, key: '__BG_RUNNING__', value: '0' },
+    { nodeId: key, key: '__NODE_STATE__', value: 'idle' },
+  ])
+  return count
+}
 
 /** 立即中止所有进行中的智能体、子智能体与后台汇报任务 */
 export function cancelAllAgentTurns(): number {
@@ -115,6 +151,7 @@ export function cancelAllAgentTurns(): number {
     }
   }
   activeTurnControllers.clear()
+  activeTurnControllersByNode.clear()
   const clearedNodes = clearAllRunningNodeTasks()
   return Math.max(count, clearedNodes)
 }
@@ -542,8 +579,14 @@ export async function runChatAgentTurn(
   } = {},
 ): Promise<ChatAgentTurnResult> {
   const scheduledEpoch = cancelEpoch
+  const nodeKey = (req.nodeId || '').trim()
+  const scheduledNodeEpoch = nodeKey ? getNodeCancelEpoch(nodeKey) : 0
   return enqueueNodeTurn(req.nodeId, async () => {
-    if (scheduledEpoch !== cancelEpoch || callbacks.abortSignal?.aborted) {
+    if (
+      scheduledEpoch !== cancelEpoch ||
+      (nodeKey && scheduledNodeEpoch !== getNodeCancelEpoch(nodeKey)) ||
+      callbacks.abortSignal?.aborted
+    ) {
       throw new Error('已取消执行')
     }
     const res = await executeChatAgentTurn(req, callbacks)
@@ -568,11 +611,25 @@ async function executeChatAgentTurn(
     callbacks.abortSignal?.addEventListener('abort', onParentAbort, { once: true })
   }
   activeTurnControllers.add(localCtrl)
+  const nodeKey = (req.nodeId || '').trim()
+  if (nodeKey) {
+    let set = activeTurnControllersByNode.get(nodeKey)
+    if (!set) {
+      set = new Set()
+      activeTurnControllersByNode.set(nodeKey, set)
+    }
+    set.add(localCtrl)
+  }
   const effectiveCallbacks = { ...callbacks, abortSignal: localCtrl.signal }
   try {
     return await executeChatAgentTurnInner(req, effectiveCallbacks)
   } finally {
     activeTurnControllers.delete(localCtrl)
+    if (nodeKey) {
+      const set = activeTurnControllersByNode.get(nodeKey)
+      set?.delete(localCtrl)
+      if (set && set.size === 0) activeTurnControllersByNode.delete(nodeKey)
+    }
     callbacks.abortSignal?.removeEventListener('abort', onParentAbort)
   }
 }

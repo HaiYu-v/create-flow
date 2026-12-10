@@ -1,5 +1,6 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
+  cancelAgentTurnsForNode,
   cancelAllAgentTurns,
   generateApiRequestConfig,
   generateDataFilterConfig,
@@ -134,6 +135,15 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
   // --- Global Live Widget Patch Stream (SSE for background subtasks) ---
   if (req.method === 'GET' && pathname === '/api/agent/live-events') {
     subscribeLiveEvents(req, res)
+    return true
+  }
+
+  // --- Cancel Single Agent Node ---
+  if (req.method === 'POST' && pathname === '/api/agent/cancel-node') {
+    const body = (await readJsonBody(req)) as { nodeId?: string } | undefined
+    const nodeId = typeof body?.nodeId === 'string' ? body.nodeId.trim() : ''
+    const cancelled = nodeId ? cancelAgentTurnsForNode(nodeId) : 0
+    sendJson(res, 200, { ok: true, cancelled })
     return true
   }
 

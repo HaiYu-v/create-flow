@@ -543,7 +543,7 @@ const {
       />
 
       <button
-        v-if="sending"
+        v-if="sending || data.state === 'running'"
         type="button"
         class="flex shrink-0 items-center justify-center rounded-md bg-danger/85 px-2.5 text-[10.5px] text-white transition hover:bg-danger"
         :class="compact ? 'h-[32px]' : 'h-[42px]'"

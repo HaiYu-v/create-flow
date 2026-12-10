@@ -81,11 +81,26 @@ export function applyNodeWidgetPatches(
 
     if (p.key === '__TRIGGER_AGENT_MESSAGE__') {
       try {
-        const payload = JSON.parse(p.value) as { content?: string; sessionId?: string }
+        const payload = JSON.parse(p.value) as {
+          content?: string
+          sessionId?: string
+          createIfMissing?: boolean
+          subAgentParams?: Record<string, string | number | boolean>
+          reportBackTo?: {
+            parentNodeId: string
+            parentSessionId?: string
+            childName: string
+          }
+        }
         const content = typeof payload?.content === 'string' ? payload.content.trim() : ''
         const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : undefined
         if (content) {
-          triggerFrontendAgentMessage(target.id, content, sessionId)
+          triggerFrontendAgentMessage(target.id, content, {
+            ...(sessionId ? { sessionId } : {}),
+            ...(payload.createIfMissing ? { createIfMissing: true } : {}),
+            ...(payload.subAgentParams ? { subAgentParams: payload.subAgentParams } : {}),
+            ...(payload.reportBackTo ? { reportBackTo: payload.reportBackTo } : {}),
+          })
         }
       } catch {
         /* ignore malformed trigger message patch */

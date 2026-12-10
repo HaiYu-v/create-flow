@@ -5,11 +5,16 @@ import { extractStrictJson, type AgentToolHost } from '../types'
 import {
   broadcastLivePatches,
   getLiveNodeOutput,
+  hasLiveEventClients,
   isNodeTaskRunning,
   markNodeTaskRunning,
   unmarkNodeTaskRunning,
 } from '../livePatchBus'
-import { deliverChildReportToParent } from '../helpers/chatHelper'
+import {
+  deliverChildReportToParent,
+  getGlobalCancelEpoch,
+  getNodeCancelEpoch,
+} from '../helpers/chatHelper'
 
 interface NodeTaskResult {
   ok: boolean
@@ -983,8 +988,64 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             `[子智能体] 向「${target.name}」发送任务消息${logSnippet ? `：${logSnippet}` : ''}`,
           )
           const parentSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+          const parentName = host.ctx.step.title || host.ctx.step.id
+          const isChatUiSubAgent =
+            target.nodeKind === 'chat-agent' ||
+            target.nodeKind === 'storyboard' ||
+            target.nodeKind === 'canvas-storyboard'
+
+          // 对带聊天输入框的子智能体（且前端画布在线），直接通过与用户发消息完全相同的 sendMessage 触发，
+          // 这样子智能体输入框立刻显示「停止」按钮，随时可打断，且被打断后绝不向父节点汇报
+          if (isChatUiSubAgent && hasLiveEventClients()) {
+            const dispatchedMsg = dispatchedSummary
+              ? `[父节点「${parentName}」委派任务]\n\n${dispatchedSummary}`
+              : `[父节点「${parentName}」委派任务]\n\n请开始执行任务。`
+            broadcastLivePatches([
+              {
+                nodeId: target.nodeId,
+                key: '__TRIGGER_AGENT_MESSAGE__',
+                value: JSON.stringify({
+                  content: dispatchedMsg,
+                  ...(parentSid ? { sessionId: `sub-${target.nodeId}-${parentSid}` } : {}),
+                  createIfMissing: true,
+                  subAgentParams: {
+                    __subAgentDepth: currentDepth + 1,
+                    __subAgentRole: 'child',
+                    __parentAgentName: parentName,
+                    ...(ownerId && ownerId !== 'default' ? { __parentNodeId: ownerId } : {}),
+                    ...(parentSid ? { __parentSessionId: parentSid } : {}),
+                  },
+                  ...(ownerId && ownerId !== 'default'
+                    ? {
+                        reportBackTo: {
+                          parentNodeId: ownerId,
+                          ...(parentSid ? { parentSessionId: parentSid } : {}),
+                          childName: target.name,
+                        },
+                      }
+                    : {}),
+                }),
+              },
+            ])
+            return {
+              ok: true,
+              toolName: target.name,
+              status: 'dispatched',
+              ...(dispatchedSummary ? { dispatchedContent: dispatchedSummary } : {}),
+              hint: '已向该子智能体发送任务消息；它正常完成后会自动把结果发回你的对话并排队处理（若被用户手动打断则不会汇报）。',
+            }
+          }
+
+          const startGlobalEpoch = getGlobalCancelEpoch()
+          const startNodeEpoch = getNodeCancelEpoch(target.nodeId)
           void runNodeTask(target, true, currentDepth, inputs, params).then((res) => {
-            // 子智能体完成后，以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
+            // 若任务被用户打断/取消，绝不向父节点汇报
+            const wasCancelled =
+              getGlobalCancelEpoch() !== startGlobalEpoch ||
+              getNodeCancelEpoch(target.nodeId) !== startNodeEpoch ||
+              (!res.ok && /已取消|已停止|abort/i.test(res.error ?? ''))
+            if (wasCancelled) return
+            // 子智能体正常完成后，以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
             if (ownerId && ownerId !== 'default') {
               deliverChildReportToParent({
                 parentNodeId: ownerId,

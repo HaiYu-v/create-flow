@@ -50,8 +50,22 @@ export interface ChatMessageItem {
   createdAt: number
 }
 
+export interface IncomingAgentMessageOptions {
+  sessionId?: string
+  createIfMissing?: boolean
+  subAgentParams?: Record<string, string | number | boolean>
+  reportBackTo?: {
+    parentNodeId: string
+    parentSessionId?: string
+    childName: string
+  }
+}
+
 const activeAgentStopFns = new Set<() => void>()
-const agentIncomingMessageHandlers = new Map<string, (content: string, sessionId?: string) => void>()
+const agentIncomingMessageHandlers = new Map<
+  string,
+  (content: string, opts?: IncomingAgentMessageOptions) => void
+>()
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
 export function stopAllFrontendAgentChats(): void {
@@ -64,15 +78,17 @@ export function stopAllFrontendAgentChats(): void {
   }
 }
 
-/** 外部（如子智能体汇报）向指定智能体发送消息：走与用户发消息完全相同的 sendMessage 队列 */
+/** 外部（如父节点派发任务、子智能体汇报）向指定智能体发送消息：走与用户发消息完全相同的 sendMessage 队列 */
 export function triggerFrontendAgentMessage(
   nodeId: string,
   content: string,
-  sessionId?: string,
+  optsOrSessionId?: string | IncomingAgentMessageOptions,
 ): boolean {
   const handler = agentIncomingMessageHandlers.get(nodeId)
   if (!handler) return false
-  handler(content, sessionId)
+  const opts: IncomingAgentMessageOptions | undefined =
+    typeof optsOrSessionId === 'string' ? { sessionId: optsOrSessionId } : optsOrSessionId
+  handler(content, opts)
   return true
 }
 
@@ -633,7 +649,27 @@ export function useAgentChat(props: UseAgentChatProps) {
     }))
   }
 
-  const incomingQueue: Array<{ content: string; sessionId?: string }> = []
+  const incomingQueue: Array<{ content: string; opts?: IncomingAgentMessageOptions }> = []
+
+  function ensureAndSwitchSession(sessionId?: string, createIfMissing?: boolean) {
+    const reqSid = (sessionId ?? '').trim()
+    if (!reqSid) return
+    const list = sessions.value
+    if (list.some((s) => s.id === reqSid)) {
+      if (activeSessionId.value !== reqSid) activeSessionId.value = reqSid
+      return
+    }
+    if (!createIfMissing) return
+    if (list.length === 1 && list[0].messages.length === 0) {
+      persistSessions([{ ...list[0], id: reqSid }])
+    } else {
+      persistSessions([
+        ...list,
+        { id: reqSid, title: `会话 ${list.length + 1}`, messages: [], createdAt: Date.now() },
+      ])
+    }
+    activeSessionId.value = reqSid
+  }
 
   function drainIncomingQueue() {
     if (sending.value || compacting.value || incomingQueue.length === 0) return
@@ -642,18 +678,14 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (incomingQueue.length > 0) drainIncomingQueue()
       return
     }
-    if (next.sessionId && sessions.value.some((s) => s.id === next.sessionId)) {
-      if (activeSessionId.value !== next.sessionId) {
-        activeSessionId.value = next.sessionId
-      }
-    }
-    void sendMessage(next.content)
+    ensureAndSwitchSession(next.opts?.sessionId, next.opts?.createIfMissing)
+    void sendMessage(next.content, next.opts)
   }
 
-  function enqueueIncomingMessage(content: string, sessionId?: string) {
+  function enqueueIncomingMessage(content: string, opts?: IncomingAgentMessageOptions) {
     const clean = content.trim()
     if (!clean) return
-    incomingQueue.push({ content: clean, sessionId })
+    incomingQueue.push({ content: clean, opts })
     drainIncomingQueue()
   }
 
@@ -663,6 +695,11 @@ export function useAgentChat(props: UseAgentChatProps) {
       activeAbortController.abort()
       activeAbortController = null
     }
+    void fetch(`${settings.normalizedUrl}/api/agent/cancel-node`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: props.nodeId }),
+    }).catch(() => {})
     sending.value = false
     finishRunningStates('idle')
   }
@@ -726,6 +763,8 @@ export function useAgentChat(props: UseAgentChatProps) {
     attachments?: ChatAttachmentItem[]
     replaceAssistantId?: string
     resetSessionHistory?: boolean
+    subAgentParams?: Record<string, string | number | boolean>
+    reportBackTo?: IncomingAgentMessageOptions['reportBackTo']
   }) {
     const chosenModel = props.model.trim()
     if (!chosenModel) {
@@ -768,6 +807,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
           parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools === true,
+          ...(opts.subAgentParams ? { subAgentParams: opts.subAgentParams } : {}),
           boundTools,
           ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),
           attachments: opts.attachments?.map((a) => ({
@@ -861,6 +901,18 @@ export function useAgentChat(props: UseAgentChatProps) {
       })
       finishRunningStates('done')
       scrollToBottom(true)
+
+      // 仅在正常完成（未被用户打断）且尚未主动调用 report_to_parent 时，将结果汇报回父节点
+      if (opts.reportBackTo && !controller.signal.aborted) {
+        const alreadyReported = finalSteps.some((s) => s.includes('[汇报] 主动向父智能体'))
+        if (!alreadyReported) {
+          triggerFrontendAgentMessage(
+            opts.reportBackTo.parentNodeId,
+            `[子智能体「${opts.reportBackTo.childName}」完成汇报]\n\n${newVersion.content || '（已完成）'}`,
+            { sessionId: opts.reportBackTo.parentSessionId },
+          )
+        }
+      }
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
@@ -955,7 +1007,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     void sendMessage()
   }
 
-  async function sendMessage(overrideText?: unknown) {
+  async function sendMessage(overrideText?: unknown, incomingOpts?: IncomingAgentMessageOptions) {
     const isProgrammatic = typeof overrideText === 'string'
     const text = (isProgrammatic ? overrideText : inputText.value).trim()
     const atts = isProgrammatic ? [] : [...draftAttachments.value]
@@ -1037,6 +1089,8 @@ export function useAgentChat(props: UseAgentChatProps) {
       history: historySnapshot,
       summary: summarySnapshot,
       attachments: atts,
+      ...(incomingOpts?.subAgentParams ? { subAgentParams: incomingOpts.subAgentParams } : {}),
+      ...(incomingOpts?.reportBackTo ? { reportBackTo: incomingOpts.reportBackTo } : {}),
     })
   }
 
