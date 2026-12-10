@@ -446,17 +446,27 @@ export function useAgentChat(props: UseAgentChatProps) {
     isNearBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 48
   }
 
+  function scrollStepListsToBottom(root: HTMLElement | null) {
+    if (!root) return
+    const stepBoxes = root.querySelectorAll<HTMLElement>('[data-step-scroll]')
+    for (const box of stepBoxes) {
+      box.scrollTop = box.scrollHeight
+    }
+  }
+
   function scrollToBottom(force = false) {
     if (!force && !isNearBottom.value) return
     void nextTick(() => {
       const el = chatBodyRef.value
       if (el) {
+        scrollStepListsToBottom(el)
         el.scrollTop = el.scrollHeight
         isNearBottom.value = true
       }
       requestAnimationFrame(() => {
         const el2 = chatBodyRef.value
         if (el2) {
+          scrollStepListsToBottom(el2)
           el2.scrollTop = el2.scrollHeight
           isNearBottom.value = true
         }
@@ -477,9 +487,10 @@ export function useAgentChat(props: UseAgentChatProps) {
   )
 
   function toggleStepTrace(msgId: string) {
+    const currentlyExpanded = expandedSteps.value[msgId] !== false
     expandedSteps.value = {
       ...expandedSteps.value,
-      [msgId]: !expandedSteps.value[msgId],
+      [msgId]: !currentlyExpanded,
     }
   }
 

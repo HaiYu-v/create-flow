@@ -267,12 +267,16 @@ const {
               class="flex items-center gap-1 transition hover:text-ui-200"
               @click.stop="toggleStepTrace(msg.id)"
             >
-              <ChevronDown v-if="expandedSteps[msg.id]" :size="10" />
+              <ChevronDown v-if="expandedSteps[msg.id] !== false" :size="10" />
               <ChevronRight v-else :size="10" />
               <Bot :size="9.5" class="text-accent-hi" />
               <span>ReAct 执行过程（{{ msg.steps.length }} 步）</span>
             </button>
-            <div v-if="expandedSteps[msg.id]" class="mt-1.5 flex max-h-[130px] flex-col gap-1 overflow-y-auto">
+            <div
+              v-if="expandedSteps[msg.id] !== false"
+              data-step-scroll
+              class="mt-1.5 flex max-h-[130px] flex-col gap-1 overflow-y-auto"
+            >
               <div
                 v-for="(sLine, sIdx) in msg.steps"
                 :key="sIdx"
@@ -450,7 +454,7 @@ const {
               <LoaderCircle :size="10.5" class="animate-spin-slow" />
               <span>ReAct 循环执行中…</span>
             </div>
-            <div class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
+            <div data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
               <div
                 v-for="(row, rIdx) in liveStepRows"
                 :key="rIdx"
