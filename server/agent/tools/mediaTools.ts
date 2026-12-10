@@ -9,6 +9,7 @@ import {
   type JevEvalOptions,
   type JevMode,
 } from '../../engine/executors/jev'
+import { clipLocalVideo, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
@@ -301,35 +302,48 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.read_video_overview = tool({
       description:
-        '使用「读视频」技能通过 FFmpeg 场景变化检测提取关键帧、拼装 42px 宫格图并调用视觉模型按时间线分析视频内容。返回带精确时间码的文字分析与宫格索引；若某时间点画面细节需要放大精看，可继续调用 inspect_video_frame。',
+        '快速过本地或网上视频（网页视频免整片下载，通过 Ego 跳点抽帧；本地视频用 FFmpeg 场景切分），同质生成带时间码宫格图并调用视觉模型分析。支持可选片段 [startSec, endSec]（不传则过全量）与细度 detail（coarse 粗过全片 / standard 标准 / fine 局部细看卡秒）。若某秒细节看不清，可继续调用 inspect_video_frame。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('读视频节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
         videoUrl: z
           .string()
           .optional()
-          .describe('视频路径或缓存 URL（如 /api/media/... 或本地路径）；若读视频节点已连入上游视频可省略'),
-        prompt: z.string().optional().describe('本次想重点分析的内容或问题'),
+          .describe('本地视频路径、缓存 URL（/api/media/...）或网页视频链接（如 B站/抖音/YouTube/小红书等）；若节点已连入上游视频可省略'),
+        startSec: z.number().min(0).optional().describe('可选：只看从第几秒开始的片段（不传默认从头）'),
+        endSec: z.number().min(0).optional().describe('可选：只看到第几秒结束（不传默认到片尾）'),
+        detail: z
+          .enum(['coarse', 'standard', 'fine'])
+          .optional()
+          .describe('可选细度：coarse(快速粗过全片)/standard(标准)/fine(局部精细卡秒)'),
+        prompt: z.string().optional().describe('本次想重点分析的内容或选段要求'),
         quality: z.enum(['low', 'standard', 'high']).optional().describe('可选覆盖清晰度：low / standard / high'),
         mode: z.enum(['grid', 'scene']).optional().describe('可选覆盖模式：grid(多帧宫格) / scene(单帧场景)'),
         maxSheets: z.number().int().min(1).max(20).optional().describe('最多生成的宫格图数量（1-20）'),
       }),
-      execute: async ({ toolName, videoUrl, prompt, quality, mode, maxSheets }) => {
+      execute: async ({ toolName, videoUrl, startSec, endSec, detail, prompt, quality, mode, maxSheets }) => {
         const target = resolveVideoReader(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「读视频」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「读视频/图文抓取」节点' }
         const source = resolveVideoSource(target, videoUrl)
         if (!source) {
           return {
             ok: false,
-            error: '未提供 videoUrl，且「读视频」节点未连入上游视频；请先传入视频 URL 或本地路径',
+            error: '未提供 videoUrl，且节点未连入上游视频；请传入视频链接或本地路径',
           }
         }
-        host.pushLog(`[读视频] 正在抽帧并分析视频…`)
+        const rangeLabel =
+          startSec != null || endSec != null
+            ? `（${startSec ?? 0}s-${endSec != null ? `${endSec}s` : '尾'}）`
+            : '（全量）'
+        host.pushLog(`[读视频] 正在快速抽帧分析${rangeLabel}…`)
         try {
           const callStep: PlanStep = {
             ...target.step,
             params: {
               ...target.step.params,
               __action: 'overview',
+              ...(startSec != null ? { __startSec: startSec } : {}),
+              ...(endSec != null ? { __endSec: endSec } : {}),
+              ...(detail ? { detail } : {}),
               ...(quality ? { quality } : {}),
               ...(mode ? { mode } : {}),
               ...(maxSheets ? { maxSheets } : {}),
@@ -344,7 +358,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             host.emitWidgetSync(target.nodeId, 'sheetsJson', res.outputs.SHEETS)
           }
           const analysis = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
-          host.updateLastLog(`[读视频] 视频概览完成（${analysis.length} 字）`)
+          host.updateLastLog(`[读视频] 视频分析完成（${analysis.length} 字）`)
           return {
             ok: true,
             analysis: analysis.slice(0, 16_000),
@@ -358,12 +372,12 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.inspect_video_frame = tool({
       description:
-        '对视频指定时间点（秒）截取单张高清满幅画面，并用视觉模型精看细节（类似 frame@ 放大查看小字、代码、UI 或人物特写）。',
+        '对本地或网页视频指定时间点（秒）截取单张高清满幅画面，并用视觉模型精看细节（查看小字、水印、人物动作等）。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('读视频节点名称；仅连接 1 个时可省略'),
-        videoUrl: z.string().optional().describe('视频路径或缓存 URL；若读视频节点已连入上游视频可省略'),
+        toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
+        videoUrl: z.string().optional().describe('本地视频路径、缓存 URL 或网页视频链接'),
         timestampSec: z.number().min(0).describe('要精看的视频时间点（单位：秒，例如 42.5）'),
-        question: z.string().optional().describe('针对这一帧的具体提问，如读取屏幕文字或界面参数'),
+        question: z.string().optional().describe('针对这一帧的具体提问'),
       }),
       execute: async ({ toolName, videoUrl, timestampSec, question }) => {
         const target = resolveVideoReader(toolName)
@@ -396,6 +410,93 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             detail: detail.slice(0, 12_000),
           }
         } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+  }
+
+  // 2.12b Media Capture (图文抓取) local clip & web video segment recording tools
+  if (host.mediaCaptureTools.length > 0) {
+    const resolveCaptureTool = (toolName?: string) =>
+      (toolName ? host.mediaCaptureTools.find((t) => t.name === toolName) : undefined) ??
+      host.mediaCaptureTools[0]
+
+    tools.clip_local_video = tool({
+      description:
+        '截取本地视频的指定片段（FFmpeg 秒级精准裁剪），输出标准 MP4 并统一保存到素材目录。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
+        source: z.string().describe('本地视频路径或 /api/media/... 缓存 URL'),
+        startSec: z.number().min(0).describe('起始时间（秒）'),
+        durationSec: z.number().min(1).max(180).optional().describe('截取时长（秒），不传则默认用节点配置的时长（如 15s）'),
+        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则优先按 endSec - startSec 计算时长'),
+        maxHeight: z.number().min(0).max(2160).optional().describe('清晰度上限（如 720 / 480 / 0=原画），不传默认用节点配置'),
+        withAudio: z.boolean().optional().describe('是否保留原声，不传默认用节点配置'),
+      }),
+      execute: async ({ toolName, source, startSec, durationSec, endSec, maxHeight, withAudio }) => {
+        const target = resolveCaptureTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
+        const dur = durationSec ?? target.clipDurationSec
+        host.pushLog(`[图文抓取] 正在截取本地视频 ${startSec}s 起约 ${endSec ? (endSec - startSec).toFixed(1) : dur}s…`)
+        try {
+          const res = await clipLocalVideo({
+            source,
+            startSec,
+            durationSec: dur,
+            endSec,
+            maxHeight: maxHeight ?? target.clipMaxHeight,
+            withAudio: withAudio ?? target.clipWithAudio,
+            nodeTitle: target.name,
+          })
+          host.updateLastLog(
+            `[图文抓取] 本地截取完成：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
+          )
+          return { ok: true, ...res }
+        } catch (err) {
+          host.updateLastLog(`[图文抓取] 本地截取失败`)
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+
+    tools.record_web_video = tool({
+      description:
+        '录制/截录网上视频的指定片段（免下载整片），默认按节点配置（如 15s / 720p），自动按「极速截流 -> Ego 页面内录 -> CDP 区域录屏」降级，输出标准 MP4 并统一保存到素材目录。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('图文抓取节点名称；仅连接 1 个时可省略'),
+        url: z.string().describe('网页视频链接或视频流 URL'),
+        startSec: z.number().min(0).describe('起始时间（秒）'),
+        durationSec: z.number().min(1).max(120).optional().describe('录制时长（秒），不传默认用节点配置（15s）'),
+        endSec: z.number().min(0).optional().describe('结束时间（秒），若传入则优先按 endSec - startSec 计算时长'),
+        maxHeight: z.number().min(0).max(2160).optional().describe('清晰度上限（如 720 / 480 / 0=原画），不传默认用节点配置（720）'),
+        withAudio: z.boolean().optional().describe('是否保留原声，不传默认用节点配置'),
+      }),
+      execute: async ({ toolName, url, startSec, durationSec, endSec, maxHeight, withAudio }) => {
+        const target = resolveCaptureTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「图文抓取」节点' }
+        const dur = durationSec ?? target.clipDurationSec
+        const maxH = maxHeight ?? target.clipMaxHeight
+        host.pushLog(
+          `[图文抓取] 正在录制网上视频 ${startSec}s 起 ${endSec ? (endSec - startSec).toFixed(1) : dur}s (${maxH === 0 ? '原画' : `${maxH}p`})…`,
+        )
+        try {
+          const res = await recordWebVideo({
+            url,
+            startSec,
+            durationSec: dur,
+            endSec,
+            maxHeight: maxH,
+            withAudio: withAudio ?? target.clipWithAudio,
+            timeoutMs: target.timeoutMs,
+            nodeTitle: target.name,
+          })
+          host.updateLastLog(
+            `[图文抓取] 网上视频录制完成 [${res.method}]：${res.durationSec}s (${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB)`,
+          )
+          return { ok: true, ...res }
+        } catch (err) {
+          host.updateLastLog(`[图文抓取] 网上视频录制失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },

@@ -119,6 +119,17 @@ export class ReactAgentRunner {
     usageNote?: string
     step: PlanStep
   }> = []
+  protected readonly mediaCaptureTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    timeoutMs: number
+    note: string
+    clipDurationSec: number
+    clipMaxHeight: number
+    clipWithAudio: boolean
+    step: PlanStep
+  }> = []
   protected readonly subtitleAsrTools: Array<{
     nodeId: string
     name: string
@@ -419,6 +430,47 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           step: t.step,
         })
+      } else if (t.toolKind === 'media-capture' && t.step) {
+        // 复合技能「图文抓取」：同质继承 Ego 浏览器 + 读视频，并附加本地截取 / 网上录屏能力
+        const sec =
+          typeof t.timeoutSec === 'number' && t.timeoutSec > 0
+            ? Math.min(Math.max(t.timeoutSec, 15), 300)
+            : 60
+        const clipDurationSec =
+          typeof t.clipDurationSec === 'number' && t.clipDurationSec >= 1
+            ? Math.min(120, Math.round(t.clipDurationSec))
+            : 15
+        const clipMaxHeight =
+          typeof t.clipMaxHeight === 'number' && t.clipMaxHeight >= 0
+            ? Math.round(t.clipMaxHeight)
+            : 720
+        const clipWithAudio = t.clipWithAudio !== false
+        const note = String(t.note ?? '').trim()
+
+        this.egoSkills.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          timeoutMs: sec * 1000,
+          note,
+        })
+        this.videoReadTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
+        this.mediaCaptureTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          timeoutMs: sec * 1000,
+          note,
+          clipDurationSec,
+          clipMaxHeight,
+          clipWithAudio,
+          step: t.step,
+        })
       } else if (t.toolKind === 'subtitle-asr' && t.step) {
         this.subtitleAsrTools.push({
           nodeId: t.nodeId,
@@ -578,6 +630,7 @@ export class ReactAgentRunner {
       textTreeTools: this.textTreeTools,
       skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
+      mediaCaptureTools: this.mediaCaptureTools,
       subtitleAsrTools: this.subtitleAsrTools,
       jevJudgeTools: this.jevJudgeTools,
       kbTools: this.kbTools,
@@ -1172,6 +1225,7 @@ export class ReactAgentRunner {
       lines.push(parts.join('\n'))
     }
     for (const e of this.egoSkills) {
+      if (this.mediaCaptureTools.some((mc) => mc.nodeId === e.nodeId)) continue
       const parts = [
         `### Ego 浏览器 · ${e.name}`,
         '- **调用**：`run_ego_script({ summary, code })` 操控本机已登录的 Ego 浏览器（完整 API 指南见文末）。',
@@ -1260,14 +1314,31 @@ export class ReactAgentRunner {
       lines.push(details.join('\n'))
     }
     for (const vr of this.videoReadTools) {
+      if (this.mediaCaptureTools.some((mc) => mc.nodeId === vr.nodeId)) continue
       const quality = String(vr.step.params?.quality ?? 'standard')
       const mode = String(vr.step.params?.mode ?? 'grid')
       const details = [
         `### 读视频技能 · ${vr.name}`,
-        `- 基于 FFmpeg 关键帧切分 + 宫格拼图 + 视觉模型分析（默认 \`${quality}/${mode}\`）。`,
+        `- 支持本地视频或网页视频链接（免整片下载），按场景/跳点抽帧拼宫格并由视觉模型分析（默认 \`${quality}/${mode}\`）。`,
         vr.usageNote ? `- **使用备注**：${vr.usageNote}` : '',
-        `- **整体概览**：\`read_video_overview({ toolName: "${vr.name}", videoUrl?, prompt? })\` 获取带精确时间码的画面分析。`,
+        `- **快速过视频**：\`read_video_overview({ toolName: "${vr.name}", videoUrl?, startSec?, endSec?, detail?: "coarse"|"standard"|"fine", prompt? })\` 不传区间则过全量，传入区间+细度可局部卡秒。`,
         `- **单帧精看**：\`inspect_video_frame({ toolName: "${vr.name}", videoUrl?, timestampSec, question? })\` 截取指定秒数高清满幅帧细看。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const mc of this.mediaCaptureTools) {
+      const resLabel = mc.clipMaxHeight === 0 ? '原画' : `${mc.clipMaxHeight}p`
+      const audioLabel = mc.clipWithAudio ? '保留原声' : '静音'
+      const details = [
+        `### 图文抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,
+        `- 默认录屏规格：\`${mc.clipDurationSec}s / ${resLabel} / ${audioLabel}\`，所有抓取素材统一存入设置里的素材目录。`,
+        mc.note ? `- **抓取偏好**：${mc.note}` : '',
+        mc.usageNote ? `- **使用备注**：${mc.usageNote}` : '',
+        `- **推荐工作流（严禁盲目下载整条长视频）**：`,
+        `  1. 网页图文/图片：用 \`run_ego_script\` 直接提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
+        `  2. 快速过视频选段：用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, startSec?, endSec?, detail?: "coarse"|"standard"|"fine", prompt? })\` 先粗过全片（必要时指定片段用 \`fine\` 细看卡准起止秒数）。`,
+        `  3. 截取本地视频片段：\`clip_local_video({ source, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\`。`,
+        `  4. 录制网上视频片段：\`record_web_video({ url, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\`（自动截流 / Ego 内录 / CDP 兜底）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

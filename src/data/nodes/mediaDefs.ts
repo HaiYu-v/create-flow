@@ -1,5 +1,6 @@
 import {
   Captions,
+  Clapperboard,
   Download,
   FileSearch,
   Film,
@@ -126,6 +127,29 @@ export const MEDIA_NODE_DEFS = {
         rows: 2,
         default: '请按时间线拆解这个视频的核心画面、场景切换与关键信息，尽量标注对应时间码。',
       },
+      { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
+    ],
+  },
+  'media-capture': {
+    kind: 'media-capture',
+    title: '图文抓取',
+    typeName: 'MediaCapture',
+    category: 'generate',
+    icon: Clapperboard,
+    description:
+      '复合素材抓取技能（继承 Ego 浏览器 + 读视频）：支持网页图文抓取、免整片下载快速过视频选段（支持指定片段与细度）、本地视频精准截取与网上视频片段录制，默认 15s / 720p，产出统一存入素材目录。',
+    width: 344,
+    inputs: [],
+    outputs: [
+      { id: 'MEDIA_CAPTURE_TOOL', label: '图文抓取技能', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'clipDurationSec', label: '默认时长(秒)', kind: 'number', default: 15, min: 1, max: 120, step: 1 },
+      { key: 'clipMaxHeight', label: '清晰度上限', kind: 'number', default: 720, min: 0, max: 2160, step: 1 },
+      { key: 'clipWithAudio', label: '保留原声', kind: 'toggle', default: true },
+      { key: 'timeoutSec', label: 'Ego 超时(秒)', kind: 'number', default: 60, min: 15, max: 300, step: 10 },
+      { key: 'note', label: '抓取说明', kind: 'textarea', rows: 2, default: '' },
       { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
     ],
   },

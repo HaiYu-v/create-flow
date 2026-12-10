@@ -15,6 +15,7 @@ import JevJudgeNode from '@/nodes/integration/JevJudgeNode.vue'
 import JsonPreviewNode from '@/nodes/publish/JsonPreviewNode.vue'
 import MaterialAiNode from '@/nodes/media/MaterialAiNode.vue'
 import MaterialListNode from '@/nodes/media/MaterialListNode.vue'
+import MediaCaptureNode from '@/nodes/media/MediaCaptureNode.vue'
 import MemoryNode from '@/nodes/ai/MemoryNode.vue'
 import PreviewNode from '@/nodes/publish/PreviewNode.vue'
 import PromptTemplateNode from '@/nodes/core/PromptTemplateNode.vue'
@@ -62,6 +63,7 @@ export const canvasNodeTypes = {
   'video-editor': markRaw(VideoEditorNode),
   'video-download': markRaw(VideoDownloadNode),
   'video-read': markRaw(VideoReadNode),
+  'media-capture': markRaw(MediaCaptureNode),
   'subtitle-asr': markRaw(SubtitleAsrNode),
   'system-prompt': markRaw(SystemPromptNode),
   'tool-manager': markRaw(ToolManagerNode),

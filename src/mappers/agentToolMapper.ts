@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -36,6 +36,9 @@ export interface AgentToolEntry {
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
+  clipDurationSec?: number
+  clipMaxHeight?: number
+  clipWithAudio?: boolean
   webSearchConfig?: {
     baseUrl?: string
     apiKeyEnv?: string
@@ -716,11 +719,32 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
               ? 'audio-tts'
               : src.data.kind === 'video-read'
                 ? 'video-read'
-                : src.data.kind === 'subtitle-asr'
-                  ? 'subtitle-asr'
-                  : src.data.kind === 'jev-judge'
-                    ? 'jev-judge'
-                    : 'node'
+                : src.data.kind === 'media-capture'
+                  ? 'media-capture'
+                  : src.data.kind === 'subtitle-asr'
+                    ? 'subtitle-asr'
+                    : src.data.kind === 'jev-judge'
+                      ? 'jev-judge'
+                      : 'node'
+      const mediaCaptureExtra =
+        src.data.kind === 'media-capture'
+          ? {
+              timeoutSec:
+                Number.isFinite(Number(src.data.widgets?.timeoutSec)) && Number(src.data.widgets?.timeoutSec) >= 15
+                  ? Math.round(Number(src.data.widgets?.timeoutSec))
+                  : 60,
+              note: String(src.data.widgets?.note ?? ''),
+              clipDurationSec:
+                Number.isFinite(Number(src.data.widgets?.clipDurationSec)) && Number(src.data.widgets?.clipDurationSec) >= 1
+                  ? Math.round(Number(src.data.widgets?.clipDurationSec))
+                  : 15,
+              clipMaxHeight:
+                Number.isFinite(Number(src.data.widgets?.clipMaxHeight)) && Number(src.data.widgets?.clipMaxHeight) >= 0
+                  ? Math.round(Number(src.data.widgets?.clipMaxHeight))
+                  : 720,
+              clipWithAudio: src.data.widgets?.clipWithAudio !== false,
+            }
+          : {}
       entries.push({
         toolKind: resolvedToolKind,
         nodeId: src.id,
@@ -728,6 +752,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeKind: src.data.kind,
         ...(agentRelation ? { agentRelation } : {}),
         ...(usageNote ? { usageNote } : {}),
+        ...mediaCaptureExtra,
         description: srcDef?.description,
         inputPorts: srcDef?.inputs
           .filter((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')

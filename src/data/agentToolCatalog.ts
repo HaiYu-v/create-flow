@@ -101,6 +101,17 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'inspect_video_frame', label: '抽帧查看画面' },
     ],
   },
+  'media-capture': {
+    label: '图文抓取',
+    tools: [
+      { name: 'read_ego_guide', label: '读取浏览器指南' },
+      { name: 'run_ego_script', label: '执行浏览器脚本' },
+      { name: 'read_video_overview', label: '快速过视频选段' },
+      { name: 'inspect_video_frame', label: '单帧高清精看' },
+      { name: 'clip_local_video', label: '截取本地视频片段' },
+      { name: 'record_web_video', label: '录制网上视频片段' },
+    ],
+  },
   'subtitle-asr': {
     label: '语音转字幕',
     tools: [{ name: 'transcribe_subtitles', label: '音频/视频转字幕' }],

@@ -79,7 +79,7 @@ async function tryBinary(cmd: string, prefixArgs: string[], versionFlag: string)
   }
 }
 
-async function resolveYtDlp(): Promise<ResolvedBinary | null> {
+export async function resolveYtDlp(): Promise<ResolvedBinary | null> {
   if (cachedYtDlp !== undefined) return cachedYtDlp
   const candidates: ResolvedBinary[] = [
     { cmd: 'yt-dlp', prefixArgs: [] },

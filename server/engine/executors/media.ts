@@ -9,6 +9,7 @@ import {
   extractSingleVideoFrame,
   extractVideoContactSheets,
   formatTimecode,
+  type VideoReadDetail,
   type VideoReadMode,
   type VideoReadQuality,
 } from '../../runners/videoReadRunner'
@@ -214,6 +215,11 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       const model = buildLanguageModel(cfg, modelId, providerId, runId, step.id)
 
       const action = paramStr(step, '__action', 'overview')
+      const rawEgoTimeoutSec = Number(step.params?.timeoutSec)
+      const egoTimeoutMs =
+        Number.isFinite(rawEgoTimeoutSec) && rawEgoTimeoutSec >= 15
+          ? Math.min(300, Math.round(rawEgoTimeoutSec)) * 1000
+          : 60_000
       if (action === 'inspect-frame') {
         const tsSec = Math.max(0, Number(step.params?.__timestampSec ?? 0) || 0)
         const question =
@@ -225,6 +231,7 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
           videoSource,
           timestampSec: tsSec,
           width: 1260,
+          egoTimeoutMs,
           nodeTitle: step.title,
         })
         onStreamText?.(`已截取 ${frame.timeLabel} 单帧，正在调用视觉模型精看…`)
@@ -258,24 +265,42 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         }
       }
 
-      const qualityRaw = paramStr(step, 'quality', 'standard')
-      const quality: VideoReadQuality =
-        qualityRaw === 'low' || qualityRaw === 'high' ? qualityRaw : 'standard'
+      const qualityRaw = paramStr(step, 'quality', '')
+      const quality: VideoReadQuality | undefined =
+        qualityRaw === 'low' || qualityRaw === 'standard' || qualityRaw === 'high'
+          ? qualityRaw
+          : undefined
+      const detailRaw = paramStr(step, 'detail', '')
+      const detail: VideoReadDetail | undefined =
+        detailRaw === 'coarse' || detailRaw === 'standard' || detailRaw === 'fine'
+          ? detailRaw
+          : undefined
       const modeRaw = paramStr(step, 'mode', 'grid')
       const mode: VideoReadMode = modeRaw === 'scene' ? 'scene' : 'grid'
       const rawMaxSheets = Number(step.params?.maxSheets)
-      const maxSheets = Number.isFinite(rawMaxSheets) && rawMaxSheets >= 1 ? Math.min(20, Math.round(rawMaxSheets)) : 6
+      const maxSheets =
+        Number.isFinite(rawMaxSheets) && rawMaxSheets >= 1
+          ? Math.min(20, Math.round(rawMaxSheets))
+          : undefined
+      const rawStartSec = step.params?.__startSec !== undefined ? Number(step.params.__startSec) : undefined
+      const startSec = rawStartSec !== undefined && Number.isFinite(rawStartSec) && rawStartSec >= 0 ? rawStartSec : undefined
+      const rawEndSec = step.params?.__endSec !== undefined ? Number(step.params.__endSec) : undefined
+      const endSec = rawEndSec !== undefined && Number.isFinite(rawEndSec) && rawEndSec > 0 ? rawEndSec : undefined
       const userPrompt =
         (resolvedInputs.prompt ?? '').trim() ||
         paramStr(step, 'prompt') ||
         '请按时间线梳理这个视频的核心内容、画面变化、文字信息与重点总结。'
 
-      onStreamText?.('正在用 FFmpeg 提取关键帧并拼装宫格图…')
+      onStreamText?.('正在快速抽帧并拼装宫格图…')
       const extracted = await extractVideoContactSheets({
         videoSource,
+        startSec,
+        endSec,
+        detail,
         quality,
         mode,
         maxSheets,
+        egoTimeoutMs,
         nodeTitle: step.title,
       })
 
@@ -556,11 +581,31 @@ async function execMaterialSave(ctx: ExecutorContext): Promise<AutoExecuteResult
       }
 }
 
+async function execMediaCapture(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const action = paramStr(ctx.step, '__action', '')
+  // 当通过 Agent 读视频工具（overview / inspect-frame）子调用时，直接复用同质 execVideoRead
+  if (action === 'overview' || action === 'inspect-frame') {
+    return await execVideoRead(ctx)
+  }
+  const dur = Number(ctx.step.params?.clipDurationSec) || 15
+  const maxH = Number(ctx.step.params?.clipMaxHeight)
+  const resLabel = maxH === 0 ? '原画' : `${maxH || 720}p`
+  const audioLabel = ctx.step.params?.clipWithAudio === false ? '静音' : '保留原声'
+  const summary = `图文抓取技能已就绪（默认 ${dur}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
+  return {
+    handled: true,
+    outputs: { TEXT: summary },
+    previewText: summary,
+    logMessage: summary,
+  }
+}
+
 export const mediaExecutors: Record<string, NodeExecutor> = {
   'video-editor': execVideoEditor,
   'video-download': execVideoDownload,
   'subtitle-asr': execSubtitleAsr,
   'video-read': execVideoRead,
+  'media-capture': execMediaCapture,
   'wechat-ilink': execWechatIlink,
   'material-list': execMaterialList,
   'material-extract': execMaterialExtract,

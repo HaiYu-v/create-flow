@@ -746,7 +746,9 @@ export function buildMultimodalPayload(
     }
   }
 
-  const hasVideoReader = boundTools.some((t) => t.toolKind === 'video-read')
+  const hasVideoReader = boundTools.some(
+    (t) => t.toolKind === 'video-read' || t.toolKind === 'media-capture',
+  )
   const parts: string[] = []
   if (
     !baseMessage.trim() &&

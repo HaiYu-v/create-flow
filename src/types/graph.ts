@@ -28,6 +28,7 @@ export type NodeKind =
   | 'video-editor'
   | 'video-download'
   | 'video-read'
+  | 'media-capture'
   | 'subtitle-asr'
   | 'publish-kuaishou'
   | 'publish-xiaohongshu'
