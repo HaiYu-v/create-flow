@@ -712,7 +712,7 @@ export async function piRunAgent(opts: {
   const loopConfig = {
     model: opts.bundle.model,
     apiKey: opts.bundle.apiKey,
-    toolExecution: (opts.parallelTools !== false ? 'parallel' : 'sequential') as 'parallel' | 'sequential',
+    toolExecution: (opts.parallelTools ? 'parallel' : 'sequential') as 'parallel' | 'sequential',
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>

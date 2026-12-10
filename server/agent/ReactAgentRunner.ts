@@ -741,8 +741,8 @@ export class ReactAgentRunner {
       },
     })
 
-    // 并发子任务工具：默认开启（节点关闭并发开关时跳过）
-    if (this.ctx.parallelTools !== false) {
+    // 并发子任务工具：仅当节点开启「并发」开关时注册
+    if (this.ctx.parallelTools) {
       tools.run_subtasks = tool({
       description:
         '并发派发多个独立子任务并行执行并汇总结果。每个子任务拥有独立上下文，可直接使用当前已挂载的分镜、生图、记忆、素材预览、Python、命令行等工具；适用于批量编写分镜代码、批量分析/生成内容等互不依赖的并行工作（注意：不要用并发子任务同时操作同一个浏览器标签页）。',
@@ -1489,8 +1489,11 @@ export class ReactAgentRunner {
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
       this.requireJsonOutput ? REQUIRE_JSON_SYSTEM_RULE : '',
-      this.ctx.parallelTools !== false && Object.keys(this.builtTools).length > 0
-        ? '【并发与后台工具执行】1) 多个互不依赖的工具调用务必在同一轮一次性并发发出（底层自动并行执行），不要逐个串行等待；2) 耗时较长的工具可调用 `run_tool_background({ toolName, args, label? })` 挂到后台异步执行，立即返回不阻塞下一个工具，需要结果时调用 `check_background_tools` 查询或等待；3) 多条复杂独立任务可调用 `run_subtasks` 并发执行。'
+      Object.keys(this.builtTools).length > 0 && !this.disabledToolNames.has('run_tool_background')
+        ? '【后台工具执行】耗时较长的工具可调用 `run_tool_background({ toolName, args, label? })` 挂到后台异步执行，立即返回不阻塞下一个工具，需要结果时调用 `check_background_tools` 查询或等待。'
+        : '',
+      this.ctx.parallelTools && Object.keys(this.builtTools).length > 0
+        ? '【并发执行】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），不要逐个串行等待；多条复杂独立任务可调用 `run_subtasks` 并发执行。'
         : '',
     ].filter(Boolean)
 
@@ -1658,7 +1661,7 @@ export class ReactAgentRunner {
       ...input,
       tools,
       maxSteps: this.ctx.maxSteps ?? 200,
-      parallelTools: this.ctx.parallelTools !== false,
+      parallelTools: this.ctx.parallelTools === true,
       temperature: this.temperature,
       maxTokens: 4096,
       signal: this.ctx.abortSignal,
