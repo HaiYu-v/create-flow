@@ -309,7 +309,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  if (req.method === 'GET' && pathname === '/api/local-file') {
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/local-file') {
     const rawPath = url.searchParams.get('path') ?? ''
     const fullPath = resolveLocalFilePath(rawPath)
     if (!fullPath) {
@@ -324,6 +324,16 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     const mime = guessMimeType(fullPath)
     const range = req.headers.range
     setCors(res)
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(info.size),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+      })
+      res.end()
+      return true
+    }
     if (range) {
       const match = range.match(/bytes=(\d*)-(\d*)/)
       const start = match?.[1] ? Number(match[1]) : 0
@@ -340,7 +350,12 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         'Content-Length': String(end - start + 1),
         'Cache-Control': 'no-cache',
       })
-      createReadStream(fullPath, { start, end }).pipe(res)
+      const stream = createReadStream(fullPath, { start, end })
+      res.on('close', () => stream.destroy())
+      stream.on('error', () => {
+        if (!res.writableEnded) res.end()
+      })
+      stream.pipe(res)
       return true
     }
     res.writeHead(200, {
@@ -350,7 +365,12 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
       'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(fullPath))}`,
       'Cache-Control': 'no-cache',
     })
-    createReadStream(fullPath).pipe(res)
+    const stream = createReadStream(fullPath)
+    res.on('close', () => stream.destroy())
+    stream.on('error', () => {
+      if (!res.writableEnded) res.end()
+    })
+    stream.pipe(res)
     return true
   }
 

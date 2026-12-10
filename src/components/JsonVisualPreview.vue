@@ -83,11 +83,11 @@ function resolveMediaSrc(raw: string): string {
   if (!s) return s
   if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
   if (/^file:\/\/\//i.test(s)) {
-    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, ''))
+    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, '')).replace(/\\/g, '/')
     return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(localPath)}`
   }
   if (/^[a-zA-Z]:[\\/]/.test(s) || /^\/(?!api\/)[^\s]+\.[a-z0-9]{2,5}$/i.test(s)) {
-    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(s)}`
+    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(s.replace(/\\/g, '/'))}`
   }
   return s
 }
@@ -135,6 +135,16 @@ const showFieldPicker = ref(false)
 const brokenImages = ref<Record<string, boolean>>({})
 const brokenVideos = ref<Record<string, boolean>>({})
 const brokenAudios = ref<Record<string, boolean>>({})
+
+// 数据更新、后端地址变化或服务恢复在线时，自动清空失败缓存重新加载媒体
+watch(
+  () => [props.data, settings.normalizedUrl, settings.serverOnline] as const,
+  () => {
+    if (Object.keys(brokenImages.value).length > 0) brokenImages.value = {}
+    if (Object.keys(brokenVideos.value).length > 0) brokenVideos.value = {}
+    if (Object.keys(brokenAudios.value).length > 0) brokenAudios.value = {}
+  },
+)
 
 // Hover 400px image preview popover
 const hoverPreview = ref<{ url: string; style: Record<string, string> } | null>(null)
@@ -1439,7 +1449,7 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                       :src="resolveMediaSrc(vidUrl)"
                       muted
                       loop
-                      preload="auto"
+                      preload="metadata"
                       playsinline
                       class="block h-auto w-full cursor-zoom-in rounded-md bg-black"
                       @mousedown.stop
@@ -1454,15 +1464,23 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                       <span>视频</span>
                     </span>
                   </div>
-                  <a
-                    v-else
-                    :href="resolveMediaSrc(vidUrl)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="mono max-w-full truncate text-[9px] text-ui-400 hover:text-accent-hi"
-                  >
-                    视频加载失败（打开链接）
-                  </a>
+                  <div v-else class="flex items-center gap-1.5 text-[9px]">
+                    <button
+                      type="button"
+                      class="shrink-0 rounded bg-ui-850 px-1.5 py-0.5 text-ui-200 transition hover:bg-ui-750"
+                      @click.stop="delete brokenVideos[vidUrl]"
+                    >
+                      重试加载
+                    </button>
+                    <a
+                      :href="resolveMediaSrc(vidUrl)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="mono min-w-0 flex-1 truncate text-ui-400 hover:text-accent-hi"
+                    >
+                      打开链接
+                    </a>
+                  </div>
                 </template>
                 <span
                   v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
