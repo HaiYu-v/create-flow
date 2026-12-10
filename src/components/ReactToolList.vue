@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import {
+  Ban,
   BookOpen,
   Bot,
   Braces,
   Database,
   Eye,
-  EyeOff,
   Film,
   Globe,
   ImagePlus,
@@ -45,6 +45,7 @@ const props = withDefaults(
 )
 
 const open = ref(false)
+const excludePopoverToolId = ref<string | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
 
@@ -54,6 +55,7 @@ function onOutsidePointerDown(ev: PointerEvent) {
   if (!target) return
   if (triggerRef.value?.contains(target)) return
   if (contentRef.value?.contains(target)) return
+  if (target.closest('.task-exclude-popover')) return
   // 兼容弹窗标题区（在 .ant-popover 内但不在 #content 内）
   const popoverEl = contentRef.value?.closest('.ant-popover')
   if (popoverEl?.contains(target)) return
@@ -62,6 +64,10 @@ function onOutsidePointerDown(ev: PointerEvent) {
 
 function onEscapeKey(ev: KeyboardEvent) {
   if (ev.key === 'Escape' && open.value) {
+    if (excludePopoverToolId.value) {
+      excludePopoverToolId.value = null
+      return
+    }
     open.value = false
   }
 }
@@ -71,6 +77,7 @@ watch(open, (isOpen) => {
     window.addEventListener('pointerdown', onOutsidePointerDown, true)
     window.addEventListener('keydown', onEscapeKey, true)
   } else {
+    excludePopoverToolId.value = null
     window.removeEventListener('pointerdown', onOutsidePointerDown, true)
     window.removeEventListener('keydown', onEscapeKey, true)
   }
@@ -220,6 +227,58 @@ function onNoteUpdate(toolId: string, value: string) {
                   <SlidersHorizontal :size="10" />
                   <span>管理</span>
                 </button>
+                <!-- 任务列表：禁止获取的任务输入字段浮窗 -->
+                <a-popover
+                  v-if="t.kind === 'task-list' && setTaskExcludeInputFields"
+                  :open="excludePopoverToolId === t.id"
+                  trigger="click"
+                  placement="bottomRight"
+                  overlay-class-name="task-exclude-popover"
+                  @update:open="(v: boolean) => (excludePopoverToolId = v ? t.id : null)"
+                >
+                  <template #title>
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <span>禁止获取的任务输入字段</span>
+                      <button
+                        v-if="getTaskExcludeInputFields?.(t.id)?.trim()"
+                        type="button"
+                        class="text-[10px] text-ui-400 transition hover:text-ui-100"
+                        @click.stop="setTaskExcludeInputFields?.(t.id, '')"
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </template>
+                  <template #content>
+                    <div class="nodrag nopan w-[240px]" @mousedown.stop @wheel.stop>
+                      <a-textarea
+                        size="small"
+                        :rows="3"
+                        :value="getTaskExcludeInputFields?.(t.id) ?? ''"
+                        placeholder="逗号或换行分隔，如 body, meta.token（填 * 屏蔽全部）"
+                        spellcheck="false"
+                        @update:value="(v: string) => setTaskExcludeInputFields?.(t.id, v)"
+                      />
+                    </div>
+                  </template>
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded-md transition"
+                    :class="
+                      getTaskExcludeInputFields?.(t.id)?.trim()
+                        ? 'bg-rose-500/20 text-rose-300'
+                        : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                    "
+                    :title="
+                      getTaskExcludeInputFields?.(t.id)?.trim()
+                        ? `已禁止获取输入字段：${getTaskExcludeInputFields(t.id).trim()}`
+                        : '禁止获取任务输入的某些字段'
+                    "
+                    @click.stop
+                  >
+                    <Ban :size="11.5" />
+                  </button>
+                </a-popover>
                 <button
                   v-if="supportsReadOnlyToggle(t.kind) && setToolReadOnly"
                   type="button"
@@ -248,28 +307,6 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
               </div>
             </div>
-
-            <!-- 任务列表：禁止获取的任务输入字段（逗号分隔，支持点路径） -->
-            <a-input
-              v-if="t.kind === 'task-list' && setTaskExcludeInputFields"
-              size="small"
-              :value="getTaskExcludeInputFields?.(t.id) ?? ''"
-              placeholder="禁止获取的输入字段（逗号分隔，如 body, meta.token）"
-              spellcheck="false"
-              @update:value="(v: string) => setTaskExcludeInputFields?.(t.id, v)"
-            >
-              <template #prefix>
-                <span
-                  class="flex items-center justify-center"
-                  :class="
-                    getTaskExcludeInputFields?.(t.id)?.trim() ? 'text-amber-300' : 'text-ui-500'
-                  "
-                  title="禁止获取的任务输入 (input_data) 字段"
-                >
-                  <EyeOff :size="11" />
-                </span>
-              </template>
-            </a-input>
 
             <a-input
               size="small"
