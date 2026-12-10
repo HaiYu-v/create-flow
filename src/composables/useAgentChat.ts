@@ -790,6 +790,25 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeAbortController = controller
     scrollToBottom(true)
 
+    // 若当前节点已在计划表中（哪怕之前为「完成」态），收到/发送新消息时立刻变回「进行中」
+    const goalTreeStore = useGoalTaskTreeStore()
+    const hintedGoalSid = String(opts.subAgentParams?.__goalSessionId ?? '').trim()
+    const matchedTreeNode = opts.goalTreeNodeId
+      ? goalTreeStore.nodes.find((n) => n.id === opts.goalTreeNodeId)
+      : (hintedGoalSid
+          ? [...goalTreeStore.nodesForSession(hintedGoalSid)]
+              .reverse()
+              .find((n) => n.toNodeId === props.nodeId)
+          : undefined) ??
+        [...goalTreeStore.nodes].reverse().find((n) => n.toNodeId === props.nodeId)
+    const effectiveTreeNodeId = opts.goalTreeNodeId || matchedTreeNode?.id
+    if (effectiveTreeNodeId) {
+      void goalTreeStore.reportNodeUpdate(settings.normalizedUrl, {
+        id: effectiveTreeNodeId,
+        status: 'running',
+      })
+    }
+
     try {
       const boundTools = enrichBoundTools(
         extractBoundToolsForNode(graph.nodes, graph.edges, props.nodeId),
@@ -916,9 +935,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       finishRunningStates('done')
       scrollToBottom(true)
 
-      if (opts.goalTreeNodeId && !controller.signal.aborted) {
-        void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
-          id: opts.goalTreeNodeId,
+      if (effectiveTreeNodeId && !controller.signal.aborted) {
+        void goalTreeStore.reportNodeUpdate(settings.normalizedUrl, {
+          id: effectiveTreeNodeId,
           status: 'done',
           reply: newVersion.content || '（已完成）',
         })
@@ -976,9 +995,9 @@ export function useAgentChat(props: UseAgentChatProps) {
           }
         }
         finishRunningStates('idle')
-        if (opts.goalTreeNodeId) {
-          void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
-            id: opts.goalTreeNodeId,
+        if (effectiveTreeNodeId) {
+          void goalTreeStore.reportNodeUpdate(settings.normalizedUrl, {
+            id: effectiveTreeNodeId,
             status: 'cancelled',
             reply: '（用户手动打断）',
           })
@@ -994,9 +1013,9 @@ export function useAgentChat(props: UseAgentChatProps) {
         .filter(Boolean)
       const msg = err instanceof Error ? err.message : String(err)
       finishRunningStates('error', msg)
-      if (opts.goalTreeNodeId) {
-        void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
-          id: opts.goalTreeNodeId,
+      if (effectiveTreeNodeId) {
+        void goalTreeStore.reportNodeUpdate(settings.normalizedUrl, {
+          id: effectiveTreeNodeId,
           status: 'error',
           reply: msg,
         })
