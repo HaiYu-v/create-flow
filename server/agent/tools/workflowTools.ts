@@ -1097,6 +1097,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           : ''
 
         if (isSubAgent) {
+          if (!dispatchedSummary) {
+            return {
+              ok: false,
+              error:
+                '向子智能体委派任务时 inputs 不能为空！首次派发请原样传入完整计划内容（如 { prompt: "完整计划原文" }）；后续巡检仅在计划表存在失败/未正常完成任务时，传入需要重新触发的具体节点情况。',
+            }
+          }
           host.pushLog(
             `[子智能体] 向「${target.name}」发送任务消息${logSnippet ? `：${logSnippet}` : ''}`,
           )
@@ -1110,7 +1117,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             fromName: parentName,
             toNodeId: target.nodeId,
             toName: target.name,
-            task: dispatchedSummary || '执行任务',
+            task: dispatchedSummary,
           })
           const isChatUiSubAgent =
             target.nodeKind === 'chat-agent' ||
@@ -1121,9 +1128,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           // 对带聊天输入框的子智能体（且前端画布在线），直接通过与用户发消息完全相同的 sendMessage 触发，
           // 这样子智能体输入框立刻显示「停止」按钮，随时可打断，且被打断后绝不向父节点汇报
           if (isChatUiSubAgent && hasLiveEventClients()) {
-            const dispatchedMsg = dispatchedSummary
-              ? `[父节点「${parentName}」委派任务]\n\n${dispatchedSummary}`
-              : `[父节点「${parentName}」委派任务]\n\n请开始执行任务。`
+            const dispatchedMsg = `[父节点「${parentName}」委派任务]\n\n${dispatchedSummary}`
             broadcastLivePatches([
               {
                 nodeId: target.nodeId,

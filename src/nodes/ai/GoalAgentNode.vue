@@ -243,13 +243,19 @@ function buildGoalExtraPayload() {
 }
 
 function triggerPatrolCheck(manual = false) {
-  if (!manual && task.anyRunning) {
-    lastCheckNote.value = '有节点运行中，跳过本轮巡检'
+  const nodes = currentTreeNodes.value
+  const hasRunningTreeTask = nodes.some(
+    (n) => n.status === 'running' || n.status === 'waiting_children',
+  )
+  if (!manual && (task.anyRunning || hasRunningTreeTask)) {
+    lastCheckNote.value = hasRunningTreeTask
+      ? '计划表中有任务进行中，跳过本轮巡检'
+      : '有节点运行中，跳过本轮巡检'
     return
   }
   if (!manual) {
     const curSig = currentTreeSignature.value
-    if (curSig === lastSignature && currentTreeNodes.value.length > 0) {
+    if (curSig === lastSignature && nodes.length > 0) {
       stagnantCount += 1
       if (stagnantCount >= maxStagnantChecks.value) {
         goalActive.value = false
@@ -268,14 +274,46 @@ function triggerPatrolCheck(manual = false) {
   }
 
   const g = goalText.value.trim()
-  const patrolMsg = [
-    manual ? '[手动巡检]' : '[定时巡检]',
-    '当前画布所有节点均已空闲。请作为纯监工查看当前任务树，不要自行安排或改写计划：',
-    g ? `计划原文：\n${g}` : '（请以当前会话里用户给出的计划原文为准）',
-    '1. 若尚未把计划原文告知对应子智能体，请原样不做改变地转发告知；',
-    '2. 若任务树上某个节点没有结果或执行失败，请把该节点情况通知对应子智能体，并明确要求它再次派遣该执行失败/没有结果的智能体重新执行；',
-    '3. 若目标已全部完成请调用 finish_goal；若持续阻塞需人工处理请调用 pause_goal。',
-  ].join('\n')
+  let patrolMsg: string
+
+  if (nodes.length === 0) {
+    // 首次派发：只发计划原文，一字不改
+    patrolMsg = [
+      manual ? '[首次启动]' : '[首次巡检]',
+      '当前计划表为空，尚未开始执行。请将以下计划原文**一字不改**地转发给对应子智能体（调用 call_node_tool 时必须在 inputs 中传入完整计划原文，严禁空传）：',
+      g ? g : '（请以当前会话里用户给出的计划原文为准）',
+    ].join('\n\n')
+  } else {
+    // 后续巡检：只发计划表与未正常完成项，不重发整段计划，不瞎催已完成任务
+    const abnormal = nodes.filter(
+      (n) =>
+        n.status === 'error' ||
+        n.status === 'cancelled' ||
+        (n.status === 'done' && !n.reply?.trim()),
+    )
+    const planLines = nodes.map(
+      (n) =>
+        `- [${statusMeta(n.status).label}] ${n.fromName} → ${n.toName}${n.reply ? `（已回复）` : '（无回复）'}`,
+    )
+    if (abnormal.length > 0) {
+      const abnormalLines = abnormal.map(
+        (n) =>
+          `- [${statusMeta(n.status).label}] ${n.fromName} → ${n.toName}（${n.reply ? n.reply.slice(0, 80) : '无回复'}）`,
+      )
+      patrolMsg = [
+        manual ? '[手动巡检]' : '[定时巡检]',
+        '当前计划表如下：\n' + planLines.join('\n'),
+        '以下任务未正常完成，需要重新触发：\n' + abnormalLines.join('\n'),
+        '请将上述未正常完成的计划表情况发给对应子智能体要求重新触发（严禁空传 inputs）；不要修改原计划，也不要重派已正常完成的任务。',
+      ].join('\n\n')
+    } else {
+      patrolMsg = [
+        manual ? '[手动巡检]' : '[定时巡检]',
+        '当前计划表所有任务均已正常完成且有回复：\n' + planLines.join('\n'),
+        '严禁无故再次向子智能体发消息！请直接根据已有结果判断目标是否达成：已达成请立即调用 finish_goal 结束监工；若持续阻塞需人工介入请调用 pause_goal。',
+      ].join('\n\n')
+    }
+  }
 
   lastCheckNote.value = manual ? '已发起手动巡检' : '已发起定时巡检'
   triggerFrontendAgentMessage(props.id, patrolMsg)
