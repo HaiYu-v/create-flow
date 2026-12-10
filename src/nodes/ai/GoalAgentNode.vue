@@ -329,7 +329,12 @@ function stopTimer() {
 
 watch(goalActive, (active) => {
   if (active) startTimer()
-  else stopTimer()
+  else {
+    stopTimer()
+    if (goalStatus.value === 'paused' && !lastCheckNote.value.includes('暂停')) {
+      lastCheckNote.value = '已停止监工'
+    }
+  }
 })
 
 watch(checkIntervalSec, (sec) => {

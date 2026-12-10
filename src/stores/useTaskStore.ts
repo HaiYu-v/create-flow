@@ -68,6 +68,13 @@ export const useTaskStore = defineStore('task', () => {
       useGraphStore().nodes.some((n) => n.data.state === 'running'),
   )
 
+  /** 是否有「目标」节点正处于定时监工中 */
+  const hasActiveGoalSupervisor = computed(() =>
+    useGraphStore().nodes.some(
+      (n) => n.data.kind === 'goal-agent' && n.data.widgets?.goalActive === true,
+    ),
+  )
+
   const statusLabel = computed(() => {
     if (anyRunning.value) {
       return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '运行中'
@@ -112,9 +119,10 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function cancel() {
-    if (!anyRunning.value) return
+    if (!anyRunning.value && !hasActiveGoalSupervisor.value) return
     const currentId = taskId.value
     const settings = useSettingsStore()
+    const graph = useGraphStore()
     closeStream()
     runToken += 1
     if (currentId) {
@@ -124,7 +132,16 @@ export const useTaskStore = defineStore('task', () => {
     stopAllFrontendAgentChats()
     void fetch(`${settings.normalizedUrl}/api/agent/cancel-all`, { method: 'POST' }).catch(() => {})
     bgRunningNodeIds.clear()
-    useGraphStore().stopRunningState()
+    // 同步停止所有处于监工状态的「目标」组件
+    for (const node of graph.nodes) {
+      if (node.data.kind === 'goal-agent' && node.data.widgets?.goalActive === true) {
+        graph.updateWidget(node.id, 'goalActive', false)
+        if (node.data.widgets?.goalStatus === 'supervising') {
+          graph.updateWidget(node.id, 'goalStatus', 'paused')
+        }
+      }
+    }
+    graph.stopRunningState()
     status.value = 'idle'
     activeNodeId.value = null
     progress.value = 0
@@ -743,6 +760,7 @@ export const useTaskStore = defineStore('task', () => {
     elapsed,
     waitingCount,
     anyRunning,
+    hasActiveGoalSupervisor,
     statusLabel,
     log,
     run,
