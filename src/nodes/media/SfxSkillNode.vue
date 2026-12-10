@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Music } from '@lucide/vue'
+import BaseNode from '@/nodes/core/BaseNode.vue'
+import { useGraphStore } from '@/stores/useGraphStore'
+import type { GraphNodeData } from '@/types/graph'
+
+const props = defineProps<{
+  id: string
+  data: GraphNodeData
+  selected?: boolean
+}>()
+
+const graph = useGraphStore()
+
+const defaultBgmSec = computed({
+  get: () => {
+    const n = Number(props.data.widgets.defaultBgmSec)
+    return Number.isFinite(n) && n >= 5 ? Math.min(120, Math.round(n)) : 30
+  },
+  set: (v: number) => {
+    const n = Number(v)
+    const clamped = Number.isFinite(n) ? Math.max(5, Math.min(120, Math.round(n))) : 30
+    graph.updateWidget(props.id, 'defaultBgmSec', clamped)
+  },
+})
+
+const note = computed({
+  get: () => String(props.data.widgets.note ?? ''),
+  set: (v: string) => graph.updateWidget(props.id, 'note', v),
+})
+</script>
+
+<template>
+  <BaseNode :id="id" :data="data" :selected="selected">
+    <template #widgets>
+      <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
+        <!-- 顶部沙箱标识与默认 BGM 时长 -->
+        <div class="flex items-center justify-between gap-2 rounded-lg bg-ui-950/75 px-2 py-1.5">
+          <div class="flex items-center gap-1.5 text-[10px] text-fuchsia-300">
+            <span class="flex items-center justify-center">
+              <Music :size="11" />
+            </span>
+            <span>SFX / BGM 沙箱</span>
+          </div>
+          <div class="flex items-center gap-1 text-[10px] text-ui-400" title="默认 BGM 时长（上限 120 秒）">
+            <span class="text-ui-500">BGM</span>
+            <input
+              type="number"
+              min="5"
+              max="120"
+              step="5"
+              :value="defaultBgmSec"
+              class="field mono h-[20px] w-[42px] rounded px-1 text-center text-[10px] text-ui-200"
+              @change="defaultBgmSec = Number(($event.target as HTMLInputElement).value)"
+            />
+            <span class="text-ui-500">秒</span>
+          </div>
+        </div>
+
+        <!-- 风格偏好说明 -->
+        <a-textarea
+          v-model:value="note"
+          :auto-size="{ minRows: 2, maxRows: 3 }"
+          size="small"
+          placeholder="音效/BGM 偏好（可选，如轻快科技感、低音量铺底…）"
+          class="rounded-lg text-[10.5px]"
+          @wheel.stop
+        />
+      </div>
+    </template>
+  </BaseNode>
+</template>

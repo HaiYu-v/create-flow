@@ -368,7 +368,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -404,6 +404,7 @@ export interface AgentToolRecord {
   clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
+  defaultBgmSec?: number
   webSearchConfig?: {
     baseUrl?: string
     apiKeyEnv?: string
@@ -623,6 +624,13 @@ export interface AgentToolHost {
     name: string
     usageNote?: string
     timeoutMs: number
+    note: string
+  }>
+  readonly sfxTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    defaultBgmSec: number
     note: string
   }>
   readonly subtitleAsrTools: Array<{

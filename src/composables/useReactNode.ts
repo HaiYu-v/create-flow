@@ -201,7 +201,7 @@ export function useReactNode(
     if (kind === 'chat-agent') return 'bg-indigo-500/15 text-indigo-300'
     if (NODE_DEFS[kind]?.isAgentBased) return 'bg-violet-500/15 text-violet-300'
     if (kind === 'jev-judge') return 'bg-emerald-500/15 text-emerald-300'
-    if (kind === 'text-to-image') return 'bg-fuchsia-500/15 text-fuchsia-300'
+    if (kind === 'text-to-image' || kind === 'sfx-skill') return 'bg-fuchsia-500/15 text-fuchsia-300'
     if (kind === 'text-to-audio') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {
       return 'bg-orange-500/15 text-orange-300'

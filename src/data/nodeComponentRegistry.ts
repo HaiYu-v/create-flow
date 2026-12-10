@@ -24,6 +24,7 @@ import PublishNode from '@/nodes/publish/PublishNode.vue'
 import PythonScriptsNode from '@/nodes/integration/PythonScriptsNode.vue'
 import SaveFileNode from '@/nodes/core/SaveFileNode.vue'
 import SearchWorkNode from '@/nodes/publish/SearchWorkNode.vue'
+import SfxSkillNode from '@/nodes/media/SfxSkillNode.vue'
 import ShellCliNode from '@/nodes/integration/ShellCliNode.vue'
 import SkillRefNode from '@/nodes/ai/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/ai/SmartAgentNode.vue'
@@ -66,6 +67,7 @@ export const canvasNodeTypes = {
   'video-read': markRaw(VideoReadNode),
   'media-capture': markRaw(MediaCaptureNode),
   'ffmpeg-skill': markRaw(FfmpegSkillNode),
+  'sfx-skill': markRaw(SfxSkillNode),
   'subtitle-asr': markRaw(SubtitleAsrNode),
   'system-prompt': markRaw(SystemPromptNode),
   'tool-manager': markRaw(ToolManagerNode),

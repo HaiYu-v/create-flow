@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -41,6 +41,7 @@ export interface AgentToolEntry {
   clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
+  defaultBgmSec?: number
   webSearchConfig?: {
     baseUrl?: string
     apiKeyEnv?: string
@@ -452,6 +453,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 15 ? Math.min(600, Math.round(rawTimeout)) : 300,
+          note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'sfx-skill') {
+        const rawBgm = Number(src.data.widgets?.defaultBgmSec)
+        entries.push({
+          toolKind: 'sfx-skill',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          defaultBgmSec: Number.isFinite(rawBgm) && rawBgm >= 5 ? Math.min(120, Math.round(rawBgm)) : 30,
           note: String(src.data.widgets?.note ?? ''),
           forwardedInputs: {},
         })

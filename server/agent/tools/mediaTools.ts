@@ -9,6 +9,12 @@ import {
   type JevEvalOptions,
   type JevMode,
 } from '../../engine/executors/jev'
+import {
+  BGM_STYLES,
+  generateSandboxedBgm,
+  generateSandboxedSfx,
+  SFX_PRESETS,
+} from '../../runners/audioSynthRunner'
 import { runSandboxedFfmpeg, runSandboxedFfprobe } from '../../runners/ffmpegSandboxRunner'
 import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
@@ -715,6 +721,119 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           return { ok: true, ...res }
         } catch (err) {
           host.updateLastLog(`[FFmpeg] 执行失败`)
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+  }
+
+  // 2.12d Sandboxed SFX & BGM offline synthesizer tools (zero shell, zero network, structured media-dir output)
+  if (host.sfxTools.length > 0) {
+    const resolveSfxTool = (toolName?: string) =>
+      (toolName ? host.sfxTools.find((t) => t.name === toolName) : undefined) ??
+      host.sfxTools[0]
+
+    tools.generate_sfx = tool({
+      description:
+        '【SFX 沙箱】纯离线程序化合成转场与强调音效 WAV（零联网、零 Shell），自动按统一素材命名规则落盘到素材目录。支持预设：whoosh(转场呼啸)、pop(弹出)、chime(重点叮声)、click(轻点)、riser(悬念推进)、success(完成)、impact(重音)、typing(打字)。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('SFX 音效节点名称；仅连接 1 个时可省略'),
+        preset: z
+          .enum(SFX_PRESETS as unknown as [string, ...string[]])
+          .describe('音效预设：whoosh / pop / chime / click / riser / success / impact / typing'),
+        durationSec: z.number().min(0.1).optional().describe('可选时长（秒，上限 4 秒，超限直接报错）'),
+        volume: z.number().min(0.1).max(1).optional().describe('音量（0.1~1，默认 0.85）'),
+        outputFilename: z.string().optional().describe('输出文件名（如 转场呼啸.wav；自动规范化为 .wav）'),
+        dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
+        batchTimestamp: z.string().optional().describe('可选：yyyy-mm-dd~HH-mm-ss，同批次复用目录'),
+      }),
+      execute: async ({ toolName, preset, durationSec, volume, outputFilename, dataFlow, batchTimestamp }) => {
+        const target = resolveSfxTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「SFX 音效」节点' }
+        const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
+        const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
+        const compId = host.ctx.step.id || 'node'
+        host.pushLog(`[SFX] 正在合成音效（${preset}）…`)
+        try {
+          const res = await generateSandboxedSfx({
+            preset,
+            durationSec,
+            volume,
+            outputFilename,
+            workflowName: wf,
+            dataFlow: dataFlow?.trim() || undefined,
+            componentName: compName,
+            componentId: compId,
+            batchTimestamp: batchTimestamp?.trim() || undefined,
+          })
+          host.updateLastLog(
+            `[SFX] 音效已生成：${res.relativePath}（${res.durationSec}s / ${(res.sizeBytes / 1024).toFixed(1)} KB）`,
+          )
+          return { ok: true, ...res }
+        } catch (err) {
+          host.updateLastLog(`[SFX] 音效合成失败`)
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
+    })
+
+    tools.generate_bgm = tool({
+      description:
+        '【SFX 沙箱】纯离线程序化合成背景音乐 BGM（WAV，零联网、零 Shell、自带淡入淡出），自动按统一素材命名规则落盘到素材目录。支持风格：lofi(柔和解说)、tech(科技感)、ambient(空灵氛围)、upbeat(轻快种草)、cinematic(大气史诗)、suspense(悬疑紧张)。',
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('SFX 音效节点名称；仅连接 1 个时可省略'),
+        style: z
+          .enum(BGM_STYLES as unknown as [string, ...string[]])
+          .describe('BGM 风格：lofi / tech / ambient / upbeat / cinematic / suspense'),
+        durationSec: z.number().min(5).optional().describe('时长（秒，5~120 秒，超限直接报错；不传默认用节点配置）'),
+        bpm: z.number().min(60).max(160).optional().describe('可选节奏速度 BPM（60~160）'),
+        volume: z.number().min(0.1).max(1).optional().describe('音量（0.1~1，默认 0.75）'),
+        fadeInSec: z.number().min(0).max(10).optional().describe('淡入时长（秒，默认 1.2）'),
+        fadeOutSec: z.number().min(0).max(15).optional().describe('淡出时长（秒，默认 1.8）'),
+        outputFilename: z.string().optional().describe('输出文件名（如 背景音乐_lofi.wav；自动规范化为 .wav）'),
+        dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
+        batchTimestamp: z.string().optional().describe('可选：yyyy-mm-dd~HH-mm-ss，同批次复用目录'),
+      }),
+      execute: async ({
+        toolName,
+        style,
+        durationSec,
+        bpm,
+        volume,
+        fadeInSec,
+        fadeOutSec,
+        outputFilename,
+        dataFlow,
+        batchTimestamp,
+      }) => {
+        const target = resolveSfxTool(toolName)
+        if (!target) return { ok: false, error: '未找到已连入的「SFX 音效」节点' }
+        const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
+        const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
+        const compId = host.ctx.step.id || 'node'
+        const dur = durationSec ?? target.defaultBgmSec
+        host.pushLog(`[SFX] 正在合成 ${style} 风格 BGM（${dur}s）…`)
+        try {
+          const res = await generateSandboxedBgm({
+            style,
+            durationSec: dur,
+            bpm,
+            volume,
+            fadeInSec,
+            fadeOutSec,
+            outputFilename,
+            workflowName: wf,
+            dataFlow: dataFlow?.trim() || undefined,
+            componentName: compName,
+            componentId: compId,
+            batchTimestamp: batchTimestamp?.trim() || undefined,
+          })
+          host.updateLastLog(
+            `[SFX] BGM 已生成：${res.relativePath}（${res.durationSec}s / ${res.bpm} BPM / ${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB）`,
+          )
+          return { ok: true, ...res }
+        } catch (err) {
+          host.updateLastLog(`[SFX] BGM 合成失败`)
           return { ok: false, error: err instanceof Error ? err.message : String(err) }
         }
       },

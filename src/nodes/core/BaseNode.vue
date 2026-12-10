@@ -49,6 +49,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'ego-skill': { w: 240, h: 148 },
   'media-capture': { w: 300, h: 196 },
   'ffmpeg-skill': { w: 256, h: 148 },
+  'sfx-skill': { w: 256, h: 148 },
   agent: { w: 300, h: 210 },
   'chat-agent': { w: 380, h: 360 },
   'agent-memory': { w: 260, h: 190 },

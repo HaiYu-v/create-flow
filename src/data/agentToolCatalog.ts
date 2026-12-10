@@ -119,6 +119,13 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'run_ffmpeg', label: '安全执行 FFmpeg' },
     ],
   },
+  'sfx-skill': {
+    label: 'SFX 音效',
+    tools: [
+      { name: 'generate_sfx', label: '生成转场音效 (SFX)' },
+      { name: 'generate_bgm', label: '生成背景音乐 (BGM)' },
+    ],
+  },
   'subtitle-asr': {
     label: '语音转字幕',
     tools: [{ name: 'transcribe_subtitles', label: '音频/视频转字幕' }],

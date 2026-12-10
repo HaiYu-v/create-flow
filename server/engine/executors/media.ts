@@ -621,6 +621,17 @@ async function execFfmpegSkill(ctx: ExecutorContext): Promise<AutoExecuteResult>
   }
 }
 
+async function execSfxSkill(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const defaultBgmSec = Math.min(120, Math.max(5, Number(ctx.step.params?.defaultBgmSec) || 30))
+  const summary = `SFX / BGM 离线沙箱技能已就绪（默认 BGM ${defaultBgmSec}s，零联网/零 Shell），请连入智能体工具端口使用`
+  return {
+    handled: true,
+    outputs: { TEXT: summary },
+    previewText: summary,
+    logMessage: summary,
+  }
+}
+
 export const mediaExecutors: Record<string, NodeExecutor> = {
   'video-editor': execVideoEditor,
   'video-download': execVideoDownload,
@@ -628,6 +639,7 @@ export const mediaExecutors: Record<string, NodeExecutor> = {
   'video-read': execVideoRead,
   'media-capture': execMediaCapture,
   'ffmpeg-skill': execFfmpegSkill,
+  'sfx-skill': execSfxSkill,
   'wechat-ilink': execWechatIlink,
   'material-list': execMaterialList,
   'material-extract': execMaterialExtract,

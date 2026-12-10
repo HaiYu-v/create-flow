@@ -139,6 +139,13 @@ export class ReactAgentRunner {
     timeoutMs: number
     note: string
   }> = []
+  protected readonly sfxTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    defaultBgmSec: number
+    note: string
+  }> = []
   protected readonly subtitleAsrTools: Array<{
     nodeId: string
     name: string
@@ -356,6 +363,18 @@ export class ReactAgentRunner {
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
           timeoutMs: sec * 1000,
+          note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'sfx-skill') {
+        const bgmSec =
+          typeof t.defaultBgmSec === 'number' && t.defaultBgmSec >= 5
+            ? Math.min(120, Math.round(t.defaultBgmSec))
+            : 30
+        this.sfxTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          defaultBgmSec: bgmSec,
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'web-search') {
@@ -663,6 +682,7 @@ export class ReactAgentRunner {
       videoReadTools: this.videoReadTools,
       mediaCaptureTools: this.mediaCaptureTools,
       ffmpegTools: this.ffmpegTools,
+      sfxTools: this.sfxTools,
       subtitleAsrTools: this.subtitleAsrTools,
       jevJudgeTools: this.jevJudgeTools,
       kbTools: this.kbTools,
@@ -1388,6 +1408,17 @@ export class ReactAgentRunner {
         ff.usageNote ? `- **使用备注**：${ff.usageNote}` : '',
         `- **探测信息**：\`ffprobe_media({ inputPath })\` 查看时长、分辨率、帧率、编码与音轨。`,
         `- **执行裁剪/处理**：\`run_ffmpeg({ inputs: [...], inputArgs?, args: [...], outputFilename, dataFlow?, batchTimestamp? })\`（不要在 \`args\` 中传 \`-i\` 或输出路径，由沙箱自动拼接与落盘）。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const sfx of this.sfxTools) {
+      const details = [
+        `### SFX 音效与 BGM 沙箱技能 · ${sfx.name}`,
+        `- 纯离线内存合成 WAV（零联网、零 Shell、零外部路径访问；默认 BGM 时长 \`${sfx.defaultBgmSec}s\`，上限 120s），产出自动按素材命名规则存入素材目录。`,
+        sfx.note ? `- **风格偏好**：${sfx.note}` : '',
+        sfx.usageNote ? `- **使用备注**：${sfx.usageNote}` : '',
+        `- **生成音效**：\`generate_sfx({ preset: "whoosh"|"pop"|"chime"|"click"|"riser"|"success"|"impact"|"typing", durationSec?, volume?, outputFilename?, dataFlow?, batchTimestamp? })\``,
+        `- **生成 BGM**：\`generate_bgm({ style: "lofi"|"tech"|"ambient"|"upbeat"|"cinematic"|"suspense", durationSec?, bpm?, volume?, fadeInSec?, fadeOutSec?, outputFilename?, dataFlow?, batchTimestamp? })\``,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

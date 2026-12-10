@@ -6,6 +6,7 @@ import {
   Film,
   FolderOpen,
   FolderPlus,
+  Music,
   ScanEye,
   Scissors,
 } from '@lucide/vue'
@@ -171,6 +172,24 @@ export const MEDIA_NODE_DEFS = {
     widgets: [
       { key: 'timeoutSec', label: '单步超时(秒)', kind: 'number', default: 300, min: 15, max: 600, step: 30 },
       { key: 'note', label: '处理偏好', kind: 'textarea', rows: 2, default: '' },
+    ],
+  },
+  'sfx-skill': {
+    kind: 'sfx-skill',
+    title: 'SFX 音效',
+    typeName: 'SfxSkill',
+    category: 'generate',
+    icon: Music,
+    description:
+      '纯离线沙箱 SFX / BGM 合成技能：连入智能体工具口后，纯内存合成转场音效与背景音乐（零联网、零 Shell、零外部路径访问），产出 WAV 自动按素材命名规则存入素材目录。',
+    width: 276,
+    inputs: [],
+    outputs: [
+      { id: 'SFX', label: 'SFX 工具', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'defaultBgmSec', label: '默认 BGM 时长(秒)', kind: 'number', default: 30, min: 5, max: 120, step: 5 },
+      { key: 'note', label: '风格偏好', kind: 'textarea', rows: 2, default: '' },
     ],
   },
   'subtitle-asr': {

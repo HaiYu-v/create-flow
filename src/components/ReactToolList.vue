@@ -111,6 +111,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'video-read') return '读视频'
   if (kind === 'media-capture') return '视图抓取'
   if (kind === 'ffmpeg-skill') return 'FFmpeg'
+  if (kind === 'sfx-skill') return 'SFX'
   if (kind === 'jev-judge') return 'Jev'
   return '节点'
 }
@@ -162,7 +163,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <Bot v-if="t.kind === 'agent'" :size="9" />
                   <MessageSquare v-else-if="t.kind === 'chat-agent'" :size="9" />
                   <ImagePlus v-else-if="t.kind === 'text-to-image'" :size="9" />
-                  <Volume2 v-else-if="t.kind === 'text-to-audio'" :size="9" />
+                  <Volume2 v-else-if="t.kind === 'text-to-audio' || t.kind === 'sfx-skill'" :size="9" />
                   <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
                   <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
                   <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli'" :size="9" />

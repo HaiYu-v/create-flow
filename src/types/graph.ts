@@ -30,6 +30,7 @@ export type NodeKind =
   | 'video-read'
   | 'media-capture'
   | 'ffmpeg-skill'
+  | 'sfx-skill'
   | 'subtitle-asr'
   | 'publish-kuaishou'
   | 'publish-xiaohongshu'
