@@ -148,7 +148,7 @@ export const MEDIA_NODE_DEFS = {
       { key: 'clipDurationSec', label: '默认时长(秒)', kind: 'number', default: 15, min: 1, max: 120, step: 1 },
       { key: 'clipMaxHeight', label: '清晰度上限', kind: 'number', default: 720, min: 0, max: 2160, step: 1 },
       { key: 'clipWithAudio', label: '保留原声', kind: 'toggle', default: true },
-      { key: 'timeoutSec', label: 'Ego 超时(秒)', kind: 'number', default: 60, min: 15, max: 300, step: 10 },
+      { key: 'timeoutSec', label: 'Ego 超时(秒)', kind: 'number', default: 30, min: 10, max: 300, step: 5 },
       { key: 'note', label: '抓取说明', kind: 'textarea', rows: 2, default: '' },
       { key: 'sheetsJson', label: '宫格缓存', kind: 'text', default: '[]' },
     ],

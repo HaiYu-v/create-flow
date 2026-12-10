@@ -730,9 +730,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         src.data.kind === 'media-capture'
           ? {
               timeoutSec:
-                Number.isFinite(Number(src.data.widgets?.timeoutSec)) && Number(src.data.widgets?.timeoutSec) >= 15
+                Number.isFinite(Number(src.data.widgets?.timeoutSec)) && Number(src.data.widgets?.timeoutSec) >= 10
                   ? Math.round(Number(src.data.widgets?.timeoutSec))
-                  : 60,
+                  : 30,
               note: String(src.data.widgets?.note ?? ''),
               clipDurationSec:
                 Number.isFinite(Number(src.data.widgets?.clipDurationSec)) && Number(src.data.widgets?.clipDurationSec) >= 1

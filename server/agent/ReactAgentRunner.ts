@@ -434,8 +434,8 @@ export class ReactAgentRunner {
         // 复合技能「图文抓取」：同质继承 Ego 浏览器 + 读视频，并附加本地截取 / 网上录屏能力
         const sec =
           typeof t.timeoutSec === 'number' && t.timeoutSec > 0
-            ? Math.min(Math.max(t.timeoutSec, 15), 300)
-            : 60
+            ? Math.min(Math.max(t.timeoutSec, 10), 300)
+            : 30
         const clipDurationSec =
           typeof t.clipDurationSec === 'number' && t.clipDurationSec >= 1
             ? Math.min(120, Math.round(t.clipDurationSec))

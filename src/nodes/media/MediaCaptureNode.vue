@@ -67,11 +67,11 @@ const clipWithAudio = computed({
 const timeoutSec = computed({
   get: () => {
     const n = Number(props.data.widgets.timeoutSec)
-    return Number.isFinite(n) && n >= 15 ? Math.min(300, Math.round(n)) : 60
+    return Number.isFinite(n) && n >= 10 ? Math.min(300, Math.round(n)) : 30
   },
   set: (v: number) => {
     const n = Number(v)
-    const clamped = Number.isFinite(n) ? Math.max(15, Math.min(300, Math.round(n))) : 60
+    const clamped = Number.isFinite(n) ? Math.max(10, Math.min(300, Math.round(n))) : 30
     graph.updateWidget(props.id, 'timeoutSec', clamped)
   },
 })
@@ -157,9 +157,9 @@ const totalFrames = computed(() =>
             <span class="text-ui-500">超时</span>
             <input
               type="number"
-              min="15"
+              min="10"
               max="300"
-              step="10"
+              step="5"
               :value="timeoutSec"
               class="field mono h-[20px] w-[38px] rounded px-1 text-center text-[10px]"
               @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"

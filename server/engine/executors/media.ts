@@ -217,9 +217,9 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       const action = paramStr(step, '__action', 'overview')
       const rawEgoTimeoutSec = Number(step.params?.timeoutSec)
       const egoTimeoutMs =
-        Number.isFinite(rawEgoTimeoutSec) && rawEgoTimeoutSec >= 15
+        Number.isFinite(rawEgoTimeoutSec) && rawEgoTimeoutSec >= 10
           ? Math.min(300, Math.round(rawEgoTimeoutSec)) * 1000
-          : 60_000
+          : 30_000
       if (action === 'inspect-frame') {
         const tsSec = Math.max(0, Number(step.params?.__timestampSec ?? 0) || 0)
         const question =

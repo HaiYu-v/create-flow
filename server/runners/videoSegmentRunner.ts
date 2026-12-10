@@ -395,7 +395,7 @@ console.log('__EGO_SCAN_JSON__' + JSON.stringify({
 }));
 `
 
-  const res = await runEgoNodeScript(script, opts.timeoutMs ?? 90_000)
+  const res = await runEgoNodeScript(script, opts.timeoutMs ?? 30_000)
   const parsed = parseJsonMarker<{
     durationSec: number
     width: number
@@ -495,7 +495,7 @@ if (res.dataUrl && res.dataUrl.startsWith('data:image/')) {
 }
 console.log('__EGO_FRAME_JSON__' + JSON.stringify({ actualTimeSec: res.actualTime ?? TARGET_TS }));
 `
-    const run = await runEgoNodeScript(script, opts.timeoutMs ?? 60_000)
+    const run = await runEgoNodeScript(script, opts.timeoutMs ?? 30_000)
     const parsed = parseJsonMarker<{ actualTimeSec: number }>(run.stdout, '__EGO_FRAME_JSON__')
     if (!run.ok || !existsSync(outPath)) {
       throw new Error(`Ego 网页视频单帧截取失败：${(run.stderr || run.stdout).slice(-300)}`)
@@ -776,7 +776,7 @@ export async function recordWebVideo(opts: {
     // Tier 2 & Tier 3: Ego 浏览器内录（优先 captureStream + MediaRecorder，遇跨域自动降级 CDP 区域录屏）
     const webmPath = join(stage, 'ego_rec.webm')
     const framesDir = join(stage, 'cdp_frames')
-    const egoTimeoutMs = Math.max(opts.timeoutMs ?? 90_000, (durationSec + 35) * 1000)
+    const egoTimeoutMs = Math.max(opts.timeoutMs ?? 30_000, (durationSec + 20) * 1000)
     const videoBps = maxHeight <= 480 ? 900_000 : 1_600_000
 
     const egoScript = `
