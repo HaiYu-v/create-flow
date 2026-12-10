@@ -6,8 +6,6 @@ import { cacheMediaBuffer, resolveCachedMediaLocalPath } from '../storage/mediaC
 import { resolveFfmpeg } from './videoDownloadRunner'
 // 完整移植自 SAOS-3624/dsh-see-now 核心视觉管道（多信号切点 + 1~8 档因果密度分级 + 2D 装箱 + 图内帧号 + 底部音轨波形条）
 import { createPipeline } from '../dshSeeNow/pipeline.js'
-import { composePacked } from '../dshSeeNow/sheet.js'
-import { encodePng } from '../dshSeeNow/png.js'
 import {
   captureWebVideoSingleFrameBuffer,
   isWebPageVideoUrl,
@@ -309,128 +307,10 @@ async function decodeImageToRgb24(
   })
 }
 
-/** 网页视频免整片下载路径：Ego 跳点抓帧 -> 复用 dsh-see-now composePacked + encodePng 同质出图 */
-async function extractWebVideoContactSheets(opts: {
-  ffmpegBin: { cmd: string; prefixArgs: string[] }
-  url: string
-  startSec?: number
-  endSec?: number
-  quality: VideoReadQuality
-  mode: VideoReadMode
-  maxSheets: number
-  webFrameCount: number
-  egoTimeoutMs?: number
-  nodeTitle?: string
-}): Promise<VideoReadExtractResult> {
-  const { width, height } = QUALITY_SIZES[opts.quality]
-  const sampled = await sampleWebVideoFrames({
-    url: opts.url,
-    startSec: opts.startSec,
-    endSec: opts.endSec,
-    frameCount: opts.webFrameCount,
-    timeoutMs: opts.egoTimeoutMs,
-  })
-
-  try {
-    const perSheet = opts.mode === 'scene' ? 1 : 12
-    const cols = opts.mode === 'scene' ? 1 : 4
-    const rows = opts.mode === 'scene' ? 1 : 3
-    const cellW = Math.floor(width / cols)
-    const cellH = Math.floor(height / rows)
-
-    const chunks: Array<typeof sampled.frames> = []
-    for (let i = 0; i < sampled.frames.length; i += perSheet) {
-      chunks.push(sampled.frames.slice(i, i + perSheet))
-    }
-    const keptChunks = chunks.slice(0, opts.maxSheets)
-
-    const allFrames: ExtractedFrameMeta[] = []
-    const sheets: ContactSheetItem[] = []
-    let globalIdx = 1
-
-    for (let s = 0; s < keptChunks.length; s += 1) {
-      const group = keptChunks[s]
-      const decodedFrames: Array<{ src: Buffer; sw: number; sh: number }> = []
-      const rects: Array<{ px: number; py: number; pw: number; ph: number }> = []
-      const frameLabels: string[] = []
-
-      for (let i = 0; i < group.length; i += 1) {
-        const f = group[i]
-        const rgb = await decodeImageToRgb24(opts.ffmpegBin, f.jpegPath, cellW, cellH)
-        decodedFrames.push({ src: rgb, sw: cellW, sh: cellH })
-        const col = i % cols
-        const row = Math.floor(i / cols)
-        rects.push({
-          px: col * cellW,
-          py: row * cellH,
-          pw: col === cols - 1 ? width - col * cellW : cellW,
-          ph: row === rows - 1 ? height - row * cellH : cellH,
-        })
-        const timeLabel = formatTimecode(f.timeSec)
-        allFrames.push({
-          index: globalIdx,
-          timeSec: f.timeSec,
-          timeLabel,
-          via: 'ego-seek',
-        })
-        frameLabels.push(`#${i + 1} ${timeLabel}`)
-        globalIdx += 1
-      }
-
-      const rgbCanvas = composePacked({
-        frames: decodedFrames,
-        rects,
-        width,
-        height,
-        burn: 'index',
-      })
-      const pngBuf = encodePng(rgbCanvas, width, height) as Buffer
-      const startSec = group[0]?.timeSec ?? 0
-      const endSec = group[group.length - 1]?.timeSec ?? startSec
-      const startLabel = formatTimecode(startSec)
-      const endLabel = formatTimecode(endSec)
-
-      const url = await cacheMediaBuffer({
-        kind: 'image',
-        buffer: pngBuf,
-        mime: 'image/png',
-        prompt: `网页视频宫格 ${s + 1}/${keptChunks.length} (${startLabel}-${endLabel})`,
-        model: `dsh-see-now:ego:${opts.quality}:${opts.mode}`,
-        nodeTitle: opts.nodeTitle || '读视频',
-      })
-
-      sheets.push({
-        url,
-        dataUrl: `data:image/png;base64,${pngBuf.toString('base64')}`,
-        startSec,
-        endSec,
-        startLabel,
-        endLabel,
-        frameCount: group.length,
-        frameLabels,
-        width,
-        height,
-        audioStripHeight: 0,
-      })
-    }
-
-    return {
-      durationSec: Number(sampled.durationSec.toFixed(1)),
-      frameCount: allFrames.length,
-      quality: opts.quality,
-      mode: opts.mode,
-      frames: allFrames,
-      sheets,
-    }
-  } finally {
-    sampled.cleanup()
-  }
-}
-
 /**
  * 使用移植的 dsh-see-now 核心引擎处理本地或网上视频（支持可选区间 [startSec, endSec] 与细度 detail）：
- * - 网页视频：Ego 免整片下载跳点抓帧 -> 同质走 dsh-see-now 拼装与编号
- * - 本地/直链视频：FFmpeg 解码 rgb24 帧流 -> pipeline.push({ t, buf, wall })
+ * - 本地/直链视频与网页视频 100% 复用同一条 createPipeline 2D 装箱四方格 + 编号 + 缓存链路，
+ *   仅在“取帧来源”处区分：网页视频由 Ego 免下载跳点抓帧，本地视频由 FFmpeg 解码。
  */
 export async function extractVideoContactSheets(opts: {
   videoSource: string
@@ -453,150 +333,171 @@ export async function extractVideoContactSheets(opts: {
   const mode: VideoReadMode = opts.mode ?? 'grid'
   const maxSheets = preset.maxSheets
   const { width, height } = QUALITY_SIZES[quality]
-
-  // 网页视频链接：不下载整片，直接走 Ego 跳点抽帧 + dsh-see-now 同质拼图
-  if (isWebPageVideoUrl(opts.videoSource)) {
-    return await extractWebVideoContactSheets({
-      ffmpegBin,
-      url: opts.videoSource.trim(),
-      startSec: opts.startSec,
-      endSec: opts.endSec,
-      quality,
-      mode,
-      maxSheets,
-      webFrameCount: preset.webFrameCount,
-      egoTimeoutMs: opts.egoTimeoutMs,
-      nodeTitle: opts.nodeTitle,
-    })
-  }
+  const baseWall = Date.now()
 
   const stage = createMediaTempDir('cf-vread-')
   try {
-    const localVideo = await resolveVideoLocalFile(opts.videoSource, stage)
-    const [durationSec, audioCurve] = await Promise.all([
-      probeDurationSec(ffmpegBin, localVideo),
-      extractAudioLoudnessDb(ffmpegBin, localVideo, 0.1),
-    ])
+    let durationSec = 0
+    let finished: { sheets: DshPipelineSheet[] }
 
-    const segStart =
-      opts.startSec != null && Number.isFinite(opts.startSec)
-        ? Math.min(Math.max(0, opts.startSec), Math.max(0, durationSec - 0.5))
-        : 0
-    const segEnd =
-      opts.endSec != null && Number.isFinite(opts.endSec) && opts.endSec > segStart
-        ? Math.min(durationSec > 0 ? durationSec : opts.endSec, opts.endSec)
-        : durationSec
-    const segSpan = segEnd > segStart ? segEnd - segStart : durationSec
+    if (isWebPageVideoUrl(opts.videoSource)) {
+      // 网页视频：Ego 跳点抓帧 -> 直接喂入同一个 dsh-see-now createPipeline（四方格 / 2D 装箱 + 编号完全同质）
+      const sampled = await sampleWebVideoFrames({
+        url: opts.videoSource.trim(),
+        startSec: opts.startSec,
+        endSec: opts.endSec,
+        frameCount: preset.webFrameCount,
+        timeoutMs: opts.egoTimeoutMs,
+      })
+      try {
+        durationSec = sampled.durationSec
+        const pipeline = createPipeline({
+          width,
+          height,
+          fps: 1,
+          timeNormalizeFrames: false,
+          queueDepth: 0,
+          silentFloorSec: 0.05,
+          maxWaitSec: 3600,
+          ...(mode === 'scene' ? { tierMap: [1, 1, 1, 1, 1, 1, 1, 1] } : {}),
+        })
 
-    // 根据分析区间时长与细度档位自适应采样帧率
-    const baseFps =
-      segSpan > 900 ? 2 : segSpan > 300 ? 4 : segSpan > 90 ? 6 : 12
-    const sampleFps = Math.max(1, Math.min(12, Math.round(baseFps * preset.fpsFactor)))
-    const baseWall = Date.now()
-
-    const audioAdapter = audioCurve
-      ? {
-          levels(wallFrom: number, wallTo: number) {
-            const t0 = Math.max(0, (wallFrom - baseWall) / 1000)
-            const t1 = Math.max(t0 + audioCurve.step, (wallTo - baseWall) / 1000)
-            const i0 = Math.max(0, Math.floor(t0 / audioCurve.step))
-            const i1 = Math.min(audioCurve.db.length, Math.ceil(t1 / audioCurve.step))
-            const slice = audioCurve.db.slice(i0, i1)
-            return slice.length > 1 ? { step: audioCurve.step, db: slice } : null
-          },
+        for (const f of sampled.frames) {
+          const rgb = await decodeImageToRgb24(ffmpegBin, f.jpegPath, width, height)
+          pipeline.push({ t: f.timeSec, buf: rgb, wall: baseWall + Math.round(f.timeSec * 1000) })
         }
-      : null
-
-    const pipeline = createPipeline({
-      width,
-      height,
-      fps: sampleFps,
-      timeNormalizeFrames: true,
-      queueDepth: 0, // 离线模式保留全部宫格，结束后再按 maxSheets 均匀筛选
-      audio: audioAdapter,
-      ...(mode === 'scene' ? { tierMap: [1, 1, 1, 1, 1, 1, 1, 1] } : {}),
-    })
-
-    const frameBytes = width * height * 3
-    const vf = `fps=${sampleFps},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x121214`
-    const hasCustomRange =
-      (opts.startSec != null && opts.startSec > 0) ||
-      (opts.endSec != null && durationSec > 0 && opts.endSec < durationSec)
-
-    const ffArgs = [
-      ...ffmpegBin.prefixArgs,
-      '-v',
-      'error',
-      ...(segStart > 0 ? ['-ss', String(segStart)] : []),
-      '-i',
-      localVideo,
-      ...(hasCustomRange && segSpan > 0 ? ['-t', String(segSpan)] : []),
-      '-vf',
-      vf,
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1',
-    ]
-
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        ffmpegBin.cmd,
-        ffArgs,
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
-      )
-
-      let carry: Buffer = Buffer.alloc(0)
-      let frameIdx = 0
-      let stderr = ''
-      let settled = false
-      const done = (err?: Error) => {
-        if (!settled) {
-          settled = true
-          clearTimeout(timer)
-          if (err) reject(err)
-          else resolve()
-        }
+        finished = pipeline.finish() as { sheets: DshPipelineSheet[] }
+      } finally {
+        sampled.cleanup()
       }
-      const timer = setTimeout(() => {
-        try {
-          child.kill()
-        } catch {
-          /* ignore */
-        }
-        done(new Error('视频解码超时（超过 180 秒）'))
-      }, 180_000)
+    } else {
+      const localVideo = await resolveVideoLocalFile(opts.videoSource, stage)
+      const [probedDur, audioCurve] = await Promise.all([
+        probeDurationSec(ffmpegBin, localVideo),
+        extractAudioLoudnessDb(ffmpegBin, localVideo, 0.1),
+      ])
+      durationSec = probedDur
 
-      child.stderr?.on('data', (d) => {
-        if (stderr.length < 32_000) stderr += String(d)
+      const segStart =
+        opts.startSec != null && Number.isFinite(opts.startSec)
+          ? Math.min(Math.max(0, opts.startSec), Math.max(0, durationSec - 0.5))
+          : 0
+      const segEnd =
+        opts.endSec != null && Number.isFinite(opts.endSec) && opts.endSec > segStart
+          ? Math.min(durationSec > 0 ? durationSec : opts.endSec, opts.endSec)
+          : durationSec
+      const segSpan = segEnd > segStart ? segEnd - segStart : durationSec
+
+      // 根据分析区间时长与细度档位自适应采样帧率
+      const baseFps =
+        segSpan > 900 ? 2 : segSpan > 300 ? 4 : segSpan > 90 ? 6 : 12
+      const sampleFps = Math.max(1, Math.min(12, Math.round(baseFps * preset.fpsFactor)))
+
+      const audioAdapter = audioCurve
+        ? {
+            levels(wallFrom: number, wallTo: number) {
+              const t0 = Math.max(0, (wallFrom - baseWall) / 1000)
+              const t1 = Math.max(t0 + audioCurve.step, (wallTo - baseWall) / 1000)
+              const i0 = Math.max(0, Math.floor(t0 / audioCurve.step))
+              const i1 = Math.min(audioCurve.db.length, Math.ceil(t1 / audioCurve.step))
+              const slice = audioCurve.db.slice(i0, i1)
+              return slice.length > 1 ? { step: audioCurve.step, db: slice } : null
+            },
+          }
+        : null
+
+      const pipeline = createPipeline({
+        width,
+        height,
+        fps: sampleFps,
+        timeNormalizeFrames: true,
+        queueDepth: 0, // 离线模式保留全部宫格，结束后再按 maxSheets 均匀筛选
+        audio: audioAdapter,
+        ...(mode === 'scene' ? { tierMap: [1, 1, 1, 1, 1, 1, 1, 1] } : {}),
       })
 
-      child.stdout?.on('data', (chunk: Buffer) => {
-        const merged = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk
-        let offset = 0
-        while (offset + frameBytes <= merged.length) {
-          // 必须 copy 出独立 Buffer，pipeline 会缓存该帧用于装箱拼图
-          const frameBuf = Buffer.from(merged.subarray(offset, offset + frameBytes))
-          const t = segStart + frameIdx / sampleFps
-          pipeline.push({ t, buf: frameBuf, wall: baseWall + Math.round(t * 1000) })
-          frameIdx += 1
-          offset += frameBytes
+      const frameBytes = width * height * 3
+      const vf = `fps=${sampleFps},scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x121214`
+      const hasCustomRange =
+        (opts.startSec != null && opts.startSec > 0) ||
+        (opts.endSec != null && durationSec > 0 && opts.endSec < durationSec)
+
+      const ffArgs = [
+        ...ffmpegBin.prefixArgs,
+        '-v',
+        'error',
+        ...(segStart > 0 ? ['-ss', String(segStart)] : []),
+        '-i',
+        localVideo,
+        ...(hasCustomRange && segSpan > 0 ? ['-t', String(segSpan)] : []),
+        '-vf',
+        vf,
+        '-pix_fmt',
+        'rgb24',
+        '-f',
+        'rawvideo',
+        'pipe:1',
+      ]
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          ffmpegBin.cmd,
+          ffArgs,
+          { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+        )
+
+        let carry: Buffer = Buffer.alloc(0)
+        let frameIdx = 0
+        let stderr = ''
+        let settled = false
+        const done = (err?: Error) => {
+          if (!settled) {
+            settled = true
+            clearTimeout(timer)
+            if (err) reject(err)
+            else resolve()
+          }
         }
-        carry = offset < merged.length ? merged.subarray(offset) : Buffer.alloc(0)
+        const timer = setTimeout(() => {
+          try {
+            child.kill()
+          } catch {
+            /* ignore */
+          }
+          done(new Error('视频解码超时（超过 180 秒）'))
+        }, 180_000)
+
+        child.stderr?.on('data', (d) => {
+          if (stderr.length < 32_000) stderr += String(d)
+        })
+
+        child.stdout?.on('data', (chunk: Buffer) => {
+          const merged = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk
+          let offset = 0
+          while (offset + frameBytes <= merged.length) {
+            // 必须 copy 出独立 Buffer，pipeline 会缓存该帧用于装箱拼图
+            const frameBuf = Buffer.from(merged.subarray(offset, offset + frameBytes))
+            const t = segStart + frameIdx / sampleFps
+            pipeline.push({ t, buf: frameBuf, wall: baseWall + Math.round(t * 1000) })
+            frameIdx += 1
+            offset += frameBytes
+          }
+          carry = offset < merged.length ? merged.subarray(offset) : Buffer.alloc(0)
+        })
+
+        child.on('error', (err) => done(err))
+        child.on('close', (code) => {
+          if (frameIdx === 0) {
+            done(new Error(`视频解码失败（code=${code}）：${stderr.slice(-240)}`))
+          } else {
+            done()
+          }
+        })
       })
 
-      child.on('error', (err) => done(err))
-      child.on('close', (code) => {
-        if (frameIdx === 0) {
-          done(new Error(`视频解码失败（code=${code}）：${stderr.slice(-240)}`))
-        } else {
-          done()
-        }
-      })
-    })
+      finished = pipeline.finish() as { sheets: DshPipelineSheet[] }
+    }
 
-    const finished = pipeline.finish() as { sheets: DshPipelineSheet[] }
     let rawSheets = finished.sheets ?? []
 
     if (rawSheets.length === 0) {
