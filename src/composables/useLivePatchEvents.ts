@@ -108,6 +108,7 @@ export function applyNodeWidgetPatches(
             parentNodeId: string
             parentSessionId?: string
             childName: string
+            relation?: 'child' | 'peer'
           }
         }
         const content = typeof payload?.content === 'string' ? payload.content.trim() : ''

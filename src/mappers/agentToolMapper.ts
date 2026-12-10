@@ -746,7 +746,13 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     }
   }
 
-  // Pass 2: 为作为子工具挂载的 ReAct / 智能体 / 派生节点递归注入它们自身挂载的工具链（带祖先集防环）
+  // Pass 2: 为作为子工具挂载的 ReAct / 智能体 / 派生节点递归注入它们自身挂载的工具链（带祖先集防环，且不原地污染源表）
+  const stripNestedHeavyParams = (step: PlanStep): PlanStep => {
+    if (!step.params || !('sessionsJson' in step.params)) return step
+    const { sessionsJson: _s, ...restParams } = step.params
+    return { ...step, params: restParams }
+  }
+
   const serializeToolsFor = (
     ownerId: string,
     ancestors: Set<string>,
@@ -757,7 +763,8 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     for (const entry of raw) {
       if (ancestors.has(entry.nodeId)) continue
       const { forwardedInputs: _f, ...rest } = entry
-      if (rest.agentRelation !== 'parent' && rest.step && toolsByAgent.has(entry.nodeId)) {
+      const lightStep = rest.step ? stripNestedHeavyParams(rest.step) : undefined
+      if (rest.agentRelation !== 'parent' && lightStep && toolsByAgent.has(entry.nodeId)) {
         const nextAncestors = new Set(ancestors)
         nextAncestors.add(entry.nodeId)
         const nested = serializeToolsFor(entry.nodeId, nextAncestors)
@@ -765,9 +772,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           out.push({
             ...rest,
             step: {
-              ...rest.step,
+              ...lightStep,
               params: {
-                ...rest.step.params,
+                ...lightStep.params,
                 agentToolsJson: JSON.stringify(nested),
               },
             },
@@ -775,11 +782,12 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           continue
         }
       }
-      out.push(rest)
+      out.push(lightStep ? { ...rest, step: lightStep } : rest)
     }
     return out
   }
 
+  const hydratedToolsByAgent = new Map<string, AgentToolEntry[]>()
   for (const [ownerId, entries] of toolsByAgent.entries()) {
     const baseAncestors = new Set<string>([ownerId])
     const hydrated = entries.map((entry) => {
@@ -799,10 +807,10 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         },
       }
     })
-    toolsByAgent.set(ownerId, hydrated)
+    hydratedToolsByAgent.set(ownerId, hydrated)
   }
 
-  return { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent }
+  return { agentToolEdgeIds, agentToolOwnedNodeIds, toolsByAgent: hydratedToolsByAgent }
 }
 
 export function extractBoundToolsForNode(

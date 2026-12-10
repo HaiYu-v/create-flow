@@ -60,6 +60,7 @@ export interface IncomingAgentMessageOptions {
     parentNodeId: string
     parentSessionId?: string
     childName: string
+    relation?: 'child' | 'peer'
   }
 }
 
@@ -913,13 +914,19 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
 
-      // 仅在正常完成（未被用户打断）且尚未主动调用 report_to_parent 时，将结果汇报回父节点
+      // 仅在正常完成（未被用户打断）且尚未主动汇报/回发时，将结果回发给父节点或互联智能体
       if (opts.reportBackTo && !controller.signal.aborted) {
-        const alreadyReported = finalSteps.some((s) => s.includes('[汇报] 主动向父智能体'))
+        const isPeerReply = opts.reportBackTo.relation === 'peer'
+        const alreadyReported = isPeerReply
+          ? finalSteps.some((s) => s.includes('[消息] 向互联智能体'))
+          : finalSteps.some((s) => s.includes('[汇报] 主动向父智能体'))
         if (!alreadyReported) {
+          const prefix = isPeerReply
+            ? `[来自互联智能体「${opts.reportBackTo.childName}」的回复]`
+            : `[子智能体「${opts.reportBackTo.childName}」完成汇报]`
           triggerFrontendAgentMessage(
             opts.reportBackTo.parentNodeId,
-            `[子智能体「${opts.reportBackTo.childName}」完成汇报]\n\n${newVersion.content || '（已完成）'}`,
+            `${prefix}\n\n${newVersion.content || '（已完成）'}`,
             { sessionId: opts.reportBackTo.parentSessionId },
           )
         }

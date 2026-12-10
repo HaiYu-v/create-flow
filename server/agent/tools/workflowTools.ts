@@ -673,13 +673,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
 
   // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`
-  const peerAgentTools = isCurrentChildAgent
-    ? []
-    : host.nodeTools.filter((t) => t.agentRelation === 'peer')
+  const peerAgentTools = host.nodeTools.filter((t) => t.agentRelation === 'peer')
   if (peerAgentTools.length > 0) {
     tools.send_agent_message = tool({
       description:
-        '向通过顶部「工具」口互联的平级智能体发送消息并等待其回复（双方可相互发送消息协同完成任务）。',
+        '向通过顶部「工具」口互联的平级智能体发送消息（双方可相互发送消息协同完成任务）。对聊天型智能体会直接进入对方消息队列并立即返回，对方处理完成后会自动把回复发回你的对话。',
       inputSchema: z.object({
         agentName: z.string().describe('目标互联智能体名称'),
         message: z.string().describe('要发送给对方的消息内容或协作请求'),
@@ -692,14 +690,71 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           return { ok: false, error: '智能体间消息往返超过最大深度（5 层），已中止以防死循环' }
         }
         const senderName = host.ctx.step.title || host.ctx.step.id
-        host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息…`)
+        const senderNodeId = host.ctx.step.id || 'default'
+        const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+        const cleanMsg = String(message ?? '').trim()
+        if (!cleanMsg) return { ok: false, error: '消息内容不能为空' }
+        const snippet = cleanMsg.length > 160 ? `${cleanMsg.slice(0, 160)}…` : cleanMsg
+        host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息：${snippet}`)
+
+        const treeNode = recordGoalDispatch({
+          fromNodeId: senderNodeId,
+          fromName: senderName,
+          toNodeId: target.nodeId,
+          toName: target.name,
+          task: cleanMsg,
+        })
+
+        const isChatUiPeer =
+          target.nodeKind === 'chat-agent' ||
+          target.nodeKind === 'goal-agent' ||
+          target.nodeKind === 'storyboard' ||
+          target.nodeKind === 'canvas-storyboard'
+
+        // 对带聊天输入框的互联智能体（且前端画布在线），统一走与用户发消息完全相同的 sendMessage 队列：
+        // 1. 双方聊天记录完整可见，输入框显示「停止」按钮随时可打断
+        // 2. 对方保留完整互联工具链，可继续相互通信；被打断时绝不自动回复
+        if (isChatUiPeer && hasLiveEventClients()) {
+          const peerMsg = `[来自互联智能体「${senderName}」的消息]\n\n${cleanMsg}`
+          broadcastLivePatches([
+            {
+              nodeId: target.nodeId,
+              key: '__TRIGGER_AGENT_MESSAGE__',
+              value: JSON.stringify({
+                content: peerMsg,
+                goalTreeNodeId: treeNode.id,
+                subAgentParams: {
+                  __subAgentDepth: currentDepth + 1,
+                  __peerSenderName: senderName,
+                },
+                ...(senderNodeId && senderNodeId !== 'default'
+                  ? {
+                      reportBackTo: {
+                        parentNodeId: senderNodeId,
+                        ...(senderSid ? { parentSessionId: senderSid } : {}),
+                        childName: target.name,
+                        relation: 'peer',
+                      },
+                    }
+                  : {}),
+              }),
+            },
+          ])
+          return {
+            ok: true,
+            to: target.name,
+            goalTreeNodeId: treeNode.id,
+            status: 'dispatched',
+            hint: '已将消息送入对方智能体的对话队列；对方正常处理完成后会自动把回复发回你的对话（若被用户手动打断则不会自动回复）。',
+          }
+        }
+
         markNodeTaskRunning(target.nodeId)
         host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '1')
         host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
-        host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${message.slice(0, 120)}`)
+        host.emitWidgetSync(target.nodeId, '__NODE_LOG__', `[收到消息] 来自「${senderName}」：${cleanMsg.slice(0, 120)}`)
         try {
           const forwarded = { ...parseCachedStepInputs(target.step), ...host.getForwardedInputs(target.nodeId) }
-          const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
           const callStep: PlanStep = {
             ...target.step,
             params: {
@@ -714,7 +769,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             callStep,
             {
               ...forwarded,
-              [promptKey]: `[来自互联智能体「${senderName}」的消息]\n\n${message}`,
+              [promptKey]: `[来自互联智能体「${senderName}」的消息]\n\n${cleanMsg}`,
             },
             `${host.ctx.runId}-peer`,
             (fullText) => {
@@ -732,6 +787,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
           }
           const reply = (res.outputs?.TEXT ?? res.outputs?.OUT ?? res.outputs?.JSON ?? res.previewText ?? '').trim()
+          updateGoalTreeNode({ id: treeNode.id, status: 'done', reply: reply || '（已完成）' })
           host.updateLastLog(`[消息] 收到「${target.name}」回复（${reply.length} 字）`)
           return {
             ok: true,
@@ -746,6 +802,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             host.emitWidgetSync(target.nodeId, '__BG_RUNNING__', '0')
             host.emitWidgetSync(target.nodeId, '__NODE_ERROR__', msg)
           }
+          updateGoalTreeNode({ id: treeNode.id, status: 'error', reply: msg })
           host.updateLastLog(`[消息] 向「${target.name}」发消息失败：${msg}`)
           return { ok: false, error: msg }
         }

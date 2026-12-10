@@ -1301,9 +1301,7 @@ export class ReactAgentRunner {
     for (const a of this.apiTools) {
       lines.push(this.describeApiTool(a))
     }
-    const isChildRole = this.ctx.step.params?.__subAgentRole === 'child'
     for (const nt of this.nodeTools) {
-      if (nt.agentRelation === 'peer' && isChildRole) continue
       if (nt.agentRelation === 'parent') {
         lines.push(
           [
