@@ -138,6 +138,22 @@ export class ReactAgentRunner {
   }> = []
   /** 由「工具管理」节点取消勾选禁用的 tool 名称集合 */
   protected readonly disabledToolNames = new Set<string>()
+  /** 当前智能体挂到后台异步执行的工具任务表（不阻塞后续工具调用） */
+  private readonly backgroundToolJobs = new Map<
+    string,
+    {
+      id: string
+      toolName: string
+      label: string
+      status: 'running' | 'done' | 'error'
+      startedAt: number
+      finishedAt?: number
+      result?: unknown
+      error?: string
+      promise: Promise<void>
+    }
+  >()
+  private bgJobSeq = 0
   protected readonly kbTools: Array<{
     nodeId: string
     name: string
@@ -586,8 +602,147 @@ export class ReactAgentRunner {
     registerMediaTools(host, tools)
     registerWorkflowTools(host, tools)
 
-    // 并发子任务工具：仅当节点开启「并发」开关时注册
-    if (this.ctx.parallelTools) {
+    // 后台挂起工具（不阻塞下个工具的执行）与后台任务状态查询/等待
+    tools.run_tool_background = tool({
+      description:
+        '把任意已启用的耗时工具（如 run_python_code、run_shell_command、web_search、web_fetch、call_api、jev_judge、run_ego_script、transcribe_subtitles 等）挂到后台异步运行，立即返回 jobId，不阻塞下一个工具的执行。后续需要结果时调用 check_background_tools 查询或等待。',
+      inputSchema: z.object({
+        toolName: z.string().describe('要挂到后台运行的工具名称'),
+        args: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('传给该工具的参数对象（与直接调用该工具时的入参完全一致）'),
+        label: z.string().optional().describe('可选：用简短中文说明该后台任务的用途，便于在聊天步骤中展示'),
+      }),
+      execute: async ({ toolName, args, label }) => {
+        const cleanName = (toolName ?? '').trim()
+        if (!cleanName) return { ok: false, error: '请提供要后台运行的 toolName' }
+        if (
+          cleanName === 'run_tool_background' ||
+          cleanName === 'check_background_tools'
+        ) {
+          return { ok: false, error: `工具「${cleanName}」不支持嵌套挂起` }
+        }
+        const targetTool = this.builtTools[cleanName] ?? tools[cleanName]
+        if (!targetTool) {
+          return {
+            ok: false,
+            error: `未找到或已禁用工具「${cleanName}」（当前可用：${Object.keys(this.builtTools).join(', ')}）`,
+          }
+        }
+        this.bgJobSeq += 1
+        const jobId = `bg-${this.bgJobSeq}-${Date.now().toString(36).slice(-4)}`
+        const displayLabel = (label ?? '').trim() || cleanName
+        this.pushLog(`[后台工具] 启动「${displayLabel}」(${jobId})，不阻塞后续执行`)
+        const job: {
+          id: string
+          toolName: string
+          label: string
+          status: 'running' | 'done' | 'error'
+          startedAt: number
+          finishedAt?: number
+          result?: unknown
+          error?: string
+          promise: Promise<void>
+        } = {
+          id: jobId,
+          toolName: cleanName,
+          label: displayLabel,
+          status: 'running',
+          startedAt: Date.now(),
+          promise: Promise.resolve(),
+        }
+        job.promise = Promise.resolve()
+          .then(async () => {
+            const rawInput = args && typeof args === 'object' ? args : {}
+            const parsedInput = targetTool.inputSchema
+              ? targetTool.inputSchema.parse(rawInput)
+              : rawInput
+            const res = await targetTool.execute(parsedInput)
+            job.status = 'done'
+            job.finishedAt = Date.now()
+            job.result = res
+            this.pushLog(`[后台工具] 「${displayLabel}」(${jobId}) 已完成`)
+          })
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            job.status = 'error'
+            job.finishedAt = Date.now()
+            job.error = msg
+            this.pushLog(`[后台工具] 「${displayLabel}」(${jobId}) 失败：${msg.slice(0, 120)}`)
+          })
+        this.backgroundToolJobs.set(jobId, job)
+        return {
+          ok: true,
+          jobId,
+          toolName: cleanName,
+          label: displayLabel,
+          status: 'running',
+          hint: '已在后台启动，你可以立刻执行下一个工具；稍后需要结果时调用 check_background_tools({ jobIds, wait: true }) 获取。',
+        }
+      },
+    })
+
+    tools.check_background_tools = tool({
+      description:
+        '查询或等待通过 run_tool_background 挂到后台运行的工具任务状态与结果。wait=false 立即返回当前快照；wait=true 等待指定（或全部）后台任务完成后返回完整结果。',
+      inputSchema: z.object({
+        jobIds: z.array(z.string()).optional().describe('可选：指定要查询/等待的 jobId 列表；留空表示全部后台任务'),
+        wait: z.boolean().optional().describe('是否等待任务完成（默认 false，传 true 则阻塞等待直到完成或超时）'),
+        timeoutSec: z.number().int().min(1).max(300).optional().describe('wait=true 时的最长等待秒数（默认 60 秒）'),
+      }),
+      execute: async ({ jobIds, wait, timeoutSec }) => {
+        const targets =
+          Array.isArray(jobIds) && jobIds.length > 0
+            ? jobIds
+                .map((id) => this.backgroundToolJobs.get(id))
+                .filter((j): j is NonNullable<typeof j> => Boolean(j))
+            : Array.from(this.backgroundToolJobs.values())
+        if (targets.length === 0) {
+          return { ok: true, total: 0, running: 0, done: 0, error: 0, jobs: [] }
+        }
+        if (wait) {
+          const runningPromises = targets.filter((j) => j.status === 'running').map((j) => j.promise)
+          if (runningPromises.length > 0) {
+            const ms = Math.max(1000, Math.min(300_000, (timeoutSec ?? 60) * 1000))
+            await Promise.race([
+              Promise.allSettled(runningPromises),
+              new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, ms)
+                this.ctx.abortSignal?.addEventListener(
+                  'abort',
+                  () => {
+                    clearTimeout(timer)
+                    resolve()
+                  },
+                  { once: true },
+                )
+              }),
+            ])
+          }
+        }
+        const jobs = targets.map((j) => ({
+          jobId: j.id,
+          toolName: j.toolName,
+          label: j.label,
+          status: j.status,
+          elapsedMs: (j.finishedAt ?? Date.now()) - j.startedAt,
+          ...(j.status === 'done' ? { result: j.result } : {}),
+          ...(j.status === 'error' ? { error: j.error } : {}),
+        }))
+        return {
+          ok: true,
+          total: jobs.length,
+          running: jobs.filter((j) => j.status === 'running').length,
+          done: jobs.filter((j) => j.status === 'done').length,
+          error: jobs.filter((j) => j.status === 'error').length,
+          jobs,
+        }
+      },
+    })
+
+    // 并发子任务工具：默认开启（节点关闭并发开关时跳过）
+    if (this.ctx.parallelTools !== false) {
       tools.run_subtasks = tool({
       description:
         '并发派发多个独立子任务并行执行并汇总结果。每个子任务拥有独立上下文，可直接使用当前已挂载的分镜、生图、记忆、素材预览、Python、命令行等工具；适用于批量编写分镜代码、批量分析/生成内容等互不依赖的并行工作（注意：不要用并发子任务同时操作同一个浏览器标签页）。',
@@ -1334,8 +1489,8 @@ export class ReactAgentRunner {
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
       this.requireJsonOutput ? REQUIRE_JSON_SYSTEM_RULE : '',
-      this.ctx.parallelTools && Object.keys(this.builtTools).length > 0
-        ? '【并发执行】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务优先使用 `run_subtasks` 并发执行。'
+      this.ctx.parallelTools !== false && Object.keys(this.builtTools).length > 0
+        ? '【并发与后台工具执行】1) 多个互不依赖的工具调用务必在同一轮一次性并发发出（底层自动并行执行），不要逐个串行等待；2) 耗时较长的工具可调用 `run_tool_background({ toolName, args, label? })` 挂到后台异步执行，立即返回不阻塞下一个工具，需要结果时调用 `check_background_tools` 查询或等待；3) 多条复杂独立任务可调用 `run_subtasks` 并发执行。'
         : '',
     ].filter(Boolean)
 
@@ -1503,7 +1658,7 @@ export class ReactAgentRunner {
       ...input,
       tools,
       maxSteps: this.ctx.maxSteps ?? 200,
-      parallelTools: this.ctx.parallelTools === true,
+      parallelTools: this.ctx.parallelTools !== false,
       temperature: this.temperature,
       maxTokens: 4096,
       signal: this.ctx.abortSignal,

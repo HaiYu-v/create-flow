@@ -340,7 +340,7 @@ const textModel = computed({
 })
 
 const parallelTools = computed({
-  get: () => props.data.widgets.parallelTools === true,
+  get: () => props.data.widgets.parallelTools !== false,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
 })
 

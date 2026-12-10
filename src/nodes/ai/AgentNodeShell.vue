@@ -59,7 +59,7 @@ const {
 )
 const graph = useGraphStore()
 const parallelTools = computed({
-  get: () => props.data.widgets?.parallelTools === true,
+  get: () => props.data.widgets?.parallelTools !== false,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
 })
 

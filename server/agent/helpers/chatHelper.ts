@@ -655,7 +655,7 @@ async function executeChatAgentTurnInner(
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),
         boundTools,
         maxSteps: maxStepsAcp,
-        parallelTools: req.parallelTools === true,
+        parallelTools: req.parallelTools !== false,
         abortSignal: callbacks.abortSignal,
         runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
           runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
@@ -803,7 +803,7 @@ async function executeChatAgentTurnInner(
         runId,
         model,
         maxSteps,
-        parallelTools: req.parallelTools === true,
+        parallelTools: req.parallelTools !== false,
         userPrompt: effectiveUserPrompt,
         ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),

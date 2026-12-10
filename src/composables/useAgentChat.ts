@@ -767,7 +767,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           history: opts.history,
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
-          parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools === true,
+          parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools !== false,
           boundTools,
           ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),
           attachments: opts.attachments?.map((a) => ({

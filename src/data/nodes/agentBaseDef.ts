@@ -21,7 +21,7 @@ export const AGENT_TOOL_OUTPUT_PORT: PortDef = {
 /** 所有智能体 / ReAct 派生节点共用的基础配置项 */
 export const AGENT_BASE_WIDGETS: WidgetDef[] = [
   { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
-  { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
+  { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: true },
   { key: 'toolNotes', label: '工具备注', kind: 'text', default: '{}' },
   { key: 'toolReadOnly', label: '只读工具', kind: 'text', default: '{}' },
   { key: 'toolCanCreateTask', label: '创建任务权限', kind: 'text', default: '{}' },

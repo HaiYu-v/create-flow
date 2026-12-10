@@ -148,7 +148,11 @@ export function buildManagedToolTreeForAgent(
   }
 
   // 1. 内置协作工具
-  const builtinTools: ManagedToolItem[] = [{ name: 'run_subtasks', label: '并发子任务' }]
+  const builtinTools: ManagedToolItem[] = [
+    { name: 'run_subtasks', label: '并发子任务' },
+    { name: 'run_tool_background', label: '后台运行工具' },
+    { name: 'check_background_tools', label: '查询/等待后台工具' },
+  ]
   if (
     agent.data.kind === 'chat-agent' ||
     agent.data.kind === 'storyboard' ||
