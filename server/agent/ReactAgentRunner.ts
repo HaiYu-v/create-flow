@@ -125,6 +125,7 @@ export class ReactAgentRunner {
     usageNote?: string
     timeoutMs: number
     note: string
+    fineScanMaxSec: number
     maxDownloadSec: number
     clipMinHeight: number
     clipMaxHeight: number
@@ -437,6 +438,10 @@ export class ReactAgentRunner {
           typeof t.timeoutSec === 'number' && t.timeoutSec > 0
             ? Math.min(Math.max(t.timeoutSec, 10), 600)
             : 300
+        const fineScanMaxSec =
+          typeof t.fineScanMaxSec === 'number' && t.fineScanMaxSec >= 15
+            ? Math.min(180, Math.round(t.fineScanMaxSec))
+            : 60
         const maxDownloadSec =
           typeof t.maxDownloadSec === 'number' && t.maxDownloadSec >= 5
             ? Math.min(30, Math.round(t.maxDownloadSec))
@@ -471,6 +476,7 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           timeoutMs: sec * 1000,
           note,
+          fineScanMaxSec,
           maxDownloadSec,
           clipMinHeight,
           clipMaxHeight,
@@ -1341,14 +1347,16 @@ export class ReactAgentRunner {
       const audioLabel = mc.clipWithAudio ? '保留原声' : '静音'
       const details = [
         `### 图文抓取技能 · ${mc.name}（继承 Ego 浏览器 + 读视频）`,
-        `- 规格限制：单次最多下载/录制 \`${mc.maxDownloadSec}s\`（硬上限 30s），画质 \`${resLabel}\`，\`${audioLabel}\`，所有素材统一存入设置里的素材目录。`,
+        `- 规格限制：精看最大区间 \`${mc.fineScanMaxSec}s\`，单次最大下载 \`${mc.maxDownloadSec}s\`（硬上限 30s），画质 \`${resLabel}\`，\`${audioLabel}\`，所有素材统一存入设置里的素材目录。`,
         mc.note ? `- **抓取偏好**：${mc.note}` : '',
         mc.usageNote ? `- **使用备注**：${mc.usageNote}` : '',
-        `- **视频素材标准流程（严禁整片下载）**：`,
-        `  1. **快速扫全片定位区间**：调用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, detail: "coarse", prompt })\` 快速扫整个视频，找出目标画面所在的大致时间区间（需要卡准秒数时，可对该区间再调一次 \`detail: "fine"\`）。`,
-        `  2. **只下载/录制目标区间（≤${mc.maxDownloadSec}s）**：调用 \`record_web_video({ url, startSec, durationSec?, endSec?, minHeight?, maxHeight?, withAudio? })\` 仅取定位到的那一段（最多 ${mc.maxDownloadSec} 秒）。`,
-        `  3. **精剪为 10~20s 最终素材**：拿到本地片段后，调用 \`clip_local_video({ source, startSec, durationSec?, endSec?, maxHeight?, withAudio? })\` 去掉首尾冗余，裁剪为 **10~20 秒** 的干净素材。`,
-        `  4. 网页图文/图片：直接用 \`run_ego_script\` 提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
+        `- **视频素材标准 4 步流程（严禁整片下载，严禁滥用单帧精看）**：`,
+        `  1. **全片粗看 → 锁定 ≤${mc.fineScanMaxSec}s 区间**：调用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, detail: "coarse", prompt })\` 快速扫整个视频，确认一个不超过 ${mc.fineScanMaxSec} 秒的候选区间。`,
+        `  2. **区间精看 → 锁定 ≤${mc.maxDownloadSec}s 区间并下载**：对该 ≤${mc.fineScanMaxSec}s 区间调用 \`read_video_overview({ toolName: "${mc.name}", videoUrl, startSec, endSec, detail: "fine", prompt })\` 一次看宫格定位出 ≤${mc.maxDownloadSec}s 的目标区间，然后调用 \`record_web_video({ url, startSec, endSec })\` 下载到本地。`,
+        `  3. **本地精看 → 卡准精确起止秒数**：对刚下载到本地的片段再调一次 \`read_video_overview({ toolName: "${mc.name}", videoUrl: localPath, detail: "fine", prompt })\`，精准确认 10~20s 的入点与出点。`,
+        `  4. **精准裁剪为最终素材**：调用 \`clip_local_video({ source: localPath, startSec, endSec })\` 裁剪为 **10~20 秒** 的干净素材。`,
+        `- **注意**：定位片段一律用 \`read_video_overview(detail: "fine")\` 一次看宫格，**不要反复调用 \`inspect_video_frame\` 逐秒查帧**（仅在极少数需要辨认小字/水印时偶尔调用，最多 3 次）。`,
+        `- 网页图文/图片：直接用 \`run_ego_script\` 提取并保存到素材目录（CREATEFLOW_MEDIA_DIR）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

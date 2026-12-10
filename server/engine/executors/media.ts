@@ -587,13 +587,14 @@ async function execMediaCapture(ctx: ExecutorContext): Promise<AutoExecuteResult
   if (action === 'overview' || action === 'inspect-frame') {
     return await execVideoRead(ctx)
   }
+  const fineMax = Math.min(180, Math.max(15, Number(ctx.step.params?.fineScanMaxSec) || 60))
   const maxDl = Math.min(30, Number(ctx.step.params?.maxDownloadSec) || 30)
   const fmtH = (h: number) => (h === 0 ? '原画' : h === 1440 ? '2K' : `${h}p`)
   const minH = Number.isFinite(Number(ctx.step.params?.clipMinHeight)) ? Number(ctx.step.params?.clipMinHeight) : 720
   const maxH = Number.isFinite(Number(ctx.step.params?.clipMaxHeight)) ? Number(ctx.step.params?.clipMaxHeight) : 1080
   const resLabel = minH === maxH ? fmtH(maxH) : `${fmtH(minH)}~${fmtH(maxH)}`
   const audioLabel = ctx.step.params?.clipWithAudio === false ? '静音' : '保留原声'
-  const summary = `图文抓取技能已就绪（最大下载 ${maxDl}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
+  const summary = `图文抓取技能已就绪（精看≤${fineMax}s / 最大下载 ${maxDl}s / ${resLabel} / ${audioLabel}），请连入智能体工具端口使用`
   return {
     handled: true,
     outputs: { TEXT: summary },

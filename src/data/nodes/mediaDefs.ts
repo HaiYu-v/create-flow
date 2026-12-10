@@ -145,6 +145,7 @@ export const MEDIA_NODE_DEFS = {
     ],
     widgets: [
       { key: 'model', label: '视觉模型', kind: 'model', modelKind: 'text', default: '' },
+      { key: 'fineScanMaxSec', label: '精看最大区间(秒)', kind: 'number', default: 60, min: 15, max: 180, step: 5 },
       { key: 'maxDownloadSec', label: '最大下载区间(秒)', kind: 'number', default: 30, min: 5, max: 30, step: 1 },
       { key: 'clipMinHeight', label: '画质下限', kind: 'number', default: 720, min: 0, max: 2160, step: 1 },
       { key: 'clipMaxHeight', label: '画质上限', kind: 'number', default: 1080, min: 0, max: 2160, step: 1 },

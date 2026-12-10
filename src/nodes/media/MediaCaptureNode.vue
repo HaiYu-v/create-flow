@@ -39,6 +39,18 @@ watchEffect(() => {
   }
 })
 
+const fineScanMaxSec = computed({
+  get: () => {
+    const n = Number(props.data.widgets.fineScanMaxSec)
+    return Number.isFinite(n) && n >= 15 ? Math.min(180, Math.round(n)) : 60
+  },
+  set: (v: number) => {
+    const n = Number(v)
+    const clamped = Number.isFinite(n) ? Math.max(15, Math.min(180, Math.round(n))) : 60
+    graph.updateWidget(props.id, 'fineScanMaxSec', clamped)
+  },
+})
+
 const maxDownloadSec = computed({
   get: () => {
     const n = Number(props.data.widgets.maxDownloadSec)
@@ -159,8 +171,22 @@ const totalFrames = computed(() =>
 
         <!-- 默认录屏规格与超时配置 -->
         <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-ui-950/75 px-2 py-1.5 text-[10px] text-ui-300">
+          <div class="flex items-center gap-1" title="单次精看（fine）允许的最大时间区间">
+            <span class="text-ui-500">精看≤</span>
+            <input
+              type="number"
+              min="15"
+              max="180"
+              step="5"
+              :value="fineScanMaxSec"
+              class="field mono h-[20px] w-[38px] rounded px-1 text-center text-[10px]"
+              @change="fineScanMaxSec = Number(($event.target as HTMLInputElement).value)"
+            />
+            <span class="text-ui-500">秒</span>
+          </div>
+
           <div class="flex items-center gap-1" title="单次最大下载/录制区间（上限 30 秒）">
-            <span class="text-ui-500">最大下载</span>
+            <span class="text-ui-500">下载≤</span>
             <input
               type="number"
               min="5"

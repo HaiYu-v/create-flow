@@ -9,7 +9,7 @@ import {
   type JevEvalOptions,
   type JevMode,
 } from '../../engine/executors/jev'
-import { clipLocalVideo, recordWebVideo } from '../../runners/videoSegmentRunner'
+import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
@@ -300,9 +300,12 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       return ''
     }
 
+    let inspectFrameCallCount = 0
+    const MAX_INSPECT_FRAME_CALLS = 3
+
     tools.read_video_overview = tool({
       description:
-        '快速过本地或网上视频（网页视频免整片下载，通过 Ego 跳点抽帧；本地视频用 FFmpeg 场景切分），同质生成带时间码宫格图并调用视觉模型分析。支持可选片段 [startSec, endSec]（不传则过全量）与细度 detail（coarse 粗过全片 / standard 标准 / fine 局部细看卡秒）。若某秒细节看不清，可继续调用 inspect_video_frame。',
+        '快速过本地或网上视频（网页视频免整片下载，通过 Ego 跳点抽帧；本地视频用 FFmpeg 场景切分），同质生成带时间码宫格图并调用视觉模型分析。支持可选片段 [startSec, endSec] 与细度 detail：coarse（粗看全片锁定 ≤60s 区间）、standard（标准）、fine（精看，区间长度不可超过精看上限，默认 60s；下载后的 ≤30s 本地视频可直接 fine 全段精看定位精确裁剪点）。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
         videoUrl: z
@@ -310,11 +313,11 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           .optional()
           .describe('本地视频路径、缓存 URL（/api/media/...）或网页视频链接（如 B站/抖音/YouTube/小红书等）；若节点已连入上游视频可省略'),
         startSec: z.number().min(0).optional().describe('可选：只看从第几秒开始的片段（不传默认从头）'),
-        endSec: z.number().min(0).optional().describe('可选：只看到第几秒结束（不传默认到片尾）'),
+        endSec: z.number().min(0).optional().describe('可选：只看到第几秒结束（fine 精看时 endSec - startSec 不得超过精看最大区间，默认 60s）'),
         detail: z
           .enum(['coarse', 'standard', 'fine'])
           .optional()
-          .describe('可选细度：coarse(快速粗过全片)/standard(标准)/fine(局部精细卡秒)'),
+          .describe('细度：coarse(快速粗看全片)/standard(标准)/fine(在 ≤60s 区间内精看卡秒)'),
         prompt: z.string().optional().describe('本次想重点分析的内容或选段要求'),
         quality: z.enum(['low', 'standard', 'high']).optional().describe('可选覆盖清晰度：low / standard / high'),
         mode: z.enum(['grid', 'scene']).optional().describe('可选覆盖模式：grid(多帧宫格) / scene(单帧场景)'),
@@ -330,19 +333,41 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             error: '未提供 videoUrl，且节点未连入上游视频；请传入视频链接或本地路径',
           }
         }
+
+        // 精看区间硬约束：最多在 fineScanMaxSec（默认 60s）区间内精看
+        const mcNode = host.mediaCaptureTools.find((m) => m.nodeId === target.nodeId)
+        const fineMaxSec = mcNode?.fineScanMaxSec ?? 60
+        let effStart = startSec
+        let effEnd = endSec
+        let clampedNotice = ''
+        if (detail === 'fine') {
+          if (isWebPageVideoUrl(source)) {
+            if (effStart == null || effEnd == null || effEnd <= effStart) {
+              return {
+                ok: false,
+                error: `网页视频精看（detail="fine"）必须指定不超过 ${fineMaxSec}s 的区间 [startSec, endSec]。请先用 detail="coarse" 粗看全片确认一个 ≤${fineMaxSec}s 的区间后再精看。`,
+              }
+            }
+          }
+          if (effStart != null && effEnd != null && effEnd - effStart > fineMaxSec) {
+            effEnd = Number((effStart + fineMaxSec).toFixed(2))
+            clampedNotice = `（精看区间已按配置上限自动限制为 ${effStart}s-${effEnd}s，共 ${fineMaxSec}s）`
+          }
+        }
+
         const rangeLabel =
-          startSec != null || endSec != null
-            ? `（${startSec ?? 0}s-${endSec != null ? `${endSec}s` : '尾'}）`
+          effStart != null || effEnd != null
+            ? `（${effStart ?? 0}s-${effEnd != null ? `${effEnd}s` : '尾'}）`
             : '（全量）'
-        host.pushLog(`[读视频] 正在快速抽帧分析${rangeLabel}…`)
+        host.pushLog(`[读视频] 正在${detail === 'fine' ? '精看' : detail === 'coarse' ? '粗看' : '分析'}${rangeLabel}…`)
         try {
           const callStep: PlanStep = {
             ...target.step,
             params: {
               ...target.step.params,
               __action: 'overview',
-              ...(startSec != null ? { __startSec: startSec } : {}),
-              ...(endSec != null ? { __endSec: endSec } : {}),
+              ...(effStart != null ? { __startSec: effStart } : {}),
+              ...(effEnd != null ? { __endSec: effEnd } : {}),
               ...(detail ? { detail } : {}),
               ...(quality ? { quality } : {}),
               ...(mode ? { mode } : {}),
@@ -361,6 +386,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           host.updateLastLog(`[读视频] 视频分析完成（${analysis.length} 字）`)
           return {
             ok: true,
+            ...(clampedNotice ? { notice: clampedNotice } : {}),
             analysis: analysis.slice(0, 16_000),
             sheets: res.outputs?.SHEETS ? JSON.parse(res.outputs.SHEETS) : [],
           }
@@ -372,7 +398,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.inspect_video_frame = tool({
       description:
-        '对本地或网页视频指定时间点（秒）截取单张高清满幅画面，并用视觉模型精看细节（查看小字、水印、人物动作等）。',
+        '【低频兜底工具，单次任务最多调用 3 次】对指定秒数截取单张高清满幅画面，仅用于辨认小字或水印。定位时间段请直接用 read_video_overview(detail="fine", startSec, endSec) 一次看宫格，严禁反复调用本工具逐秒查帧。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('读视频/图文抓取节点名称；仅连接 1 个时可省略'),
         videoUrl: z.string().optional().describe('本地视频路径、缓存 URL 或网页视频链接'),
@@ -380,13 +406,20 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         question: z.string().optional().describe('针对这一帧的具体提问'),
       }),
       execute: async ({ toolName, videoUrl, timestampSec, question }) => {
+        if (inspectFrameCallCount >= MAX_INSPECT_FRAME_CALLS) {
+          return {
+            ok: false,
+            error: `单帧精看次数已达上限（${MAX_INSPECT_FRAME_CALLS} 次）。请改用 read_video_overview(detail="fine", startSec, endSec) 在 ≤60s 区间内一次性查看宫格定位时间段。`,
+          }
+        }
         const target = resolveVideoReader(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「读视频」节点' }
         const source = resolveVideoSource(target, videoUrl)
         if (!source) {
           return { ok: false, error: '未提供 videoUrl，且「读视频」节点未连入上游视频' }
         }
-        host.pushLog(`[读视频] 正在精看 ${timestampSec.toFixed(1)}s 单帧…`)
+        inspectFrameCallCount += 1
+        host.pushLog(`[读视频] 正在精看 ${timestampSec.toFixed(1)}s 单帧（${inspectFrameCallCount}/${MAX_INSPECT_FRAME_CALLS}）…`)
         try {
           const callStep: PlanStep = {
             ...target.step,

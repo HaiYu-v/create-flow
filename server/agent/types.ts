@@ -399,6 +399,7 @@ export interface AgentToolRecord {
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
   timeoutSec?: number
   note?: string
+  fineScanMaxSec?: number
   maxDownloadSec?: number
   clipMinHeight?: number
   clipMaxHeight?: number
@@ -610,6 +611,7 @@ export interface AgentToolHost {
     usageNote?: string
     timeoutMs: number
     note: string
+    fineScanMaxSec: number
     maxDownloadSec: number
     clipMinHeight: number
     clipMaxHeight: number
