@@ -316,6 +316,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     persistSessions(nextList)
     activeSessionId.value = freshId
     summaryExpanded.value = false
+    if (props.data.kind === 'goal-agent') {
+      void useGoalTaskTreeStore().clearAll(settings.normalizedUrl)
+    }
     toast.push('info', '已清空当前会话记录')
   }
 

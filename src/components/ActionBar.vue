@@ -14,6 +14,7 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import { deleteAgentSession } from '@/services/agentApi'
 import { pingServer } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
+import { useGoalTaskTreeStore } from '@/stores/useGoalTaskTreeStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -23,6 +24,7 @@ import { useToastStore } from '@/stores/useToastStore'
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
 const confirm = useConfirmStore()
+const goalTree = useGoalTaskTreeStore()
 const graph = useGraphStore()
 const projects = useProjectStore()
 const task = useTaskStore()
@@ -98,6 +100,10 @@ async function clearAllAgentSessions() {
     // 同步清理 ReAct 及所有智能体派生节点的后端会话、执行日志与输出缓存
     void deleteAgentSession(settings.normalizedUrl, `${node.id}-agent`).catch(() => {})
     void deleteAgentSession(settings.normalizedUrl, `${node.id}-chat-agent`).catch(() => {})
+    if (node.data.kind === 'goal-agent') {
+      graph.updateWidget(node.id, 'goalActive', false)
+      graph.updateWidget(node.id, 'goalStatus', 'idle')
+    }
     node.data = {
       ...node.data,
       previewText: '',
@@ -107,9 +113,10 @@ async function clearAllAgentSessions() {
       progress: 0,
     }
   }
+  await goalTree.clearAll(settings.normalizedUrl)
   graph.touch()
   projects.syncActive(graph.toJSON())
-  toast.push('success', '已清空所有智能体会话', `共重置 ${agentNodes.length} 个节点`)
+  toast.push('success', '已清空所有智能体会话与计划树', `共重置 ${agentNodes.length} 个节点`)
 }
 
 function save() {
