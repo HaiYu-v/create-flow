@@ -121,7 +121,7 @@ function toggleTreeNodeDetail(id: string) {
   }
 }
 
-/** 采集当前画布各节点的精简快照，供目标监督智能体调用 inspect_canvas_node 核实内部数据 */
+/** 采集当前画布各节点的精简状态概览，供目标监督智能体参考 */
 function buildCanvasNodesSnapshot() {
   return graph.nodes
     .filter((n) => n.id !== props.id && n.data.kind !== 'group')
@@ -265,7 +265,7 @@ function triggerPatrolCheck(manual = false) {
   const g = goalText.value.trim()
   const patrolMsg = [
     manual ? '[手动巡检]' : '[定时巡检]',
-    '当前画布所有节点均已空闲。请结合当前任务树与节点内部数据（必要时调用 inspect_canvas_node 核实产出），判断目标是否已完成：',
+    '当前画布所有节点均已空闲。请结合当前任务树与已有信息，判断目标是否已完成：',
     g ? `目标：${g}` : '（请以当前会话里用户设定的目标为准）',
     '若已完成请调用 finish_goal；若未完成请继续向对应子智能体派发下一步任务；若遇持续阻塞请调用 pause_goal 说明原因。',
   ].join('\n')

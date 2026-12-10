@@ -168,7 +168,6 @@ export function buildManagedToolTreeForAgent(
     pushCat('goal-supervisor', '目标监督与任务树', [
       { name: 'get_goal_task_tree', label: '查看全局任务树' },
       { name: 'read_goal_task_node', label: '查看任务树节点详情' },
-      { name: 'inspect_canvas_node', label: '查看节点内部数据' },
       { name: 'finish_goal', label: '标记目标已完成' },
       { name: 'pause_goal', label: '暂停目标监工' },
     ])

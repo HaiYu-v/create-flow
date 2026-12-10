@@ -4,7 +4,6 @@ import {
   getGoalTreeNode,
   listGoalTreeNodes,
 } from './goalTaskTree'
-import { listTasks } from '../storage/taskStore'
 import { generateSynthSfx } from '../runners/audioSynthRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../runners/gitRunner'
 import { compileMotionCanvasScene } from '../runners/motionCanvasRunner'
@@ -1348,51 +1347,9 @@ export default makeScene2D(function* (view) {
         },
       })
 
-      tools.inspect_canvas_node = tool({
-        description:
-          '查看画布上某个节点的内部数据（如 JSON 预览数据、任务列表实时状态与明细、分镜表、文本树、记忆、节点输出等），用于核实目标完成情况。',
-        inputSchema: z.object({
-          nodeName: z.string().describe('节点名称或节点 ID'),
-        }),
-        execute: async ({ nodeName }) => {
-          const key = nodeName.trim()
-          const target =
-            gm.canvasNodes.find((n) => n.title === key || n.id === key) ??
-            gm.canvasNodes.find((n) => n.title.includes(key))
-          if (!target) {
-            return {
-              ok: false,
-              error: `未找到节点「${nodeName}」，当前画布节点：${gm.canvasNodes.map((n) => `${n.title}(${n.kind})`).join('、')}`,
-            }
-          }
-          if (target.kind === 'task-list' && target.tableName) {
-            const liveTasks = listTasks({ tableName: target.tableName, limit: 100 })
-            return {
-              ok: true,
-              nodeId: target.id,
-              title: target.title,
-              kind: target.kind,
-              state: target.state,
-              tableName: target.tableName,
-              taskCount: liveTasks.length,
-              tasks: liveTasks,
-            }
-          }
-          return {
-            ok: true,
-            nodeId: target.id,
-            title: target.title,
-            kind: target.kind,
-            state: target.state,
-            summary: target.summary,
-            detail: target.detail ?? '',
-          }
-        },
-      })
-
       tools.finish_goal = tool({
         description:
-          '当你已通过任务树与节点内部数据核实目标彻底完成时调用本工具：将目标状态标记为「已完成」并自动停止每分钟定时巡检。',
+          '当你已结合任务树与当前信息核实目标彻底完成时调用本工具：将目标状态标记为「已完成」并自动停止每分钟定时巡检。',
         inputSchema: z.object({
           summary: z.string().describe('简洁清晰的最终验收总结（说明达成了哪些成果）'),
         }),
@@ -1453,7 +1410,7 @@ export default makeScene2D(function* (view) {
             ? `### 当前画布节点概览\n${gm.canvasNodes.map((n) => `- 「${n.title}」(${n.kind}, 状态:${n.state})${n.summary ? ` — ${n.summary}` : ''}`).join('\n')}`
             : '',
           '### 监督工作规范',
-          '- 每次巡检先结合「当前父子任务树快照」和 `inspect_canvas_node` 核实目标是否已真正达成（不要只听口头汇报，要看实际产出数据）。',
+          '- 每次巡检先结合「当前父子任务树快照」和当前掌握的信息核实目标是否已真正达成。',
           '- 如果目标尚未完成，请向对应的子智能体派发下一步明确任务或修复阻塞；派发后本轮直接回复当前推进说明即可，等待后续定时巡检。',
           '- 如果目标已彻底完成，必须调用 `finish_goal({ summary })` 结束监工；如果遇到必须人工决策/无法自动突破的阻塞，调用 `pause_goal({ reason })` 暂停并告知用户。',
         ]
