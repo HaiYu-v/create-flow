@@ -88,6 +88,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'text-to-audio') return '语音'
   if (kind === 'agent-memory') return '记忆'
   if (kind === 'system-prompt') return '提示词'
+  if (kind === 'tool-manager') return '工具管理'
   if (kind === 'python-scripts') return 'Python'
   if (kind === 'shell-cli') return '命令行'
   if (kind === 'web-search') return '联网'

@@ -307,6 +307,7 @@ export function useCanvasContextMenu(opts: {
         'chat-agent',
         'agent',
         'system-prompt',
+        'tool-manager',
         'agent-memory',
         'vector-kb',
         'text-tree',

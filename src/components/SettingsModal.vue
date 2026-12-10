@@ -218,6 +218,19 @@ watch(open, (isOpen) => {
             />
           </SettingRow>
 
+          <!-- 全局系统提示词配置 -->
+          <div class="rounded-lg bg-ui-900/50 p-3">
+            <div class="mb-1.5 flex items-center justify-between gap-2">
+              <span class="text-[12px] font-medium text-ui-100">全局系统提示词</span>
+              <span class="text-[10px] text-ui-500">自动注入到所有智能体与 ReAct 节点最顶部</span>
+            </div>
+            <a-textarea
+              v-model:value="settings.globalSystemPrompt"
+              :auto-size="{ minRows: 3, maxRows: 8 }"
+              placeholder="填写对所有智能体通用的全局规则，例如：回答简洁明了、统一使用中文、遵循项目规范…"
+            />
+          </div>
+
           <SettingRow
             title="素材存储目录"
             desc="流水线生成的图片、语音、视频及抓取下载的文件统一存放于此目录（留空则默认保存到项目 resources 目录）。"

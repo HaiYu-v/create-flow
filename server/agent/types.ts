@@ -134,7 +134,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -153,6 +153,8 @@ export interface AgentToolRecord {
   writePrompt?: string
   items?: string
   content?: string
+  /** 工具管理节点禁用（取消勾选）的 tool 名称列表 */
+  disabledTools?: string[]
   maxItems?: number
   maxChars?: number
   scriptsDir?: string

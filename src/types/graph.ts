@@ -66,6 +66,7 @@ export type NodeKind =
   | 'chat-agent'
   | 'agent-memory'
   | 'system-prompt'
+  | 'tool-manager'
   | 'python-scripts'
   | 'git-repo'
   | 'douyin-cli'

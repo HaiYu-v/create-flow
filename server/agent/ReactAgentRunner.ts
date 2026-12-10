@@ -3,6 +3,7 @@ import type { PlanStep } from '../../src/types/plan'
 import {
   buildPiSystemPrompt,
   getDefaultSubtaskConcurrency,
+  getGlobalSystemPrompt,
   piRunAgent,
   piTool as tool,
   withNetworkRetry,
@@ -135,6 +136,8 @@ export class ReactAgentRunner {
     content: string
     usageNote?: string
   }> = []
+  /** 由「工具管理」节点取消勾选禁用的 tool 名称集合 */
+  protected readonly disabledToolNames = new Set<string>()
   protected readonly kbTools: Array<{
     nodeId: string
     name: string
@@ -236,6 +239,13 @@ export class ReactAgentRunner {
             content: text,
             usageNote: t.usageNote?.trim() || undefined,
           })
+        }
+      } else if (t.toolKind === 'tool-manager') {
+        if (Array.isArray(t.disabledTools)) {
+          for (const toolName of t.disabledTools) {
+            const clean = String(toolName ?? '').trim()
+            if (clean) this.disabledToolNames.add(clean)
+          }
         }
       } else if (t.toolKind === 'python-scripts') {
         let list: PyScriptItem[] = []
@@ -719,7 +729,51 @@ export class ReactAgentRunner {
     })
     }
 
-    return tools
+    return this.filterDisabledTools(tools)
+  }
+
+  /** 根据「工具管理」节点的勾选状态过滤已禁用的 tool */
+  protected filterDisabledTools(tools: Record<string, Tool>): Record<string, Tool> {
+    if (this.disabledToolNames.size === 0) return tools
+    const filtered: Record<string, Tool> = {}
+    for (const [name, def] of Object.entries(tools)) {
+      if (!this.disabledToolNames.has(name)) {
+        filtered[name] = def
+      }
+    }
+    return filtered
+  }
+
+  /** 从工具说明文本中剔除「工具管理」取消勾选的 tool，避免未启用工具出现在系统提示词中 */
+  protected sanitizeToolDocByManager(doc: string): string {
+    if (!doc || this.disabledToolNames.size === 0) return doc
+    const disabledList = Array.from(this.disabledToolNames)
+    const lines = doc.split('\n')
+    const kept: string[] = []
+    for (const line of lines) {
+      let nextLine = line
+      // 若整行是某个被禁用工具的独立调用说明（如 `- **工具**：\`foo\` / \`bar\``），只移除被禁用的片段
+      let mentionsOnlyDisabled = false
+      const backtickMatches = [...line.matchAll(/`([a-zA-Z_][a-zA-Z0-9_]*)(?:\([^`]*\))?`/g)]
+      if (backtickMatches.length > 0) {
+        const disabledInLine = backtickMatches.filter((m) => this.disabledToolNames.has(m[1]))
+        if (disabledInLine.length === backtickMatches.length) {
+          mentionsOnlyDisabled = true
+        } else if (disabledInLine.length > 0) {
+          for (const d of disabledList) {
+            const escaped = d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            nextLine = nextLine
+              .replace(new RegExp(`\\s*/\\s*\`${escaped}(?:\\([^)]*\\))?\`(?:（[^）]*）)?`, 'g'), '')
+              .replace(new RegExp(`\`${escaped}(?:\\([^)]*\\))?\`(?:（[^）]*）)?\\s*/\\s*`, 'g'), '')
+              .replace(new RegExp(`\`${escaped}(?:\\([^)]*\\))?\``, 'g'), '')
+          }
+        }
+      }
+      if (!mentionsOnlyDisabled) {
+        kept.push(nextLine)
+      }
+    }
+    return kept.join('\n').trim()
   }
 
   private inspectPythonScriptUsage(code: string): string {
@@ -1255,49 +1309,60 @@ export class ReactAgentRunner {
   }
 
   protected async buildDefaultSystemPrompt(): Promise<string> {
-    const inventoryLines = this.buildToolInventoryLines()
-    const memoryBlock = this.buildMemoryContextBlock().trim()
-    const extraPromptParts = [
+    const globalText = getGlobalSystemPrompt().trim()
+    const globalSectionParts = [
+      globalText || '你是 CreateFlow 内的智能体助手，负责结合上下文与可用工具高效、准确地完成任务。',
       this.resourceDirRule,
-      memoryBlock,
+    ].filter(Boolean)
+
+    const componentSectionParts = [
+      ...this.systemPromptTools.map((sp) => sp.content.trim()).filter(Boolean),
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
+      this.requireJsonOutput ? REQUIRE_JSON_SYSTEM_RULE : '',
+      this.ctx.parallelTools && Object.keys(this.builtTools).length > 0
+        ? '【并发执行】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务优先使用 `run_subtasks` 并发执行。'
+        : '',
     ].filter(Boolean)
+
+    const toolEntries = Object.entries(this.builtTools)
+    const toolListText =
+      toolEntries.length > 0
+        ? toolEntries
+            .map(([name, def]) => {
+              const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+              return snippet ? `- \`${name}\`: ${snippet}` : `- \`${name}\``
+            })
+            .join('\n')
+        : '_当前无可用工具_'
+
+    const rawInventory = this.buildToolInventoryLines()
+      .map((block) => this.sanitizeToolDocByManager(block))
+      .filter(Boolean)
+    const egoEnabled =
+      !this.disabledToolNames.has('read_ego_guide') || !this.disabledToolNames.has('run_ego_script')
+    if (egoEnabled && this.egoSkillGuideBlock.trim()) {
+      rawInventory.push(this.sanitizeToolDocByManager(this.egoSkillGuideBlock))
+    }
+    const toolDocsText = rawInventory.join('\n\n').trim()
+    const memoryText = this.buildMemoryContextBlock().trim()
+
+    const sections: string[] = [
+      `## 全局系统提示词\n\n${globalSectionParts.join('\n\n')}`,
+      ...(componentSectionParts.length > 0
+        ? [`## 组件系统提示词\n\n${componentSectionParts.join('\n\n')}`]
+        : []),
+      `## 工具列表\n\n${toolListText}`,
+      ...(toolDocsText ? [`## 工具说明\n\n${toolDocsText}`] : []),
+      ...(memoryText ? [`## 记忆组件所记录的记忆\n\n${memoryText}`] : []),
+    ]
+
     return buildPiSystemPrompt({
-      tools: this.builtTools,
-      promptGuidelines: this.requireJsonOutput ? [REQUIRE_JSON_SYSTEM_RULE] : undefined,
-      appendSystemPrompt: extraPromptParts.length > 0 ? extraPromptParts.join('\n\n') : undefined,
-      cwd: resolveMediaDir(),
-      parallelTools: this.ctx.parallelTools === true,
-      sections: {
-        tool_context: inventoryLines.length > 0 ? inventoryLines.join('\n\n') : undefined,
-        ego_guide: this.egoSkillGuideBlock || undefined,
-      },
+      forceSystemPrompt: sections.join('\n\n'),
     })
   }
 
   protected async buildSystemPrompt(): Promise<string> {
-    if (this.systemPromptTools.length > 0) {
-      const override = this.systemPromptTools.map((sp) => sp.content).join('\n\n')
-      const memoryBlock = this.buildMemoryContextBlock().trim()
-      const parallelHint =
-        this.ctx.parallelTools && Object.keys(this.builtTools).length > 0 && !override.includes('并发')
-          ? '【执行效率】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），有批量工具优先批量调用，多条复杂独立任务可用 run_subtasks 并发执行。'
-          : ''
-      return buildPiSystemPrompt({
-        forceSystemPrompt: [
-          override,
-          this.resourceDirRule,
-          memoryBlock,
-          parallelHint,
-          this.ctx.systemPromptExtra?.trim() || '',
-          this.childAgentConstraintRule,
-          this.requireJsonOutput && !override.includes('JSON 预览') ? `\n${REQUIRE_JSON_SYSTEM_RULE}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-      })
-    }
     return await this.buildDefaultSystemPrompt()
   }
 

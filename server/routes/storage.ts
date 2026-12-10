@@ -13,8 +13,10 @@ import { resolvePythonScriptsDir, setCustomPythonScriptsDir } from '../runners/p
 import {
   getAutoCompactTokens,
   getDefaultSubtaskConcurrency,
+  getGlobalSystemPrompt,
   setAutoCompactTokens,
   setDefaultSubtaskConcurrency,
+  setGlobalSystemPrompt,
 } from '../agent/piRuntime'
 import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import { readJsonBody, sendJson, type RouteContext } from './router'
@@ -74,6 +76,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
             skillsDir?: string
             agentSubtaskConcurrency?: number
             autoCompactTokens?: number
+            globalSystemPrompt?: string
           }
         | undefined
       db.saveSettings(body)
@@ -87,6 +90,9 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
       if (body?.autoCompactTokens !== undefined) {
         setAutoCompactTokens(body.autoCompactTokens)
       }
+      if (body?.globalSystemPrompt !== undefined) {
+        setGlobalSystemPrompt(body.globalSystemPrompt)
+      }
       sendJson(res, 200, {
         ok: true,
         resourcesDir: resolveMediaDir(),
@@ -95,6 +101,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
         skillsDir: resolveSkillsDir(),
         agentSubtaskConcurrency: getDefaultSubtaskConcurrency(),
         autoCompactTokens: getAutoCompactTokens(),
+        globalSystemPrompt: getGlobalSystemPrompt(),
       })
       return true
     }

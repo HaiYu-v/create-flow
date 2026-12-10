@@ -88,6 +88,17 @@ export function setAutoCompactTokens(raw: unknown): number {
   return autoCompactTokens
 }
 
+let globalSystemPrompt = ''
+
+export function getGlobalSystemPrompt(): string {
+  return globalSystemPrompt
+}
+
+export function setGlobalSystemPrompt(raw: unknown): string {
+  globalSystemPrompt = typeof raw === 'string' ? raw.trim() : ''
+  return globalSystemPrompt
+}
+
 export function isRetryableNetworkError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return false
   const msg = (err instanceof Error ? `${err.name} ${err.message}` : String(err ?? '')).toLowerCase()

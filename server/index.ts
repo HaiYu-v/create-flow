@@ -1,6 +1,10 @@
 import { createServer } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { setAutoCompactTokens, setDefaultSubtaskConcurrency } from './agent/piRuntime'
+import {
+  setAutoCompactTokens,
+  setDefaultSubtaskConcurrency,
+  setGlobalSystemPrompt,
+} from './agent/piRuntime'
 import { Database } from './storage/db'
 import { WorkflowEngine } from './engine/engine'
 import { defaultSaveFileDir, resolveSaveFileDir, setCustomSaveFileDir } from './engine/llmClient'
@@ -58,6 +62,7 @@ const initialSettings = db.loadSettings() as {
   skillsDir?: string
   agentSubtaskConcurrency?: number
   autoCompactTokens?: number
+  globalSystemPrompt?: string
 } | null
 if (initialSettings?.resourcesDir) setCustomResourcesDir(initialSettings.resourcesDir)
 if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileDir)
@@ -68,6 +73,9 @@ if (initialSettings?.agentSubtaskConcurrency !== undefined) {
 }
 if (initialSettings?.autoCompactTokens !== undefined) {
   setAutoCompactTokens(initialSettings.autoCompactTokens)
+}
+if (initialSettings?.globalSystemPrompt !== undefined) {
+  setGlobalSystemPrompt(initialSettings.globalSystemPrompt)
 }
 
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {

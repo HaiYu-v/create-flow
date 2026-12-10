@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -24,6 +24,8 @@ export interface AgentToolEntry {
   writePrompt?: string
   items?: string
   content?: string
+  /** 工具管理节点禁用（取消勾选）的 tool 名称列表 */
+  disabledTools?: string[]
   maxItems?: number
   maxChars?: number
   scriptsDir?: string
@@ -286,6 +288,31 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
           content: String(src.data.widgets?.content ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'tool-manager') {
+        let disabledTools: string[] = []
+        const rawDisabled = String(src.data.widgets?.disabledToolsJson ?? '').trim()
+        if (rawDisabled) {
+          try {
+            const parsed = JSON.parse(rawDisabled) as unknown
+            if (Array.isArray(parsed)) {
+              disabledTools = parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            }
+          } catch {
+            disabledTools = []
+          }
+        }
+        entries.push({
+          toolKind: 'tool-manager',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          disabledTools,
           forwardedInputs: {},
         })
         continue

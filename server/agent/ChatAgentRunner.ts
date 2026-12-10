@@ -1297,7 +1297,7 @@ export default makeScene2D(function* (view) {
       })
     }
 
-    return tools
+    return this.filterDisabledTools(tools)
   }
 
   protected override async buildSystemPrompt(): Promise<string> {

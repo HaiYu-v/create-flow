@@ -28,6 +28,7 @@ import SmartAgentNode from '@/nodes/ai/SmartAgentNode.vue'
 import StoryboardNode from '@/nodes/media/StoryboardNode.vue'
 import SubtitleAsrNode from '@/nodes/media/SubtitleAsrNode.vue'
 import SystemPromptNode from '@/nodes/ai/SystemPromptNode.vue'
+import ToolManagerNode from '@/nodes/ai/ToolManagerNode.vue'
 import TaskListNode from '@/nodes/ai/TaskListNode.vue'
 import TextInputNode from '@/nodes/core/TextInputNode.vue'
 import TextToAudioNode from '@/nodes/ai/TextToAudioNode.vue'
@@ -62,6 +63,7 @@ export const canvasNodeTypes = {
   'video-read': markRaw(VideoReadNode),
   'subtitle-asr': markRaw(SubtitleAsrNode),
   'system-prompt': markRaw(SystemPromptNode),
+  'tool-manager': markRaw(ToolManagerNode),
   'material-list': markRaw(MaterialListNode),
   'material-extract': markRaw(MaterialAiNode),
   'material-save': markRaw(MaterialAiNode),

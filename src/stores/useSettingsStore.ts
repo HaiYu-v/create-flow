@@ -88,6 +88,7 @@ interface Persisted {
   nodeFontSize: number
   agentSubtaskConcurrency: number
   autoCompactTokens: number
+  globalSystemPrompt: string
   resourcesDir: string
   saveFileDir: string
   pythonScriptsDir: string
@@ -401,6 +402,7 @@ function load(): Persisted {
     nodeFontSize: 14,
     agentSubtaskConcurrency: 5,
     autoCompactTokens: 32000,
+    globalSystemPrompt: '',
     resourcesDir: '',
     saveFileDir: '',
     pythonScriptsDir: '',
@@ -437,6 +439,7 @@ function load(): Persisted {
       nodeFontSize: clampNodeFontSize(parsed.nodeFontSize),
       agentSubtaskConcurrency: clampSubtaskConcurrency(parsed.agentSubtaskConcurrency),
       autoCompactTokens: clampAutoCompactTokens(parsed.autoCompactTokens),
+      globalSystemPrompt: typeof parsed.globalSystemPrompt === 'string' ? parsed.globalSystemPrompt : '',
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       saveFileDir: typeof parsed.saveFileDir === 'string' ? parsed.saveFileDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
@@ -466,6 +469,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const nodeFontSize = ref(initial.nodeFontSize)
   const agentSubtaskConcurrency = ref(initial.agentSubtaskConcurrency)
   const autoCompactTokens = ref(initial.autoCompactTokens)
+  const globalSystemPrompt = ref(initial.globalSystemPrompt)
   const resourcesDir = ref(initial.resourcesDir)
   const resolvedResourcesDir = ref('')
   const defaultResourcesDir = ref('')
@@ -541,6 +545,7 @@ export const useSettingsStore = defineStore('settings', () => {
       nodeFontSize: clampNodeFontSize(nodeFontSize.value),
       agentSubtaskConcurrency: clampSubtaskConcurrency(agentSubtaskConcurrency.value),
       autoCompactTokens: clampAutoCompactTokens(autoCompactTokens.value),
+      globalSystemPrompt: globalSystemPrompt.value,
       resourcesDir: resourcesDir.value.trim(),
       saveFileDir: saveFileDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
@@ -577,6 +582,9 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       if (typeof saved.autoCompactTokens === 'number') {
         autoCompactTokens.value = clampAutoCompactTokens(saved.autoCompactTokens)
+      }
+      if (typeof saved.globalSystemPrompt === 'string') {
+        globalSystemPrompt.value = saved.globalSystemPrompt
       }
       if (typeof saved.resourcesDir === 'string') {
         resourcesDir.value = saved.resourcesDir.trim()
@@ -734,6 +742,7 @@ export const useSettingsStore = defineStore('settings', () => {
       nodeFontSize,
       agentSubtaskConcurrency,
       autoCompactTokens,
+      globalSystemPrompt,
       resourcesDir,
       saveFileDir,
       pythonScriptsDir,
@@ -780,6 +789,7 @@ export const useSettingsStore = defineStore('settings', () => {
     nodeFontSize,
     agentSubtaskConcurrency,
     autoCompactTokens,
+    globalSystemPrompt,
     resourcesDir,
     resolvedResourcesDir,
     defaultResourcesDir,

@@ -9,6 +9,7 @@ import {
   MessageSquare,
   ScanEye,
   ScrollText,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
 } from '@lucide/vue'
@@ -223,6 +224,27 @@ export const AI_NODE_DEFS = {
         rows: 6,
         default: '',
         placeholder: '输入角色设定、回复规范、输出格式或行为约束…',
+      },
+    ],
+  },
+  'tool-manager': {
+    kind: 'tool-manager',
+    title: '工具管理',
+    typeName: 'ToolManager',
+    category: 'input',
+    icon: SlidersHorizontal,
+    description: '作为工具连入 ReAct 或智能体顶部「工具」口，以两层树状列表按分类勾选/取消勾选具体 tool，取消后将从系统提示词与可执行工具中移除。',
+    width: 320,
+    inputs: [],
+    outputs: [
+      { id: 'TOOL_MANAGER', label: '工具管理', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      {
+        key: 'disabledToolsJson',
+        label: '已禁用工具列表',
+        kind: 'text',
+        default: '[]',
       },
     ],
   },

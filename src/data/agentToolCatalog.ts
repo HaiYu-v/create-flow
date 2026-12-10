@@ -1,0 +1,240 @@
+import type { FlowEdge, FlowNode } from '@/types/graph'
+import { NODE_DEFS } from '@/data/nodeDefs'
+
+export interface ManagedToolItem {
+  name: string
+  label: string
+}
+
+export interface ManagedToolCategory {
+  key: string
+  label: string
+  tools: ManagedToolItem[]
+}
+
+const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolItem[] }> = {
+  'agent-memory': {
+    label: '记忆管理',
+    tools: [
+      { name: 'add_memory', label: '新增记忆' },
+      { name: 'update_memory', label: '更新记忆' },
+      { name: 'delete_memory', label: '删除记忆' },
+    ],
+  },
+  'vector-kb': {
+    label: '向量知识库',
+    tools: [
+      { name: 'search_knowledge', label: '检索知识库' },
+      { name: 'add_knowledge', label: '写入知识库' },
+      { name: 'delete_knowledge', label: '删除知识文档' },
+    ],
+  },
+  'task-list': {
+    label: '任务列表',
+    tools: [
+      { name: 'batch_query_tasks', label: '批量查询任务' },
+      { name: 'batch_create_tasks', label: '批量创建任务' },
+      { name: 'batch_update_tasks', label: '批量更新任务' },
+      { name: 'batch_delete_tasks', label: '批量删除任务' },
+    ],
+  },
+  'text-tree': {
+    label: '文本树',
+    tools: [
+      { name: 'get_text_tree', label: '读取文本树' },
+      { name: 'upsert_tree_node', label: '新增/更新树节点' },
+      { name: 'set_text_tree', label: '整树覆盖写入' },
+      { name: 'delete_tree_node', label: '删除树节点' },
+    ],
+  },
+  'skill-ref': {
+    label: '技能参考',
+    tools: [{ name: 'read_skill_file', label: '读取技能文件' }],
+  },
+  'python-scripts': {
+    label: 'Python 脚本',
+    tools: [
+      { name: 'list_python_scripts', label: '列出脚本' },
+      { name: 'read_python_script', label: '读取脚本源码' },
+      { name: 'run_python_code', label: '运行临时代码' },
+      { name: 'run_python_script', label: '运行持久化脚本' },
+      { name: 'save_python_script', label: '保存/更新脚本' },
+      { name: 'delete_python_script', label: '删除脚本' },
+    ],
+  },
+  'shell-cli': {
+    label: '命令行',
+    tools: [{ name: 'run_shell_command', label: '执行本机命令' }],
+  },
+  'web-search': {
+    label: '联网搜索',
+    tools: [
+      { name: 'web_search', label: '联网搜索' },
+      { name: 'web_fetch', label: '抓取网页正文' },
+    ],
+  },
+  'ego-skill': {
+    label: 'Ego 浏览器',
+    tools: [
+      { name: 'read_ego_guide', label: '读取浏览器指南' },
+      { name: 'run_ego_script', label: '执行浏览器脚本' },
+    ],
+  },
+  'douyin-cli': {
+    label: '抖音开放 CLI',
+    tools: [{ name: 'douyin_cli', label: '调用抖音开放接口' }],
+  },
+  'material-list': {
+    label: '素材列表',
+    tools: [
+      { name: 'browse_materials', label: '浏览素材库' },
+      { name: 'select_materials', label: '挑选并输出素材' },
+    ],
+  },
+  'video-read': {
+    label: '视频理解',
+    tools: [
+      { name: 'read_video_overview', label: '读取视频概览' },
+      { name: 'inspect_video_frame', label: '抽帧查看画面' },
+    ],
+  },
+  'subtitle-asr': {
+    label: '语音转字幕',
+    tools: [{ name: 'transcribe_subtitles', label: '音频/视频转字幕' }],
+  },
+  'jev-judge': {
+    label: 'Jev 质检',
+    tools: [{ name: 'jev_judge', label: '多模态视觉质量判断' }],
+  },
+  'json-preview': {
+    label: 'JSON 预览',
+    tools: [
+      { name: 'get_json_preview', label: '读取预览数据' },
+      { name: 'add_json_preview_items', label: '追加数据行' },
+      { name: 'show_json_preview', label: '全量覆盖预览' },
+      { name: 'configure_json_preview', label: '配置表格列与样式' },
+      { name: 'update_json_preview_item', label: '修改指定行' },
+      { name: 'delete_json_preview_items', label: '删除指定行' },
+      { name: 'clear_json_preview', label: '清空预览数据' },
+    ],
+  },
+  'api-request': {
+    label: 'API 请求',
+    tools: [{ name: 'call_api', label: '调用 HTTP 接口' }],
+  },
+}
+
+/**
+ * 根据目标智能体节点及画布连线，计算两层工具树（第一层：工具分类，第二层：具体 tool）。
+ */
+export function buildManagedToolTreeForAgent(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  agentNodeId: string,
+): ManagedToolCategory[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const agent = byId.get(agentNodeId)
+  if (!agent) return []
+
+  const categories: ManagedToolCategory[] = []
+  const seenCatKeys = new Set<string>()
+  const pushCat = (key: string, label: string, tools: ManagedToolItem[]) => {
+    if (tools.length === 0 || seenCatKeys.has(key)) return
+    seenCatKeys.add(key)
+    categories.push({ key, label, tools })
+  }
+
+  // 1. 内置协作工具
+  const builtinTools: ManagedToolItem[] = [{ name: 'run_subtasks', label: '并发子任务' }]
+  if (
+    agent.data.kind === 'chat-agent' ||
+    agent.data.kind === 'storyboard' ||
+    agent.data.kind === 'canvas-storyboard'
+  ) {
+    builtinTools.unshift({ name: 'ask_user_options', label: '向用户发选项卡片' })
+  }
+  pushCat('builtin', '内置协作', builtinTools)
+
+  // 2. 分镜 / Canvas 分镜专属工具
+  if (agent.data.kind === 'storyboard') {
+    pushCat('storyboard', '分镜编辑', [
+      { name: 'get_shots', label: '读取分镜表' },
+      { name: 'set_shots', label: '覆盖写入分镜表' },
+      { name: 'update_shot', label: '更新单条分镜' },
+      { name: 'delete_shot', label: '删除分镜' },
+      { name: 'generate_shot_image', label: '生成分镜图片' },
+      { name: 'generate_shot_audio', label: '生成分镜语音' },
+    ])
+  } else if (agent.data.kind === 'canvas-storyboard') {
+    pushCat('canvas-storyboard', 'Canvas 分镜', [
+      { name: 'get_canvas_shots', label: '读取分镜列表' },
+      { name: 'grep_canvas_shots', label: '搜索分镜代码' },
+      { name: 'read_canvas_shot_code', label: '按行读取代码' },
+      { name: 'patch_canvas_shot_code', label: '局部替换代码' },
+      { name: 'batch_patch_canvas_shots', label: '批量替换代码' },
+      { name: 'set_canvas_shots', label: '全量设置分镜' },
+      { name: 'add_canvas_shot', label: '新增分镜' },
+      { name: 'update_canvas_shot', label: '更新分镜' },
+      { name: 'delete_canvas_shot', label: '删除分镜' },
+      { name: 'set_canvas_bgm', label: '设置背景音乐' },
+      { name: 'generate_canvas_shot_sfx', label: '生成转场音效' },
+      { name: 'generate_canvas_shot_audio', label: '合成逐句配音' },
+      { name: 'git_commit_canvas', label: 'Git 提交版本' },
+      { name: 'git_log_canvas', label: '查看 Git 历史' },
+      { name: 'git_restore_canvas', label: '回滚 Git 版本' },
+    ])
+  }
+
+  // 3. 扫描接入该智能体 tools 端口的所有工具节点
+  const connectedKinds = new Set<string>()
+  let hasCallableNode = false
+  let hasPeerAgent = false
+  let hasParentAgent = false
+  let hasImageGenNode = false
+
+  for (const e of edges) {
+    if (e.target === agentNodeId && (e.targetHandle === 'tools' || e.targetHandle === 'tool')) {
+      const src = byId.get(e.source)
+      if (!src || src.data.kind === 'tool-manager' || src.data.kind === 'system-prompt') continue
+      const isPeer =
+        (e.sourceHandle === 'tools' || e.sourceHandle === 'tool') &&
+        Boolean(NODE_DEFS[src.data.kind]?.isAgentBased)
+      if (isPeer) {
+        hasPeerAgent = true
+        continue
+      }
+      connectedKinds.add(src.data.kind)
+      if (src.data.kind === 'text-to-image') hasImageGenNode = true
+      if (!TOOL_CATALOG_BY_KIND[src.data.kind] && src.data.kind !== 'git-repo') {
+        hasCallableNode = true
+      }
+    } else if (e.source === agentNodeId && (e.sourceHandle === 'tools' || e.sourceHandle === 'tool')) {
+      const dst = byId.get(e.target)
+      if (dst && (e.targetHandle === 'tools' || e.targetHandle === 'tool') && NODE_DEFS[dst.data.kind]?.isAgentBased) {
+        hasPeerAgent = true
+      }
+    } else if (e.source === agentNodeId && (e.targetHandle === 'tools' || e.targetHandle === 'tool')) {
+      const dst = byId.get(e.target)
+      if (dst && NODE_DEFS[dst.data.kind]?.isAgentBased) {
+        hasParentAgent = true
+      }
+    }
+  }
+
+  for (const kind of connectedKinds) {
+    const def = TOOL_CATALOG_BY_KIND[kind]
+    if (def) {
+      pushCat(kind, def.label, def.tools)
+    }
+  }
+
+  // 4. 智能体间协作与工作流节点工具
+  const collabTools: ManagedToolItem[] = []
+  if (hasCallableNode) collabTools.push({ name: 'call_node_tool', label: '调用子智能体/工作流节点' })
+  if (hasImageGenNode) collabTools.push({ name: 'batch_generate_images', label: '批量并发生图' })
+  if (hasPeerAgent) collabTools.push({ name: 'send_agent_message', label: '向互联智能体发消息' })
+  if (hasParentAgent) collabTools.push({ name: 'report_to_parent', label: '主动向父智能体汇报' })
+  pushCat('workflow-collab', '智能体与节点', collabTools)
+
+  return categories
+}
