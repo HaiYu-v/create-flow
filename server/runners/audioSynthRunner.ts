@@ -1,6 +1,10 @@
 import { writeFile } from 'node:fs/promises'
 import { extname } from 'node:path'
-import { cacheMediaBuffer, resolveStructuredMaterialPath } from '../storage/mediaCache'
+import {
+  cacheMediaBuffer,
+  registerExistingMediaFile,
+  resolveStructuredMaterialPath,
+} from '../storage/mediaCache'
 
 export type SfxPreset =
   | 'whoosh'
@@ -460,6 +464,7 @@ export async function generateSandboxedSfx(opts: {
   relativePath: string
   dirPath: string
   timestamp: string
+  mediaUrl: string
   preset: SfxPreset
   durationSec: number
   sizeBytes: number
@@ -480,8 +485,16 @@ export async function generateSandboxedSfx(opts: {
     timestamp: opts.batchTimestamp,
   })
   await writeFile(resolved.fullPath, wav)
+  const mediaUrl = registerExistingMediaFile({
+    fullPath: resolved.fullPath,
+    relativePath: resolved.relativePath,
+    prompt: `SFX · ${preset}`,
+    model: 'sfx-sandbox',
+    nodeTitle: opts.componentName || 'SFX 音效',
+  })
   return {
     ...resolved,
+    mediaUrl,
     preset,
     durationSec,
     sizeBytes: wav.length,
@@ -509,6 +522,7 @@ export async function generateSandboxedBgm(opts: {
   relativePath: string
   dirPath: string
   timestamp: string
+  mediaUrl: string
   style: BgmStyle
   durationSec: number
   bpm: number
@@ -533,8 +547,16 @@ export async function generateSandboxedBgm(opts: {
     timestamp: opts.batchTimestamp,
   })
   await writeFile(resolved.fullPath, wav)
+  const mediaUrl = registerExistingMediaFile({
+    fullPath: resolved.fullPath,
+    relativePath: resolved.relativePath,
+    prompt: `BGM · ${style} (${bpm} BPM, ${durationSec}s)`,
+    model: 'bgm-sandbox',
+    nodeTitle: opts.componentName || 'SFX 音效',
+  })
   return {
     ...resolved,
+    mediaUrl,
     style,
     durationSec,
     bpm,

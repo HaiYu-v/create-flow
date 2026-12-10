@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { resolveFfmpeg } from './videoDownloadRunner'
 import {
+  registerExistingMediaFile,
   resolveCachedMediaLocalPath,
   resolveMediaDir,
   resolveStructuredMaterialPath,
@@ -37,6 +38,7 @@ export interface SandboxedFfmpegResult {
   relativePath: string
   dirPath: string
   timestamp: string
+  mediaUrl: string
   sizeBytes: number
   durationSec: number
   width: number
@@ -385,11 +387,20 @@ export async function runSandboxedFfmpeg(opts: {
     .replace(/\s+/g, ' ')
     .trim()
 
+  const mediaUrl = registerExistingMediaFile({
+    fullPath: out.fullPath,
+    relativePath: out.relativePath,
+    prompt: commandSummary,
+    model: 'ffmpeg-sandbox',
+    nodeTitle: opts.componentName || 'FFmpeg 技能',
+  })
+
   return {
     fullPath: out.fullPath,
     relativePath: out.relativePath,
     dirPath: out.dirPath,
     timestamp: out.timestamp,
+    mediaUrl,
     sizeBytes: st.size,
     durationSec: meta?.durationSec ?? 0,
     width: meta?.width ?? 0,

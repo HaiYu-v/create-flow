@@ -71,6 +71,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           relativePath: saved.relativePath,
           dirPath: saved.dirPath,
           timestamp: saved.timestamp,
+          mediaUrl: saved.mediaUrl,
           sizeBytes: saved.sizeBytes,
         }
       } catch (err) {
@@ -671,7 +672,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
 
     tools.run_ffmpeg = tool({
       description:
-        '【FFmpeg 沙箱】安全执行 FFmpeg 视频/音频裁剪、拼接、画面裁切（crop）、缩放（scale）、静音、变速、转码等操作。严禁在 args 中传入 -i 或输出路径；输入文件通过 inputs 传入（仅限素材目录内），输出由沙箱按素材命名规则自动生成。',
+        '【FFmpeg 沙箱】安全执行 FFmpeg 视频/音频裁剪、拼接、画面裁切（crop）、缩放（scale）、静音、变速、转码等操作。严禁在 args 中传入 -i 或输出路径；输入文件通过 inputs 传入（仅限素材目录内），输出已由沙箱按素材命名规则自动落盘并注册返回 mediaUrl（/api/media/... 直链），严禁对产出文件再重复调用 save_material。',
       inputSchema: z.object({
         toolName: z.string().optional().describe('FFmpeg 技能节点名称；仅连接 1 个时可省略'),
         inputs: z

@@ -1583,7 +1583,8 @@ export class ReactAgentRunner {
       `- 所有下载、抓取、生成、导出、缓存或中间产物文件（图片、视频、音频、HTML、JSON、分镜产物等），**必须统一保存到设置里配置的素材目录**：\`${dir}\`。`,
       '- **目录与命名规则**：`工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称`',
       `  - 当前节点默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（若存在数据流则在工作流名称后追加 \`/数据流名称\`，没有则省略该层级）。`,
-      '- **优先使用内置 `save_material` 工具保存素材**：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })` 会自动按上述规则生成规范路径并落盘；同一批次多个素材可复用首次返回的 `timestamp` 作为 `batchTimestamp` 存入同一时间目录。',
+      '- **优先使用内置 `save_material` 工具保存素材**：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })` 会自动按上述规则落盘并返回 `/api/media/...` 直链；同一批次多个素材可复用首次返回的 `timestamp` 作为 `batchTimestamp` 存入同一时间目录。',
+      '- **避免重复保存**：`run_ffmpeg`、`generate_sfx`、`generate_bgm`、`clip_local_video`、`record_web_video` 的产出已自动按规范落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
       '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
     ].join('\n')
   }

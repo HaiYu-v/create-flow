@@ -430,8 +430,44 @@ export function resolveStructuredMaterialPath(opts: StructuredMaterialPathOption
 }
 
 /**
+ * 将已经落盘在素材目录（含规范子目录）的文件零拷贝注册到媒体缓存表，返回稳定 /api/media/<id> 直链。
+ */
+export function registerExistingMediaFile(opts: {
+  fullPath: string
+  relativePath: string
+  prompt?: string
+  model?: string
+  nodeTitle?: string
+}): string {
+  if (!bridge || !existsSync(opts.fullPath)) return ''
+  try {
+    const st = statSync(opts.fullPath)
+    if (!st.isFile()) return ''
+    const { mime, kind } = guessMimeByFilename(opts.fullPath)
+    const id = `${kind.slice(0, 3)}-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+    const record: MediaRecord = {
+      id,
+      kind,
+      filename: opts.relativePath.replace(/\\/g, '/'),
+      mime,
+      size: st.size,
+      prompt: (opts.prompt ?? opts.relativePath).slice(0, 1000),
+      model: opts.model ?? 'structured-material',
+      nodeTitle: opts.nodeTitle ?? '',
+      createdAt: Date.now(),
+    }
+    bridge.db.insertMedia(record)
+    bridge.onUpdated()
+    return mediaUrlFor(id)
+  } catch {
+    return ''
+  }
+}
+
+/**
  * 将素材（本地文件、/api/media/ 缓存、data URL、远程 URL、base64 或文本）
- * 按「工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称」保存到素材目录。
+ * 按「工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称」保存到素材目录，
+ * 并自动零拷贝注册进媒体缓存返回 /api/media/<id> 可下载直链。
  */
 export async function saveStructuredMaterial(opts: {
   filename: string
@@ -449,6 +485,7 @@ export async function saveStructuredMaterial(opts: {
   dirPath: string
   timestamp: string
   sizeBytes: number
+  mediaUrl: string
 }> {
   let buffer: Buffer
   let inferredExt = ''
@@ -513,8 +550,16 @@ export async function saveStructuredMaterial(opts: {
     timestamp: opts.timestamp,
   })
   await writeFile(resolved.fullPath, buffer)
+  const mediaUrl = registerExistingMediaFile({
+    fullPath: resolved.fullPath,
+    relativePath: resolved.relativePath,
+    prompt: resolved.relativePath,
+    model: 'save-material',
+    nodeTitle: opts.componentName || '保存素材',
+  })
   return {
     ...resolved,
     sizeBytes: buffer.length,
+    mediaUrl,
   }
 }
