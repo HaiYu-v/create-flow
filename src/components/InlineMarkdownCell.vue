@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 
 const props = withDefaults(
   defineProps<{
@@ -36,15 +37,14 @@ const previewSource = computed(() => {
   return raw.replace(/\r\n/g, '\n').replace(/\n/g, '  \n')
 })
 
-function startEdit() {
+function startEdit(ev?: MouseEvent) {
   if (props.readonly) return
-  draft.value = props.modelValue ?? ''
+  const raw = props.modelValue ?? ''
+  const offset = raw.trim() ? resolveDblClickOffset(ev, raw) : 0
+  draft.value = raw
   editing.value = true
   void nextTick(() => {
-    const el = textareaRef.value
-    if (!el) return
-    el.focus()
-    el.setSelectionRange(el.value.length, el.value.length)
+    focusTextareaAtOffset(textareaRef.value, offset)
   })
 }
 

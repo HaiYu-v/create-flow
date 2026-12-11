@@ -9,6 +9,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 
 const props = defineProps<{
   id: string
@@ -29,10 +30,11 @@ const charCount = computed(() => content.value.trim().length)
 const editing = ref(!content.value.trim())
 const editorRef = ref<HTMLTextAreaElement | null>(null)
 
-function enterEditMode() {
+function enterEditMode(ev?: MouseEvent) {
+  const offset = ev ? resolveDblClickOffset(ev, content.value) : 0
   editing.value = true
   void nextTick(() => {
-    editorRef.value?.focus()
+    focusTextareaAtOffset(editorRef.value, offset)
   })
 }
 
@@ -216,7 +218,7 @@ function clearPrompt() {
           class="min-h-0 flex-1 select-text overflow-y-auto rounded-lg bg-ui-950/85 px-2.5 py-2 text-[10.5px] leading-relaxed text-ui-200"
           :class="data.height ? 'min-h-[120px]' : 'max-h-[260px] min-h-[160px]'"
           title="双击编辑 Markdown"
-          @dblclick.stop="enterEditMode()"
+          @dblclick.stop="enterEditMode($event)"
         >
           <MarkdownRenderer :source="content" />
         </div>

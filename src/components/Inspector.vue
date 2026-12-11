@@ -19,6 +19,7 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { StepExecutor } from '@/types/graph'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
@@ -41,11 +42,13 @@ const agentDescInputRef = ref<{ focus?: () => void } | null>(null)
 
 const agentDescription = computed(() => String(node.value?.data.widgets?.agentDescription ?? ''))
 
-function startEditAgentDesc() {
+function startEditAgentDesc(ev?: MouseEvent) {
   if (!node.value) return
-  agentDescDraft.value = agentDescription.value
+  const raw = agentDescription.value
+  const offset = raw.trim() ? resolveDblClickOffset(ev, raw) : 0
+  agentDescDraft.value = raw
   editingAgentDesc.value = true
-  nextTick(() => agentDescInputRef.value?.focus?.())
+  nextTick(() => focusTextareaAtOffset(agentDescInputRef.value, offset))
 }
 
 function saveAgentDesc(targetId?: string) {
@@ -63,11 +66,13 @@ const memoryInputRef = ref<{ focus?: () => void } | null>(null)
 
 const builtinMemory = computed(() => String(node.value?.data.widgets?.builtinMemory ?? ''))
 
-function startEditMemory() {
+function startEditMemory(ev?: MouseEvent) {
   if (!node.value) return
-  memoryDraft.value = builtinMemory.value
+  const raw = builtinMemory.value
+  const offset = raw.trim() ? resolveDblClickOffset(ev, raw) : 0
+  memoryDraft.value = raw
   editingMemory.value = true
-  nextTick(() => memoryInputRef.value?.focus?.())
+  nextTick(() => focusTextareaAtOffset(memoryInputRef.value, offset))
 }
 
 function saveMemory(targetId?: string) {

@@ -8,6 +8,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { renderMarkdown } from '@/utils/markdown'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import type { GraphNodeData } from '@/types/graph'
 
 export interface MemoryItem {
@@ -170,22 +171,21 @@ function autoSizeTextarea(el: HTMLTextAreaElement | null) {
   el.style.height = `${Math.max(48, el.scrollHeight)}px`
 }
 
-function focusActiveEditor() {
+function focusActiveEditor(offset?: number) {
   void nextTick(() => {
     const el = listContainerRef.value?.querySelector<HTMLTextAreaElement>('textarea[data-mem-editor]')
     if (!el) return
     autoSizeTextarea(el)
-    el.focus()
-    const end = el.value.length
-    el.setSelectionRange(end, end)
+    focusTextareaAtOffset(el, typeof offset === 'number' ? offset : el.value.length)
   })
 }
 
-function startEdit(item: MemoryItem) {
+function startEdit(item: MemoryItem, ev?: MouseEvent) {
   if (nodeLocked.value || item.locked) return
+  const offset = ev ? resolveDblClickOffset(ev, item.content) : item.content.length
   editingId.value = item.id
   draftContent.value = item.content
-  focusActiveEditor()
+  focusActiveEditor(offset)
 }
 
 function onEditorInput(event: Event) {
@@ -366,7 +366,7 @@ async function removeItem(item: MemoryItem, index: number) {
                   ? 'border-accent/60 bg-ui-900/95'
                   : 'border-line/80 bg-ui-900/75 hover:border-line-strong'
             "
-            @dblclick.stop="startEdit(item)"
+            @dblclick.stop="startEdit(item, $event)"
           >
             <!-- 顶部操作栏：拖拽手柄 + 序号字数 + 上下移动 + 锁定 + 删除 -->
             <div class="mb-1 flex items-center justify-between gap-1 text-[8.5px] text-ui-500">

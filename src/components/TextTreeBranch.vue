@@ -13,6 +13,7 @@ import {
   Unlock,
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 
 export interface TextTreeItem {
   id: string
@@ -70,6 +71,7 @@ const isRegenerating = computed(() => props.regeneratingId === props.node.id)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const pendingScrollRatio = ref<number | null>(null)
 const pendingClickY = ref<number | null>(null)
+const pendingCaretOffset = ref<number | null>(null)
 
 function onPreviewDblClick(ev: MouseEvent) {
   if (props.node.locked) return
@@ -83,6 +85,7 @@ function onPreviewDblClick(ev: MouseEvent) {
     pendingScrollRatio.value = 0
     pendingClickY.value = null
   }
+  pendingCaretOffset.value = resolveDblClickOffset(ev, props.node.content ?? '')
   emit('set-editing', props.node.id)
 }
 
@@ -94,28 +97,17 @@ watch(isEditing, async (editing) => {
 
   const ratio = pendingScrollRatio.value
   const clickY = pendingClickY.value
+  const caretOffset = pendingCaretOffset.value
   pendingScrollRatio.value = null
   pendingClickY.value = null
+  pendingCaretOffset.value = null
 
-  ta.focus({ preventScroll: true })
+  if (caretOffset !== null) {
+    // 1. 精确将光标定位到双击所在行并滚动到可视区域
+    focusTextareaAtOffset(ta, caretOffset)
 
-  if (ratio !== null) {
-    // 1. 按双击的纵向比例定位光标到对应行
-    const text = ta.value
-    const lines = text.split('\n')
-    const targetLine = Math.min(lines.length - 1, Math.max(0, Math.floor(ratio * lines.length)))
-    let offset = 0
-    for (let i = 0; i < targetLine; i += 1) {
-      offset += lines[i].length + 1
-    }
-    ta.setSelectionRange(offset, offset)
-
-    // 2. 将文本框内部滚动到鼠标双击对应的位置
-    const targetScrollTop = Math.max(0, ratio * ta.scrollHeight - ta.clientHeight * 0.45)
-    ta.scrollTop = targetScrollTop
-
-    // 3. 若外层滚动容器偏离了鼠标位置，微调外层滚动使编辑区对齐鼠标所在处
-    if (clickY !== null) {
+    // 2. 若外层滚动容器偏离了鼠标位置，微调外层滚动使编辑区对齐鼠标所在处
+    if (clickY !== null && ratio !== null) {
       const taRect = ta.getBoundingClientRect()
       const scrollParent = ta.closest('.overflow-y-auto') as HTMLElement | null
       if (scrollParent) {
@@ -126,6 +118,8 @@ watch(isEditing, async (editing) => {
         }
       }
     }
+  } else {
+    ta.focus({ preventScroll: true })
   }
 })
 
