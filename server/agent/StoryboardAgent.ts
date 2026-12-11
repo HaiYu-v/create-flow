@@ -167,10 +167,12 @@ export class StoryboardReactAgent extends ReactAgentRunner {
 
   protected override async buildSystemPrompt(): Promise<string> {
     const inventoryLines = this.buildToolInventoryLines()
+    const profileBlock = this.buildAgentProfileSection()
     const memoryBlock = this.buildMemoryContextBlock()
     const { script, sys } = this.sbOpts
     return [
       '你是一名基于 ReAct 架构的专业影视分镜导演。你的任务是根据用户文案与提示词要求，逐镜拆解并完善分镜列表（若连入了记忆、知识库、API 等工具，也可在拆解前先查询参考资料）。',
+      profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的可用工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
       sys ? `\n【统一分镜提示词与属性要求】\n${sys}` : '',

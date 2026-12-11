@@ -289,10 +289,12 @@ export class ApiFilterReactAgent extends ReactAgentRunner {
 
   protected override async buildSystemPrompt(): Promise<string> {
     const inventoryLines = this.buildToolInventoryLines()
+    const profileBlock = this.buildAgentProfileSection()
     const memoryBlock = this.buildMemoryContextBlock()
     const { apiDoc, criteria, maxKeep } = this.filterOpts
     return [
       '你是一个基于 ReAct 工具循环的 API 数据采集与筛选 Agent。你可以自主多次调用已连入的 API 请求组件（如翻页/游标分页），逐批审查返回的数据，只保留符合用户筛选条件的条目；若同时连入了记忆、Python 脚本或 Ego 技能等工具，也可按需辅助使用。',
+      profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的可用工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
       apiDoc ? `\n【用户提供的 API 调用与分页说明】\n${apiDoc}` : '',

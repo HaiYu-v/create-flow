@@ -180,9 +180,11 @@ export class VideoDownloadReactAgent extends ReactAgentRunner {
 
   protected override async buildSystemPrompt(): Promise<string> {
     const inventoryLines = this.buildToolInventoryLines()
+    const profileBlock = this.buildAgentProfileSection()
     const memoryBlock = this.buildMemoryContextBlock()
     return [
       '你是基于 ReAct 架构的智能视频下载专家。你的目标是根据用户提供的链接，成功将视频下载并缓存到本地媒体库。',
+      profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的额外工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
       `\n【目标视频链接】${this.dlOpts.sourceUrl}`,

@@ -1649,6 +1649,16 @@ export class ReactAgentRunner {
     return [loadHint, ...items].filter(Boolean).join('\n')
   }
 
+  protected buildAgentProfileSection(): string {
+    const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
+    const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
+    const profileParts = [
+      agentDesc ? `### 智能体描述\n\n${agentDesc}` : '',
+      builtinMem ? `### 内置记忆\n\n${builtinMem}` : '',
+    ].filter(Boolean)
+    return profileParts.length > 0 ? `## 智能体描述与内置记忆\n\n${profileParts.join('\n\n')}` : ''
+  }
+
   protected async buildDefaultSystemPrompt(): Promise<string> {
     // 1. 全局系统提示词：完全与全局设置保持一致（未填写则为空，不塞额外默认文案）
     const globalText = getGlobalSystemPrompt().trim()
@@ -1664,12 +1674,7 @@ export class ReactAgentRunner {
     ].filter(Boolean)
 
     // 3. 智能体描述 + 内置记忆
-    const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
-    const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
-    const profileParts = [
-      agentDesc ? `### 智能体描述\n\n${agentDesc}` : '',
-      builtinMem ? `### 内置记忆\n\n${builtinMem}` : '',
-    ].filter(Boolean)
+    const profileSection = this.buildAgentProfileSection()
 
     // 4. 工具列表
     const toolEntries = Object.entries(this.builtTools)
@@ -1703,7 +1708,7 @@ export class ReactAgentRunner {
     const sections: string[] = [
       ...(globalText ? [`## 全局系统提示词\n\n${globalText}`] : []),
       ...(introParts.length > 0 ? [`## 组件介绍\n\n${introParts.join('\n\n')}`] : []),
-      ...(profileParts.length > 0 ? [`## 智能体描述与内置记忆\n\n${profileParts.join('\n\n')}`] : []),
+      ...(profileSection ? [profileSection] : []),
       ...(toolListText ? [`## 工具列表\n\n${toolListText}`] : []),
       ...(toolDocsText ? [`## 工具说明\n\n${toolDocsText}`] : []),
       ...(skillListText ? [`## SKILL列表\n\n${skillListText}`] : []),
