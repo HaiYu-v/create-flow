@@ -32,31 +32,27 @@ const tab = ref<'node' | 'workflow' | 'cache'>('node')
 const node = computed(() => graph.selectedNode)
 const def = computed(() => (node.value ? NODE_DEFS[node.value.data.kind] : null))
 const category = computed(() => (def.value ? CATEGORY_META[def.value.category] : null))
+const isAgentNode = computed(() => def.value?.isAgentBased === true)
 
-// 组件描述（默认取组件定义描述，双击进入编辑，失焦保存）
-const editingDesc = ref(false)
-const descDraft = ref('')
-const descInputRef = ref<{ focus?: () => void } | null>(null)
+// 智能体描述（仅智能体及其派生组件可用，默认为空，双击进入编辑，失焦保存）
+const editingAgentDesc = ref(false)
+const agentDescDraft = ref('')
+const agentDescInputRef = ref<{ focus?: () => void } | null>(null)
 
-const displayDescription = computed(() => {
-  const custom = String(node.value?.data.widgets?.customDescription ?? '').trim()
-  return custom || def.value?.description || ''
-})
+const agentDescription = computed(() => String(node.value?.data.widgets?.agentDescription ?? ''))
 
-function startEditDesc() {
+function startEditAgentDesc() {
   if (!node.value) return
-  descDraft.value = displayDescription.value
-  editingDesc.value = true
-  nextTick(() => descInputRef.value?.focus?.())
+  agentDescDraft.value = agentDescription.value
+  editingAgentDesc.value = true
+  nextTick(() => agentDescInputRef.value?.focus?.())
 }
 
-function saveDesc() {
-  if (!editingDesc.value) return
-  editingDesc.value = false
+function saveAgentDesc() {
+  if (!editingAgentDesc.value) return
+  editingAgentDesc.value = false
   if (!node.value) return
-  const next = descDraft.value.trim()
-  const defDesc = (def.value?.description ?? '').trim()
-  setWidget('customDescription', next && next !== defDesc ? next : '')
+  setWidget('agentDescription', agentDescDraft.value.trim())
 }
 
 // 内置记忆（默认八行，双击进入编辑，失焦保存）
@@ -110,7 +106,7 @@ async function copySessionId() {
 watch(
   () => graph.selectedNodeId,
   (id) => {
-    editingDesc.value = false
+    editingAgentDesc.value = false
     editingMemory.value = false
     if (id) tab.value = 'node'
   },
@@ -238,89 +234,104 @@ function setExecutor(executor: StepExecutor) {
           </div>
 
           <div class="flex flex-col gap-3 px-3 pb-4 pt-1">
-            <!-- 1. 组件描述（双击编辑，失焦保存） -->
+            <!-- 1. 组件介绍（只读，不可修改） -->
             <section>
               <div class="mb-1.5 flex items-center justify-between">
-                <span class="label-cap">组件描述</span>
+                <span class="label-cap">组件介绍</span>
               </div>
-              <a-textarea
-                v-if="editingDesc"
-                ref="descInputRef"
-                v-model:value="descDraft"
-                :auto-size="{ minRows: 3, maxRows: 6 }"
-                size="small"
-                class="rounded-lg text-[11px]"
-                @blur="saveDesc"
-              />
-              <div
-                v-else
-                class="cursor-text whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed text-ui-300 transition hover:bg-ui-950/90"
-                title="双击编辑组件描述"
-                @dblclick="startEditDesc"
-              >
-                {{ displayDescription || '双击编辑描述' }}
+              <div class="whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed text-ui-400">
+                {{ def.description }}
               </div>
             </section>
 
-            <!-- 2. 执行方式 -->
-            <section>
-              <div class="mb-1.5 flex items-center justify-between">
-                <span class="label-cap">执行方式</span>
-                <span class="mono text-[9px] text-ui-500">
-                  {{ (node.data.executor ?? 'auto') === 'agent' ? 'MCP' : 'AUTO' }}
-                </span>
-              </div>
-              <div class="grid grid-cols-2 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-                <button
-                  class="h-7 rounded-md text-[11px] font-medium transition"
-                  :class="
-                    (node.data.executor ?? 'auto') === 'auto'
-                      ? 'bg-ui-750 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  @click="setExecutor('auto')"
-                >
-                  自动执行
-                </button>
-                <button
-                  class="h-7 rounded-md text-[11px] font-medium transition"
-                  :class="
-                    node.data.executor === 'agent'
-                      ? 'bg-ui-750 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  @click="setExecutor('agent')"
-                >
-                  等待 Agent
-                </button>
-              </div>
-            </section>
+            <!-- 以下三项仅智能体及继承自智能体的组件展示 -->
+            <template v-if="isAgentNode">
+              <!-- 2. 执行方式 -->
+              <section>
+                <div class="mb-1.5 flex items-center justify-between">
+                  <span class="label-cap">执行方式</span>
+                  <span class="mono text-[9px] text-ui-500">
+                    {{ (node.data.executor ?? 'auto') === 'agent' ? 'MCP' : 'AUTO' }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+                  <button
+                    class="h-7 rounded-md text-[11px] font-medium transition"
+                    :class="
+                      (node.data.executor ?? 'auto') === 'auto'
+                        ? 'bg-ui-750 text-ui-100'
+                        : 'text-ui-400 hover:text-ui-200'
+                    "
+                    @click="setExecutor('auto')"
+                  >
+                    自动执行
+                  </button>
+                  <button
+                    class="h-7 rounded-md text-[11px] font-medium transition"
+                    :class="
+                      node.data.executor === 'agent'
+                        ? 'bg-ui-750 text-ui-100'
+                        : 'text-ui-400 hover:text-ui-200'
+                    "
+                    @click="setExecutor('agent')"
+                  >
+                    等待 Agent
+                  </button>
+                </div>
+              </section>
 
-            <!-- 3. 内置记忆（默认八行，双击编辑，失焦保存） -->
-            <section>
-              <div class="mb-1.5 flex items-center justify-between">
-                <span class="label-cap">内置记忆</span>
-              </div>
-              <a-textarea
-                v-if="editingMemory"
-                ref="memoryInputRef"
-                v-model:value="memoryDraft"
-                :rows="8"
-                size="small"
-                placeholder="输入该组件的内置记忆…"
-                class="rounded-lg text-[11px]"
-                @blur="saveMemory"
-              />
-              <div
-                v-else
-                class="min-h-[144px] max-h-[200px] cursor-text overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
-                :class="builtinMemory.trim() ? 'text-ui-200' : 'text-ui-500'"
-                title="双击编辑内置记忆"
-                @dblclick="startEditMemory"
-              >
-                {{ builtinMemory.trim() ? builtinMemory : '双击编辑内置记忆' }}
-              </div>
-            </section>
+              <!-- 3. 智能体描述（默认为空，双击编辑，失焦保存） -->
+              <section>
+                <div class="mb-1.5 flex items-center justify-between">
+                  <span class="label-cap">智能体描述</span>
+                </div>
+                <a-textarea
+                  v-if="editingAgentDesc"
+                  ref="agentDescInputRef"
+                  v-model:value="agentDescDraft"
+                  :auto-size="{ minRows: 2, maxRows: 5 }"
+                  size="small"
+                  placeholder="输入该智能体的职责或能力描述…"
+                  class="rounded-lg text-[11px]"
+                  @blur="saveAgentDesc"
+                />
+                <div
+                  v-else
+                  class="min-h-[48px] cursor-text whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
+                  :class="agentDescription.trim() ? 'text-ui-200' : 'text-ui-500'"
+                  title="双击编辑智能体描述"
+                  @dblclick="startEditAgentDesc"
+                >
+                  {{ agentDescription.trim() ? agentDescription : '双击编辑智能体描述' }}
+                </div>
+              </section>
+
+              <!-- 4. 内置记忆（默认八行，双击编辑，失焦保存） -->
+              <section>
+                <div class="mb-1.5 flex items-center justify-between">
+                  <span class="label-cap">内置记忆</span>
+                </div>
+                <a-textarea
+                  v-if="editingMemory"
+                  ref="memoryInputRef"
+                  v-model:value="memoryDraft"
+                  :rows="8"
+                  size="small"
+                  placeholder="输入该组件的内置记忆…"
+                  class="rounded-lg text-[11px]"
+                  @blur="saveMemory"
+                />
+                <div
+                  v-else
+                  class="min-h-[144px] max-h-[200px] cursor-text overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
+                  :class="builtinMemory.trim() ? 'text-ui-200' : 'text-ui-500'"
+                  title="双击编辑内置记忆"
+                  @dblclick="startEditMemory"
+                >
+                  {{ builtinMemory.trim() ? builtinMemory : '双击编辑内置记忆' }}
+                </div>
+              </section>
+            </template>
 
             <!-- 4. 当前会话（仅显示会话 ID + 复制图标） -->
             <section>
