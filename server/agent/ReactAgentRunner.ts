@@ -1467,28 +1467,19 @@ export class ReactAgentRunner {
       lines.push(this.describeApiTool(a))
     }
     for (const nt of this.nodeTools) {
-      if (nt.agentRelation === 'parent') {
-        const descLine = nt.description?.trim() ? `\n${nt.description.trim()}` : ''
+      if (nt.agentRelation === 'parent' || nt.agentRelation === 'child' || nt.agentRelation === 'peer') {
+        const roleLabel =
+          nt.agentRelation === 'parent'
+            ? '父智能体'
+            : nt.agentRelation === 'peer'
+              ? '互联智能体'
+              : '子智能体'
+        const desc = nt.description?.trim()
         lines.push(
           [
-            `### 父智能体-${nt.name}${descLine}`,
-            `- **汇报工具**：\`report_to_parent({ parentName: "${nt.name}", message: "最终结果内容", ok?: true })\` — **仅在父节点委派的任务已有明确最终结果（完成产出或确认失败/阻塞）时调用**；严禁汇报“收到任务 / 正在处理 / 阶段进度”等过程状态。消息会先缓存，待本轮执行彻底结束后统一发给父智能体。`,
-          ].join('\n'),
-        )
-        continue
-      }
-      if (nt.agentRelation === 'child' || nt.agentRelation === 'peer') {
-        const roleLabel = nt.agentRelation === 'peer' ? '互联智能体' : '子智能体'
-        const descLine = nt.description?.trim() ? `\n${nt.description.trim()}` : ''
-        const callLine =
-          nt.agentRelation === 'peer'
-            ? `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\``
-            : `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\``
-        lines.push(
-          [
-            `### ${roleLabel}-${nt.name}${descLine}`,
-            nt.usageNote ? `- **使用备注**：${nt.usageNote}` : '',
-            callLine,
+            `### ${roleLabel}-${nt.name}`,
+            desc || '',
+            nt.usageNote ? `备注：${nt.usageNote}` : '',
           ]
             .filter(Boolean)
             .join('\n'),
