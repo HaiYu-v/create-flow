@@ -307,8 +307,8 @@ export function useCanvasContextMenu(opts: {
       const inputKinds: NodeKind[] = ['text-input', 'image-input']
       const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
       // 智能体：三级菜单（智能体 → 分类 → 组件）
-      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent', 'system-prompt']
-      const agentMemoryKinds: NodeKind[] = ['agent-memory', 'vector-kb', 'text-tree', 'skill-ref']
+      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent']
+      const agentMemoryKinds: NodeKind[] = ['system-prompt', 'agent-memory', 'vector-kb', 'text-tree', 'skill-ref']
       const agentMediaKinds: NodeKind[] = ['video-read', 'media-capture', 'ffmpeg-skill', 'sfx-skill', 'subtitle-asr']
       const agentToolKinds: NodeKind[] = [
         'tool-manager',
