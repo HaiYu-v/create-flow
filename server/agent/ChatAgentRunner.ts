@@ -1486,6 +1486,49 @@ export default makeScene2D(function* (view) {
           return { ...writePrompt(t, ver.prompt), restoredVersionId: ver.id, hint: undefined }
         },
       })
+      tools.rollback_child_prompt = tool({
+        description:
+          '一键回退到上一版内置记忆：若当前有未提交的修改，则撤销修改回到最新已提交版本；否则回到当前版本的前一个历史版本。',
+        inputSchema: z.object({
+          childNodeId: z.string().describe('子智能体节点 ID 或名称'),
+        }),
+        execute: async ({ childNodeId }) => {
+          const t = findTarget(childNodeId)
+          if (!t) return notFound(childNodeId)
+          const list = verList(t.nodeId)
+          if (list.length === 0) {
+            return { ok: false, error: '该子智能体还没有任何版本，无法回退' }
+          }
+          const cur = readPrompt(t)
+          let targetIdx = -1
+          if (cur !== list[list.length - 1].prompt) {
+            // 有未提交修改：检查是否正好等于某个更早的历史版本，若是则再往前退一版，否则退回最新提交版
+            let matchedIdx = -1
+            for (let i = list.length - 1; i >= 0; i -= 1) {
+              if (list[i].prompt === cur) {
+                matchedIdx = i
+                break
+              }
+            }
+            targetIdx = matchedIdx >= 0 ? matchedIdx - 1 : list.length - 1
+          } else {
+            targetIdx = list.length - 2
+          }
+          if (targetIdx < 0) {
+            return { ok: false, error: '当前已经是最初版本（v1），没有更早的上一版可回退' }
+          }
+          const prev = list[targetIdx]
+          const res = writePrompt(t, prev.prompt)
+          this.pushLog(`[调优] 「${t.title}」回退到上一版 v${targetIdx + 1}：${prev.desc}`)
+          return {
+            ...res,
+            rolledBackToVersionId: prev.id,
+            versionNo: targetIdx + 1,
+            description: prev.desc,
+            hint: undefined,
+          }
+        },
+      })
       tools.replace_child_prompt = tool({
         description: '替换：把某个子智能体内置记忆中的指定文本替换为新文本（默认替换全部匹配）。',
         inputSchema: z.object({
@@ -1604,7 +1647,7 @@ export default makeScene2D(function* (view) {
       ? `<prompt_tuner>\n${[
           '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的内置记忆，不执行子智能体本身的业务任务。',
           '1. 先调用 `list_child_prompts` 查看子智能体，再用 `get_child_prompt` 查看某个子智能体的提示词全文；',
-          '2. 【版本约束】子智能体没有任何版本时，必须先用 `commit_child_prompt_version` 为当前内置记忆提交基线版本，再修改；每次修改完成后必须再提交一个新版本，description 一句话说明改了什么；要回退用 `list_child_prompt_versions` + `restore_child_prompt_version`；',
+          '2. 【版本约束】子智能体没有任何版本时，必须先用 `commit_child_prompt_version` 为当前内置记忆提交基线版本，再修改；每次修改完成后必须再提交一个新版本，description 一句话说明改了什么；回退上一版直接用 `rollback_child_prompt`，回退指定版本用 `list_child_prompt_versions` + `restore_child_prompt_version`；',
           '3. 按用户意图修改：整体重写用 `overwrite_child_prompt`（覆盖），补充约束用 `append_child_prompt`（追加），局部改字用 `replace_child_prompt`（替换），务必保留原有有效约束；',
           '4. 修改后简要告知用户改了哪个子智能体、改了什么。',
           tm.targets.length === 0 ? '当前没有连入任何子智能体，请提示用户先把子智能体连到本组件的「工具」口。' : '',

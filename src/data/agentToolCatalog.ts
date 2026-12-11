@@ -200,6 +200,7 @@ export function buildManagedToolTreeForAgent(
       { name: 'commit_child_prompt_version', label: '提交内置记忆版本' },
       { name: 'list_child_prompt_versions', label: '查看内置记忆版本' },
       { name: 'restore_child_prompt_version', label: '选版本覆盖内置记忆' },
+      { name: 'rollback_child_prompt', label: '回退到上一版' },
     ])
   }
 
