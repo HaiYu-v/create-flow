@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Check, Copy, Eraser, Eye, Link2, Pencil, RefreshCw } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import { NODE_DEFS } from '@/data/nodeDefs'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -75,6 +76,9 @@ async function syncFromTarget(force = false) {
         targetKind: target.data.kind,
         nodeId: target.id,
         nodeTitle: target.data.title,
+        componentIntro: NODE_DEFS[target.data.kind]?.description ?? '',
+        agentDescription: String(target.data.widgets?.agentDescription ?? '').trim(),
+        builtinMemory: String(target.data.widgets?.builtinMemory ?? '').trim(),
         boundTools,
         requireJsonOutput,
       }),

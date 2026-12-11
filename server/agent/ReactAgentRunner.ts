@@ -1468,20 +1468,34 @@ export class ReactAgentRunner {
     }
     for (const nt of this.nodeTools) {
       if (nt.agentRelation === 'parent') {
+        const descLine = nt.description?.trim() ? `\n${nt.description.trim()}` : ''
         lines.push(
           [
-            `### 父智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可主动汇报)`,
+            `### 父智能体-${nt.name}${descLine}`,
             `- **汇报工具**：\`report_to_parent({ parentName: "${nt.name}", message: "最终结果内容", ok?: true })\` — **仅在父节点委派的任务已有明确最终结果（完成产出或确认失败/阻塞）时调用**；严禁汇报“收到任务 / 正在处理 / 阶段进度”等过程状态。消息会先缓存，待本轮执行彻底结束后统一发给父智能体。`,
           ].join('\n'),
         )
         continue
       }
-      const heading =
-        nt.agentRelation === 'peer'
-          ? `### 互联智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可相互发消息)`
-          : nt.agentRelation === 'child'
-            ? `### 子智能体 · ${nt.name} (\`${nt.nodeKind}\` · 可主动向你汇报进展与结果)`
-            : `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`
+      if (nt.agentRelation === 'child' || nt.agentRelation === 'peer') {
+        const roleLabel = nt.agentRelation === 'peer' ? '互联智能体' : '子智能体'
+        const descLine = nt.description?.trim() ? `\n${nt.description.trim()}` : ''
+        const callLine =
+          nt.agentRelation === 'peer'
+            ? `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\``
+            : `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\``
+        lines.push(
+          [
+            `### ${roleLabel}-${nt.name}${descLine}`,
+            nt.usageNote ? `- **使用备注**：${nt.usageNote}` : '',
+            callLine,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        )
+        continue
+      }
+      const heading = `### 工作流节点 · ${nt.name} (\`${nt.nodeKind}\`)`
       const details = [
         heading,
         nt.description ? `> ${nt.description}` : '',
@@ -1549,15 +1563,8 @@ export class ReactAgentRunner {
   }
 
   protected buildMemoryContextBlock(): string {
-    const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
-    if (this.memoryStates.size === 0 && !builtinMem) return ''
-    const blocks: string[] = [
-      '## 已注入的记忆（背景参考）',
-      '> 以下记忆仅作为背景偏好与执行规范参考；**用户当前消息的优先级永远高于记忆内容**。「已锁定」仅代表你无权修改/删除该条目，不代表每轮都要自动执行其中任务。',
-    ]
-    if (builtinMem) {
-      blocks.push(`### 组件内置记忆\n\n${builtinMem}`)
-    }
+    if (this.memoryStates.size === 0) return ''
+    const blocks: string[] = []
     for (const m of this.memoryStates.values()) {
       const meta = `当前 ${m.items.length} / ${m.maxItems || '不限'} 条，每条上限 ${m.maxChars || '不限'} 字，${m.locked ? '只读' : '可维护未锁定条目'}`
       const parts = [`### ${m.name}`, `> ${meta}`]
@@ -1652,36 +1659,40 @@ export class ReactAgentRunner {
   }
 
   protected async buildDefaultSystemPrompt(): Promise<string> {
+    // 1. 全局系统提示词：完全与全局设置保持一致（未填写则为空，不塞额外默认文案）
     const globalText = getGlobalSystemPrompt().trim()
-    const globalSectionParts = [
-      globalText || '你是 CreateFlow 内的智能体助手，负责结合上下文与可用工具高效、准确地完成任务。',
-      this.resourceDirRule,
-    ].filter(Boolean)
 
-    const componentSectionParts = [
+    // 2. 组件介绍（每个组件的默认描述 + 附加组件级约束/外接系统提示词）
+    const componentIntro = String(this.ctx.step.params?.__componentIntro ?? '').trim()
+    const introParts = [
+      componentIntro,
       ...this.systemPromptTools.map((sp) => sp.content.trim()).filter(Boolean),
       this.ctx.systemPromptExtra?.trim() || '',
       this.childAgentConstraintRule,
       this.requireJsonOutput ? REQUIRE_JSON_SYSTEM_RULE : '',
-      Object.keys(this.builtTools).length > 0 && !this.disabledToolNames.has('run_tool_background')
-        ? '【后台工具执行】耗时较长的工具可调用 `run_tool_background({ toolName, args, label? })` 挂到后台异步执行，立即返回不阻塞下一个工具，需要结果时调用 `check_background_tools` 查询或等待。'
-        : '',
-      this.ctx.parallelTools && Object.keys(this.builtTools).length > 0
-        ? '【并发执行】多个互不依赖的工具调用务必在同一轮一次性并发发出（底层并行执行），不要逐个串行等待；多条复杂独立任务可调用 `run_subtasks` 并发执行。'
-        : '',
     ].filter(Boolean)
 
+    // 3. 智能体描述 + 内置记忆
+    const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
+    const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
+    const profileParts = [
+      agentDesc ? `### 智能体描述\n\n${agentDesc}` : '',
+      builtinMem ? `### 内置记忆\n\n${builtinMem}` : '',
+    ].filter(Boolean)
+
+    // 4. 工具列表
     const toolEntries = Object.entries(this.builtTools)
     const toolListText =
       toolEntries.length > 0
         ? toolEntries
             .map(([name, def]) => {
-              const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+              const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 140)
               return snippet ? `- \`${name}\`: ${snippet}` : `- \`${name}\``
             })
             .join('\n')
-        : '_当前无可用工具_'
+        : ''
 
+    // 5. 工具说明
     const rawInventory = this.buildToolInventoryLines()
       .map((block) => this.sanitizeToolDocByManager(block))
       .filter(Boolean)
@@ -1691,15 +1702,18 @@ export class ReactAgentRunner {
       rawInventory.push(this.sanitizeToolDocByManager(this.egoSkillGuideBlock))
     }
     const toolDocsText = rawInventory.join('\n\n').trim()
+
+    // 6. SKILL 列表
     const skillListText = this.buildSkillListSection().trim()
+
+    // 7. 记忆组件所记录的记忆
     const memoryText = this.buildMemoryContextBlock().trim()
 
     const sections: string[] = [
-      `## 全局系统提示词\n\n${globalSectionParts.join('\n\n')}`,
-      ...(componentSectionParts.length > 0
-        ? [`## 组件系统提示词\n\n${componentSectionParts.join('\n\n')}`]
-        : []),
-      `## 工具列表\n\n${toolListText}`,
+      ...(globalText ? [`## 全局系统提示词\n\n${globalText}`] : []),
+      ...(introParts.length > 0 ? [`## 组件介绍\n\n${introParts.join('\n\n')}`] : []),
+      ...(profileParts.length > 0 ? [`## 智能体描述与内置记忆\n\n${profileParts.join('\n\n')}`] : []),
+      ...(toolListText ? [`## 工具列表\n\n${toolListText}`] : []),
       ...(toolDocsText ? [`## 工具说明\n\n${toolDocsText}`] : []),
       ...(skillListText ? [`## SKILL列表\n\n${skillListText}`] : []),
       ...(memoryText ? [`## 记忆组件所记录的记忆\n\n${memoryText}`] : []),

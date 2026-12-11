@@ -794,7 +794,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         ...(agentRelation ? { agentRelation } : {}),
         ...(usageNote ? { usageNote } : {}),
         ...mediaCaptureExtra,
-        description: String(src.data.widgets?.agentDescription ?? '').trim() || srcDef?.description,
+        description: agentRelation
+          ? String(src.data.widgets?.agentDescription ?? '').trim()
+          : String(src.data.widgets?.agentDescription ?? '').trim() || srcDef?.description,
         inputPorts: srcDef?.inputs
           .filter((p) => p.type !== 'TOOL' && p.type !== 'CONFIG')
           .map((p) => ({
@@ -818,7 +820,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeId: parentNode.id,
         name: parentNode.data.title.trim() || parentNode.id,
         nodeKind: parentNode.data.kind,
-        description: NODE_DEFS[parentNode.data.kind]?.description,
+        description: String(parentNode.data.widgets?.agentDescription ?? '').trim(),
         agentRelation: 'parent',
         forwardedInputs: {},
         step: {

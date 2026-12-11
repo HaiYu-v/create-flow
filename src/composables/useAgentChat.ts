@@ -1,4 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { NODE_DEFS } from '@/data/nodeDefs'
 import type { AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
 import {
   extractBoundToolsForNode,
@@ -859,17 +860,19 @@ export function useAgentChat(props: UseAgentChatProps) {
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
           parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools === true,
-          subAgentParams: {
-            ...(opts.subAgentParams ?? {}),
-            __workflowName: graph.workflowName || '默认工作流',
-            ...(String(graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.builtinMemory ?? '').trim()
-              ? {
-                  builtinMemory: String(
-                    graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.builtinMemory ?? '',
-                  ).trim(),
-                }
-              : {}),
-          },
+          subAgentParams: (() => {
+            const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+            const compIntro = selfNode ? (NODE_DEFS[selfNode.data.kind]?.description ?? '').trim() : ''
+            const agentDesc = String(selfNode?.data.widgets?.agentDescription ?? '').trim()
+            const builtinMem = String(selfNode?.data.widgets?.builtinMemory ?? '').trim()
+            return {
+              ...(opts.subAgentParams ?? {}),
+              __workflowName: graph.workflowName || '默认工作流',
+              ...(compIntro ? { __componentIntro: compIntro } : {}),
+              ...(agentDesc ? { agentDescription: agentDesc } : {}),
+              ...(builtinMem ? { builtinMemory: builtinMem } : {}),
+            }
+          })(),
           boundTools,
           ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),
           attachments: opts.attachments?.map((a) => ({

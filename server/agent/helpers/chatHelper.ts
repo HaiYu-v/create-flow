@@ -949,6 +949,9 @@ export async function previewAgentSystemPrompt(req: {
   targetKind?: string
   nodeId?: string
   nodeTitle?: string
+  componentIntro?: string
+  agentDescription?: string
+  builtinMemory?: string
   boundTools?: AgentToolRecord[]
   requireJsonOutput?: boolean
 }): Promise<{ systemPrompt: string }> {
@@ -961,6 +964,9 @@ export async function previewAgentSystemPrompt(req: {
     inputs: {},
     params: {
       ...(req.requireJsonOutput ? { __requireJsonOutput: true } : {}),
+      ...(req.componentIntro?.trim() ? { __componentIntro: req.componentIntro.trim() } : {}),
+      ...(req.agentDescription?.trim() ? { agentDescription: req.agentDescription.trim() } : {}),
+      ...(req.builtinMemory?.trim() ? { builtinMemory: req.builtinMemory.trim() } : {}),
     },
   }
   const tools = (Array.isArray(req.boundTools) ? req.boundTools : []).filter(

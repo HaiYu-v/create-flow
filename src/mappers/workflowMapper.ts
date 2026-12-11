@@ -157,6 +157,10 @@ export function buildPlan(nodes: FlowNode[], edges: FlowEdge[], name = 'untitled
     if (name) {
       step.params.__workflowName = name
     }
+    const compIntro = NODE_DEFS[node.data.kind]?.description?.trim()
+    if (compIntro) {
+      step.params.__componentIntro = compIntro
+    }
 
     steps.push(step)
   }
