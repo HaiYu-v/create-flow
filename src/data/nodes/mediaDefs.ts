@@ -74,7 +74,7 @@ export const MEDIA_NODE_DEFS = {
     category: 'generate',
     icon: Film,
     description:
-      '基于 Motion Canvas 的代码动效分镜工作台：将视频拆解为多个独立 Motion Canvas 2D 分镜，支持单分镜预览/编辑、AI 对话编写与修改动效，最终统一合成独立 HTML 或 MP4 视频。',
+      '多类型分镜工作台：将视频拆解为多个独立分镜，每个分镜可选 Motion Canvas 2D 代码动效、图片动效（推拉/平移）或视频片段三种类型；支持单分镜预览/编辑、AI 对话编写与修改，最终统一合成独立 HTML 或 MP4 视频。',
     width: 860,
     inputs: [
       { id: 'script', label: '文案', type: 'TEXT', optional: true },
