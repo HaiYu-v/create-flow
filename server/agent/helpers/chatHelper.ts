@@ -205,11 +205,12 @@ function recordCompletedTurnContext(req: ChatAgentTurnRequest, reply: string): v
 export function deliverChildReportToParent(opts: {
   parentNodeId: string
   parentSessionId?: string
+  goalSessionId?: string
   childName: string
   reportText: string
   ok: boolean
 }): void {
-  const { parentNodeId, parentSessionId, childName, reportText, ok } = opts
+  const { parentNodeId, parentSessionId, goalSessionId, childName, reportText, ok } = opts
   const incomingMessage = ok
     ? `[子智能体「${childName}」完成汇报]\n\n${reportText || '（已完成）'}`
     : `[子智能体「${childName}」执行异常汇报]\n\n${reportText || '执行失败'}`
@@ -224,6 +225,7 @@ export function deliverChildReportToParent(opts: {
         value: JSON.stringify({
           content: incomingMessage,
           ...(parentSessionId ? { sessionId: parentSessionId } : {}),
+          ...(goalSessionId ? { subAgentParams: { __goalSessionId: goalSessionId } } : {}),
         }),
       },
     ])

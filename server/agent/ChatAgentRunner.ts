@@ -1527,6 +1527,7 @@ export default makeScene2D(function* (view) {
       stopOnQuestionCard: () => Boolean(this.questionCard),
     })
 
+    this.flushPendingParentReports(Boolean(abortSignal?.aborted))
     if (this.questionCard) {
       return { reply: text }
     }

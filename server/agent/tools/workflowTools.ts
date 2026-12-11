@@ -834,7 +834,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   if (parentTargets.length > 0) {
     tools.report_to_parent = tool({
       description:
-        '主动向父智能体发送汇报消息（阶段进展、关键产出、异常阻塞或需要父节点决策的事项）。消息会立即写入父智能体聊天记录并进入其处理队列。',
+        '缓存要向父智能体发送的汇报消息（阶段进展、关键产出、异常阻塞等）。调用本工具不会立刻中断或提前唤醒父智能体，而是先缓存起来，待你本轮所有步骤执行彻底结束后统一发送给父智能体。',
       inputSchema: z.object({
         parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父智能体时可省略）'),
         message: z.string().describe('要向父智能体汇报的清晰内容'),
@@ -849,27 +849,36 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (!target) return { ok: false, error: `未找到父智能体「${parentName || ''}」` }
         const childName = host.ctx.step.title || host.ctx.step.id || '子智能体'
         const parentSessionId = String(host.ctx.step.params?.__parentSessionId ?? '').trim() || undefined
+        const goalSessionId = String(host.ctx.step.params?.__goalSessionId ?? '').trim() || undefined
         const snippet = cleanMsg.length > 120 ? `${cleanMsg.slice(0, 120)}…` : cleanMsg
-        host.pushLog(`[汇报] 主动向父智能体「${target.name}」发送汇报：${snippet}`)
+
+        // 1. 不立刻发给父智能体，先缓存到本轮待发送列表，等本轮执行彻底结束后再统一发出
+        host.pendingParentReports.push({
+          parentNodeId: target.nodeId,
+          parentName: target.name,
+          parentSessionId,
+          goalSessionId,
+          childName,
+          message: cleanMsg,
+          ok: ok !== false,
+        })
+        host.pushLog(
+          `[汇报缓存] 已缓存向父智能体「${target.name}」的汇报（共 ${host.pendingParentReports.length} 条，本轮结束后统一发送）：${snippet}`,
+        )
+        // 仅记录草稿回复内容，保持 running 进行态，待本轮结束后再置为 done/error
         updateGoalTreeNode({
           toNodeId: host.ctx.step.id,
           fromNodeId: target.nodeId,
-          status: ok === false ? 'error' : 'done',
+          status: 'running',
           reply: cleanMsg,
           appendReply: true,
-        })
-        deliverChildReportToParent({
-          parentNodeId: target.nodeId,
-          parentSessionId,
-          childName,
-          reportText: cleanMsg,
-          ok: ok !== false,
         })
         return {
           ok: true,
           parentName: target.name,
-          status: 'delivered',
-          hint: '汇报已发送至父智能体聊天记录并进入其处理队列。',
+          status: 'buffered',
+          bufferedCount: host.pendingParentReports.length,
+          hint: '汇报已缓存，将在你本轮执行彻底结束后自动发送给父智能体。',
         }
       },
     })

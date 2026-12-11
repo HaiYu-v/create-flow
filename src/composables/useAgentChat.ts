@@ -970,7 +970,9 @@ export function useAgentChat(props: UseAgentChatProps) {
         const isPeerReply = opts.reportBackTo.relation === 'peer'
         const alreadyReported = isPeerReply
           ? finalSteps.some((s) => s.includes('[消息] 向互联智能体'))
-          : finalSteps.some((s) => s.includes('[汇报] 主动向父智能体'))
+          : finalSteps.some(
+              (s) => s.includes('[汇报已发]') || s.includes('[汇报] 主动向父智能体'),
+            )
         if (!alreadyReported) {
           const prefix = isPeerReply
             ? `[来自互联智能体「${opts.reportBackTo.childName}」的回复]`

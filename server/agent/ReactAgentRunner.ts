@@ -15,6 +15,8 @@ import { resolveMediaDir } from '../storage/mediaCache'
 import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
 import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
+import { deliverChildReportToParent } from './helpers/chatHelper'
+import { updateGoalTreeNode } from './goalTaskTree'
 import { registerKnowledgeTools } from './tools/knowledgeTools'
 import { registerMediaTools } from './tools/mediaTools'
 import { registerScriptTools } from './tools/scriptTools'
@@ -25,6 +27,7 @@ import {
   type AgentToolHost,
   type AgentToolRecord,
   type MemoryItemRecord,
+  type PendingParentReport,
   type PyScriptItem,
   type ReactAgentContext,
   type ReactSubStepResult,
@@ -207,6 +210,8 @@ export class ReactAgentRunner {
   protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
   protected readonly stepLog: string[] = []
   protected readonly generatedImageUrls: string[] = []
+  /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
+  protected readonly pendingParentReports: PendingParentReport[] = []
   protected finishedResult = ''
   protected isFinished = false
   protected egoSkillGuideBlock = ''
@@ -689,6 +694,7 @@ export class ReactAgentRunner {
       apiTools: this.apiTools,
       nodeTools: this.nodeTools,
       generatedImageUrls: this.generatedImageUrls,
+      pendingParentReports: this.pendingParentReports,
       get egoSkillGuideBlock() {
         return self.egoSkillGuideBlock
       },
@@ -1808,9 +1814,47 @@ export class ReactAgentRunner {
     return {}
   }
 
+  /** 本轮智能体执行彻底结束后，若存在缓存的父节点汇报消息，必须统一发送给父智能体 */
+  protected flushPendingParentReports(aborted = false): void {
+    if (this.pendingParentReports.length === 0) return
+    const buffered = this.pendingParentReports.splice(0, this.pendingParentReports.length)
+    if (aborted || this.ctx.abortSignal?.aborted) return
+
+    const grouped = new Map<string, PendingParentReport[]>()
+    for (const item of buffered) {
+      const list = grouped.get(item.parentNodeId) ?? []
+      list.push(item)
+      grouped.set(item.parentNodeId, list)
+    }
+
+    for (const [parentNodeId, items] of grouped.entries()) {
+      const first = items[0]
+      const combined = items.map((i) => i.message).join('\n\n---\n\n')
+      const allOk = items.every((i) => i.ok)
+      updateGoalTreeNode({
+        toNodeId: this.ctx.step.id,
+        fromNodeId: parentNodeId,
+        status: allOk ? 'done' : 'error',
+        reply: combined,
+      })
+      deliverChildReportToParent({
+        parentNodeId,
+        parentSessionId: first.parentSessionId,
+        goalSessionId: first.goalSessionId,
+        childName: first.childName,
+        reportText: combined,
+        ok: allOk,
+      })
+      this.pushLog(
+        `[汇报已发] 本轮执行结束，已将缓存的 ${items.length} 条汇报发送给父智能体「${first.parentName}」`,
+      )
+    }
+  }
+
   public async execute(): Promise<ReactSubStepResult> {
     this.isFinished = false
     this.stepLog.length = 0
+    this.pendingParentReports.length = 0
     const tools = await this.buildTools()
     this.builtTools = tools
     const system = await this.buildSystemPrompt()
@@ -1838,6 +1882,7 @@ export class ReactAgentRunner {
       ...sessionOpts,
     })
 
+    this.flushPendingParentReports()
     return this.buildResult(reactRes.steps, reactRes.text)
   }
 
@@ -2016,8 +2061,10 @@ export class ReactAgentRunner {
   ): Promise<ReactSubStepResult> {
     this.isFinished = false
     this.finishedResult = ''
+    this.pendingParentReports.length = 0
     this.pushLog(`[启动] ${this.startStatusText}`)
     const { text, rounds } = await this.runAcpToolLoop(invokeAcpPrompt, { abortSignal })
+    this.flushPendingParentReports(Boolean(abortSignal?.aborted))
     return this.buildResult(rounds, text)
   }
 }

@@ -536,6 +536,16 @@ export interface PyStateEntry {
   scripts: PyScriptItem[]
 }
 
+export interface PendingParentReport {
+  parentNodeId: string
+  parentName: string
+  parentSessionId?: string
+  goalSessionId?: string
+  childName: string
+  message: string
+  ok: boolean
+}
+
 export interface AgentToolHost {
   readonly ctx: ReactAgentContext
   readonly memoryStates: Map<string, MemoryStateEntry>
@@ -668,6 +678,7 @@ export interface AgentToolHost {
     step: PlanStep
   }>
   readonly generatedImageUrls: string[]
+  readonly pendingParentReports: PendingParentReport[]
   egoSkillGuideBlock: string
   emitWidgetSync(nodeId: string, key: string, value: string): void
   getForwardedInputs(nodeId: string): Record<string, string>
