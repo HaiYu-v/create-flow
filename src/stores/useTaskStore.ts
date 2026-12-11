@@ -61,11 +61,13 @@ export const useTaskStore = defineStore('task', () => {
     return graph.nodes.filter((n) => n.data.state === 'waiting').length
   })
 
-  /** 只要有工作流、智能体、子智能体或 ReAct 等任意节点处于运行态，即视为全局运行中 */
+  /** 只要有工作流、智能体、子智能体或 ReAct 等任意节点处于运行态，即视为全局运行中（「目标」节点自身的巡检不计入，否则巡检会把自己拦住） */
   const anyRunning = computed(
     () =>
       status.value === 'running' ||
-      useGraphStore().nodes.some((n) => n.data.state === 'running'),
+      useGraphStore().nodes.some(
+        (n) => n.data.kind !== 'goal-agent' && n.data.state === 'running',
+      ),
   )
 
   /** 是否有「目标」节点正处于定时监工中 */
