@@ -3,25 +3,11 @@ import { computed, ref } from 'vue'
 import { GitCommitHorizontal, RotateCcw, Trash2 } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
-import { NODE_DEFS } from '@/data/nodeDefs'
+import { buildTunerModePayload, parseTunerVersions, type PromptVersion, type TunerTarget } from '@/mappers/tunerPayload'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
-
-interface PromptVersion {
-  id: string
-  desc: string
-  prompt: string
-  at: number
-}
-
-interface TunerTarget {
-  nodeId: string
-  title: string
-  kind: string
-  builtinMemory: string
-}
 
 const props = defineProps<{
   id: string
@@ -36,34 +22,11 @@ const toast = useToastStore()
 const view = ref<'chat' | 'versions'>('chat')
 
 /** 收集接入「工具」口的子智能体及其内置记忆 */
-const targets = computed<TunerTarget[]>(() => {
-  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
-  const list: TunerTarget[] = []
-  for (const e of graph.edges) {
-    if (e.target !== props.id || e.targetHandle !== 'tools') continue
-    const child = byId.get(e.source)
-    if (!child || !NODE_DEFS[child.data.kind]?.isAgentBased) continue
-    if (list.some((t) => t.nodeId === child.id)) continue
-    list.push({
-      nodeId: child.id,
-      title: child.data.title,
-      kind: child.data.kind,
-      builtinMemory: String(child.data.widgets?.builtinMemory ?? ''),
-    })
-  }
-  return list
-})
+const targets = computed<TunerTarget[]>(() => buildTunerModePayload(graph.nodes, graph.edges, props.id).targets)
 
-const versionMap = computed<Record<string, PromptVersion[]>>(() => {
-  try {
-    const parsed = JSON.parse(String(props.data.widgets?.versionsJson ?? '{}')) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, PromptVersion[]>)
-      : {}
-  } catch {
-    return {}
-  }
-})
+const versionMap = computed<Record<string, PromptVersion[]>>(() =>
+  parseTunerVersions(props.data.widgets?.versionsJson),
+)
 
 function saveVersionMap(next: Record<string, PromptVersion[]>) {
   graph.updateWidget(props.id, 'versionsJson', JSON.stringify(next))

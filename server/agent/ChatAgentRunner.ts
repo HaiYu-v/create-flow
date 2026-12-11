@@ -1325,11 +1325,14 @@ export default makeScene2D(function* (view) {
     }
 
     // 「提示词调优」专属工具：查看并修改所连子智能体的内置记忆
-    if (this.chatOpts.tunerMode) {
-      const targets = this.chatOpts.tunerMode.targets.map((t) => ({ ...t }))
+    const activeTunerMode =
+      this.chatOpts.tunerMode ??
+      (this.ctx.step.type === 'prompt-tuner' ? { targets: [], versions: {} } : undefined)
+    if (activeTunerMode) {
+      const targets = activeTunerMode.targets.map((t) => ({ ...t }))
       type TunerVersion = { id: string; desc: string; prompt: string; at: number }
       const versions: Record<string, TunerVersion[]> = JSON.parse(
-        JSON.stringify(this.chatOpts.tunerMode.versions ?? {}),
+        JSON.stringify(activeTunerMode.versions ?? {}),
       )
       const saveVersions = () => this.emitWidgetSync(this.ctx.step.id, 'versionsJson', JSON.stringify(versions))
       const verList = (id: string) => versions[id] ?? (versions[id] = [])
@@ -1594,7 +1597,9 @@ export default makeScene2D(function* (view) {
           .join('\n\n')}\n</canvas_storyboard>`
       : ''
 
-    const tm = this.chatOpts.tunerMode
+    const tm =
+      this.chatOpts.tunerMode ??
+      (this.ctx.step.type === 'prompt-tuner' ? { targets: [], versions: {} } : undefined)
     const tunerBlock = tm
       ? `<prompt_tuner>\n${[
           '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的内置记忆，不执行子智能体本身的业务任务。',

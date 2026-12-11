@@ -157,10 +157,32 @@ export async function runSmartAgentPipelineTurn(
     onStepOutputs,
   }
 
+  let tunerMode:
+    | {
+        versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
+        targets: Array<{ nodeId: string; title: string; kind: string; builtinMemory: string }>
+      }
+    | undefined
+  if (step.type === 'prompt-tuner') {
+    const rawTuner = paramStr(step, '__tunerModeJson')
+    if (rawTuner) {
+      try {
+        const parsed = JSON.parse(rawTuner) as typeof tunerMode
+        if (parsed && Array.isArray(parsed.targets)) {
+          tunerMode = parsed
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!tunerMode) tunerMode = { targets: [], versions: {} }
+  }
+
   const chatOpts = {
     singleTurn: opts.singleTurn,
     history: opts.history ?? [],
     summary: opts.summary,
+    ...(tunerMode ? { tunerMode } : {}),
   }
 
   if (protocol === 'acp') {

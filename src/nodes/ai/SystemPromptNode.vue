@@ -5,6 +5,7 @@ import BaseNode from '@/nodes/core/BaseNode.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
+import { buildTunerModePayload } from '@/mappers/tunerPayload'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -83,6 +84,9 @@ async function syncFromTarget(force = false) {
         builtinMemory: String(target.data.widgets?.builtinMemory ?? '').trim(),
         boundTools,
         requireJsonOutput,
+        ...(target.data.kind === 'prompt-tuner'
+          ? { tunerMode: buildTunerModePayload(graph.nodes, graph.edges, target.id) }
+          : {}),
       }),
     })
     const data = (await resp.json().catch(() => ({}))) as { systemPrompt?: string; error?: string }

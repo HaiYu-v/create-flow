@@ -966,6 +966,8 @@ export async function previewAgentSystemPrompt(req: {
   builtinMemory?: string
   boundTools?: AgentToolRecord[]
   requireJsonOutput?: boolean
+  tunerMode?: ChatAgentTurnRequest['tunerMode']
+  goalMode?: ChatAgentTurnRequest['goalMode']
 }): Promise<{ systemPrompt: string }> {
   const kind = (req.targetKind ?? 'chat-agent').trim() || 'chat-agent'
   const syntheticStep: PlanStep = {
@@ -995,10 +997,21 @@ export async function previewAgentSystemPrompt(req: {
     runSubStep: async () => ({ handled: false }),
   }
 
-  const runner =
-    kind === 'chat-agent'
-      ? new ChatAgentRunner(baseCtx, { history: [] })
-      : new ReactAgentRunner(baseCtx)
+  const isChatRunnerKind =
+    kind === 'chat-agent' ||
+    kind === 'goal-agent' ||
+    kind === 'prompt-tuner'
+  const runner = isChatRunnerKind
+    ? new ChatAgentRunner(baseCtx, {
+        history: [],
+        ...(kind === 'prompt-tuner'
+          ? { tunerMode: req.tunerMode ?? { targets: [], versions: {} } }
+          : {}),
+        ...(kind === 'goal-agent'
+          ? { goalMode: req.goalMode ?? { goalText: '', canvasNodes: [] } }
+          : {}),
+      })
+    : new ReactAgentRunner(baseCtx)
   const systemPrompt = await runner.previewDefaultSystemPrompt()
   return { systemPrompt }
 }

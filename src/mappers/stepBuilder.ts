@@ -1,5 +1,6 @@
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { buildTunerModePayload } from './tunerPayload'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode } from '@/types/graph'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
@@ -237,6 +238,11 @@ export function buildStepForNode(
     if (existing) {
       params.__existingCacheJson = existing
     }
+  }
+
+  // 提示词调优组件：序列化所连子智能体内置记忆与版本快照，供工作流/子智能体调用时完整装载调优工具
+  if (node.data.kind === 'prompt-tuner') {
+    params.__tunerModeJson = JSON.stringify(buildTunerModePayload(Array.from(byId.values()), edges, node.id))
   }
 
   const isLocked = node.data.locked === true
