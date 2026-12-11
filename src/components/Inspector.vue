@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Braces,
   Check,
+  Copy,
   HardDrive,
   Info,
   PanelRightClose,
@@ -16,19 +17,15 @@ import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { useToastStore } from '@/stores/useToastStore'
 import type { StepExecutor, WidgetValue } from '@/types/graph'
-
-interface NodeSessionBrief {
-  id: string
-  title: string
-  messageCount: number
-}
 
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
 const graph = useGraphStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
+const toast = useToastStore()
 
 const tab = ref<'node' | 'workflow' | 'cache'>('node')
 
@@ -83,38 +80,31 @@ function saveMemory() {
   setWidget('builtinMemory', memoryDraft.value)
 }
 
-// 当前会话（读取对话类节点的 sessionsJson 与 activeSessionId）
-const nodeSessions = computed<NodeSessionBrief[]>(() => {
-  const raw = String(node.value?.data.widgets?.sessionsJson ?? '').trim()
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((s): s is { id: string; title?: string; messages?: unknown[] } => Boolean(s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string'))
-      .map((s) => ({
-        id: s.id,
-        title: String(s.title ?? '').trim() || s.id,
-        messageCount: Array.isArray(s.messages) ? s.messages.length : 0,
-      }))
-  } catch {
-    return []
-  }
-})
-
+// 当前会话 ID 与一键复制
 const activeSessionId = computed(() => {
   const saved = String(node.value?.data.widgets?.activeSessionId ?? '').trim()
-  if (saved && nodeSessions.value.some((s) => s.id === saved)) return saved
-  return nodeSessions.value[0]?.id ?? ''
+  if (saved) return saved
+  const raw = String(node.value?.data.widgets?.sessionsJson ?? '').trim()
+  if (!raw) return ''
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed) && parsed[0] && typeof (parsed[0] as { id?: unknown }).id === 'string') {
+      return String((parsed[0] as { id: string }).id)
+    }
+  } catch {
+    /* ignore */
+  }
+  return ''
 })
 
-const activeSession = computed(() =>
-  nodeSessions.value.find((s) => s.id === activeSessionId.value) ?? null,
-)
-
-function switchNodeSession(sessionId: string) {
-  if (!node.value || !sessionId) return
-  setWidget('activeSessionId', sessionId)
+async function copySessionId() {
+  if (!activeSessionId.value) return
+  try {
+    await navigator.clipboard.writeText(activeSessionId.value)
+    toast.push('success', '已复制会话 ID')
+  } catch {
+    toast.push('error', '复制失败')
+  }
 }
 
 watch(
@@ -332,30 +322,30 @@ function setExecutor(executor: StepExecutor) {
               </div>
             </section>
 
-            <!-- 4. 当前会话 -->
+            <!-- 4. 当前会话（仅显示会话 ID + 复制图标） -->
             <section>
               <div class="mb-1.5 flex items-center justify-between">
                 <span class="label-cap">当前会话</span>
-                <span v-if="activeSession" class="mono text-[9px] text-ui-500">
-                  {{ activeSession.messageCount }} 条消息
-                </span>
               </div>
-              <div v-if="nodeSessions.length > 0" class="flex flex-col gap-1.5 rounded-lg bg-ui-950/60 px-2.5 py-2">
-                <select
-                  :value="activeSessionId"
-                  class="field h-[26px] w-full rounded-md px-2 text-[11px]"
-                  @change="switchNodeSession(($event.target as HTMLSelectElement).value)"
-                >
-                  <option v-for="s in nodeSessions" :key="s.id" :value="s.id">
-                    {{ s.title }}（{{ s.messageCount }}）
-                  </option>
-                </select>
-                <div class="mono truncate text-[9.5px] text-ui-500">
+              <div
+                v-if="activeSessionId"
+                class="flex items-center justify-between gap-2 rounded-lg bg-ui-950/60 px-2.5 py-1.5"
+              >
+                <span class="mono min-w-0 flex-1 truncate text-[10.5px] text-ui-200" :title="activeSessionId">
                   {{ activeSessionId }}
-                </div>
+                </span>
+                <a-tooltip title="复制会话 ID">
+                  <button
+                    type="button"
+                    class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    @click="copySessionId"
+                  >
+                    <Copy :size="12" />
+                  </button>
+                </a-tooltip>
               </div>
-              <div v-else class="rounded-lg bg-ui-950/60 px-2.5 py-2 text-[10.5px] text-ui-500">
-                无会话
+              <div v-else class="rounded-lg bg-ui-950/60 px-2.5 py-1.5 text-[10.5px] text-ui-500">
+                无
               </div>
             </section>
 
