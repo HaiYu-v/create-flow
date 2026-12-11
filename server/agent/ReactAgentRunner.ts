@@ -1660,10 +1660,37 @@ export class ReactAgentRunner {
     return parts.join('\n\n')
   }
 
-  /** 将当前已挂载的工具按「工具分类 → 具体 tool」两层树结构格式化为 Markdown */
-  protected buildToolListSection(): string {
+  /** 将工具说明块（原 buildToolInventoryLines 输出）归属到对应的工具分类 */
+  private resolveInventoryGroup(block: string, hasMediaCapture: boolean): string {
+    const firstLine = block.split(/\r?\n/, 1)[0]?.trim() ?? ''
+    if (/^###\s*记忆\b/.test(firstLine)) return '记忆管理'
+    if (/^###\s*Python/i.test(firstLine)) return 'Python 脚本'
+    if (/^###\s*抖音/.test(firstLine)) return '抖音开放 CLI'
+    if (/^###\s*命令行/.test(firstLine)) return '命令行'
+    if (/^###\s*Ego\b/i.test(firstLine) || /^#+\s*Ego\b/i.test(firstLine)) {
+      return hasMediaCapture ? '视图抓取' : 'Ego 浏览器'
+    }
+    if (/^###\s*联网搜索/.test(firstLine)) return '联网搜索'
+    if (/^###\s*JSON\s*预览/i.test(firstLine)) return 'JSON 预览'
+    if (/^###\s*素材列表/.test(firstLine)) return '素材列表'
+    if (/^###\s*任务列表/.test(firstLine)) return '任务列表'
+    if (/^###\s*文本树/.test(firstLine)) return '文本树'
+    if (/^###\s*字幕识别/.test(firstLine)) return '语音转字幕'
+    if (/^###\s*读视频/.test(firstLine)) return hasMediaCapture ? '视图抓取' : '视频理解'
+    if (/^###\s*视图抓取/.test(firstLine)) return '视图抓取'
+    if (/^###\s*FFmpeg/i.test(firstLine)) return 'FFmpeg 技能'
+    if (/^###\s*SFX/i.test(firstLine)) return 'SFX 音效'
+    if (/^###\s*Jev/i.test(firstLine)) return 'Jev 质检'
+    if (/^###\s*向量知识库/.test(firstLine)) return '向量知识库'
+    if (/^###\s*(?:API|HTTP)/i.test(firstLine)) return 'API 请求'
+    if (/^###\s*(?:子智能体|互联智能体|工作流节点)/.test(firstLine)) return '智能体与节点协作'
+    return '其他工具'
+  }
+
+  /** 将当前已挂载的工具与对应工具说明按「工具分类 → 具体 tool + 说明」两层树结构格式化为 Markdown */
+  protected buildToolListSection(inventoryBlocks: string[] = []): string {
     const entries = Object.entries(this.builtTools)
-    if (entries.length === 0) return ''
+    if (entries.length === 0 && inventoryBlocks.length === 0) return ''
 
     const hasMediaCapture = this.ctx.boundTools.some(
       (t) => t.toolKind === 'media-capture' || t.nodeKind === 'media-capture',
@@ -1806,15 +1833,43 @@ export class ReactAgentRunner {
       buckets.set(label, list)
     }
 
+    const docBuckets = new Map<string, string[]>()
+    for (const rawBlock of inventoryBlocks) {
+      const clean = rawBlock.trim()
+      if (!clean) continue
+      const label = this.resolveInventoryGroup(clean, hasMediaCapture)
+      const list = docBuckets.get(label) ?? []
+      list.push(clean)
+      docBuckets.set(label, list)
+    }
+
     const allLabels = [...orderedLabels, '其他工具']
     const lines: string[] = []
     for (const label of allLabels) {
-      const list = buckets.get(label)
-      if (!list || list.length === 0) continue
+      const toolList = buckets.get(label) ?? []
+      const docs = docBuckets.get(label) ?? []
+      if (toolList.length === 0 && docs.length === 0) continue
       lines.push(`- **${label}**`)
-      for (const [name, def] of list) {
+      for (const [name, def] of toolList) {
         const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 140)
         lines.push(snippet ? `  - \`${name}\`: ${snippet}` : `  - \`${name}\``)
+      }
+      for (const doc of docs) {
+        const docLines = doc.split(/\r?\n/)
+        const first = docLines[0]?.trim() ?? ''
+        const headingMatch = first.match(/^#{1,6}\s+(.+)$/)
+        if (headingMatch) {
+          lines.push(`  - **${headingMatch[1].trim()}**`)
+          for (const restLine of docLines.slice(1)) {
+            if (!restLine.trim()) continue
+            lines.push(`    ${restLine}`)
+          }
+        } else {
+          for (const dl of docLines) {
+            if (!dl.trim()) continue
+            lines.push(`  ${dl}`)
+          }
+        }
       }
     }
     return lines.join('\n')
@@ -1837,10 +1892,7 @@ export class ReactAgentRunner {
     // 3. 智能体描述 + 内置记忆
     const profileSection = this.buildAgentProfileSection()
 
-    // 4. 工具列表（两层树结构：工具分类 → 具体 tool）
-    const toolListText = this.buildToolListSection()
-
-    // 5. 工具说明
+    // 4. 工具列表（两层树结构：工具分类 → 具体 tool + 对应说明融合在一起）
     const rawInventory = this.buildToolInventoryLines()
       .map((block) => this.sanitizeToolDocByManager(block))
       .filter(Boolean)
@@ -1849,12 +1901,12 @@ export class ReactAgentRunner {
     if (egoEnabled && this.egoSkillGuideBlock.trim()) {
       rawInventory.push(this.sanitizeToolDocByManager(this.egoSkillGuideBlock))
     }
-    const toolDocsText = rawInventory.join('\n\n').trim()
+    const toolListText = this.buildToolListSection(rawInventory)
 
-    // 6. SKILL 列表
+    // 5. SKILL 列表
     const skillListText = this.buildSkillListSection().trim()
 
-    // 7. 记忆组件所记录的记忆
+    // 6. 记忆组件所记录的记忆
     const memoryText = this.buildMemoryContextBlock().trim()
 
     const sections: string[] = [
@@ -1862,7 +1914,6 @@ export class ReactAgentRunner {
       ...(introParts.length > 0 ? [`# 组件介绍\n\n${introParts.join('\n\n')}`] : []),
       ...(profileSection ? [profileSection] : []),
       ...(toolListText ? [`# 工具列表\n\n${toolListText}`] : []),
-      ...(toolDocsText ? [`# 工具说明\n\n${toolDocsText}`] : []),
       ...(skillListText ? [`# SKILL列表\n\n${skillListText}`] : []),
       ...(memoryText ? [`# 记忆组件所记录的记忆\n\n${memoryText}`] : []),
     ]
