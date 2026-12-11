@@ -2,6 +2,8 @@ import { computed, ref, type Ref, type ShallowRef } from 'vue'
 import type { EdgeMouseEvent, NodeMouseEvent, VueFlowStore } from '@vue-flow/core'
 import {
   Bot,
+  Brain,
+  Clapperboard,
   ClipboardPaste,
   Copy,
   Crosshair,
@@ -23,6 +25,7 @@ import {
   Unplug,
   Wand2,
   Webhook,
+  Wrench,
   X,
 } from '@lucide/vue'
 import { NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
@@ -303,21 +306,12 @@ export function useCanvasContextMenu(opts: {
     if (state.kind === 'pane') {
       const inputKinds: NodeKind[] = ['text-input', 'image-input']
       const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
-      const agentKinds: NodeKind[] = [
-        'chat-agent',
-        'goal-agent',
-        'agent',
-        'system-prompt',
+      // 智能体：三级菜单（智能体 → 分类 → 组件）
+      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent', 'system-prompt']
+      const agentMemoryKinds: NodeKind[] = ['agent-memory', 'vector-kb', 'text-tree', 'skill-ref']
+      const agentMediaKinds: NodeKind[] = ['video-read', 'media-capture', 'ffmpeg-skill', 'sfx-skill', 'subtitle-asr']
+      const agentToolKinds: NodeKind[] = [
         'tool-manager',
-        'agent-memory',
-        'vector-kb',
-        'text-tree',
-        'skill-ref',
-        'video-read',
-        'media-capture',
-        'ffmpeg-skill',
-        'sfx-skill',
-        'subtitle-asr',
         'python-scripts',
         'shell-cli',
         'git-repo',
@@ -325,6 +319,12 @@ export function useCanvasContextMenu(opts: {
         'web-search',
         'jev-judge',
         'data-filter',
+      ]
+      const agentKinds: NodeKind[] = [
+        ...agentCoreKinds,
+        ...agentMemoryKinds,
+        ...agentMediaKinds,
+        ...agentToolKinds,
       ]
       const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
       const previewKinds: NodeKind[] = ['preview', 'json-preview']
@@ -374,7 +374,13 @@ export function useCanvasContextMenu(opts: {
         { id: 'add-header', header: '添加节点' },
         { id: 'group-inputs', label: '输入组件', icon: Type, children: toMenuDefs(inputKinds) },
         { id: 'group-ai-gen', label: 'AI 生成', icon: Wand2, children: toMenuDefs(aiGenKinds) },
-        { id: 'group-agent', label: '智能体', icon: Bot, children: toMenuDefs(agentKinds) },
+        { id: 'group-agent', label: '智能体', icon: Bot, children: [
+            { id: 'agent-core', label: '智能体核心', icon: Bot, children: toMenuDefs(agentCoreKinds) },
+            { id: 'agent-memory-group', label: '记忆与知识', icon: Brain, children: toMenuDefs(agentMemoryKinds) },
+            { id: 'agent-media-group', label: '视频与媒体', icon: Clapperboard, children: toMenuDefs(agentMediaKinds) },
+            { id: 'agent-tool-group', label: '工具与执行', icon: Wrench, children: toMenuDefs(agentToolKinds) },
+          ],
+        },
         { id: 'group-api', label: 'API', icon: Webhook, children: toMenuDefs(apiKinds) },
         { id: 'group-preview', label: '预览', icon: Eye, children: toMenuDefs(previewKinds) },
         ...remainingDefs.map((def) => ({
