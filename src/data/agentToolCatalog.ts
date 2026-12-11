@@ -192,8 +192,11 @@ export function buildManagedToolTreeForAgent(
   // 1c. 提示词调优专属工具
   if (agent.data.kind === 'prompt-tuner') {
     pushCat('prompt-tuner', '提示词调优', [
-      { name: 'list_child_prompts', label: '查看子智能体系统提示词' },
-      { name: 'set_child_prompt', label: '修改子智能体系统提示词' },
+      { name: 'list_child_prompts', label: '列出子智能体' },
+      { name: 'get_child_prompt', label: '查看子智能体系统提示词' },
+      { name: 'overwrite_child_prompt', label: '覆盖系统提示词' },
+      { name: 'append_child_prompt', label: '追加系统提示词' },
+      { name: 'replace_child_prompt', label: '替换系统提示词文本' },
     ])
   }
 

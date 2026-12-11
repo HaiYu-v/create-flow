@@ -1332,8 +1332,31 @@ export default makeScene2D(function* (view) {
         const k = key.trim()
         return targets.find((t) => t.nodeId === k) ?? targets.find((t) => t.title === k)
       }
+      const notFound = (key: string) => ({
+        ok: false,
+        error: `未找到子智能体「${key}」，请先调用 list_child_prompts 查看可用对象`,
+      })
+      /** 读取/写回目标当前生效的提示词（有系统提示词组件改组件内容，否则改智能体描述） */
+      const readPrompt = (t: (typeof targets)[number]) => (t.promptNodeId ? t.prompt : t.agentDescription)
+      const writePrompt = (t: (typeof targets)[number], next: string) => {
+        if (t.promptNodeId) {
+          this.emitWidgetSync(t.promptNodeId, 'content', next)
+          t.prompt = next
+        } else {
+          this.emitWidgetSync(t.nodeId, 'agentDescription', next)
+          t.agentDescription = next
+        }
+        this.pushLog(`[调优] 已修改「${t.title}」的${t.promptNodeId ? '系统提示词' : '智能体描述'}（${next.length} 字）`)
+        return {
+          ok: true,
+          childNodeId: t.nodeId,
+          title: t.title,
+          via: t.promptNodeId ? 'system-prompt' : 'agentDescription',
+          length: next.length,
+        }
+      }
       tools.list_child_prompts = tool({
-        description: '列出已连入的所有子智能体及其当前系统提示词。',
+        description: '列出已连入的所有子智能体（不含提示词全文，查看全文请用 get_child_prompt）。',
         inputSchema: z.object({}),
         execute: async () => ({
           ok: true,
@@ -1343,47 +1366,73 @@ export default makeScene2D(function* (view) {
             title: t.title,
             kind: t.kind,
             hasPromptNode: Boolean(t.promptNodeId),
-            systemPrompt: t.prompt,
-            agentDescription: t.agentDescription,
+            length: readPrompt(t).length,
           })),
         }),
       })
-      tools.set_child_prompt = tool({
-        description:
-          '修改某个子智能体的系统提示词。mode=replace 覆盖整段，mode=append 在末尾追加。子智能体未连入「系统提示词」组件时，会改写其「智能体描述」。',
+      tools.get_child_prompt = tool({
+        description: '查看某个子智能体当前的系统提示词全文。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
-          prompt: z.string().describe('新的系统提示词内容'),
-          mode: z.enum(['replace', 'append']).optional().describe('默认 replace'),
         }),
-        execute: async ({ childNodeId, prompt, mode }) => {
-          const target = findTarget(childNodeId)
-          if (!target) {
-            return {
-              ok: false,
-              error: `未找到子智能体「${childNodeId}」，请先调用 list_child_prompts 查看可用对象`,
-            }
-          }
-          const text = prompt.trim()
-          if (!text) return { ok: false, error: 'prompt 不能为空' }
-          const useDesc = !target.promptNodeId
-          const old = useDesc ? target.agentDescription : target.prompt
-          const next = mode === 'append' && old.trim() ? `${old.trim()}\n\n${text}` : text
-          if (useDesc) {
-            this.emitWidgetSync(target.nodeId, 'agentDescription', next)
-            target.agentDescription = next
-          } else {
-            this.emitWidgetSync(target.promptNodeId as string, 'content', next)
-            target.prompt = next
-          }
-          this.pushLog(`[调优] 已修改「${target.title}」的${useDesc ? '智能体描述' : '系统提示词'}（${next.length} 字）`)
+        execute: async ({ childNodeId }) => {
+          const t = findTarget(childNodeId)
+          if (!t) return notFound(childNodeId)
           return {
             ok: true,
-            childNodeId: target.nodeId,
-            title: target.title,
-            via: useDesc ? 'agentDescription' : 'system-prompt',
-            length: next.length,
+            childNodeId: t.nodeId,
+            title: t.title,
+            via: t.promptNodeId ? 'system-prompt' : 'agentDescription',
+            prompt: readPrompt(t),
           }
+        },
+      })
+      tools.overwrite_child_prompt = tool({
+        description: '覆盖：用新内容整体替换某个子智能体的系统提示词。',
+        inputSchema: z.object({
+          childNodeId: z.string().describe('子智能体节点 ID 或名称'),
+          prompt: z.string().describe('新的完整系统提示词'),
+        }),
+        execute: async ({ childNodeId, prompt }) => {
+          const t = findTarget(childNodeId)
+          if (!t) return notFound(childNodeId)
+          const text = prompt.trim()
+          if (!text) return { ok: false, error: 'prompt 不能为空' }
+          return writePrompt(t, text)
+        },
+      })
+      tools.append_child_prompt = tool({
+        description: '追加：在某个子智能体系统提示词末尾追加一段内容。',
+        inputSchema: z.object({
+          childNodeId: z.string().describe('子智能体节点 ID 或名称'),
+          text: z.string().describe('要追加的内容'),
+        }),
+        execute: async ({ childNodeId, text }) => {
+          const t = findTarget(childNodeId)
+          if (!t) return notFound(childNodeId)
+          const add = text.trim()
+          if (!add) return { ok: false, error: 'text 不能为空' }
+          const old = readPrompt(t).trim()
+          return writePrompt(t, old ? `${old}\n\n${add}` : add)
+        },
+      })
+      tools.replace_child_prompt = tool({
+        description: '替换：把某个子智能体系统提示词中的指定文本替换为新文本（默认替换全部匹配）。',
+        inputSchema: z.object({
+          childNodeId: z.string().describe('子智能体节点 ID 或名称'),
+          find: z.string().describe('要被替换的原文（需与现有提示词完全一致）'),
+          replaceWith: z.string().describe('替换后的文本，可为空表示删除'),
+          firstOnly: z.boolean().optional().describe('只替换第一处，默认替换全部'),
+        }),
+        execute: async ({ childNodeId, find, replaceWith, firstOnly }) => {
+          const t = findTarget(childNodeId)
+          if (!t) return notFound(childNodeId)
+          if (!find) return { ok: false, error: 'find 不能为空' }
+          const old = readPrompt(t)
+          const count = old.split(find).length - 1
+          if (count === 0) return { ok: false, error: '提示词中没有找到要替换的原文，请先用 get_child_prompt 核对' }
+          const next = firstOnly ? old.replace(find, () => replaceWith) : old.split(find).join(replaceWith)
+          return { ...writePrompt(t, next), replaced: firstOnly ? 1 : count }
         },
       })
     }
@@ -1481,8 +1530,8 @@ export default makeScene2D(function* (view) {
     const tunerBlock = tm
       ? `<prompt_tuner>\n${[
           '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的系统提示词，不执行子智能体本身的业务任务。',
-          '1. 先调用 `list_child_prompts` 查看子智能体及当前提示词；',
-          '2. 按用户意图调用 `set_child_prompt` 修改（局部调整优先用 append，整体重写用 replace，务必保留原有有效约束）；',
+          '1. 先调用 `list_child_prompts` 查看子智能体，再用 `get_child_prompt` 查看某个子智能体的提示词全文；',
+          '2. 按用户意图修改：整体重写用 `overwrite_child_prompt`（覆盖），补充约束用 `append_child_prompt`（追加），局部改字用 `replace_child_prompt`（替换），务必保留原有有效约束；',
           '3. 修改后简要告知用户改了哪个子智能体、改了什么。',
           tm.targets.length === 0 ? '当前没有连入任何子智能体，请提示用户先把子智能体连到本组件的「工具」口。' : '',
         ]
