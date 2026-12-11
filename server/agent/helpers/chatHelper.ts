@@ -1000,7 +1000,9 @@ export async function previewAgentSystemPrompt(req: {
   const isChatRunnerKind =
     kind === 'chat-agent' ||
     kind === 'goal-agent' ||
-    kind === 'prompt-tuner'
+    kind === 'prompt-tuner' ||
+    kind === 'canvas-storyboard' ||
+    kind === 'storyboard'
   const runner = isChatRunnerKind
     ? new ChatAgentRunner(baseCtx, {
         history: [],
@@ -1010,6 +1012,10 @@ export async function previewAgentSystemPrompt(req: {
         ...(kind === 'goal-agent'
           ? { goalMode: req.goalMode ?? { goalText: '', canvasNodes: [] } }
           : {}),
+        ...(kind === 'canvas-storyboard'
+          ? { canvasStoryboard: { items: [], width: 1920, height: 1080, fps: 30 } }
+          : {}),
+        ...(kind === 'storyboard' ? { storyboard: { items: [] } } : {}),
       })
     : new ReactAgentRunner(baseCtx)
   const systemPrompt = await runner.previewDefaultSystemPrompt()

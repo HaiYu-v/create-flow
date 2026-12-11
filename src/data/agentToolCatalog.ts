@@ -238,6 +238,7 @@ export function buildManagedToolTreeForAgent(
       { name: 'set_canvas_bgm', label: '设置背景音乐' },
       { name: 'generate_canvas_shot_sfx', label: '生成转场音效' },
       { name: 'generate_canvas_shot_audio', label: '合成逐句配音' },
+      { name: 'export_canvas_shot_video', label: '导出单镜预览视频' },
       { name: 'git_commit_canvas', label: 'Git 提交版本' },
       { name: 'git_log_canvas', label: '查看 Git 历史' },
       { name: 'git_restore_canvas', label: '回滚 Git 版本' },

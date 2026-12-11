@@ -6,7 +6,13 @@ import {
 } from './goalTaskTree'
 import { generateSynthSfx } from '../runners/audioSynthRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../runners/gitRunner'
-import { compileMotionCanvasScene } from '../runners/motionCanvasRunner'
+import { renderMotionCanvasHtmlToMp4 } from '../runners/headlessVideoRenderer'
+import {
+  bundleMotionCanvasHtml,
+  compileMotionCanvasScene,
+  type MotionCanvasSceneInput,
+} from '../runners/motionCanvasRunner'
+import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
 import {
   buildPiSystemPrompt,
   piCompleteText,
@@ -95,7 +101,9 @@ export interface ChatAgentOptions {
     fps: number
     background?: string
     bgmUrl?: string
+    masterVolume?: number
     bgmVolume?: number
+    sfxVolume?: number
     script?: string
     prompt?: string
   }
@@ -1013,6 +1021,120 @@ export default makeScene2D(function* (view) {
         },
       })
 
+      tools.export_canvas_shot_video = tool({
+        description:
+          '将指定序号（1-based）的单个「分镜-canvas」分镜预览渲染并导出为 MP4 视频，返回视频 URL（/api/media/...）、本地路径、时长与帧数（可供读视频或质检工具查看画面效果）。',
+        inputSchema: z.object({
+          index: z.number().int().min(1).describe('分镜序号（从 1 开始）'),
+          includeBgm: z
+            .boolean()
+            .optional()
+            .describe('是否混入全片背景音乐 BGM，默认 false（仅保留该分镜自身配音与音效）'),
+          fps: z.number().int().min(10).max(60).optional().describe('可选覆盖导出帧率，默认沿用当前画布帧率'),
+        }),
+        execute: async ({ index, includeBgm, fps: overrideFps }) => {
+          const row = this.workingCanvasShots[index - 1]
+          if (!row) return { ok: false, error: `分镜 #${index} 不存在` }
+          const shotType = row.shotType ?? 'canvas'
+          const renderable =
+            shotType === 'image' || shotType === 'video'
+              ? Boolean(row.mediaUrl?.trim() || row.code?.trim())
+              : shotType === 'html'
+                ? Boolean(row.htmlCode?.trim() || row.code?.trim())
+                : Boolean(row.code?.trim())
+          if (!renderable) {
+            return { ok: false, error: `分镜 #${index}「${row.name || row.id}」暂无可渲染的画面代码或媒体素材` }
+          }
+
+          const csbCfg = this.chatOpts.canvasStoryboard!
+          const width = csbCfg.width || 1920
+          const height = csbCfg.height || 1080
+          const fps = overrideFps ?? csbCfg.fps ?? 30
+          const title = `${this.ctx.step.title || '分镜-canvas'}-第${index}镜-${row.name || row.id}`
+          const scene: MotionCanvasSceneInput = {
+            id: row.id || `shot-${index}`,
+            name: row.name || `第 ${index} 帧`,
+            shotType,
+            ...(row.mediaUrl?.trim() ? { mediaUrl: row.mediaUrl.trim() } : {}),
+            ...(row.imageEffect ? { imageEffect: row.imageEffect } : {}),
+            ...(row.keepAudio === true ? { keepAudio: true } : {}),
+            ...(typeof row.trimStartSec === 'number' && row.trimStartSec > 0
+              ? { trimStartSec: row.trimStartSec }
+              : {}),
+            ...(typeof row.trimEndSec === 'number' && row.trimEndSec > 0
+              ? { trimEndSec: row.trimEndSec }
+              : {}),
+            ...(row.htmlCode?.trim() ? { htmlCode: row.htmlCode } : {}),
+            ...(row.subtitle?.trim() ? { subtitle: row.subtitle.trim() } : {}),
+            ...(row.audio?.trim() ? { audio: row.audio.trim() } : {}),
+            ...(Array.isArray(row.lineAudios) ? { lineAudios: row.lineAudios } : {}),
+            ...(row.sfx?.trim() ? { sfx: row.sfx.trim() } : {}),
+            ...(typeof row.sfxVolume === 'number' ? { sfxVolume: row.sfxVolume } : {}),
+            ...(Array.isArray(row.cues) ? { cues: row.cues } : {}),
+            ...(Array.isArray(row.triggers) ? { triggers: row.triggers } : {}),
+            code: row.code ?? '',
+            animated: row.animated === false ? false : true,
+            ...(typeof row.durationSec === 'number' && row.durationSec > 0
+              ? { durationSec: row.durationSec }
+              : {}),
+          }
+
+          this.pushLog(`[导出单镜] 正在打包第 #${index} 镜「${row.name || row.id}」预览…`)
+          try {
+            const bundled = await bundleMotionCanvasHtml({
+              title,
+              width,
+              height,
+              fps,
+              background: csbCfg.background,
+              bgmUrl: includeBgm ? csbCfg.bgmUrl : undefined,
+              masterVolume: csbCfg.masterVolume,
+              bgmVolume: csbCfg.bgmVolume,
+              sfxVolume: csbCfg.sfxVolume,
+              scenes: [scene],
+            })
+            const host = process.env.CREATEFLOW_HOST || '127.0.0.1'
+            const port = Number(process.env.CREATEFLOW_PORT || 8188)
+            const serverOrigin = `http://${host}:${port}`
+            let lastPct = -1
+            const rendered = await renderMotionCanvasHtmlToMp4({
+              htmlUrl: bundled.url,
+              title,
+              serverOrigin,
+              workerCount: 1,
+              signal: this.ctx.abortSignal,
+              onProgress: (st) => {
+                if (st.progress !== lastPct && (st.progress === 100 || st.progress - lastPct >= 15)) {
+                  lastPct = st.progress
+                  this.updateLastLog(`[导出单镜] 第 #${index} 镜渲染中 ${st.progress}%（${st.message}）`)
+                }
+              },
+            })
+            const videoUrl = rendered.url || ''
+            const localPath = videoUrl ? resolveCachedMediaLocalPath(videoUrl) : null
+            this.updateLastLog(
+              `[导出单镜] 第 #${index} 镜「${row.name || row.id}」已导出 MP4（${rendered.durationSec ?? '?'}s）`,
+            )
+            return {
+              ok: true,
+              index,
+              id: row.id,
+              name: row.name,
+              videoUrl,
+              ...(localPath ? { localPath } : {}),
+              filename: rendered.filename,
+              durationSec: rendered.durationSec,
+              frameCount: rendered.frameCount,
+              htmlUrl: bundled.url,
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            this.updateLastLog(`[导出单镜] 第 #${index} 镜导出失败：${msg}`)
+            return { ok: false, error: msg }
+          }
+        },
+      })
+
       const boundCanvasGitTool = this.ctx.boundTools.find(
         (t) => t.toolKind === 'git-repo' || t.nodeKind === 'git-repo',
       )
@@ -1630,7 +1752,7 @@ export default makeScene2D(function* (view) {
           '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
           '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
           '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
-          '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚。',
+          '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚；可调用 `export_canvas_shot_video` 将指定单个分镜的预览渲染并导出为 MP4 视频（用于视觉质检或抽帧检查）。',
           '- **先规划、按需生成画面代码**：如果用户只是让你拆解/规划分镜表（没有明确要求立刻生成动画或画面代码），调用 `set_canvas_shots` / `add_canvas_shot` 时只需填写 `name`、`shotType`、`subtitle`、`desc`、`durationSec`，**不要擅自生成动画 `code`**（留空即可）；等用户确认分镜或明确要求生成画面/动画时再补充 `code`。',
           '- 编写规范：每个 `canvas` 分镜的画面 `code` 必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d`（含 `Gradient` 等）、`@motion-canvas/core` 与 `@createflow/timeline` 导入，画布中心为 `(0, 0)`；单轴缩放请用 `node().scale.x(...)` / `node().scale.y(...)`（不要用 `scaleX`/`scaleY`）；`useTime()` 返回 `number` 而不是信号函数，若需在属性回调里响应式读取当前时间请写 `const time = () => useTime()` 或直接调用 `useTime()`。',
           csb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${csb.prompt.trim()}` : '',

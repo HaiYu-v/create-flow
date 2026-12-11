@@ -234,6 +234,57 @@ export function abortHeadlessRender(jobId: string): boolean {
   return true
 }
 
+/** 启动无头渲染并异步等待其完成，返回最终 MP4 产物信息（供单镜导出等后端工具直接调用） */
+export async function renderMotionCanvasHtmlToMp4(opts: {
+  htmlUrl: string
+  title?: string
+  serverOrigin: string
+  workerCount?: number
+  signal?: AbortSignal
+  onProgress?: (status: HeadlessRenderStatus) => void
+}): Promise<HeadlessRenderStatus> {
+  if (opts.signal?.aborted) {
+    throw new Error('已取消渲染')
+  }
+  const initial = startHeadlessParallelRender({
+    htmlUrl: opts.htmlUrl,
+    title: opts.title,
+    serverOrigin: opts.serverOrigin,
+    workerCount: opts.workerCount ?? 1,
+  })
+  const jobId = initial.jobId
+
+  return await new Promise<HeadlessRenderStatus>((resolve, reject) => {
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearInterval(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
+      fn()
+    }
+    const onAbort = () => {
+      abortHeadlessRender(jobId)
+      finish(() => reject(new Error('已取消渲染')))
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+
+    const timer = setInterval(() => {
+      const st = getHeadlessRenderStatus(jobId)
+      if (!st) {
+        finish(() => reject(new Error('渲染任务已丢失')))
+        return
+      }
+      opts.onProgress?.(st)
+      if (st.status === 'done') {
+        finish(() => resolve(st))
+      } else if (st.status === 'error' || st.status === 'aborted') {
+        finish(() => reject(new Error(st.error || st.message || '无头渲染失败')))
+      }
+    }, 400)
+  })
+}
+
 export function reportHeadlessWorkerProgress(input: {
   jobId: string
   seg: number
