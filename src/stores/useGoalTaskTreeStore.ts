@@ -7,6 +7,8 @@ export interface GoalTreeNode {
   id: string
   sessionId?: string
   parentId: string | null
+  nodeId?: string
+  nodeName?: string
   fromNodeId: string
   fromName: string
   toNodeId: string

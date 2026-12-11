@@ -6,6 +6,9 @@ export interface GoalTreeNode {
   id: string
   sessionId: string
   parentId: string | null
+  /** 该条计划对应的执行节点 ID 与节点名 */
+  nodeId: string
+  nodeName: string
   fromNodeId: string
   fromName: string
   toNodeId: string
@@ -212,6 +215,8 @@ export function recordGoalDispatch(opts: {
   )
 
   if (childNode) {
+    childNode.nodeId = opts.toNodeId || childNode.nodeId
+    childNode.nodeName = opts.toName || childNode.nodeName || opts.toNodeId
     childNode.fromName = opts.fromName || childNode.fromName
     childNode.toName = opts.toName || childNode.toName
     if (cleanTask) {
@@ -223,14 +228,17 @@ export function recordGoalDispatch(opts: {
     childNode.updatedAt = now
   } else {
     treeSeq += 1
+    const resolvedNodeName = opts.toName || opts.toNodeId
     childNode = {
       id: `gt-${now.toString(36)}-${treeSeq}`,
       sessionId: sid,
       parentId,
+      nodeId: opts.toNodeId,
+      nodeName: resolvedNodeName,
       fromNodeId: opts.fromNodeId,
       fromName: opts.fromName || opts.fromNodeId,
       toNodeId: opts.toNodeId,
-      toName: opts.toName || opts.toNodeId,
+      toName: resolvedNodeName,
       task: cleanTask,
       reply: '',
       status: 'running',
@@ -377,11 +385,9 @@ export function formatCompactGoalTree(maxSnippet = 180, sessionId?: string): str
     const children = byParent.get(parentId) ?? []
     const indent = '  '.repeat(depth)
     for (const c of children) {
-      const label = c.parentId === null && c.fromNodeId === c.toNodeId
-        ? c.toName
-        : `${c.fromName} → ${c.toName}`
+      const execNodeName = c.nodeName || c.toName
       lines.push(
-        `${indent}- [${statusLabel[c.status]}] (${c.id}) ${label}：${clip(c.task) || '（无内容）'}`,
+        `${indent}- [${statusLabel[c.status]}] (${c.id}) 节点「${execNodeName}」（${c.fromName} → ${execNodeName}）：${clip(c.task) || '（无内容）'}`,
       )
       if (c.reply) {
         lines.push(`${indent}  ↳ 回复：${clip(c.reply)}`)

@@ -293,12 +293,12 @@ function triggerPatrolCheck(manual = false) {
     )
     const planLines = nodes.map(
       (n) =>
-        `- [${statusMeta(n.status).label}] ${n.fromName} → ${n.toName}${n.reply ? `（已回复）` : '（无回复）'}`,
+        `- [${statusMeta(n.status).label}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}）${n.reply ? '（已回复）' : '（无回复）'}`,
     )
     if (abnormal.length > 0) {
       const abnormalLines = abnormal.map(
         (n) =>
-          `- [${statusMeta(n.status).label}] ${n.fromName} → ${n.toName}（${n.reply ? n.reply.slice(0, 80) : '无回复'}）`,
+          `- [${statusMeta(n.status).label}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}，${n.reply ? n.reply.slice(0, 80) : '无回复'}）`,
       )
       patrolMsg = [
         manual ? '[手动巡检]' : '[定时巡检]',
@@ -310,7 +310,7 @@ function triggerPatrolCheck(manual = false) {
       patrolMsg = [
         manual ? '[手动巡检]' : '[定时巡检]',
         '当前计划表所有任务均已正常完成且有回复：\n' + planLines.join('\n'),
-        '严禁无故再次向子智能体发消息！请直接根据已有结果判断目标是否达成：已达成请立即调用 finish_goal 结束监工；若持续阻塞需人工介入请调用 pause_goal。',
+        '请直接根据已有结果判断目标是否达成：如果任务没有完成, 请告知子智能体(只告知哪个任务失败,在哪条链路上失败, 不再多进行描述);已达成请立即调用 finish_goal 结束监工；若持续阻塞需人工介入请调用 pause_goal。',
       ].join('\n\n')
     }
   }
@@ -549,6 +549,10 @@ onBeforeUnmount(() => {
               v-if="expandedTreeNodeIds[row.node.id]"
               class="mt-1 space-y-1 pl-4 text-[9px] leading-relaxed"
             >
+              <div class="rounded bg-ui-950/80 px-1.5 py-1 text-ui-300">
+                <span class="text-ui-500">节点：</span>{{ row.node.nodeName || row.node.toName }}
+                <span class="ml-2 text-ui-500">来源：</span>{{ row.node.fromName }}
+              </div>
               <div class="rounded bg-ui-950/80 p-1.5 text-ui-300">
                 <span class="text-ui-500">派发：</span>{{ row.node.task }}
               </div>
