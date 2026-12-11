@@ -20,9 +20,7 @@ interface TunerTarget {
   nodeId: string
   title: string
   kind: string
-  promptNodeId?: string
-  prompt: string
-  agentDescription: string
+  builtinMemory: string
 }
 
 const props = defineProps<{
@@ -37,7 +35,7 @@ const toast = useToastStore()
 
 const view = ref<'chat' | 'versions'>('chat')
 
-/** 收集接入「工具」口的子智能体及其已连入的系统提示词组件 */
+/** 收集接入「工具」口的子智能体及其内置记忆 */
 const targets = computed<TunerTarget[]>(() => {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]))
   const list: TunerTarget[] = []
@@ -46,20 +44,11 @@ const targets = computed<TunerTarget[]>(() => {
     const child = byId.get(e.source)
     if (!child || !NODE_DEFS[child.data.kind]?.isAgentBased) continue
     if (list.some((t) => t.nodeId === child.id)) continue
-    const promptEdge = graph.edges.find(
-      (pe) =>
-        pe.target === child.id &&
-        pe.targetHandle === 'tools' &&
-        byId.get(pe.source)?.data.kind === 'system-prompt',
-    )
-    const promptNode = promptEdge ? byId.get(promptEdge.source) : undefined
     list.push({
       nodeId: child.id,
       title: child.data.title,
       kind: child.data.kind,
-      ...(promptNode ? { promptNodeId: promptNode.id } : {}),
-      prompt: String(promptNode?.data.widgets?.content ?? ''),
-      agentDescription: String(child.data.widgets?.agentDescription ?? ''),
+      builtinMemory: String(child.data.widgets?.builtinMemory ?? ''),
     })
   }
   return list
@@ -81,7 +70,7 @@ function saveVersionMap(next: Record<string, PromptVersion[]>) {
 }
 
 function currentPrompt(t: TunerTarget): string {
-  return t.promptNodeId ? t.prompt : t.agentDescription
+  return t.builtinMemory
 }
 
 function isDirty(t: TunerTarget): boolean {
@@ -189,13 +178,12 @@ async function restoreVersion(childId: string, versionId: string) {
   if (!t || !ver) return
   const ok = await confirm.ask({
     title: `用此版本覆盖「${t.title}」？`,
-    message: isDirty(t) ? '当前有未提交的修改，覆盖后会丢失。' : '当前系统提示词将被此版本内容覆盖。',
+    message: isDirty(t) ? '当前有未提交的修改，覆盖后会丢失。' : '当前内置记忆将被此版本内容覆盖。',
     confirmLabel: '覆盖',
     danger: true,
   })
   if (!ok) return
-  if (t.promptNodeId) graph.updateWidget(t.promptNodeId, 'content', ver.prompt)
-  else graph.updateWidget(t.nodeId, 'agentDescription', ver.prompt)
+  graph.updateWidget(t.nodeId, 'builtinMemory', ver.prompt)
   toast.push('success', '已覆盖为所选版本')
 }
 
@@ -246,7 +234,7 @@ function buildTunerExtraPayload() {
         />
       </div>
 
-      <!-- 系统提示词版本管理：子智能体 → 版本 → 预览 -->
+      <!-- 内置记忆版本管理：子智能体 → 版本 → 预览 -->
       <div v-show="view === 'versions'" class="flex min-h-0 flex-1 flex-col gap-1.5" @wheel.stop>
         <div v-if="targets.length === 0" class="py-6 text-center text-[11px] text-ui-500">
           请先把子智能体连到「工具」口
@@ -302,7 +290,7 @@ function buildTunerExtraPayload() {
               </a-tooltip>
             </div>
 
-            <!-- 版本内容预览 -->
+            <!-- 版本内容预览（内置记忆） -->
             <pre
               v-else
               class="max-h-[160px] overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/80 px-2 py-1.5 text-[10.5px] leading-relaxed text-ui-200"

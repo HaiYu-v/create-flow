@@ -217,7 +217,7 @@ export const AI_NODE_DEFS = {
     category: 'generate',
     icon: Wand2,
     description:
-      '基于智能体的提示词调优组件：把子智能体连入「工具」口后，通过对话查看并修改它们的系统提示词。',
+      '基于智能体的提示词调优组件：把子智能体连入「工具」口后，通过对话查看并修改它们的内置记忆，并支持版本管理。',
     width: 440,
     inputs: [
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },

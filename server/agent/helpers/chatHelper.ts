@@ -79,9 +79,7 @@ export interface ChatAgentTurnRequest {
       nodeId: string
       title: string
       kind: string
-      promptNodeId?: string
-      prompt: string
-      agentDescription: string
+      builtinMemory: string
     }>
   }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
@@ -1016,9 +1014,7 @@ export interface CompactChatRequest {
       nodeId: string
       title: string
       kind: string
-      promptNodeId?: string
-      prompt: string
-      agentDescription: string
+      builtinMemory: string
     }>
   }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */

@@ -193,13 +193,13 @@ export function buildManagedToolTreeForAgent(
   if (agent.data.kind === 'prompt-tuner') {
     pushCat('prompt-tuner', '提示词调优', [
       { name: 'list_child_prompts', label: '列出子智能体' },
-      { name: 'get_child_prompt', label: '查看子智能体系统提示词' },
-      { name: 'overwrite_child_prompt', label: '覆盖系统提示词' },
-      { name: 'append_child_prompt', label: '追加系统提示词' },
-      { name: 'replace_child_prompt', label: '替换系统提示词文本' },
-      { name: 'commit_child_prompt_version', label: '提交提示词版本' },
-      { name: 'list_child_prompt_versions', label: '查看提示词版本' },
-      { name: 'restore_child_prompt_version', label: '选版本覆盖提示词' },
+      { name: 'get_child_prompt', label: '查看子智能体内置记忆' },
+      { name: 'overwrite_child_prompt', label: '覆盖内置记忆' },
+      { name: 'append_child_prompt', label: '追加内置记忆' },
+      { name: 'replace_child_prompt', label: '替换内置记忆文本' },
+      { name: 'commit_child_prompt_version', label: '提交内置记忆版本' },
+      { name: 'list_child_prompt_versions', label: '查看内置记忆版本' },
+      { name: 'restore_child_prompt_version', label: '选版本覆盖内置记忆' },
     ])
   }
 

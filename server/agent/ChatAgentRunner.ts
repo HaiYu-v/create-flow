@@ -99,16 +99,14 @@ export interface ChatAgentOptions {
     script?: string
     prompt?: string
   }
-  /** 「提示词调优」模式上下文：所连子智能体及其当前系统提示词 */
+  /** 「提示词调优」模式上下文：所连子智能体及其当前内置记忆 */
   tunerMode?: {
     versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
     targets: Array<{
       nodeId: string
       title: string
       kind: string
-      promptNodeId?: string
-      prompt: string
-      agentDescription: string
+      builtinMemory: string
     }>
   }
   goalMode?: {
@@ -1326,7 +1324,7 @@ export default makeScene2D(function* (view) {
       })
     }
 
-    // 「提示词调优」专属工具：查看并修改所连子智能体的系统提示词
+    // 「提示词调优」专属工具：查看并修改所连子智能体的内置记忆
     if (this.chatOpts.tunerMode) {
       const targets = this.chatOpts.tunerMode.targets.map((t) => ({ ...t }))
       type TunerVersion = { id: string; desc: string; prompt: string; at: number }
@@ -1337,7 +1335,7 @@ export default makeScene2D(function* (view) {
       const verList = (id: string) => versions[id] ?? (versions[id] = [])
       const BASELINE_ERR = {
         ok: false,
-        error: '该子智能体还没有任何版本。修改前必须先调用 commit_child_prompt_version 为当前提示词提交一个基线版本（description 写“初始版本”即可），再修改。',
+        error: '该子智能体还没有任何版本。修改前必须先调用 commit_child_prompt_version 为当前内置记忆提交一个基线版本（description 写“初始版本”即可），再修改。',
       }
       const findTarget = (key: string) => {
         const k = key.trim()
@@ -1347,22 +1345,16 @@ export default makeScene2D(function* (view) {
         ok: false,
         error: `未找到子智能体「${key}」，请先调用 list_child_prompts 查看可用对象`,
       })
-      /** 读取/写回目标当前生效的提示词（有系统提示词组件改组件内容，否则改智能体描述） */
-      const readPrompt = (t: (typeof targets)[number]) => (t.promptNodeId ? t.prompt : t.agentDescription)
+      /** 读取/写回子智能体的「内置记忆」 */
+      const readPrompt = (t: (typeof targets)[number]) => t.builtinMemory
       const writePrompt = (t: (typeof targets)[number], next: string) => {
-        if (t.promptNodeId) {
-          this.emitWidgetSync(t.promptNodeId, 'content', next)
-          t.prompt = next
-        } else {
-          this.emitWidgetSync(t.nodeId, 'agentDescription', next)
-          t.agentDescription = next
-        }
-        this.pushLog(`[调优] 已修改「${t.title}」的${t.promptNodeId ? '系统提示词' : '智能体描述'}（${next.length} 字）`)
+        this.emitWidgetSync(t.nodeId, 'builtinMemory', next)
+        t.builtinMemory = next
+        this.pushLog(`[调优] 已修改「${t.title}」的内置记忆（${next.length} 字）`)
         return {
           ok: true,
           childNodeId: t.nodeId,
           title: t.title,
-          via: t.promptNodeId ? 'system-prompt' : 'agentDescription',
           length: next.length,
           hint: '已修改但尚未提交版本，完成修改后请调用 commit_child_prompt_version 用一句话描述本次改动',
         }
@@ -1377,13 +1369,12 @@ export default makeScene2D(function* (view) {
             childNodeId: t.nodeId,
             title: t.title,
             kind: t.kind,
-            hasPromptNode: Boolean(t.promptNodeId),
             length: readPrompt(t).length,
           })),
         }),
       })
       tools.get_child_prompt = tool({
-        description: '查看某个子智能体当前的系统提示词全文。',
+        description: '查看某个子智能体当前的内置记忆全文。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
         }),
@@ -1394,16 +1385,15 @@ export default makeScene2D(function* (view) {
             ok: true,
             childNodeId: t.nodeId,
             title: t.title,
-            via: t.promptNodeId ? 'system-prompt' : 'agentDescription',
             prompt: readPrompt(t),
           }
         },
       })
       tools.overwrite_child_prompt = tool({
-        description: '覆盖：用新内容整体替换某个子智能体的系统提示词。',
+        description: '覆盖：用新内容整体替换某个子智能体的内置记忆。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
-          prompt: z.string().describe('新的完整系统提示词'),
+          prompt: z.string().describe('新的完整内置记忆'),
         }),
         execute: async ({ childNodeId, prompt }) => {
           const t = findTarget(childNodeId)
@@ -1416,7 +1406,7 @@ export default makeScene2D(function* (view) {
         },
       })
       tools.append_child_prompt = tool({
-        description: '追加：在某个子智能体系统提示词末尾追加一段内容。',
+        description: '追加：在某个子智能体内置记忆末尾追加一段内容。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
           text: z.string().describe('要追加的内容'),
@@ -1432,7 +1422,7 @@ export default makeScene2D(function* (view) {
         },
       })
       tools.commit_child_prompt_version = tool({
-        description: '为子智能体当前的系统提示词提交一个版本。没有版本时先提交基线再修改；修改后提交新版本。description 用一句话说明做了什么修改。',
+        description: '为子智能体当前的内置记忆提交一个版本。没有版本时先提交基线再修改；修改后提交新版本。description 用一句话说明做了什么修改。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
           description: z.string().describe('一句话描述本版本的修改内容'),
@@ -1445,7 +1435,7 @@ export default makeScene2D(function* (view) {
           const list = verList(t.nodeId)
           const cur = readPrompt(t)
           if (list.length > 0 && list[list.length - 1].prompt === cur) {
-            return { ok: false, error: '当前提示词与最新版本一致，无需重复提交' }
+            return { ok: false, error: '当前内置记忆与最新版本一致，无需重复提交' }
           }
           const ver = { id: `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, desc, prompt: cur, at: Date.now() }
           list.push(ver)
@@ -1455,7 +1445,7 @@ export default makeScene2D(function* (view) {
         },
       })
       tools.list_child_prompt_versions = tool({
-        description: '查看某个子智能体的全部系统提示词版本（不含全文），并标明当前是否有未提交的修改。',
+        description: '查看某个子智能体的全部内置记忆版本（不含全文），并标明当前是否有未提交的修改。',
         inputSchema: z.object({ childNodeId: z.string().describe('子智能体节点 ID 或名称') }),
         execute: async ({ childNodeId }) => {
           const t = findTarget(childNodeId)
@@ -1476,7 +1466,7 @@ export default makeScene2D(function* (view) {
         },
       })
       tools.restore_child_prompt_version = tool({
-        description: '选中某个历史版本，用它覆盖子智能体当前的系统提示词。当前有未提交修改时会拒绝，需先提交版本。',
+        description: '选中某个历史版本，用它覆盖子智能体当前的内置记忆。当前有未提交修改时会拒绝，需先提交版本。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
           versionId: z.string().describe('版本 ID'),
@@ -1494,7 +1484,7 @@ export default makeScene2D(function* (view) {
         },
       })
       tools.replace_child_prompt = tool({
-        description: '替换：把某个子智能体系统提示词中的指定文本替换为新文本（默认替换全部匹配）。',
+        description: '替换：把某个子智能体内置记忆中的指定文本替换为新文本（默认替换全部匹配）。',
         inputSchema: z.object({
           childNodeId: z.string().describe('子智能体节点 ID 或名称'),
           find: z.string().describe('要被替换的原文（需与现有提示词完全一致）'),
@@ -1508,7 +1498,7 @@ export default makeScene2D(function* (view) {
           if (!find) return { ok: false, error: 'find 不能为空' }
           const old = readPrompt(t)
           const count = old.split(find).length - 1
-          if (count === 0) return { ok: false, error: '提示词中没有找到要替换的原文，请先用 get_child_prompt 核对' }
+          if (count === 0) return { ok: false, error: '内置记忆中没有找到要替换的原文，请先用 get_child_prompt 核对' }
           const next = firstOnly ? old.replace(find, () => replaceWith) : old.split(find).join(replaceWith)
           return { ...writePrompt(t, next), replaced: firstOnly ? 1 : count }
         },
@@ -1607,9 +1597,9 @@ export default makeScene2D(function* (view) {
     const tm = this.chatOpts.tunerMode
     const tunerBlock = tm
       ? `<prompt_tuner>\n${[
-          '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的系统提示词，不执行子智能体本身的业务任务。',
+          '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的内置记忆，不执行子智能体本身的业务任务。',
           '1. 先调用 `list_child_prompts` 查看子智能体，再用 `get_child_prompt` 查看某个子智能体的提示词全文；',
-          '2. 【版本约束】子智能体没有任何版本时，必须先用 `commit_child_prompt_version` 为当前提示词提交基线版本，再修改；每次修改完成后必须再提交一个新版本，description 一句话说明改了什么；要回退用 `list_child_prompt_versions` + `restore_child_prompt_version`；',
+          '2. 【版本约束】子智能体没有任何版本时，必须先用 `commit_child_prompt_version` 为当前内置记忆提交基线版本，再修改；每次修改完成后必须再提交一个新版本，description 一句话说明改了什么；要回退用 `list_child_prompt_versions` + `restore_child_prompt_version`；',
           '3. 按用户意图修改：整体重写用 `overwrite_child_prompt`（覆盖），补充约束用 `append_child_prompt`（追加），局部改字用 `replace_child_prompt`（替换），务必保留原有有效约束；',
           '4. 修改后简要告知用户改了哪个子智能体、改了什么。',
           tm.targets.length === 0 ? '当前没有连入任何子智能体，请提示用户先把子智能体连到本组件的「工具」口。' : '',
