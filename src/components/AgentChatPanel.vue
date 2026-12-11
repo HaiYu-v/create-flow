@@ -65,6 +65,8 @@ const {
   renameDraft,
   sending,
   compacting,
+  queuedMessages,
+  removeQueuedMessage,
   liveStepRows,
   summaryExpanded,
   expandedSteps,
@@ -510,7 +512,39 @@ const {
       </div>
     </div>
 
-    <!-- 底部：附件按钮 + 输入框 + 发送/停止按钮 -->
+    <!-- 待发送消息队列条（上一条发完后按顺序自动发送） -->
+    <div
+      v-if="queuedMessages.length > 0"
+      class="nodrag nopan flex shrink-0 flex-col gap-1 rounded-lg bg-ui-950/75 px-2 py-1 text-[9.5px]"
+      @mousedown.stop
+      @wheel.stop
+    >
+      <div class="flex items-center justify-between text-[9px] text-ui-400">
+        <span>待发送队列（{{ queuedMessages.length }}）· 上一条完成后自动发送</span>
+      </div>
+      <div class="flex max-h-[56px] flex-col gap-0.5 overflow-y-auto">
+        <div
+          v-for="(q, idx) in queuedMessages"
+          :key="q.id"
+          class="flex items-center gap-1.5 rounded bg-ui-900/75 px-1.5 py-0.5 text-ui-200"
+        >
+          <span class="mono shrink-0 text-[8.5px] text-ui-500">#{{ idx + 1 }}</span>
+          <span class="min-w-0 flex-1 truncate">
+            {{ q.content || `（${q.attachments?.length ?? 0} 个附件）` }}
+          </span>
+          <button
+            type="button"
+            class="flex size-3.5 shrink-0 items-center justify-center rounded text-ui-500 hover:bg-danger/20 hover:text-danger"
+            title="移除该排队消息"
+            @click.stop="removeQueuedMessage(q.id)"
+          >
+            <X :size="9" />
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部：附件按钮 + 输入框 + 发送/排队/停止按钮 -->
     <div class="nodrag nopan flex shrink-0 items-end gap-1.5" @mousedown.stop>
       <input
         ref="fileInputRef"
@@ -524,7 +558,7 @@ const {
         class="flex shrink-0 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
         :class="compact ? 'size-[32px]' : 'size-[42px]'"
         title="添加图片或文本附件（也可直接粘贴或拖入）"
-        :disabled="sending || compacting"
+        :disabled="compacting"
         @click.stop="fileInputRef?.click()"
       >
         <Paperclip :size="12" />
@@ -533,8 +567,8 @@ const {
       <textarea
         v-model="inputText"
         :rows="compact ? 1 : 2"
-        :disabled="sending || compacting"
-        :placeholder="placeholder"
+        :disabled="compacting"
+        :placeholder="sending ? '上一条回复中，回车可加入待发送队列…' : placeholder"
         class="field field-compact h-auto min-w-0 flex-1 resize-none px-2 py-1.5 text-[10.5px] leading-[1.45]"
         :class="compact ? 'min-h-[32px] max-h-[72px]' : 'min-h-[42px] max-h-[100px]'"
         @keydown="onInputKeydown"
@@ -545,9 +579,20 @@ const {
       <button
         v-if="sending || data.state === 'running'"
         type="button"
+        class="btn btn-primary flex shrink-0 items-center justify-center px-2 text-[10.5px]"
+        :class="compact ? 'h-[32px]' : 'h-[42px]'"
+        :disabled="compacting || (!inputText.trim() && draftAttachments.length === 0)"
+        title="加入待发送队列（等上一条回复完自动发出）"
+        @click.stop="sendMessage"
+      >
+        <Send :size="11.5" />
+      </button>
+      <button
+        v-if="sending || data.state === 'running'"
+        type="button"
         class="flex shrink-0 items-center justify-center rounded-md bg-danger/85 px-2.5 text-[10.5px] text-white transition hover:bg-danger"
         :class="compact ? 'h-[32px]' : 'h-[42px]'"
-        title="停止生成"
+        title="停止生成并清空队列"
         @click.stop="stopGeneration"
       >
         <Square :size="11" />

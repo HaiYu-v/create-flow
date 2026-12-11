@@ -659,7 +659,16 @@ export function useAgentChat(props: UseAgentChatProps) {
     }))
   }
 
-  const incomingQueue: Array<{ content: string; opts?: IncomingAgentMessageOptions }> = []
+  interface QueuedChatMessage {
+    id: string
+    content: string
+    attachments?: ChatAttachmentItem[]
+    source: 'user' | 'agent'
+    opts?: IncomingAgentMessageOptions
+  }
+
+  /** 统一串行消息队列（同时覆盖用户手动发消息与智能体间互发消息，等上一条发完才到下一条） */
+  const queuedMessages = ref<QueuedChatMessage[]>([])
 
   function ensureAndSwitchSession(sessionId?: string, createIfMissing?: boolean) {
     const reqSid = (sessionId ?? '').trim()
@@ -681,26 +690,39 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeSessionId.value = reqSid
   }
 
-  function drainIncomingQueue() {
-    if (sending.value || compacting.value || incomingQueue.length === 0) return
-    const next = incomingQueue.shift()
-    if (!next?.content.trim()) {
-      if (incomingQueue.length > 0) drainIncomingQueue()
+  function drainMessageQueue() {
+    if (sending.value || compacting.value || queuedMessages.value.length === 0) return
+    const [next, ...rest] = queuedMessages.value
+    queuedMessages.value = rest
+    if (!next || (!next.content.trim() && !(next.attachments && next.attachments.length > 0))) {
+      if (queuedMessages.value.length > 0) drainMessageQueue()
       return
     }
     ensureAndSwitchSession(next.opts?.sessionId, next.opts?.createIfMissing)
-    void sendMessage(next.content, next.opts)
+    void sendMessage(next.content, next.opts, next.attachments)
   }
 
   function enqueueIncomingMessage(content: string, opts?: IncomingAgentMessageOptions) {
     const clean = content.trim()
     if (!clean) return
-    incomingQueue.push({ content: clean, opts })
-    drainIncomingQueue()
+    queuedMessages.value = [
+      ...queuedMessages.value,
+      {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        content: clean,
+        source: 'agent',
+        opts,
+      },
+    ]
+    drainMessageQueue()
+  }
+
+  function removeQueuedMessage(id: string) {
+    queuedMessages.value = queuedMessages.value.filter((item) => item.id !== id)
   }
 
   function stopGeneration() {
-    incomingQueue.length = 0
+    queuedMessages.value = []
     if (activeAbortController) {
       activeAbortController.abort()
       activeAbortController = null
@@ -1045,8 +1067,8 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (activeAbortController === controller) activeAbortController = null
       sending.value = false
       liveLog.value = ''
-      if (incomingQueue.length > 0) {
-        setTimeout(drainIncomingQueue, 0)
+      if (queuedMessages.value.length > 0) {
+        setTimeout(drainMessageQueue, 0)
       }
     }
   }
@@ -1073,17 +1095,45 @@ export function useAgentChat(props: UseAgentChatProps) {
     void sendMessage()
   }
 
-  async function sendMessage(overrideText?: unknown, incomingOpts?: IncomingAgentMessageOptions) {
+  async function sendMessage(
+    overrideText?: unknown,
+    incomingOpts?: IncomingAgentMessageOptions,
+    queuedAttachments?: ChatAttachmentItem[],
+  ) {
     const isProgrammatic = typeof overrideText === 'string'
     const text = (isProgrammatic ? overrideText : inputText.value).trim()
-    const atts = isProgrammatic ? [] : [...draftAttachments.value]
-    if ((!text && atts.length === 0) || sending.value || compacting.value) return
+    const atts = queuedAttachments
+      ? [...queuedAttachments]
+      : isProgrammatic
+        ? []
+        : [...draftAttachments.value]
+    if (!text && atts.length === 0) return
     if (!props.model.trim()) {
       toast.push('warning', '请先选择执行模型')
       return
     }
     const cur = activeSession.value
     if (!cur) return
+
+    // 若上一条消息仍在发送或压缩中，自动加入串行待发送队列，等上一条完成后按顺序发出
+    if (sending.value || compacting.value) {
+      queuedMessages.value = [
+        ...queuedMessages.value,
+        {
+          id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          content: text,
+          ...(atts.length > 0 ? { attachments: atts } : {}),
+          source: isProgrammatic ? 'agent' : 'user',
+          opts: incomingOpts ?? { sessionId: cur.id },
+        },
+      ]
+      if (!isProgrammatic) {
+        inputText.value = ''
+        draftsBySession.value[cur.id] = ''
+        draftAttachments.value = []
+      }
+      return
+    }
 
     // 记忆已统一注入系统提示词；每次发送仅刷新「上游输入（含已渲染的提示词模板）」为当前最新版本
     const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
@@ -1260,6 +1310,8 @@ export function useAgentChat(props: UseAgentChatProps) {
     renameDraft,
     sending,
     compacting,
+    queuedMessages,
+    removeQueuedMessage,
     liveLog,
     liveStepRows,
     summaryExpanded,
