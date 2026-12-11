@@ -1650,13 +1650,12 @@ export class ReactAgentRunner {
   }
 
   protected buildAgentProfileSection(): string {
-    const demoteHeadings = (raw: string) =>
-      raw.replace(/^(#{1,2})(\s+)/gm, (_, hashes: string, sp: string) => `${'#'.repeat(Math.min(6, hashes.length + 1))}${sp}`)
+    const demoteH1 = (raw: string) => raw.replace(/^#(\s+)/gm, '##$1')
     const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
     const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
     const parts = [
-      agentDesc ? `## 智能体描述\n\n${demoteHeadings(agentDesc)}` : '',
-      builtinMem ? `## 内置记忆\n\n${demoteHeadings(builtinMem)}` : '',
+      agentDesc ? `# 智能体描述\n\n${demoteH1(agentDesc)}` : '',
+      builtinMem ? `# 内置记忆\n\n${demoteH1(builtinMem)}` : '',
     ].filter(Boolean)
     return parts.join('\n\n')
   }
@@ -1708,13 +1707,13 @@ export class ReactAgentRunner {
     const memoryText = this.buildMemoryContextBlock().trim()
 
     const sections: string[] = [
-      ...(globalText ? [`## 全局系统提示词\n\n${globalText}`] : []),
-      ...(introParts.length > 0 ? [`## 组件介绍\n\n${introParts.join('\n\n')}`] : []),
+      ...(globalText ? [`# 全局系统提示词\n\n${globalText}`] : []),
+      ...(introParts.length > 0 ? [`# 组件介绍\n\n${introParts.join('\n\n')}`] : []),
       ...(profileSection ? [profileSection] : []),
-      ...(toolListText ? [`## 工具列表\n\n${toolListText}`] : []),
-      ...(toolDocsText ? [`## 工具说明\n\n${toolDocsText}`] : []),
-      ...(skillListText ? [`## SKILL列表\n\n${skillListText}`] : []),
-      ...(memoryText ? [`## 记忆组件所记录的记忆\n\n${memoryText}`] : []),
+      ...(toolListText ? [`# 工具列表\n\n${toolListText}`] : []),
+      ...(toolDocsText ? [`# 工具说明\n\n${toolDocsText}`] : []),
+      ...(skillListText ? [`# SKILL列表\n\n${skillListText}`] : []),
+      ...(memoryText ? [`# 记忆组件所记录的记忆\n\n${memoryText}`] : []),
     ]
 
     return buildPiSystemPrompt({
