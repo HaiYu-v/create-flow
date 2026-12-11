@@ -197,6 +197,9 @@ export function buildManagedToolTreeForAgent(
       { name: 'overwrite_child_prompt', label: '覆盖系统提示词' },
       { name: 'append_child_prompt', label: '追加系统提示词' },
       { name: 'replace_child_prompt', label: '替换系统提示词文本' },
+      { name: 'commit_child_prompt_version', label: '提交提示词版本' },
+      { name: 'list_child_prompt_versions', label: '查看提示词版本' },
+      { name: 'restore_child_prompt_version', label: '选版本覆盖提示词' },
     ])
   }
 

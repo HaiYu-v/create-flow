@@ -226,6 +226,7 @@ export const AI_NODE_DEFS = {
     widgets: [
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+      { key: 'versionsJson', label: '提示词版本', kind: 'text', default: '{}' },
     ],
   }),
   'agent-memory': {

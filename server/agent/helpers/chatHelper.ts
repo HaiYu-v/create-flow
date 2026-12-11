@@ -74,6 +74,7 @@ export interface ChatAgentTurnRequest {
   }
   /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
   tunerMode?: {
+    versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
     targets: Array<{
       nodeId: string
       title: string
@@ -1010,6 +1011,7 @@ export interface CompactChatRequest {
   messages: ChatTurnMessage[]
   /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
   tunerMode?: {
+    versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
     targets: Array<{
       nodeId: string
       title: string
