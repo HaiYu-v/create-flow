@@ -18,7 +18,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
-import type { StepExecutor, WidgetValue } from '@/types/graph'
+import type { StepExecutor } from '@/types/graph'
 
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
@@ -48,11 +48,12 @@ function startEditAgentDesc() {
   nextTick(() => agentDescInputRef.value?.focus?.())
 }
 
-function saveAgentDesc() {
+function saveAgentDesc(targetId?: string) {
   if (!editingAgentDesc.value) return
   editingAgentDesc.value = false
-  if (!node.value) return
-  setWidget('agentDescription', agentDescDraft.value.trim())
+  const id = targetId ?? node.value?.id
+  if (!id) return
+  graph.updateWidget(id, 'agentDescription', agentDescDraft.value.trim())
 }
 
 // 内置记忆（默认八行，双击进入编辑，失焦保存）
@@ -69,11 +70,12 @@ function startEditMemory() {
   nextTick(() => memoryInputRef.value?.focus?.())
 }
 
-function saveMemory() {
+function saveMemory(targetId?: string) {
   if (!editingMemory.value) return
   editingMemory.value = false
-  if (!node.value) return
-  setWidget('builtinMemory', memoryDraft.value)
+  const id = targetId ?? node.value?.id
+  if (!id) return
+  graph.updateWidget(id, 'builtinMemory', memoryDraft.value)
 }
 
 // 当前会话 ID 与一键复制
@@ -105,9 +107,18 @@ async function copySessionId() {
 
 watch(
   () => graph.selectedNodeId,
-  (id) => {
-    editingAgentDesc.value = false
-    editingMemory.value = false
+  (id, prevId) => {
+    // 切换选中节点前先落盘尚未失焦保存的编辑内容，避免点击其他节点或画布按钮时丢字
+    if (editingAgentDesc.value && prevId) {
+      saveAgentDesc(prevId)
+    } else {
+      editingAgentDesc.value = false
+    }
+    if (editingMemory.value && prevId) {
+      saveMemory(prevId)
+    } else {
+      editingMemory.value = false
+    }
     if (id) tab.value = 'node'
   },
 )
@@ -136,11 +147,6 @@ const health = computed(() => {
   }
   return { tone: 'ok' as const, label: '校验通过，可以运行' }
 })
-
-function setWidget(key: string, value: WidgetValue) {
-  if (!node.value) return
-  graph.updateWidget(node.value.id, key, value)
-}
 
 function rename(title: string) {
   if (!node.value) return
@@ -293,7 +299,7 @@ function setExecutor(executor: StepExecutor) {
                   size="small"
                   placeholder="输入该智能体的职责或能力描述…"
                   class="rounded-lg text-[11px]"
-                  @blur="saveAgentDesc"
+                  @blur="saveAgentDesc()"
                 />
                 <div
                   v-else
@@ -319,7 +325,7 @@ function setExecutor(executor: StepExecutor) {
                   size="small"
                   placeholder="输入该组件的内置记忆…"
                   class="rounded-lg text-[11px]"
-                  @blur="saveMemory"
+                  @blur="saveMemory()"
                 />
                 <div
                   v-else
