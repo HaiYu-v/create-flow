@@ -1650,13 +1650,15 @@ export class ReactAgentRunner {
   }
 
   protected buildAgentProfileSection(): string {
+    const demoteHeadings = (raw: string) =>
+      raw.replace(/^(#{1,2})(\s+)/gm, (_, hashes: string, sp: string) => `${'#'.repeat(Math.min(6, hashes.length + 1))}${sp}`)
     const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
     const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
-    const profileParts = [
-      agentDesc ? `### 智能体描述\n\n${agentDesc}` : '',
-      builtinMem ? `### 内置记忆\n\n${builtinMem}` : '',
+    const parts = [
+      agentDesc ? `## 智能体描述\n\n${demoteHeadings(agentDesc)}` : '',
+      builtinMem ? `## 内置记忆\n\n${demoteHeadings(builtinMem)}` : '',
     ].filter(Boolean)
-    return profileParts.length > 0 ? `## 智能体描述与内置记忆\n\n${profileParts.join('\n\n')}` : ''
+    return parts.join('\n\n')
   }
 
   protected async buildDefaultSystemPrompt(): Promise<string> {
