@@ -318,7 +318,6 @@ export function useCanvasContextMenu(opts: {
         'ego-skill',
         'web-search',
         'jev-judge',
-        'data-filter',
       ]
       const agentKinds: NodeKind[] = [
         ...agentCoreKinds,
