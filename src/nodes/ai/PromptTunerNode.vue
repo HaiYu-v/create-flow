@@ -206,58 +206,65 @@ function buildTunerExtraPayload() {
         <a-tree
           v-else
           v-model:expanded-keys="expandedKeys"
-          class="min-h-[160px] flex-1 overflow-y-auto rounded-lg bg-ui-950/60 p-1 text-[11px]"
+          class="min-h-[160px] flex-1 overflow-y-auto overflow-x-hidden rounded-lg bg-ui-950/60 p-1 text-[11px] [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:w-full [&_.ant-tree-title]:min-w-0 [&_.ant-tree-treenode]:w-full [&_.ant-tree-treenode]:min-w-0"
           block-node
           :selectable="false"
           :tree-data="treeData"
         >
           <template #title="item">
             <!-- 子智能体一级节点 -->
-            <div v-if="item.kind === 'child'" class="flex items-center justify-between gap-1">
-              <span class="min-w-0 flex-1 truncate">
+            <div v-if="item.kind === 'child'" class="flex w-full min-w-0 items-center justify-between gap-1">
+              <span class="min-w-0 flex-1 truncate" :title="item.title">
                 {{ item.title }}
                 <span v-if="item.dirty" class="ml-1 text-[10px] text-warn">有未提交修改</span>
               </span>
-              <a-button type="text" size="small" class="flex items-center gap-1" @click.stop="startCommit(item.childId)">
+              <a-button
+                type="text"
+                size="small"
+                class="flex shrink-0 items-center justify-center gap-1"
+                @click.stop="startCommit(item.childId)"
+              >
                 <GitCommitHorizontal :size="12" />
                 提交版本
               </a-button>
             </div>
 
             <!-- 版本节点 -->
-            <div v-else-if="item.kind === 'version'" class="flex items-center justify-between gap-1">
-              <span class="min-w-0 flex-1 truncate" :title="item.title">
+            <div v-else-if="item.kind === 'version'" class="flex w-full min-w-0 items-center justify-between gap-1">
+              <span class="min-w-0 flex-1 truncate" :title="`v${item.no} ${item.title} (${fmtTime(item.at ?? 0)})`">
                 <span class="mono text-ui-400">v{{ item.no }}</span>
                 {{ item.title }}
                 <span class="ml-1 text-[10px] text-ui-500">{{ fmtTime(item.at ?? 0) }}</span>
               </span>
-              <a-tooltip title="用此版本覆盖">
-                <a-button
-                  type="text"
-                  size="small"
-                  class="flex items-center justify-center"
-                  @click.stop="restoreVersion(item.childId, item.versionId ?? '')"
-                >
-                  <RotateCcw :size="12" />
-                </a-button>
-              </a-tooltip>
-              <a-tooltip title="删除版本">
-                <a-button
-                  type="text"
-                  danger
-                  size="small"
-                  class="flex items-center justify-center"
-                  @click.stop="deleteVersion(item.childId, item.versionId ?? '')"
-                >
-                  <Trash2 :size="12" />
-                </a-button>
-              </a-tooltip>
+              <div class="flex shrink-0 items-center gap-0.5">
+                <a-tooltip title="用此版本覆盖">
+                  <a-button
+                    type="text"
+                    size="small"
+                    class="flex items-center justify-center"
+                    @click.stop="restoreVersion(item.childId, item.versionId ?? '')"
+                  >
+                    <RotateCcw :size="12" />
+                  </a-button>
+                </a-tooltip>
+                <a-tooltip title="删除版本">
+                  <a-button
+                    type="text"
+                    danger
+                    size="small"
+                    class="flex items-center justify-center"
+                    @click.stop="deleteVersion(item.childId, item.versionId ?? '')"
+                  >
+                    <Trash2 :size="12" />
+                  </a-button>
+                </a-tooltip>
+              </div>
             </div>
 
             <!-- 版本内容预览（内置记忆） -->
             <pre
               v-else
-              class="max-h-[160px] overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/80 px-2 py-1.5 text-[10.5px] leading-relaxed text-ui-200"
+              class="max-h-[160px] w-full min-w-0 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-ui-950/80 px-2 py-1.5 text-[10.5px] leading-relaxed text-ui-200"
               >{{ item.text || '（空）' }}</pre
             >
           </template>
