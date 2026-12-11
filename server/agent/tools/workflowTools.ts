@@ -834,11 +834,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   if (parentTargets.length > 0) {
     tools.report_to_parent = tool({
       description:
-        '缓存要向父智能体发送的汇报消息（阶段进展、关键产出、异常阻塞等）。调用本工具不会立刻中断或提前唤醒父智能体，而是先缓存起来，待你本轮所有步骤执行彻底结束后统一发送给父智能体。',
+        '向父智能体汇报最终任务结果（仅在父节点委派的任务已有明确结果——如产出交付完成，或确认失败/阻塞时调用；严禁汇报“进行中 / 阶段进度 / 已收到”等过程消息）。调用后消息会先缓存，待本轮执行彻底结束后统一发送给父智能体。',
       inputSchema: z.object({
         parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父智能体时可省略）'),
-        message: z.string().describe('要向父智能体汇报的清晰内容'),
-        ok: z.boolean().optional().describe('是否正常汇报（默认 true；遇异常/阻塞时传 false）'),
+        message: z.string().describe('任务的最终交付结果或失败原因（不要填过程进度）'),
+        ok: z.boolean().optional().describe('任务是否正常产出结果（默认 true；遇失败/阻塞传 false）'),
       }),
       execute: async ({ parentName, message, ok }) => {
         const cleanMsg = (message ?? '').trim()
