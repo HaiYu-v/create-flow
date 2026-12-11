@@ -1660,6 +1660,166 @@ export class ReactAgentRunner {
     return parts.join('\n\n')
   }
 
+  /** 将当前已挂载的工具按「工具分类 → 具体 tool」两层树结构格式化为 Markdown */
+  protected buildToolListSection(): string {
+    const entries = Object.entries(this.builtTools)
+    if (entries.length === 0) return ''
+
+    const hasMediaCapture = this.ctx.boundTools.some(
+      (t) => t.toolKind === 'media-capture' || t.nodeKind === 'media-capture',
+    )
+
+    const groupDefs: Array<{ label: string; tools: string[] }> = [
+      {
+        label: '内置协作',
+        tools: [
+          'ask_user_options',
+          'run_subtasks',
+          'run_tool_background',
+          'check_background_tools',
+          'save_material',
+          'finish',
+        ],
+      },
+      {
+        label: '提示词调优',
+        tools: [
+          'list_child_prompts',
+          'get_child_prompt',
+          'overwrite_child_prompt',
+          'append_child_prompt',
+          'replace_child_prompt',
+          'commit_child_prompt_version',
+          'list_child_prompt_versions',
+          'restore_child_prompt_version',
+          'rollback_child_prompt',
+        ],
+      },
+      {
+        label: '目标监督',
+        tools: ['get_goal_task_tree', 'read_goal_task_node', 'finish_goal', 'pause_goal'],
+      },
+      {
+        label: '分镜编辑',
+        tools: ['get_shots', 'set_shots', 'update_shot', 'delete_shot', 'generate_shot_image', 'generate_shot_audio'],
+      },
+      {
+        label: 'Canvas 分镜',
+        tools: [
+          'get_canvas_shots',
+          'grep_canvas_shots',
+          'read_canvas_shot_code',
+          'patch_canvas_shot_code',
+          'batch_patch_canvas_shots',
+          'set_canvas_shots',
+          'add_canvas_shot',
+          'update_canvas_shot',
+          'delete_canvas_shot',
+          'set_canvas_bgm',
+          'generate_canvas_shot_sfx',
+          'generate_canvas_shot_audio',
+          'export_canvas_shot_video',
+          'git_commit_canvas',
+          'git_log_canvas',
+          'git_restore_canvas',
+        ],
+      },
+      { label: '记忆管理', tools: ['add_memory', 'update_memory', 'delete_memory'] },
+      { label: '向量知识库', tools: ['search_knowledge', 'add_knowledge', 'delete_knowledge'] },
+      {
+        label: '任务列表',
+        tools: ['batch_query_tasks', 'batch_create_tasks', 'batch_update_tasks', 'batch_delete_tasks'],
+      },
+      { label: '文本树', tools: ['get_text_tree', 'upsert_tree_node', 'set_text_tree', 'delete_tree_node'] },
+      { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
+      {
+        label: 'Python 脚本',
+        tools: [
+          'list_python_scripts',
+          'read_python_script',
+          'run_python_code',
+          'run_python_script',
+          'save_python_script',
+          'delete_python_script',
+        ],
+      },
+      { label: '命令行', tools: ['run_shell_command'] },
+      { label: '联网搜索', tools: ['web_search', 'web_fetch'] },
+      ...(hasMediaCapture
+        ? [
+            {
+              label: '视图抓取',
+              tools: [
+                'read_ego_guide',
+                'run_ego_script',
+                'read_video_overview',
+                'inspect_video_frame',
+                'clip_local_video',
+                'record_web_video',
+              ],
+            },
+          ]
+        : [
+            { label: 'Ego 浏览器', tools: ['read_ego_guide', 'run_ego_script'] },
+            { label: '视频理解', tools: ['read_video_overview', 'inspect_video_frame'] },
+            { label: '视图抓取', tools: ['clip_local_video', 'record_web_video'] },
+          ]),
+      { label: 'FFmpeg 技能', tools: ['ffprobe_media', 'run_ffmpeg'] },
+      { label: 'SFX 音效', tools: ['generate_sfx', 'generate_bgm'] },
+      { label: '语音转字幕', tools: ['transcribe_subtitles'] },
+      { label: 'Jev 质检', tools: ['jev_judge'] },
+      { label: '抖音开放 CLI', tools: ['douyin_cli'] },
+      { label: '素材列表', tools: ['browse_materials', 'select_materials'] },
+      {
+        label: 'JSON 预览',
+        tools: [
+          'get_json_preview',
+          'add_json_preview_items',
+          'show_json_preview',
+          'configure_json_preview',
+          'update_json_preview_item',
+          'delete_json_preview_items',
+          'clear_json_preview',
+        ],
+      },
+      { label: 'API 请求', tools: ['call_api'] },
+      {
+        label: '智能体与节点协作',
+        tools: ['call_node_tool', 'send_message_to_agent', 'report_to_parent', 'generate_image', 'generate_audio'],
+      },
+    ]
+
+    const toolToGroup = new Map<string, string>()
+    const orderedLabels: string[] = []
+    for (const g of groupDefs) {
+      orderedLabels.push(g.label)
+      for (const t of g.tools) {
+        if (!toolToGroup.has(t)) toolToGroup.set(t, g.label)
+      }
+    }
+
+    const buckets = new Map<string, Array<[string, Tool]>>()
+    for (const entry of entries) {
+      const label = toolToGroup.get(entry[0]) ?? '其他工具'
+      const list = buckets.get(label) ?? []
+      list.push(entry)
+      buckets.set(label, list)
+    }
+
+    const allLabels = [...orderedLabels, '其他工具']
+    const lines: string[] = []
+    for (const label of allLabels) {
+      const list = buckets.get(label)
+      if (!list || list.length === 0) continue
+      lines.push(`- **${label}**`)
+      for (const [name, def] of list) {
+        const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 140)
+        lines.push(snippet ? `  - \`${name}\`: ${snippet}` : `  - \`${name}\``)
+      }
+    }
+    return lines.join('\n')
+  }
+
   protected async buildDefaultSystemPrompt(): Promise<string> {
     // 1. 全局系统提示词：完全与全局设置保持一致（未填写则为空，不塞额外默认文案）
     const globalText = getGlobalSystemPrompt().trim()
@@ -1677,17 +1837,8 @@ export class ReactAgentRunner {
     // 3. 智能体描述 + 内置记忆
     const profileSection = this.buildAgentProfileSection()
 
-    // 4. 工具列表
-    const toolEntries = Object.entries(this.builtTools)
-    const toolListText =
-      toolEntries.length > 0
-        ? toolEntries
-            .map(([name, def]) => {
-              const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 140)
-              return snippet ? `- \`${name}\`: ${snippet}` : `- \`${name}\``
-            })
-            .join('\n')
-        : ''
+    // 4. 工具列表（两层树结构：工具分类 → 具体 tool）
+    const toolListText = this.buildToolListSection()
 
     // 5. 工具说明
     const rawInventory = this.buildToolInventoryLines()
