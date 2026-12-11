@@ -1151,9 +1151,8 @@ export default makeScene2D(function* (view) {
       }
     }
 
-    if (!this.chatOpts.storyboard) return tools
-
-    tools.get_shots = tool({
+    if (this.chatOpts.storyboard) {
+      tools.get_shots = tool({
       description: '查看当前分镜列表（包含每条分镜的序号、名称、描述、额外属性、图片/语音及锁定状态）。',
       inputSchema: z.object({}),
       execute: async () => ({
@@ -1322,6 +1321,7 @@ export default makeScene2D(function* (view) {
           }
         },
       })
+    }
     }
 
     // 「提示词调优」专属工具：查看并修改所连子智能体的内置记忆
