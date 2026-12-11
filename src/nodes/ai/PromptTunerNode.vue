@@ -210,12 +210,13 @@ function buildTunerExtraPayload() {
 
 <template>
   <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
-    <div class="nodrag nopan flex h-full min-h-0 flex-col gap-1.5">
+    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5">
       <!-- 视图切换：对话 / 版本管理 -->
       <a-segmented
         v-model:value="view"
         size="small"
         block
+        class="shrink-0"
         :options="[
           { label: '对话', value: 'chat' },
           { label: '版本管理', value: 'versions' },
@@ -224,7 +225,7 @@ function buildTunerExtraPayload() {
       />
 
       <!-- 提示词调优对话面板 -->
-      <div v-show="view === 'chat'" class="min-h-0 flex-1">
+      <div v-show="view === 'chat'" class="flex min-h-0 flex-1 flex-col">
         <AgentChatPanel
           :node-id="id"
           :node-title="data.title"
