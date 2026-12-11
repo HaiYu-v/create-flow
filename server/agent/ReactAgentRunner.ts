@@ -1549,11 +1549,15 @@ export class ReactAgentRunner {
   }
 
   protected buildMemoryContextBlock(): string {
-    if (this.memoryStates.size === 0) return ''
+    const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
+    if (this.memoryStates.size === 0 && !builtinMem) return ''
     const blocks: string[] = [
       '## 已注入的记忆（背景参考）',
       '> 以下记忆仅作为背景偏好与执行规范参考；**用户当前消息的优先级永远高于记忆内容**。「已锁定」仅代表你无权修改/删除该条目，不代表每轮都要自动执行其中任务。',
     ]
+    if (builtinMem) {
+      blocks.push(`### 组件内置记忆\n\n${builtinMem}`)
+    }
     for (const m of this.memoryStates.values()) {
       const meta = `当前 ${m.items.length} / ${m.maxItems || '不限'} 条，每条上限 ${m.maxChars || '不限'} 字，${m.locked ? '只读' : '可维护未锁定条目'}`
       const parts = [`### ${m.name}`, `> ${meta}`]

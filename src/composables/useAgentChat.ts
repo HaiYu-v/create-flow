@@ -862,6 +862,13 @@ export function useAgentChat(props: UseAgentChatProps) {
           subAgentParams: {
             ...(opts.subAgentParams ?? {}),
             __workflowName: graph.workflowName || '默认工作流',
+            ...(String(graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.builtinMemory ?? '').trim()
+              ? {
+                  builtinMemory: String(
+                    graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.builtinMemory ?? '',
+                  ).trim(),
+                }
+              : {}),
           },
           boundTools,
           ...(curUpstream.length > 0 ? { upstreamInputs: curUpstream, upstreamInjectedInHistory } : {}),

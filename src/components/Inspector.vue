@@ -1,37 +1,33 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowRight,
   Braces,
   Check,
-  Copy,
   HardDrive,
   Info,
   PanelRightClose,
-  Trash,
   TriangleExclamationPoint,
   Waypoints,
   Workflow,
 } from '@lucide/vue'
 import MediaCachePanel from './MediaCachePanel.vue'
-import WidgetField from './WidgetField.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
-import { useToastStore } from '@/stores/useToastStore'
-import { useConfirmStore } from '@/stores/useConfirmStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { imageCapsOf } from '@/types/model'
 import type { StepExecutor, WidgetValue } from '@/types/graph'
+
+interface NodeSessionBrief {
+  id: string
+  title: string
+  messageCount: number
+}
 
 const emit = defineEmits<{ (event: 'open-json'): void }>()
 
 const graph = useGraphStore()
 const projects = useProjectStore()
-const toast = useToastStore()
-const confirm = useConfirmStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 
 const tab = ref<'node' | 'workflow' | 'cache'>('node')
@@ -40,17 +36,92 @@ const node = computed(() => graph.selectedNode)
 const def = computed(() => (node.value ? NODE_DEFS[node.value.data.kind] : null))
 const category = computed(() => (def.value ? CATEGORY_META[def.value.category] : null))
 
-const visibleWidgets = computed(() => {
-  if (!node.value || !def.value) return []
-  if (node.value.data.kind !== 'text-to-image') return def.value.widgets
-  const modelId = String(node.value.data.widgets.model ?? '')
-  const caps = imageCapsOf(models.find(modelId)?.model)
-  return def.value.widgets.filter((w) => !w.capability || caps[w.capability])
+// 组件描述（默认取组件定义描述，双击进入编辑，失焦保存）
+const editingDesc = ref(false)
+const descDraft = ref('')
+const descInputRef = ref<{ focus?: () => void } | null>(null)
+
+const displayDescription = computed(() => {
+  const custom = String(node.value?.data.widgets?.customDescription ?? '').trim()
+  return custom || def.value?.description || ''
 })
+
+function startEditDesc() {
+  if (!node.value) return
+  descDraft.value = displayDescription.value
+  editingDesc.value = true
+  nextTick(() => descInputRef.value?.focus?.())
+}
+
+function saveDesc() {
+  if (!editingDesc.value) return
+  editingDesc.value = false
+  if (!node.value) return
+  const next = descDraft.value.trim()
+  const defDesc = (def.value?.description ?? '').trim()
+  setWidget('customDescription', next && next !== defDesc ? next : '')
+}
+
+// 内置记忆（默认八行，双击进入编辑，失焦保存）
+const editingMemory = ref(false)
+const memoryDraft = ref('')
+const memoryInputRef = ref<{ focus?: () => void } | null>(null)
+
+const builtinMemory = computed(() => String(node.value?.data.widgets?.builtinMemory ?? ''))
+
+function startEditMemory() {
+  if (!node.value) return
+  memoryDraft.value = builtinMemory.value
+  editingMemory.value = true
+  nextTick(() => memoryInputRef.value?.focus?.())
+}
+
+function saveMemory() {
+  if (!editingMemory.value) return
+  editingMemory.value = false
+  if (!node.value) return
+  setWidget('builtinMemory', memoryDraft.value)
+}
+
+// 当前会话（读取对话类节点的 sessionsJson 与 activeSessionId）
+const nodeSessions = computed<NodeSessionBrief[]>(() => {
+  const raw = String(node.value?.data.widgets?.sessionsJson ?? '').trim()
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((s): s is { id: string; title?: string; messages?: unknown[] } => Boolean(s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string'))
+      .map((s) => ({
+        id: s.id,
+        title: String(s.title ?? '').trim() || s.id,
+        messageCount: Array.isArray(s.messages) ? s.messages.length : 0,
+      }))
+  } catch {
+    return []
+  }
+})
+
+const activeSessionId = computed(() => {
+  const saved = String(node.value?.data.widgets?.activeSessionId ?? '').trim()
+  if (saved && nodeSessions.value.some((s) => s.id === saved)) return saved
+  return nodeSessions.value[0]?.id ?? ''
+})
+
+const activeSession = computed(() =>
+  nodeSessions.value.find((s) => s.id === activeSessionId.value) ?? null,
+)
+
+function switchNodeSession(sessionId: string) {
+  if (!node.value || !sessionId) return
+  setWidget('activeSessionId', sessionId)
+}
 
 watch(
   () => graph.selectedNodeId,
   (id) => {
+    editingDesc.value = false
+    editingMemory.value = false
     if (id) tab.value = 'node'
   },
 )
@@ -93,25 +164,6 @@ function rename(title: string) {
 function setExecutor(executor: StepExecutor) {
   if (!node.value) return
   graph.setNodeExecutor(node.value.id, executor)
-}
-
-async function remove() {
-  if (!node.value) return
-  const target = node.value
-  const ok = await confirm.ask({
-    title: `删除「${target.data.title}」？`,
-    message: '这个节点的所有连线会一起移除，操作无法撤销。',
-    confirmLabel: '删除节点',
-  })
-  if (!ok) return
-  graph.removeNode(target.id)
-  toast.push('info', '已删除节点', target.data.title)
-}
-
-function duplicate() {
-  if (!node.value) return
-  graph.duplicateNode(node.value.id)
-  toast.push('info', '已复制节点')
 }
 </script>
 
@@ -166,10 +218,11 @@ function duplicate() {
       <!-- ---------- node tab ---------- -->
       <template v-if="tab === 'node'">
         <template v-if="node && def && category">
-          <div class="px-3 py-3">
-            <div class="flex items-start gap-2.5">
+          <!-- 节点头部：图标与名称 -->
+          <div class="px-3 pb-2 pt-3">
+            <div class="flex items-center gap-2.5">
               <span
-                class="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--overlay-soft)]"
+                class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--overlay-soft)]"
                 :style="{ color: category.accent }"
               >
                 <component :is="def.icon" :size="15" :stroke-width="2" />
@@ -177,12 +230,12 @@ function duplicate() {
               <div class="min-w-0 flex-1">
                 <input
                   :value="node.data.title"
-                  class="w-full rounded border border-transparent bg-transparent py-0.5 text-[13px] font-medium text-ui-100 transition hover:border-line hover:bg-[var(--overlay-soft)] focus:border-line-strong focus:bg-[var(--overlay-soft)] focus:outline-none"
+                  class="w-full rounded-md bg-transparent px-1 py-0.5 text-[13px] font-medium text-ui-100 transition hover:bg-[var(--overlay-soft)] focus:bg-[var(--overlay-soft)] focus:outline-none"
                   spellcheck="false"
                   @change="rename(($event.target as HTMLInputElement).value)"
                 />
-                <div class="mt-1 flex flex-wrap items-center gap-1.5">
-                  <span class="mono text-[9px] text-ui-600">{{ def.typeName }}</span>
+                <div class="mt-0.5 flex items-center gap-1.5 px-1">
+                  <span class="mono text-[9px] text-ui-500">{{ def.typeName }}</span>
                   <span
                     class="rounded px-1 py-[1px] text-[8.5px]"
                     :style="{ background: `${category.accent}1a`, color: category.accent }"
@@ -192,114 +245,160 @@ function duplicate() {
                 </div>
               </div>
             </div>
-            <p class="mt-2 text-[10.5px] leading-relaxed text-ui-500">{{ def.description }}</p>
           </div>
 
-          <section class="px-3 py-3">
-            <div class="mb-2 flex items-center justify-between">
-              <span class="label-cap">执行方式</span>
-              <span class="mono text-[9px] text-ui-500">
-                {{ (node.data.executor ?? 'auto') === 'agent' ? 'MCP' : 'AUTO' }}
-              </span>
-            </div>
-            <div class="grid grid-cols-2 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-              <button
-                class="h-7 rounded-md text-[11px] font-medium transition"
-                :class="
-                  (node.data.executor ?? 'auto') === 'auto'
-                    ? 'bg-ui-750 text-ui-100'
-                    : 'text-ui-400 hover:text-ui-200'
-                "
-                @click="setExecutor('auto')"
-              >
-                自动执行
-              </button>
-              <button
-                class="h-7 rounded-md text-[11px] font-medium transition"
-                :class="
-                  node.data.executor === 'agent'
-                    ? 'bg-ui-750 text-ui-100'
-                    : 'text-ui-400 hover:text-ui-200'
-                "
-                @click="setExecutor('agent')"
-              >
-                等待 Agent
-              </button>
-            </div>
-            <p class="mt-1.5 text-[9.5px] leading-relaxed text-ui-500">
-              <template v-if="node.data.executor === 'agent'">
-                运行到此节点时会暂停，等待外部 Agent 通过 MCP 认领并回传结果。
-              </template>
-              <template v-else>
-                由控制面自动执行（若无内置/API 实现则自动转为等待 Agent）。
-              </template>
-            </p>
-          </section>
-
-          <section v-if="visibleWidgets.length" class="px-3 py-3">
-            <div class="mb-2.5 flex items-center justify-between">
-              <span class="label-cap">参数</span>
-              <span class="mono text-[9px] text-ui-500">{{ visibleWidgets.length }}</span>
-            </div>
-            <div class="space-y-3">
-              <WidgetField
-                v-for="widget in visibleWidgets"
-                :key="widget.key"
-                :widget="widget"
-                :value="node.data.widgets[widget.key] ?? widget.default"
-                @update="(value) => setWidget(widget.key, value)"
+          <div class="flex flex-col gap-3 px-3 pb-4 pt-1">
+            <!-- 1. 组件描述（双击编辑，失焦保存） -->
+            <section>
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="label-cap">组件描述</span>
+              </div>
+              <a-textarea
+                v-if="editingDesc"
+                ref="descInputRef"
+                v-model:value="descDraft"
+                :auto-size="{ minRows: 3, maxRows: 6 }"
+                size="small"
+                class="rounded-lg text-[11px]"
+                @blur="saveDesc"
               />
-            </div>
-          </section>
-
-          <section class="px-3 py-3">
-            <div class="mb-2 flex items-center justify-between">
-              <span class="label-cap">输入端口</span>
-              <span class="mono text-[9px] text-ui-500">
-                {{ connections.filter((item) => item.sources.length > 0).length }}/{{ connections.length }}
-              </span>
-            </div>
-            <div v-if="connections.length === 0" class="text-[10px] text-ui-500">
-              该节点没有输入端口。
-            </div>
-            <div v-else class="space-y-1">
               <div
-                v-for="item in connections"
-                :key="item.port.id"
-                class="flex items-center gap-2 rounded-md border border-line bg-ui-850/60 px-2 py-1.5"
+                v-else
+                class="cursor-text whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed text-ui-300 transition hover:bg-ui-950/90"
+                title="双击编辑组件描述"
+                @dblclick="startEditDesc"
               >
-                <span
-                  class="size-1.5 shrink-0 rounded-full"
-                  :style="{
-                    background: item.sources.length > 0 ? 'var(--color-success)' : 'var(--color-ui-500)',
-                  }"
-                />
-                <span class="text-[10.5px] text-ui-200">{{ item.port.label }}</span>
-                <span class="mono text-[8.5px] text-ui-500">{{ item.port.type }}</span>
-                <span class="ml-auto max-w-[130px] truncate text-[9.5px] text-ui-400">
-                  <template v-if="item.sources.length > 0">
-                    {{ item.sources.map((s) => s.data.title).join('、') }}
-                  </template>
-                  <template v-else>未连接</template>
+                {{ displayDescription || '双击编辑描述' }}
+              </div>
+            </section>
+
+            <!-- 2. 执行方式 -->
+            <section>
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="label-cap">执行方式</span>
+                <span class="mono text-[9px] text-ui-500">
+                  {{ (node.data.executor ?? 'auto') === 'agent' ? 'MCP' : 'AUTO' }}
                 </span>
               </div>
-            </div>
-          </section>
+              <div class="grid grid-cols-2 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+                <button
+                  class="h-7 rounded-md text-[11px] font-medium transition"
+                  :class="
+                    (node.data.executor ?? 'auto') === 'auto'
+                      ? 'bg-ui-750 text-ui-100'
+                      : 'text-ui-400 hover:text-ui-200'
+                  "
+                  @click="setExecutor('auto')"
+                >
+                  自动执行
+                </button>
+                <button
+                  class="h-7 rounded-md text-[11px] font-medium transition"
+                  :class="
+                    node.data.executor === 'agent'
+                      ? 'bg-ui-750 text-ui-100'
+                      : 'text-ui-400 hover:text-ui-200'
+                  "
+                  @click="setExecutor('agent')"
+                >
+                  等待 Agent
+                </button>
+              </div>
+            </section>
 
-          <div class="flex gap-2 px-3 py-3">
-            <button class="btn flex-1" @click="duplicate">
-              <Copy :size="12" />
-              复制
-            </button>
-            <button class="btn flex-1 hover:border-danger/40 hover:text-danger" @click="remove">
-              <Trash :size="12" />
-              删除
-            </button>
+            <!-- 3. 内置记忆（默认八行，双击编辑，失焦保存） -->
+            <section>
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="label-cap">内置记忆</span>
+              </div>
+              <a-textarea
+                v-if="editingMemory"
+                ref="memoryInputRef"
+                v-model:value="memoryDraft"
+                :rows="8"
+                size="small"
+                placeholder="输入该组件的内置记忆…"
+                class="rounded-lg text-[11px]"
+                @blur="saveMemory"
+              />
+              <div
+                v-else
+                class="min-h-[144px] max-h-[200px] cursor-text overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
+                :class="builtinMemory.trim() ? 'text-ui-200' : 'text-ui-500'"
+                title="双击编辑内置记忆"
+                @dblclick="startEditMemory"
+              >
+                {{ builtinMemory.trim() ? builtinMemory : '双击编辑内置记忆' }}
+              </div>
+            </section>
+
+            <!-- 4. 当前会话 -->
+            <section>
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="label-cap">当前会话</span>
+                <span v-if="activeSession" class="mono text-[9px] text-ui-500">
+                  {{ activeSession.messageCount }} 条消息
+                </span>
+              </div>
+              <div v-if="nodeSessions.length > 0" class="flex flex-col gap-1.5 rounded-lg bg-ui-950/60 px-2.5 py-2">
+                <select
+                  :value="activeSessionId"
+                  class="field h-[26px] w-full rounded-md px-2 text-[11px]"
+                  @change="switchNodeSession(($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="s in nodeSessions" :key="s.id" :value="s.id">
+                    {{ s.title }}（{{ s.messageCount }}）
+                  </option>
+                </select>
+                <div class="mono truncate text-[9.5px] text-ui-500">
+                  {{ activeSessionId }}
+                </div>
+              </div>
+              <div v-else class="rounded-lg bg-ui-950/60 px-2.5 py-2 text-[10.5px] text-ui-500">
+                无会话
+              </div>
+            </section>
+
+            <!-- 5. 接入端口 -->
+            <section>
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="label-cap">接入端口</span>
+                <span class="mono text-[9px] text-ui-500">
+                  {{ connections.filter((item) => item.sources.length > 0).length }}/{{ connections.length }}
+                </span>
+              </div>
+              <div v-if="connections.length === 0" class="rounded-lg bg-ui-950/60 px-2.5 py-2 text-[10.5px] text-ui-500">
+                无接入端口
+              </div>
+              <div v-else class="flex flex-col gap-1">
+                <div
+                  v-for="item in connections"
+                  :key="item.port.id"
+                  class="flex items-center gap-2 rounded-lg bg-ui-950/60 px-2.5 py-1.5"
+                >
+                  <span
+                    class="size-1.5 shrink-0 rounded-full"
+                    :style="{
+                      background: item.sources.length > 0 ? 'var(--color-success)' : 'var(--color-ui-500)',
+                    }"
+                  />
+                  <span class="text-[10.5px] text-ui-200">{{ item.port.label }}</span>
+                  <span class="mono text-[8.5px] text-ui-500">{{ item.port.type }}</span>
+                  <span class="ml-auto max-w-[130px] truncate text-[9.5px] text-ui-400">
+                    <template v-if="item.sources.length > 0">
+                      {{ item.sources.map((s) => s.data.title).join('、') }}
+                    </template>
+                    <template v-else>未接入</template>
+                  </span>
+                </div>
+              </div>
+            </section>
           </div>
         </template>
 
-        <!-- empty state -->
-        <div v-else class="p-3">
+        <!-- 未选中节点时的空状态 + 全局设置 -->
+        <template v-else>
+        <div class="p-3">
           <div class="rounded-xl border border-line bg-ui-850/70 p-3">
             <div class="flex items-center gap-2.5">
               <span class="grid size-8 place-items-center rounded-lg bg-[var(--overlay-soft)] text-ui-400">
@@ -368,7 +467,7 @@ function duplicate() {
           </div>
         </div>
 
-        <!-- 全局设置（始终显示在「节点」页下方） -->
+        <!-- 全局设置（未选中节点时展示） -->
         <section class="px-3 pb-4 pt-1">
           <div class="rounded-xl border border-line bg-ui-850/60 p-3">
             <div class="mb-2.5 flex items-center justify-between">
@@ -410,6 +509,7 @@ function duplicate() {
             </div>
           </div>
         </section>
+        </template>
       </template>
 
       <!-- ---------- workflow tab ---------- -->
