@@ -17,6 +17,7 @@ const settings = useSettingsStore()
 const containerRef = ref<HTMLElement | null>(null)
 const renderedHtml = ref('')
 const previewImgUrl = ref<string | null>(null)
+const previewVideoUrl = ref<string | null>(null)
 let throttleTimer: ReturnType<typeof setTimeout> | null = null
 let mermaidSeq = 0
 
@@ -88,6 +89,12 @@ async function onContainerClick(e: MouseEvent) {
     previewImgUrl.value = img.src
     return
   }
+  const vidBtn = target?.closest<HTMLButtonElement>('button[data-md-video-preview]')
+  if (vidBtn?.dataset.mdVideoPreview) {
+    e.stopPropagation()
+    previewVideoUrl.value = decodeURIComponent(vidBtn.dataset.mdVideoPreview)
+    return
+  }
   const btn = target?.closest<HTMLButtonElement>('button[data-md-copy]')
   if (!btn) return
   e.stopPropagation()
@@ -149,6 +156,26 @@ onBeforeUnmount(() => {
   >
     <div v-if="previewImgUrl" class="flex justify-center">
       <img :src="previewImgUrl" alt="图片预览" class="max-h-[75vh] max-w-full rounded-lg object-contain" />
+    </div>
+  </a-modal>
+  <!-- 点击视频放大预览 -->
+  <a-modal
+    :open="Boolean(previewVideoUrl)"
+    :footer="null"
+    :width="860"
+    centered
+    destroy-on-close
+    title="视频预览"
+    @cancel="previewVideoUrl = null"
+  >
+    <div v-if="previewVideoUrl" class="flex justify-center">
+      <video
+        :src="previewVideoUrl"
+        controls
+        autoplay
+        playsinline
+        class="max-h-[75vh] w-full rounded-lg bg-black object-contain"
+      />
     </div>
   </a-modal>
 </template>

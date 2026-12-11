@@ -123,10 +123,27 @@ function resolveMediaUrl(url: string, apiBaseUrl?: string): string {
 function isLikelyImageUrl(url: string): boolean {
   const clean = url.trim().split(/[?#]/)[0].toLowerCase()
   return (
-    /\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(clean) ||
+    /\/api\/media\/(?:ima|img)-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
     /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i.test(clean)
   )
 }
+
+function isLikelyVideoUrl(url: string): boolean {
+  const clean = url.trim().split(/[?#]/)[0].toLowerCase()
+  return (
+    /\/api\/media\/vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
+    /\.(?:mp4|webm|mov|m4v|ogv)$/i.test(clean)
+  )
+}
+
+function renderVideoCard(resolvedUrl: string, caption?: string): string {
+  const safeSrc = escapeHtml(resolvedUrl)
+  const encodedSrc = encodeURIComponent(resolvedUrl)
+  const label = (caption ?? '').trim() || resolvedUrl.split('/').pop() || '视频预览'
+  return `<div class="nodrag nopan my-1.5 overflow-hidden rounded-lg bg-ui-950/80"><video src="${safeSrc}" controls preload="metadata" playsinline class="max-h-[240px] w-full bg-black object-contain"></video><div class="flex items-center justify-between gap-2 px-2 py-1 text-[10px] text-ui-400"><span class="min-w-0 flex-1 truncate" title="${escapeHtml(label)}">${escapeHtml(label)}</span><button type="button" data-md-video-preview="${encodedSrc}" class="shrink-0 rounded px-1.5 py-0.5 text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100">放大</button></div></div>`
+}
+
+const BARE_MEDIA_VIDEO_RE = /((?:https?:\/\/[^\s"'<>`]+)?\/api\/media\/vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?)/gi
 
 function renderInlineNodes(nodes?: PhrasingContent[], apiBaseUrl?: string): string {
   if (!nodes || nodes.length === 0) return ''
@@ -159,8 +176,21 @@ function renderTable(node: ExtraNode, apiBaseUrl?: string): string {
 
 function renderNode(node: ExtraNode, apiBaseUrl?: string): string {
   switch (node.type) {
-    case 'text':
-      return escapeHtml(node.value ?? '').replace(/\r?\n/g, '<br />')
+    case 'text': {
+      const raw = node.value ?? ''
+      const matches = Array.from(raw.matchAll(BARE_MEDIA_VIDEO_RE))
+      const escaped = escapeHtml(raw).replace(/\r?\n/g, '<br />')
+      if (matches.length === 0) return escaped
+      const seen = new Set<string>()
+      const players: string[] = []
+      for (const m of matches) {
+        const u = m[1]
+        if (!u || seen.has(u)) continue
+        seen.add(u)
+        players.push(renderVideoCard(resolveMediaUrl(u, apiBaseUrl)))
+      }
+      return `${escaped}${players.join('')}`
+    }
 
     case 'strong':
       return `<strong>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</strong>`
@@ -171,8 +201,14 @@ function renderNode(node: ExtraNode, apiBaseUrl?: string): string {
     case 'delete':
       return `<del>${renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)}</del>`
 
-    case 'inlineCode':
-      return `<code class="md-inline-code">${escapeHtml(node.value ?? '')}</code>`
+    case 'inlineCode': {
+      const val = (node.value ?? '').trim()
+      const codeHtml = `<code class="md-inline-code">${escapeHtml(node.value ?? '')}</code>`
+      if (isSafeUrl(val) && isLikelyVideoUrl(val)) {
+        return `${codeHtml}${renderVideoCard(resolveMediaUrl(val, apiBaseUrl))}`
+      }
+      return codeHtml
+    }
 
     case 'break':
       return '<br />'
@@ -188,6 +224,11 @@ function renderNode(node: ExtraNode, apiBaseUrl?: string): string {
       const label = renderInlineNodes(node.children as unknown as PhrasingContent[], apiBaseUrl)
       if (!isSafeUrl(rawUrl)) return label
       const resolved = resolveMediaUrl(rawUrl, apiBaseUrl)
+      if (isLikelyVideoUrl(resolved)) {
+        const plainLabel = label.replace(/<[^>]+>/g, '').trim()
+        const caption = plainLabel && plainLabel !== rawUrl && plainLabel !== resolved ? plainLabel : ''
+        return renderVideoCard(resolved, caption)
+      }
       if (isLikelyImageUrl(resolved)) {
         const plainLabel = label.replace(/<[^>]+>/g, '').trim()
         if (!plainLabel || plainLabel === rawUrl || plainLabel === resolved) {
@@ -202,6 +243,9 @@ function renderNode(node: ExtraNode, apiBaseUrl?: string): string {
       const rawUrl = node.url ?? ''
       if (!isSafeUrl(rawUrl, true)) return ''
       const resolved = resolveMediaUrl(rawUrl, apiBaseUrl)
+      if (isLikelyVideoUrl(resolved)) {
+        return renderVideoCard(resolved, node.alt ?? '')
+      }
       const alt = escapeHtml(node.alt ?? '')
       const titleAttr = node.title ? ` title="${escapeHtml(node.title)}"` : ''
       return `<img src="${escapeHtml(resolved)}" alt="${alt}"${titleAttr} loading="lazy" class="md-img cursor-zoom-in" />`

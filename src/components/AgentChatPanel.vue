@@ -24,6 +24,7 @@ import {
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard from '@/components/AgentQuestionCard.vue'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   useAgentChat,
   type ChatAttachmentItem,
@@ -55,6 +56,31 @@ const props = withDefaults(
     emptySub: '每次发送都会触发一次完整的 ReAct 工具循环',
   },
 )
+
+const settings = useSettingsStore()
+
+const USER_VIDEO_URL_RE =
+  /((?:https?:\/\/[^\s"'<>`]+)?\/api\/media\/vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?|https?:\/\/[^\s"'<>`]+\.(?:mp4|webm|mov|m4v|ogv)(?:[?#][^\s"'<>`]*)?)/gi
+
+function extractUserVideoUrls(text: string): string[] {
+  if (!text) return []
+  const base = settings.normalizedUrl.replace(/\/+$/, '')
+  const out: string[] = []
+  for (const m of text.matchAll(USER_VIDEO_URL_RE)) {
+    const raw = (m[1] ?? '').trim()
+    if (!raw) continue
+    const resolved = raw.startsWith('/api/') && base ? `${base}${raw}` : raw
+    if (!out.includes(resolved)) out.push(resolved)
+  }
+  return out
+}
+
+function isVideoAttachment(att: { mime?: string; name?: string }): boolean {
+  return Boolean(
+    att.mime?.toLowerCase().startsWith('video/') ||
+      /\.(?:mp4|webm|mov|m4v|ogv)$/i.test(att.name ?? ''),
+  )
+}
 
 const {
   sessions,
@@ -355,24 +381,49 @@ const {
 
             <!-- 消息附带的附件预览 -->
             <div v-if="msg.attachments?.length" class="mb-1.5 flex flex-wrap gap-1.5">
-              <div
-                v-for="(att, aIdx) in msg.attachments"
-                :key="aIdx"
-                class="inline-flex items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[9px] text-ui-300"
-              >
-                <img
-                  v-if="att.kind === 'image' && att.dataUrl"
+              <template v-for="(att, aIdx) in msg.attachments" :key="aIdx">
+                <video
+                  v-if="isVideoAttachment(att) && att.dataUrl"
                   :src="att.dataUrl"
-                  :alt="att.name"
-                  class="size-7 rounded object-cover"
+                  controls
+                  preload="metadata"
+                  playsinline
+                  class="nodrag nopan max-h-[180px] w-full rounded-lg bg-black object-contain"
+                  @mousedown.stop
                 />
-                <FileText v-else :size="10" class="text-ui-400" />
-                <span class="max-w-[120px] truncate">{{ att.name }}</span>
-              </div>
+                <div
+                  v-else
+                  class="inline-flex items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[9px] text-ui-300"
+                >
+                  <img
+                    v-if="att.kind === 'image' && att.dataUrl"
+                    :src="att.dataUrl"
+                    :alt="att.name"
+                    class="size-7 rounded object-cover"
+                  />
+                  <FileText v-else :size="10" class="text-ui-400" />
+                  <span class="max-w-[120px] truncate">{{ att.name }}</span>
+                </div>
+              </template>
             </div>
 
             <MarkdownRenderer v-if="msg.role === 'assistant'" :source="msg.content" />
-            <div v-else class="whitespace-pre-wrap break-words">{{ msg.content }}</div>
+            <template v-else>
+              <div class="whitespace-pre-wrap break-words">{{ msg.content }}</div>
+              <!-- 用户消息中视频链接直接内联预览 -->
+              <div v-if="extractUserVideoUrls(msg.content).length" class="mt-1.5 flex flex-col gap-1.5">
+                <video
+                  v-for="(vUrl, vIdx) in extractUserVideoUrls(msg.content)"
+                  :key="vIdx"
+                  :src="vUrl"
+                  controls
+                  preload="metadata"
+                  playsinline
+                  class="nodrag nopan max-h-[220px] w-full rounded-lg bg-black object-contain"
+                  @mousedown.stop
+                />
+              </div>
+            </template>
 
             <!-- 交互式选项提问卡片 -->
             <AgentQuestionCard
