@@ -28,6 +28,7 @@ import SfxSkillNode from '@/nodes/media/SfxSkillNode.vue'
 import ShellCliNode from '@/nodes/integration/ShellCliNode.vue'
 import SkillRefNode from '@/nodes/ai/SkillRefNode.vue'
 import SmartAgentNode from '@/nodes/ai/SmartAgentNode.vue'
+import PromptTunerNode from '@/nodes/ai/PromptTunerNode.vue'
 import GoalAgentNode from '@/nodes/ai/GoalAgentNode.vue'
 import StoryboardNode from '@/nodes/media/StoryboardNode.vue'
 import SubtitleAsrNode from '@/nodes/media/SubtitleAsrNode.vue'
@@ -93,6 +94,7 @@ export const canvasNodeTypes = {
   agent: markRaw(AgentNode),
   'chat-agent': markRaw(SmartAgentNode),
   'goal-agent': markRaw(GoalAgentNode),
+  'prompt-tuner': markRaw(PromptTunerNode),
   'agent-memory': markRaw(MemoryNode),
   'python-scripts': markRaw(PythonScriptsNode),
   'git-repo': markRaw(GitRepoNode),

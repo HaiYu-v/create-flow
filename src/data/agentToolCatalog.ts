@@ -181,12 +181,21 @@ export function buildManagedToolTreeForAgent(
   if (
     agent.data.kind === 'chat-agent' ||
     agent.data.kind === 'goal-agent' ||
+    agent.data.kind === 'prompt-tuner' ||
     agent.data.kind === 'storyboard' ||
     agent.data.kind === 'canvas-storyboard'
   ) {
     builtinTools.unshift({ name: 'ask_user_options', label: '向用户发选项卡片' })
   }
   pushCat('builtin', '内置协作', builtinTools)
+
+  // 1c. 提示词调优专属工具
+  if (agent.data.kind === 'prompt-tuner') {
+    pushCat('prompt-tuner', '提示词调优', [
+      { name: 'list_child_prompts', label: '查看子智能体系统提示词' },
+      { name: 'set_child_prompt', label: '修改子智能体系统提示词' },
+    ])
+  }
 
   // 1b. 目标监工专属工具
   if (agent.data.kind === 'goal-agent') {

@@ -13,6 +13,7 @@ import {
   Sparkles,
   Target,
   Volume2,
+  Wand2,
 } from '@lucide/vue'
 import type { NodeDefinition } from '@/types/graph'
 import { defineAgentNode } from './agentBaseDef'
@@ -207,6 +208,24 @@ export const AI_NODE_DEFS = {
       { key: 'goalStatus', label: '目标状态', kind: 'text', default: 'idle' },
       { key: 'checkIntervalSec', label: '巡检间隔(秒)', kind: 'number', default: 60 },
       { key: 'maxStagnantChecks', label: '无进展暂停次数', kind: 'number', default: 3 },
+    ],
+  }),
+  'prompt-tuner': defineAgentNode({
+    kind: 'prompt-tuner',
+    title: '提示词调优',
+    typeName: 'PromptTuner',
+    category: 'generate',
+    icon: Wand2,
+    description:
+      '基于智能体的提示词调优组件：把子智能体连入「工具」口后，通过对话查看并修改它们的系统提示词。',
+    width: 440,
+    inputs: [
+      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
+    ],
+    outputs: [],
+    widgets: [
+      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
     ],
   }),
   'agent-memory': {

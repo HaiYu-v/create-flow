@@ -512,4 +512,5 @@ export const agentExecutors: Record<string, NodeExecutor> = {
   agent: execAgent,
   'chat-agent': execChatAgent,
   'goal-agent': execChatAgent,
+  'prompt-tuner': execChatAgent,
 }

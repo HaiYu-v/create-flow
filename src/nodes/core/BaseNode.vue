@@ -52,6 +52,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'sfx-skill': { w: 256, h: 148 },
   agent: { w: 300, h: 210 },
   'chat-agent': { w: 380, h: 360 },
+  'prompt-tuner': { w: 380, h: 360 },
   'agent-memory': { w: 260, h: 190 },
   'python-scripts': { w: 280, h: 190 },
   'vector-kb': { w: 300, h: 220 },
@@ -351,7 +352,7 @@ const summary = computed(() => {
           </button>
 
           <button
-            v-if="data.kind !== 'chat-agent' && data.kind !== 'goal-agent'"
+            v-if="data.kind !== 'chat-agent' && data.kind !== 'goal-agent' && data.kind !== 'prompt-tuner'"
             class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
             :title="locked ? '节点已锁定，请先解锁后再刷新' : '重新生成输出'"
             aria-label="重新生成输出"

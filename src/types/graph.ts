@@ -68,6 +68,7 @@ export type NodeKind =
   | 'agent'
   | 'chat-agent'
   | 'goal-agent'
+  | 'prompt-tuner'
   | 'agent-memory'
   | 'system-prompt'
   | 'tool-manager'

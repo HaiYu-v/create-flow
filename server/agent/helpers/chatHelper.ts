@@ -72,6 +72,17 @@ export interface ChatAgentTurnRequest {
     script?: string
     prompt?: string
   }
+  /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
+  tunerMode?: {
+    targets: Array<{
+      nodeId: string
+      title: string
+      kind: string
+      promptNodeId?: string
+      prompt: string
+      agentDescription: string
+    }>
+  }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {
     goalText: string
@@ -741,6 +752,7 @@ async function executeChatAgentTurnInner(
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
         goalMode: req.goalMode,
+        tunerMode: req.tunerMode,
       },
     )
 
@@ -897,6 +909,7 @@ async function executeChatAgentTurnInner(
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
         goalMode: req.goalMode,
+        tunerMode: req.tunerMode,
       },
     )
     const res = await runner.execute()
@@ -995,6 +1008,17 @@ export interface CompactChatRequest {
   sessionId?: string
   previousSummary?: string
   messages: ChatTurnMessage[]
+  /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
+  tunerMode?: {
+    targets: Array<{
+      nodeId: string
+      title: string
+      kind: string
+      promptNodeId?: string
+      prompt: string
+      agentDescription: string
+    }>
+  }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {
     goalText: string
