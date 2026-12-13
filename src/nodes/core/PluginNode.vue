@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ExternalLink, Maximize2, Puzzle, RefreshCw } from '@lucide/vue'
+import { ExternalLink, Maximize2, RefreshCw } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
@@ -223,29 +223,19 @@ onBeforeUnmount(() => {
           <RefreshCw :size="11" />
         </button>
         <button
-          class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-          title="全屏查看"
+          class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 text-[10px] text-ui-200 transition-colors duration-150 hover:bg-accent/20 hover:text-accent-hi"
+          title="全屏预览"
           @mousedown.stop
           @click.stop="modalOpen = true"
         >
-          <Maximize2 :size="11" />
+          <Maximize2 :size="10" />
+          <span>全屏</span>
         </button>
       </template>
     </template>
 
     <template #widgets>
       <div class="mt-1.5 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 插件来源标识 -->
-        <div
-          v-if="def?.pluginName"
-          class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[10px] text-ui-400"
-        >
-          <span class="flex items-center justify-center text-accent-hi">
-            <Puzzle :size="11" />
-          </span>
-          <span class="truncate">{{ def.pluginName }}</span>
-        </div>
-
         <!-- 声明式参数表单 -->
         <WidgetField
           v-for="widget in def?.widgets ?? []"

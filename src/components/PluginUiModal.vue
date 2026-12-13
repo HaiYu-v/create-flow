@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ExternalLink, RefreshCw } from '@lucide/vue'
+import { ExternalLink, Minimize2, RefreshCw } from '@lucide/vue'
 import { savePluginAssetApi } from '@/services/pluginApi'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -64,6 +64,12 @@ function reloadIframe() {
   reloadSeq.value += 1
 }
 
+function handleKeydown(event: KeyboardEvent) {
+  if (open.value && event.key === 'Escape') {
+    open.value = false
+  }
+}
+
 async function handleWindowMessage(event: MessageEvent) {
   if (!open.value) return
   if (iframeRef.value?.contentWindow && event.source !== iframeRef.value.contentWindow) return
@@ -118,25 +124,25 @@ async function handleWindowMessage(event: MessageEvent) {
 
 onMounted(() => {
   window.addEventListener('message', handleWindowMessage)
+  window.addEventListener('keydown', handleKeydown)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleWindowMessage)
+  window.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
 <template>
-  <!-- 插件全屏交互弹窗 -->
-  <a-modal
-    v-model:open="open"
-    width="94vw"
-    centered
-    :footer="null"
-    :destroy-on-close="true"
-  >
-    <template #title>
-      <div class="flex items-center justify-between pr-8">
-        <span class="truncate text-[13px] font-medium">{{ title }}</span>
+  <!-- 全屏预览层 -->
+  <Teleport to="body">
+    <div
+      v-if="open"
+      class="fixed inset-0 z-[1000] flex flex-col bg-ui-950"
+    >
+      <!-- 顶部精简操作栏 -->
+      <div class="flex h-10 shrink-0 items-center justify-between bg-ui-900/95 px-3">
+        <span class="truncate text-[13px] font-medium text-ui-100">{{ title }}</span>
         <div class="flex items-center gap-1.5">
           <a-button size="small" @click="reloadIframe">
             <RefreshCw :size="12" />
@@ -149,27 +155,32 @@ onBeforeUnmount(() => {
             target="_blank"
           >
             <ExternalLink :size="12" />
-            <span>新窗口打开</span>
+            <span>新窗口</span>
+          </a-button>
+          <a-button type="primary" size="small" @click="open = false">
+            <Minimize2 :size="12" />
+            <span>退出全屏</span>
           </a-button>
         </div>
       </div>
-    </template>
 
-    <div class="relative h-[82vh] w-full overflow-hidden rounded-xl bg-black/20">
-      <div
-        v-if="loading"
-        class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/30"
-      >
-        <a-spin tip="正在加载插件工作台..." />
+      <!-- 全屏内容区 -->
+      <div class="relative min-h-0 flex-1 bg-black/20">
+        <div
+          v-if="loading"
+          class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/30"
+        >
+          <a-spin tip="正在加载..." />
+        </div>
+        <iframe
+          v-if="fullSrc"
+          ref="iframeRef"
+          :src="fullSrc"
+          class="h-full w-full border-0"
+          allow="clipboard-read; clipboard-write"
+          @load="handleIframeLoad"
+        />
       </div>
-      <iframe
-        v-if="fullSrc"
-        ref="iframeRef"
-        :src="fullSrc"
-        class="h-full w-full border-0"
-        allow="clipboard-read; clipboard-write"
-        @load="handleIframeLoad"
-      />
     </div>
-  </a-modal>
+  </Teleport>
 </template>
