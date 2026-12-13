@@ -133,12 +133,21 @@ const bottomCards = computed(() =>
   workspace.value.cards.filter((c) => c.chapterId === activeChapterId.value && c.position === 'bottom'),
 )
 
-const effectiveModel = computed(
-  () =>
-    String(
-      props.data.widgets?.model || models.groupedModelsFor('text')[0]?.models[0]?.id || '',
-    ),
-)
+const textModelGroups = computed(() => models.groupedModelsFor('text'))
+
+const selectedModel = computed({
+  get: () => {
+    const saved = String(props.data.widgets?.model ?? '').trim()
+    if (saved) return saved
+    return textModelGroups.value[0]?.models[0]?.id ?? ''
+  },
+  set: (v: string) => graph.updateWidget(props.id, 'model', v),
+})
+
+const parallelTools = computed({
+  get: () => props.data.widgets?.parallelTools === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
+})
 
 function resolveHandleText(handleId: string): string {
   const edges = graph.edges.filter((e) => e.target === props.id && e.targetHandle === handleId)
@@ -406,13 +415,39 @@ async function saveCardEditor() {
           :set-can-manage-json="setCanManageJson"
         />
 
+        <!-- 对话模型选择 + 并发工具开关 -->
+        <div
+          class="nodrag nopan flex shrink-0 items-center gap-2 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5"
+          @mousedown.stop
+        >
+          <span class="shrink-0 text-[10.5px] text-ui-400">对话模型</span>
+          <select
+            v-model="selectedModel"
+            class="field h-[24px] min-w-0 flex-1 px-1.5 text-[11px] text-ui-200"
+            title="选择用于规划和生成卡片的对话模型"
+          >
+            <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+              <option v-for="m in group.models" :key="m.id" :value="m.id">
+                {{ m.name || m.id }}
+              </option>
+            </optgroup>
+          </select>
+          <label
+            class="flex shrink-0 cursor-pointer items-center gap-1.5 text-[10.5px] text-ui-300 select-none"
+            title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+          >
+            <span>并发工具</span>
+            <a-switch v-model:checked="parallelTools" size="small" />
+          </label>
+        </div>
+
         <!-- 上半区：AI 智能体对话区 -->
         <div class="nodrag nopan h-[230px] shrink-0 overflow-hidden rounded-xl bg-[var(--overlay-faint)]">
           <AgentChatPanel
             :node-id="id"
             :node-title="data.title"
             :data="data"
-            :model="effectiveModel"
+            :model="selectedModel"
             compact
             placeholder="对智能体发指令（如：按文案规划 2 个章节，网页卡用 Motion Canvas，对比数据用 CSS 3D 卡）…"
             empty-title="3D 信息图卡片智能体已就绪"
