@@ -240,7 +240,7 @@ function stripTags(raw: unknown): string {
   return raw.replace(/<[^>]+>/g, '').trim()
 }
 
-/** 从上游 WorkbenchSceneSchema 提取全部卡片清单 */
+/** 从上游 WorkbenchSceneSchema 提取全部卡片清单（兼容 board.rows[].cells 与 board.cells） */
 export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
   let obj: unknown = schemaRaw
   if (typeof schemaRaw === 'string') {
@@ -254,27 +254,53 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
   const nodes = (obj as { timelineNodes?: unknown[] }).timelineNodes
   if (!Array.isArray(nodes)) return []
 
+  type RawCell = {
+    id?: string
+    kind?: string
+    title?: string
+    topSlot?: { content?: string; html?: string; componentProps?: { text?: string; title?: string } }
+    card?: { componentProps?: { title?: string } }
+  }
+  type RawBoard = {
+    cells?: RawCell[]
+    rows?: Array<{ cells?: RawCell[] }>
+  }
+
   const result: SchemaCardSummary[] = []
   for (const node of nodes) {
     if (!node || typeof node !== 'object') continue
     const n = node as {
       title?: string
       shortLabel?: string
-      topBoard?: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> }
-      bottomBoard?: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> }
+      topBoard?: RawBoard
+      bottomBoard?: RawBoard
     }
     const chapterTitle = stripTags(n.shortLabel || n.title) || '未命名章节'
-    const collectBoard = (
-      board: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> } | undefined,
-      position: 'top' | 'bottom',
-    ) => {
-      if (!board || !Array.isArray(board.cells)) return
-      for (const cell of board.cells) {
+    const collectCells = (cells: RawCell[] | undefined, position: 'top' | 'bottom') => {
+      if (!Array.isArray(cells)) return
+      for (const cell of cells) {
         if (!cell?.id) continue
-        const title = stripTags(cell.title || cell.topSlot?.content) || cell.id
+        const rawTitle =
+          cell.card?.componentProps?.title ||
+          cell.title ||
+          cell.topSlot?.componentProps?.text ||
+          cell.topSlot?.componentProps?.title ||
+          cell.topSlot?.html ||
+          cell.topSlot?.content ||
+          ''
+        const title = stripTags(rawTitle) || cell.id
         const kind: 'web' | '3d' = cell.kind === '3d' ? '3d' : 'web'
         result.push({ id: cell.id, title, chapterTitle, position, kind })
       }
+    }
+    const collectBoard = (board: RawBoard | undefined, position: 'top' | 'bottom') => {
+      if (!board) return
+      if (Array.isArray(board.rows)) {
+        for (const row of board.rows) {
+          collectCells(row?.cells, position)
+        }
+      }
+      collectCells(board.cells, position)
     }
     collectBoard(n.topBoard, 'top')
     collectBoard(n.bottomBoard, 'bottom')
