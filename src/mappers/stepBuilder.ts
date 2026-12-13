@@ -4,6 +4,7 @@ import { buildTunerModePayload } from './tunerPayload'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode } from '@/types/graph'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
+import { buildWorkbenchSceneFromCardList, parseCardListData } from '@/utils/cardListSchema'
 import { outputPortId } from './portResolver'
 
 export function collectCachedOutputs(node: FlowNode): Record<string, string> {
@@ -101,6 +102,17 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   if (node.data.kind === 'storyboard') {
     const items = String(node.data.widgets?.items ?? '').trim()
     if (items) out.ITEMS_JSON = items
+  }
+  if (node.data.kind === 'card-list') {
+    const raw = String(node.data.widgets?.cardListJson ?? '').trim()
+    if (raw) {
+      const parsed = parseCardListData(raw)
+      if (parsed.cards.length > 0) {
+        const schemaStr = JSON.stringify(buildWorkbenchSceneFromCardList(parsed), null, 2)
+        out.schema = schemaStr
+        out.TEXT = schemaStr
+      }
+    }
   }
   if (node.data.kind === 'canvas-storyboard') {
     const liveHtml = String(node.data.widgets?.htmlUrl ?? '').trim()

@@ -26,6 +26,7 @@ export type BuiltinNodeKind =
   | 'image-to-text'
   | 'storyboard'
   | 'canvas-storyboard'
+  | 'card-list'
   | 'video-editor'
   | 'video-download'
   | 'video-read'

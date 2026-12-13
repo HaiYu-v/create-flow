@@ -6,6 +6,7 @@ import ApiRequestNode from '@/nodes/integration/ApiRequestNode.vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import PluginNode from '@/nodes/core/PluginNode.vue'
 import CanvasStoryboardNode from '@/nodes/media/CanvasStoryboardNode.vue'
+import CardListNode from '@/nodes/media/CardListNode.vue'
 import DataFilterNode from '@/nodes/integration/DataFilterNode.vue'
 import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
 import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
@@ -64,6 +65,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'image-to-text': markRaw(BaseNode),
   storyboard: markRaw(StoryboardNode),
   'canvas-storyboard': markRaw(CanvasStoryboardNode),
+  'card-list': markRaw(CardListNode),
   'video-editor': markRaw(VideoEditorNode),
   'video-download': markRaw(VideoDownloadNode),
   'video-read': markRaw(VideoReadNode),

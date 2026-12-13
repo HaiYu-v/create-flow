@@ -252,6 +252,7 @@ export async function bundleMotionCanvasHtml(opts: {
   masterVolume?: number
   bgmVolume?: number
   sfxVolume?: number
+  cardMode?: boolean
   scenes: MotionCanvasSceneInput[]
 }): Promise<{ url: string; filename: string; size: number; sceneCount: number }> {
   const scenes = (opts.scenes ?? []).filter((s) => {
@@ -393,6 +394,7 @@ const CONFIG = {
   width: ${width},
   height: ${height},
   fps: ${fps},
+  cardMode: ${Boolean(opts.cardMode)},
   subtitleLeadSec: ${subtitleLeadSec},
   subtitleGapSec: ${subtitleGapSec},
   background: ${JSON.stringify(background)},
@@ -601,7 +603,8 @@ function normalizeScene(item: any) {
 
 async function boot() {
   const isExportMode = (window as any).__CF_EXPORT_MODE__ === true || new URLSearchParams(location.search).get('export') === '1';
-  if (isExportMode) document.body.classList.add('export-mode');
+  const isCardMode = new URLSearchParams(location.search).get('cardMode') === '1' || Boolean((CONFIG as any).cardMode);
+  if (isExportMode || isCardMode) document.body.classList.add('export-mode');
 
   const stageMount = document.getElementById('mc-stage')!;
   const controlsBar = document.getElementById('mc-controls')!;
@@ -668,7 +671,7 @@ async function boot() {
       range: [0, Infinity],
       audioOffset: 0,
     },
-    { paused: true, loop: !isExportMode },
+    { paused: !isCardMode, loop: !isExportMode },
     0,
   );
 

@@ -1,0 +1,46 @@
+export type CardListKind = 'web' | '3d'
+export type CardBoardPosition = 'top' | 'bottom'
+
+export interface CardChapterItem {
+  id: string
+  /** 顶部快捷导航短标签，例如 "01 核心原理" */
+  shortLabel: string
+  /** 章节标题 */
+  title: string
+  /** 与上一章之间的网格间距（默认 4） */
+  gapGrids?: number
+}
+
+export interface CardListItem {
+  id: string
+  /** 所属章节 ID */
+  chapterId: string
+  /** 放入该章节的上盒子还是下盒子 */
+  position: CardBoardPosition
+  /** 'web': Motion Canvas 2D 代码动效；'3d': 纯 CSS 3D HTML+CSS 代码 */
+  kind: CardListKind
+  /** 上区标题 */
+  title: string
+  /** 下区结论/说明 */
+  conclusion?: string
+  /** 网页卡：Motion Canvas 2D 源码 */
+  motionCanvasCode?: string
+  /** 网页卡：动效时长（秒），默认 4 */
+  durationSec?: number
+  /** 网页卡：深色外壳 */
+  darkFrame?: boolean
+  /** 网页卡：已打包的循环播放 HTML URL */
+  htmlUrl?: string
+  /** 3D 卡：纯 CSS 3D HTML 片段 */
+  css3dHtml?: string
+  /** 3D 卡：纯 CSS 3D 样式 */
+  css3dCss?: string
+  /** 锁定后 AI 不会覆盖该卡 */
+  locked?: boolean
+}
+
+export interface CardListWorkspaceData {
+  name: string
+  chapters: CardChapterItem[]
+  cards: CardListItem[]
+}

@@ -21,6 +21,7 @@ import {
 } from './piRuntime'
 import { ReactAgentRunner } from './ReactAgentRunner'
 import type { StoryboardShotRecord } from './StoryboardAgent'
+import type { CardListWorkspaceData } from '../../src/types/cardList'
 import type { AiSdkModel, ReactAgentContext, ReactSubStepResult } from './types'
 
 export interface ChatTurnMessage {
@@ -107,6 +108,11 @@ export interface ChatAgentOptions {
     script?: string
     prompt?: string
   }
+  cardList?: {
+    data: CardListWorkspaceData
+    script?: string
+    prompt?: string
+  }
   /** 「提示词调优」模式上下文：所连子智能体及其当前内置记忆 */
   tunerMode?: {
     versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
@@ -170,6 +176,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private readonly chatOpts: ChatAgentOptions
   private workingRows: StoryboardShotRecord[]
   private workingCanvasShots: CanvasStoryboardShotRecord[]
+  private workingCardList: CardListWorkspaceData | null = null
   private questionCard: AgentQuestionCard | null = null
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
@@ -180,10 +187,22 @@ export class ChatAgentRunner extends ReactAgentRunner {
       attrs: { ...(r.attrs ?? {}) },
     }))
     this.workingCanvasShots = (chatOpts.canvasStoryboard?.items ?? []).map((s) => ({ ...s }))
+    if (chatOpts.cardList?.data) {
+      this.workingCardList = {
+        name: chatOpts.cardList.data.name || '3D 信息图卡片集',
+        chapters: (chatOpts.cardList.data.chapters ?? []).map((c) => ({ ...c })),
+        cards: (chatOpts.cardList.data.cards ?? []).map((c) => ({ ...c })),
+      }
+    }
   }
 
   private syncCanvasShots() {
     this.emitWidgetSync(this.ctx.step.id, 'items', JSON.stringify(this.workingCanvasShots))
+  }
+
+  private syncCardList() {
+    if (!this.workingCardList) return
+    this.emitWidgetSync(this.ctx.step.id, 'cardListJson', JSON.stringify(this.workingCardList))
   }
 
   public getQuestionCard(): AgentQuestionCard | null {
@@ -275,6 +294,172 @@ export class ChatAgentRunner extends ReactAgentRunner {
         }
       },
     })
+    }
+
+    if (this.chatOpts.cardList && this.workingCardList) {
+      tools.list_cards = tool({
+        description: '查看当前卡片列表中的所有章节与卡片概要信息（ID、章节、上下盒子、类型、标题、结论、锁定状态）。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          const cur = this.workingCardList!
+          return {
+            name: cur.name,
+            chapters: cur.chapters,
+            cards: cur.cards.map((c, idx) => ({
+              index: idx + 1,
+              id: c.id,
+              chapterId: c.chapterId,
+              position: c.position,
+              kind: c.kind,
+              title: c.title,
+              conclusion: c.conclusion || '',
+              locked: Boolean(c.locked),
+              hasCode: c.kind === 'web' ? Boolean(c.motionCanvasCode?.trim()) : Boolean(c.css3dHtml?.trim()),
+              hasHtmlUrl: Boolean(c.htmlUrl),
+            })),
+          }
+        },
+      })
+
+      tools.set_chapters = tool({
+        description: '设置或更新章节列表（每个章节对应 3D 信息图时间轴上的一个节点，可包含上盒子与下盒子）。',
+        inputSchema: z.object({
+          name: z.string().optional().describe('整组信息图名称'),
+          chapters: z.array(
+            z.object({
+              id: z.string().describe('章节唯一 ID，如 ch-1'),
+              shortLabel: z.string().describe('顶部导航栏短标签，如 01 内存布局'),
+              title: z.string().describe('章节完整标题'),
+              gapGrids: z.number().optional().describe('与上一章的网格间距，默认 4'),
+            }),
+          ),
+        }),
+        execute: async ({ name, chapters }) => {
+          const cur = this.workingCardList!
+          if (name?.trim()) cur.name = name.trim()
+          if (chapters.length > 0) {
+            cur.chapters = chapters.map((c, idx) => ({
+              id: c.id.trim() || `ch-${idx + 1}`,
+              shortLabel: c.shortLabel.trim() || c.title.trim(),
+              title: c.title.trim() || c.shortLabel.trim(),
+              gapGrids: typeof c.gapGrids === 'number' ? c.gapGrids : idx === 0 ? 0 : 4,
+            }))
+          }
+          this.syncCardList()
+          return { ok: true, chapterCount: cur.chapters.length, chapters: cur.chapters }
+        },
+      })
+
+      tools.upsert_card = tool({
+        description:
+          '新增或按 id 更新一张卡片。网页卡（kind="web"）请提供标准 Motion Canvas 2D 源码 motionCanvasCode，系统会自动编译校验并打包为可循环播放 HTML；3D 卡（kind="3d"）请提供纯 HTML（css3dHtml）与纯 CSS 3D 样式（css3dCss）。',
+        inputSchema: z.object({
+          id: z.string().optional().describe('卡片唯一 ID；传已有 ID 为更新，不传或新 ID 为新增'),
+          chapterId: z.string().describe('所属章节 ID（需在 chapters 中存在）'),
+          position: z.enum(['top', 'bottom']).default('top').describe('放在该章的上盒子 top 还是下盒子 bottom'),
+          kind: z.enum(['web', '3d']).describe('web=Motion Canvas 2D 网页卡；3d=纯 CSS 3D 立体卡'),
+          title: z.string().describe('卡片上区标题'),
+          conclusion: z.string().optional().describe('卡片下区结论说明'),
+          motionCanvasCode: z.string().optional().describe('当 kind="web" 时：完整 Motion Canvas 2D 代码'),
+          durationSec: z.number().optional().describe('当 kind="web" 时：循环时长（秒），默认 4'),
+          darkFrame: z.boolean().optional().describe('当 kind="web" 时：是否深色外壳，默认 true'),
+          css3dHtml: z.string().optional().describe('当 kind="3d" 时：纯 CSS 3D HTML 片段'),
+          css3dCss: z.string().optional().describe('当 kind="3d" 时：纯 CSS 3D 样式表'),
+        }),
+        execute: async (input) => {
+          const cur = this.workingCardList!
+          const id = (input.id || `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`).trim()
+          const existingIdx = cur.cards.findIndex((c) => c.id === id)
+          if (existingIdx >= 0 && cur.cards[existingIdx]!.locked) {
+            return { ok: false, error: `卡片「${cur.cards[existingIdx]!.title}」已锁定，跳过修改。` }
+          }
+
+          if (!cur.chapters.some((ch) => ch.id === input.chapterId)) {
+            cur.chapters.push({
+              id: input.chapterId,
+              shortLabel: input.chapterId,
+              title: input.chapterId,
+              gapGrids: cur.chapters.length === 0 ? 0 : 4,
+            })
+          }
+
+          let htmlUrl = existingIdx >= 0 ? cur.cards[existingIdx]!.htmlUrl || '' : ''
+          if (input.kind === 'web' && input.motionCanvasCode?.trim()) {
+            try {
+              await compileMotionCanvasScene(input.motionCanvasCode)
+            } catch (err) {
+              return {
+                ok: false,
+                error: `Motion Canvas 代码编译失败，请修复后重试：${err instanceof Error ? err.message : String(err)}`,
+              }
+            }
+            const bundled = await bundleMotionCanvasHtml({
+              title: input.title,
+              width: 1280,
+              height: 720,
+              fps: 30,
+              cardMode: true,
+              scenes: [
+                {
+                  id,
+                  name: input.title,
+                  shotType: 'canvas',
+                  code: input.motionCanvasCode,
+                  durationSec: input.durationSec || 4,
+                },
+              ],
+            })
+            htmlUrl = bundled.url
+          }
+
+          const prev = existingIdx >= 0 ? cur.cards[existingIdx]! : null
+          const nextCard = {
+            id,
+            chapterId: input.chapterId,
+            position: input.position,
+            kind: input.kind,
+            title: input.title.trim(),
+            conclusion: input.conclusion ?? prev?.conclusion ?? '',
+            motionCanvasCode: input.motionCanvasCode ?? prev?.motionCanvasCode ?? '',
+            durationSec: input.durationSec ?? prev?.durationSec ?? 4,
+            darkFrame: input.darkFrame ?? prev?.darkFrame ?? true,
+            htmlUrl,
+            css3dHtml: input.css3dHtml ?? prev?.css3dHtml ?? '',
+            css3dCss: input.css3dCss ?? prev?.css3dCss ?? '',
+            locked: prev?.locked ?? false,
+          }
+
+          if (existingIdx >= 0) {
+            cur.cards[existingIdx] = nextCard
+          } else {
+            cur.cards.push(nextCard)
+          }
+          this.syncCardList()
+          return {
+            ok: true,
+            id: nextCard.id,
+            kind: nextCard.kind,
+            htmlUrl: nextCard.htmlUrl || undefined,
+            totalCards: cur.cards.length,
+          }
+        },
+      })
+
+      tools.delete_card = tool({
+        description: '按卡片 id 删除未锁定的卡片。',
+        inputSchema: z.object({
+          id: z.string().describe('要删除的卡片 ID'),
+        }),
+        execute: async ({ id }) => {
+          const cur = this.workingCardList!
+          const idx = cur.cards.findIndex((c) => c.id === id)
+          if (idx < 0) return { ok: false, error: `未找到卡片：${id}` }
+          if (cur.cards[idx]!.locked) return { ok: false, error: '该卡片已锁定，无法删除' }
+          cur.cards.splice(idx, 1)
+          this.syncCardList()
+          return { ok: true, totalCards: cur.cards.length }
+        },
+      })
     }
 
     if (this.chatOpts.canvasStoryboard) {
@@ -1796,11 +1981,26 @@ export default makeScene2D(function* (view) {
           .join('\n\n')}\n</goal_supervisor>`
       : ''
 
+    const cl = this.chatOpts.cardList
+    const cardListBlock =
+      cl && this.workingCardList
+        ? `<card_list_workbench>\n${[
+            `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
+            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状。',
+            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **纯 CSS 3D** 编写（填写 `css3dHtml` + `css3dCss`，容器使用 `transform-style: preserve-3d`，用 `translateZ` / `rotateX` / `rotateY` 做出立体柱状、多层架构叠层、悬浮模块等；样式写在 `css3dCss` 中且完全自包含）。',
+            '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
+            cl.prompt?.trim() ? `### 已连入的生成要求\n\n${cl.prompt.trim()}` : '',
+            cl.script?.trim() ? `### 已连入的原始文案/大纲\n\n${cl.script.trim()}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n')}\n</card_list_workbench>`
+        : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, tunerBlock, goalBlock, csbBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, tunerBlock, goalBlock, csbBlock, cardListBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -1814,7 +2014,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, tunerBlock, goalBlock, sbBlock, csbBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {

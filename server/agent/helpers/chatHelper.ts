@@ -1,4 +1,5 @@
 import type { PlanStep } from '../../../src/types/plan'
+import type { CardListWorkspaceData } from '../../../src/types/cardList'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { resolveCredential } from '../../storage/credentials'
@@ -69,6 +70,11 @@ export interface ChatAgentTurnRequest {
     height: number
     fps: number
     background?: string
+    script?: string
+    prompt?: string
+  }
+  cardList?: {
+    data: CardListWorkspaceData
     script?: string
     prompt?: string
   }
@@ -750,6 +756,7 @@ async function executeChatAgentTurnInner(
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
+        cardList: req.cardList,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
       },
@@ -907,6 +914,7 @@ async function executeChatAgentTurnInner(
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
+        cardList: req.cardList,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
       },
@@ -1002,6 +1010,7 @@ export async function previewAgentSystemPrompt(req: {
     kind === 'goal-agent' ||
     kind === 'prompt-tuner' ||
     kind === 'canvas-storyboard' ||
+    kind === 'card-list' ||
     kind === 'storyboard'
   const runner = isChatRunnerKind
     ? new ChatAgentRunner(baseCtx, {
@@ -1014,6 +1023,9 @@ export async function previewAgentSystemPrompt(req: {
           : {}),
         ...(kind === 'canvas-storyboard'
           ? { canvasStoryboard: { items: [], width: 1920, height: 1080, fps: 30 } }
+          : {}),
+        ...(kind === 'card-list'
+          ? { cardList: { data: { name: '3D 信息图卡片集', chapters: [], cards: [] } } }
           : {}),
         ...(kind === 'storyboard' ? { storyboard: { items: [] } } : {}),
       })

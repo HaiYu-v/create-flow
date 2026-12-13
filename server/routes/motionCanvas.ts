@@ -51,6 +51,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         masterVolume?: number
         bgmVolume?: number
         sfxVolume?: number
+        cardMode?: boolean
         scenes?: MotionCanvasSceneInput[]
       }
       const resData = await bundleMotionCanvasHtml({
@@ -65,6 +66,7 @@ export async function handleMotionCanvasRoutes(ctx: RouteContext): Promise<boole
         masterVolume: body?.masterVolume,
         bgmVolume: body?.bgmVolume,
         sfxVolume: body?.sfxVolume,
+        cardMode: Boolean(body?.cardMode),
         scenes: Array.isArray(body?.scenes) ? body.scenes : [],
       })
       sendJson(res, 200, resData)

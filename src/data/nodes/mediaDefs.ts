@@ -6,6 +6,7 @@ import {
   Film,
   FolderOpen,
   FolderPlus,
+  LayoutGrid,
   Music,
   ScanEye,
   Scissors,
@@ -99,6 +100,28 @@ export const MEDIA_NODE_DEFS = {
       { key: 'sfxVolume', label: '音效音量', kind: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
       { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },
       { key: 'videoUrl', label: '视频缓存', kind: 'text', default: '' },
+    ],
+  }),
+  'card-list': defineAgentNode({
+    kind: 'card-list',
+    title: '卡片列表',
+    typeName: 'CardList',
+    category: 'generate',
+    icon: LayoutGrid,
+    description:
+      '基于智能体的 3D 信息图卡片列表工作台：按章节与上下盒子管理卡片，网页卡采用 Motion Canvas 2D 动效代码、3D 卡采用纯 CSS 3D 代码，支持 AI 对话批量生成与单卡精修，实时输出标准场景 JSON 直连 3D 信息图工作台。',
+    width: 820,
+    inputs: [
+      { id: 'script', label: '文案/大纲', type: 'TEXT', optional: true },
+      { id: 'prompt', label: '生成要求', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'schema', label: '场景 JSON', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+      { key: 'cardListJson', label: '卡片列表数据', kind: 'textarea', rows: 4, default: '' },
     ],
   }),
   'video-read': {

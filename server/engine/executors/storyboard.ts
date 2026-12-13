@@ -4,6 +4,7 @@ import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { resolveCredential } from '../../storage/credentials'
 import { cacheGeneratedMedia } from '../../storage/mediaCache'
+import { buildWorkbenchSceneFromCardList, parseCardListData } from '../../../src/utils/cardListSchema'
 import { bundleMotionCanvasHtml, type MotionCanvasSceneInput } from '../../runners/motionCanvasRunner'
 import { piRunAgent, piTool as tool } from '../../agent/piRuntime'
 import { parseBoundAgentTools, StoryboardReactAgent } from '../../agent/index'
@@ -990,7 +991,56 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
       }
 }
 
+async function execCardList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, onStepOutputs } = ctx
+  const raw = paramStr(step, 'cardListJson')
+  const data = parseCardListData(raw)
+  let changed = false
+  for (const card of data.cards) {
+    if (card.kind === 'web' && card.motionCanvasCode?.trim() && !card.htmlUrl?.trim()) {
+      try {
+        const bundled = await bundleMotionCanvasHtml({
+          title: card.title,
+          width: 1280,
+          height: 720,
+          fps: 30,
+          cardMode: true,
+          scenes: [
+            {
+              id: card.id,
+              name: card.title,
+              shotType: 'canvas',
+              code: card.motionCanvasCode,
+              durationSec: card.durationSec || 4,
+            },
+          ],
+        })
+        card.htmlUrl = bundled.url
+        changed = true
+      } catch {
+        /* ignore single card compile error */
+      }
+    }
+  }
+  const schemaStr = JSON.stringify(buildWorkbenchSceneFromCardList(data), null, 2)
+  if (changed) {
+    onStepOutputs?.({
+      schema: schemaStr,
+      __SYNC_WIDGETS__: JSON.stringify([
+        { nodeId: step.id, key: 'cardListJson', value: JSON.stringify(data) },
+      ]),
+    })
+  }
+  return {
+    handled: true,
+    outputs: { schema: schemaStr },
+    previewText: `${data.name}（${data.chapters.length} 章 · ${data.cards.length} 张卡片）`,
+    logMessage: `卡片列表已输出场景 JSON（${data.chapters.length} 章，${data.cards.length} 张卡片）`,
+  }
+}
+
 export const storyboardExecutors: Record<string, NodeExecutor> = {
   storyboard: execStoryboard,
   'canvas-storyboard': execCanvasStoryboard,
+  'card-list': execCardList,
 }
