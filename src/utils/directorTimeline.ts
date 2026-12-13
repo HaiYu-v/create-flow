@@ -242,38 +242,72 @@ function stripTags(raw: unknown): string {
 }
 
 /**
- * 从卡片代码中解析多级阶段注释（支持 1. / 1.1 / 1.1.1 或 // 阶段1：），
- * 生成 3~5 级可折叠且每个节点都可独立拖入动效轨的子动效树。
+ * 从卡片代码中解析多级动效标注：
+ * 1) 优先解析 annotate_card_animations 工具生成的标准标记：// @anim 1.1 名称 [0s~0.6s] 或 [0.5s+1.2s]
+ * 2) 若无 @anim 标记，兼容解析多级编号注释：// 1. / // 1.1 / // 阶段1：
  */
-function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number) {
+function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number): SchemaCardSubAnim[] {
   if (typeof code !== 'string' || !code.trim()) return []
-  type RawItem = { depth: number; label: string }
-  const raw: RawItem[] = []
+  type RawItem = { depth: number; label: string; explicitOffsetMs?: number; explicitDurationMs?: number }
+  const animMarked: RawItem[] = []
+  const fallbackRaw: RawItem[] = []
   const lines = code.split(/\r?\n/)
+
   for (const line of lines) {
     const trimmed = line.trim()
-    // 匹配 // 1.2.3 标题  或 // 1.2 标题  或 // 1. 标题  或 // 阶段1: 标题
+    // 1) 标准 @anim 标注：// @anim 1.1 底座展开 [0s~0.6s] 或 // @anim 1.1 底座展开 [0.5s+1.2s] 或 // @anim 1.1 底座展开
+    const animMatch = trimmed.match(
+      /^\/\/\s*@anim\s+(?:(\d+(?:\.\d+){0,2})\s+)?(.+?)(?:\s*\[(\d+(?:\.\d+)?)s?\s*([~+\-])\s*(\d+(?:\.\d+)?)s?\])?\s*$/i,
+    )
+    if (animMatch && animMatch[2]) {
+      const levelStr = animMatch[1] || '1'
+      const depth = Math.min(3, levelStr.split('.').length)
+      const label = animMatch[2].trim()
+      let explicitOffsetMs: number | undefined
+      let explicitDurationMs: number | undefined
+      if (animMatch[3] && animMatch[4] && animMatch[5]) {
+        const a = Number(animMatch[3])
+        const op = animMatch[4]
+        const b = Number(animMatch[5])
+        if (Number.isFinite(a) && Number.isFinite(b)) {
+          explicitOffsetMs = Math.max(0, Math.round(a * 1000))
+          explicitDurationMs =
+            op === '+'
+              ? Math.max(200, Math.round(b * 1000))
+              : Math.max(200, Math.round((b - a) * 1000))
+        }
+      }
+      if (label) {
+        animMarked.push({ depth, label, explicitOffsetMs, explicitDurationMs })
+      }
+      continue
+    }
+
+    // 2) 回退兼容普通多级编号注释
     const numMatch = trimmed.match(/^\/\/\s*(\d+(?:\.\d+){0,2})[.、)\s:：-]+(.{2,26})$/)
     if (numMatch && numMatch[1] && numMatch[2]) {
-      const depth = numMatch[1].split('.').length // 1 -> 4级, 2 -> 5级, 3 -> 更深
-      raw.push({ depth: Math.min(3, depth), label: numMatch[2].trim() })
+      const depth = numMatch[1].split('.').length
+      fallbackRaw.push({ depth: Math.min(3, depth), label: numMatch[2].trim() })
       continue
     }
     const stageMatch = trimmed.match(/^\/\/\s*(?:阶段|步骤|动效|Step|Phase)\s*\d*[:：.\s-]+(.{2,26})$/i)
     if (stageMatch && stageMatch[1]) {
-      raw.push({ depth: 1, label: stageMatch[1].trim() })
+      fallbackRaw.push({ depth: 1, label: stageMatch[1].trim() })
     }
   }
+
+  const raw = animMarked.length > 0 ? animMarked : fallbackRaw
   if (raw.length === 0) return []
 
-  const limited = raw.slice(0, 16)
-  // 先构建嵌套树
+  const limited = raw.slice(0, 24)
   interface TempNode {
     id: string
     label: string
     depth: number
     offsetMs: number
     durationMs: number
+    explicitOffsetMs?: number
+    explicitDurationMs?: number
     children: TempNode[]
   }
   const roots: TempNode[] = []
@@ -284,8 +318,10 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
       id: `${cardId}-sub-${idx}`,
       label: item.label,
       depth: item.depth,
-      offsetMs: 0,
-      durationMs: 0,
+      offsetMs: item.explicitOffsetMs ?? 0,
+      durationMs: item.explicitDurationMs ?? 0,
+      explicitOffsetMs: item.explicitOffsetMs,
+      explicitDurationMs: item.explicitDurationMs,
       children: [],
     }
     while (stack.length > 0 && stack[stack.length - 1].depth >= item.depth) {
@@ -299,13 +335,17 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
     stack.push(node)
   })
 
-  // 按层均匀分配 offsetMs 和 durationMs
+  // 未显式标注时间的节点按层均匀分配，显式标注了时间的节点严格保留其起止时间
   const assignTimes = (list: TempNode[], startMs: number, spanMs: number) => {
     if (list.length === 0) return
     const seg = Math.max(400, Math.round(spanMs / list.length))
     list.forEach((node, i) => {
-      node.offsetMs = startMs + i * seg
-      node.durationMs = seg
+      if (node.explicitOffsetMs === undefined) {
+        node.offsetMs = startMs + i * seg
+      }
+      if (node.explicitDurationMs === undefined) {
+        node.durationMs = seg
+      }
       if (node.children.length > 0) {
         assignTimes(node.children, node.offsetMs, node.durationMs)
       }

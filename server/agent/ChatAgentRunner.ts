@@ -472,6 +472,108 @@ export class ChatAgentRunner extends ReactAgentRunner {
           return { ok: true, totalCards: cur.cards.length }
         },
       })
+
+      tools.get_card_code = tool({
+        description: '读取指定卡片带行号的完整源码（便于查看结构并配合 annotate_card_animations 在源码中标注动效）。',
+        inputSchema: z.object({
+          cardId: z.string().describe('卡片 ID'),
+        }),
+        execute: async ({ cardId }) => {
+          const cur = this.workingCardList!
+          const card = cur.cards.find((c) => c.id === cardId)
+          if (!card) return { ok: false, error: `未找到卡片：${cardId}` }
+          const rawCode = card.kind === '3d' ? card.threeCode || '' : card.motionCanvasCode || ''
+          const numbered = rawCode
+            .split(/\r?\n/)
+            .map((line, i) => `${i + 1}: ${line}`)
+            .join('\n')
+          return {
+            ok: true,
+            cardId: card.id,
+            title: card.title,
+            kind: card.kind,
+            lineCount: rawCode ? rawCode.split(/\r?\n/).length : 0,
+            code: numbered,
+          }
+        },
+      })
+
+      tools.annotate_card_animations = tool({
+        description:
+          '在指定卡片源码的对应行上方插入标准动效标注注释（// @anim <层级> <名称> [开始s~结束s]），不改动原有代码逻辑。下游「3D 镜头编排」会自动解析这些标注并生成可拖拽的 4~5 级动效树。',
+        inputSchema: z.object({
+          cardId: z.string().describe('目标卡片 ID'),
+          replaceExisting: z
+            .boolean()
+            .default(true)
+            .describe('是否先清除源码中已有的 // @anim 标注行（默认 true，避免重复标注）'),
+          annotations: z
+            .array(
+              z.object({
+                line: z.number().int().min(1).describe('1-based 目标代码行号（标注将插入到该行正上方）'),
+                level: z
+                  .string()
+                  .default('1')
+                  .describe('层级编号，如 "1"、"1.1"、"1.2"、"2"、"2.1"（对应动效树 4~5 级）'),
+                label: z.string().min(1).describe('动效名称，简洁明了，如 "底座展开"、"柱体拔起"'),
+                startSec: z.number().min(0).optional().describe('可选：该动效在卡片内的起始时间（秒）'),
+                durationSec: z.number().positive().optional().describe('可选：该动效持续时长（秒）'),
+              }),
+            )
+            .min(1)
+            .describe('要插入的动效标注列表'),
+        }),
+        execute: async ({ cardId, replaceExisting, annotations }) => {
+          const cur = this.workingCardList!
+          const card = cur.cards.find((c) => c.id === cardId)
+          if (!card) return { ok: false, error: `未找到卡片：${cardId}` }
+          if (card.locked) return { ok: false, error: `卡片「${card.title}」已锁定，无法标注` }
+
+          const rawCode = card.kind === '3d' ? card.threeCode || '' : card.motionCanvasCode || ''
+          if (!rawCode.trim()) return { ok: false, error: '该卡片暂无源码可标注' }
+
+          const origLines = rawCode.split(/\r?\n/)
+          // 按行号映射要插入的标注（保留原始行号对应关系，即使需要清除旧 @anim 行也准确）
+          const insertMap = new Map<number, string[]>()
+          for (const ann of annotations) {
+            const lineIdx = Math.max(0, Math.min(origLines.length - 1, ann.line - 1))
+            const indent = (origLines[lineIdx]?.match(/^(\s*)/)?.[1]) ?? ''
+            const levelPart = (ann.level || '1').trim()
+            const timePart =
+              typeof ann.startSec === 'number' && typeof ann.durationSec === 'number'
+                ? ` [${Number(ann.startSec.toFixed(2))}s+${Number(ann.durationSec.toFixed(2))}s]`
+                : ''
+            const commentLine = `${indent}// @anim ${levelPart} ${ann.label.trim()}${timePart}`
+            const bucket = insertMap.get(lineIdx) ?? []
+            bucket.push(commentLine)
+            insertMap.set(lineIdx, bucket)
+          }
+
+          const outLines: string[] = []
+          for (let i = 0; i < origLines.length; i++) {
+            const toInsert = insertMap.get(i)
+            if (toInsert) outLines.push(...toInsert)
+            const curLine = origLines[i]!
+            if (replaceExisting && /^\s*\/\/\s*@anim\b/i.test(curLine)) {
+              continue
+            }
+            outLines.push(curLine)
+          }
+          const nextCode = outLines.join('\n')
+
+          if (card.kind === '3d') {
+            card.threeCode = nextCode
+          } else {
+            card.motionCanvasCode = nextCode
+          }
+          this.syncCardList()
+          return {
+            ok: true,
+            cardId: card.id,
+            annotatedCount: annotations.length,
+          }
+        },
+      })
     }
 
     if (this.chatOpts.canvasStoryboard) {
@@ -1998,7 +2100,7 @@ export default makeScene2D(function* (view) {
       cl && this.workingCardList
         ? `<card_list_workbench>\n${[
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
-            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状。',
+            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状，通过 `get_card_code` 查看卡片带行号源码，通过 `annotate_card_animations` 在源码中标注动效位置、层级与时间。',
             '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让底座乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
             '- **上区 / 下区内容**：`title`（上区）和 `conclusion`（下区）均支持直接写纯文本或 HTML，系统会自动识别并渲染。',
             '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
