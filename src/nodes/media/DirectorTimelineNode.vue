@@ -2838,6 +2838,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
       <StoryboardSubtitleModal
         v-model:open="subtitleModalOpen"
         v-model="subtitleStyle"
+        :aspect-ratio="timeline.aspectRatio"
         :sample-text="sampleSubtitleText"
       />
     </template>

@@ -24,11 +24,14 @@ export const DEFAULT_SUBTITLE_STYLE: StoryboardSubtitleStyle = {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RotateCcw, Subtitles } from '@lucide/vue'
 
+export type SubtitleAspectRatio = '16:9' | '4:3' | '3:4' | '9:16'
+
 const props = defineProps<{
   open: boolean
   modelValue: StoryboardSubtitleStyle
   previewImage?: string
   sampleText?: string
+  aspectRatio?: SubtitleAspectRatio
 }>()
 
 const emit = defineEmits<{
@@ -53,7 +56,7 @@ const OUTLINE_PRESETS = [
 ]
 
 const draft = ref<StoryboardSubtitleStyle>({ ...DEFAULT_SUBTITLE_STYLE })
-const aspectMode = ref<'9:16' | '16:9'>('9:16')
+const aspectMode = ref<SubtitleAspectRatio>(props.aspectRatio ?? '9:16')
 const stageEl = ref<HTMLElement | null>(null)
 const stageW = ref(240)
 const stageH = ref(426)
@@ -62,15 +65,35 @@ const resizing = ref(false)
 const snappedX = ref(false)
 let stageObserver: ResizeObserver | null = null
 
+const stageAspectClass = computed(() => {
+  switch (aspectMode.value) {
+    case '16:9':
+      return 'w-full max-w-[370px] aspect-video'
+    case '4:3':
+      return 'w-full max-w-[340px] aspect-[4/3]'
+    case '3:4':
+      return 'h-[370px] aspect-[3/4]'
+    case '9:16':
+    default:
+      return 'h-[390px] aspect-[9/16]'
+  }
+})
+
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
       draft.value = { ...DEFAULT_SUBTITLE_STYLE, ...props.modelValue }
-      if (props.previewImage) {
+      if (props.aspectRatio) {
+        aspectMode.value = props.aspectRatio
+      } else if (props.previewImage) {
         const img = new Image()
         img.onload = () => {
-          aspectMode.value = img.naturalWidth >= img.naturalHeight ? '16:9' : '9:16'
+          const r = img.naturalWidth / Math.max(1, img.naturalHeight)
+          if (r >= 1.55) aspectMode.value = '16:9'
+          else if (r >= 1.1) aspectMode.value = '4:3'
+          else if (r >= 0.68) aspectMode.value = '3:4'
+          else aspectMode.value = '9:16'
         }
         img.src = props.previewImage
       }
@@ -245,8 +268,10 @@ function close() {
             v-model:value="aspectMode"
             size="small"
             :options="[
-              { label: '9:16 竖屏', value: '9:16' },
-              { label: '16:9 横屏', value: '16:9' },
+              { label: '16:9', value: '16:9' },
+              { label: '4:3', value: '4:3' },
+              { label: '3:4', value: '3:4' },
+              { label: '9:16', value: '9:16' },
             ]"
           />
         </div>
@@ -254,7 +279,7 @@ function close() {
             <div
               ref="stageEl"
               class="relative select-none overflow-hidden rounded-lg border border-line-strong bg-black shadow-lg"
-              :class="aspectMode === '9:16' ? 'h-[390px] aspect-[9/16]' : 'w-full max-w-[360px] aspect-video'"
+              :class="stageAspectClass"
             >
               <img
                 v-if="previewImage"
