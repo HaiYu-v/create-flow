@@ -33,77 +33,133 @@ export default makeScene2D(function* (view) {
   yield* waitFor(2.2);
 });`
 
-export const DEFAULT_CSS3D_HTML = `<div class="css3d-demo">
-  <div class="pillar p1">
-    <div class="face front"><span>32%</span></div>
-    <div class="face top"></div>
-    <div class="face right"></div>
-    <div class="label">传统方案</div>
+export const DEFAULT_CSS3D_HTML = `<div class="z3d-scene">
+  <div class="z3d-bar bar-dark">
+    <div class="z3d-shadow"></div>
+    <div class="z3d-wall z3d-front"></div>
+    <div class="z3d-wall z3d-back"></div>
+    <div class="z3d-wall z3d-left"></div>
+    <div class="z3d-wall z3d-right"></div>
+    <div class="z3d-top">
+      <span class="val">32</span>
+      <span class="lbl">传统方案</span>
+    </div>
   </div>
-  <div class="pillar p2">
-    <div class="face front"><span>88%</span></div>
-    <div class="face top"></div>
-    <div class="face right"></div>
-    <div class="label">优化方案</div>
+  <div class="z3d-bar bar-emerald">
+    <div class="z3d-shadow"></div>
+    <div class="z3d-wall z3d-front"></div>
+    <div class="z3d-wall z3d-back"></div>
+    <div class="z3d-wall z3d-left"></div>
+    <div class="z3d-wall z3d-right"></div>
+    <div class="z3d-top">
+      <span class="val">94</span>
+      <span class="lbl">优化方案</span>
+    </div>
   </div>
 </div>`
 
-export const DEFAULT_CSS3D_CSS = `.css3d-demo {
+export const DEFAULT_CSS3D_CSS = `.z3d-scene {
   position: relative;
   width: 100%;
   height: 100%;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 56px;
-  padding-bottom: 28px;
-  transform-style: preserve-3d;
-}
-.pillar {
-  position: relative;
-  width: 68px;
-  transform-style: preserve-3d;
-}
-.p1 { height: 78px; --c-front: #334155; --c-top: #475569; --c-side: #1e293b; }
-.p2 { height: 156px; --c-front: #10b981; --c-top: #34d399; --c-side: #059669; }
-.face {
-  position: absolute;
-  inset: 0;
-  border-radius: 6px;
-}
-.front {
-  background: var(--c-front);
-  display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-  transform: translateZ(34px);
+  gap: 84px;
+  transform-style: preserve-3d;
 }
-.top {
-  height: 68px;
-  background: var(--c-top);
-  transform-origin: top center;
-  transform: translateZ(34px) rotateX(90deg);
+.z3d-bar {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  transform-style: preserve-3d;
 }
-.right {
-  width: 68px;
-  left: auto;
-  right: 0;
-  background: var(--c-side);
-  transform-origin: right center;
-  transform: translateZ(34px) rotateY(-90deg);
+.bar-dark {
+  --h: 58px;
+  --c-top: linear-gradient(135deg, #334155, #0f172a);
+  --c-front: linear-gradient(180deg, #1e293b, #0f172a);
+  --c-side: linear-gradient(180deg, #334155, #1e293b);
+  --c-shadow: rgba(15, 23, 42, 0.34);
 }
-.label {
+.bar-emerald {
+  --h: 128px;
+  --c-top: linear-gradient(135deg, #34d399, #059669);
+  --c-front: linear-gradient(180deg, #10b981, #047857);
+  --c-side: linear-gradient(180deg, #059669, #065f46);
+  --c-shadow: rgba(16, 185, 129, 0.38);
+}
+.z3d-shadow {
   position: absolute;
-  left: 50%;
-  bottom: -24px;
-  transform: translateX(-50%);
-  white-space: nowrap;
+  inset: -6px;
+  border-radius: 14px;
+  background: var(--c-shadow);
+  filter: blur(10px);
+  transform: translateZ(1px) translate(10px, 14px);
+}
+.z3d-wall {
+  position: absolute;
+  backface-visibility: visible;
+}
+.z3d-front {
+  left: 0;
+  bottom: 0;
+  width: 96px;
+  height: var(--h);
+  background: var(--c-front);
+  transform-origin: bottom center;
+  transform: rotateX(-90deg);
+}
+.z3d-back {
+  left: 0;
+  top: 0;
+  width: 96px;
+  height: var(--h);
+  background: var(--c-side);
+  transform-origin: top center;
+  transform: rotateX(90deg);
+}
+.z3d-left {
+  left: 0;
+  top: 0;
+  width: var(--h);
+  height: 96px;
+  background: var(--c-side);
+  transform-origin: left center;
+  transform: rotateY(90deg);
+}
+.z3d-right {
+  right: 0;
+  top: 0;
+  width: var(--h);
+  height: 96px;
+  background: var(--c-front);
+  transform-origin: right center;
+  transform: rotateY(-90deg);
+}
+.z3d-top {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: var(--c-top);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transform: translateZ(var(--h));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.z3d-top .val {
+  font-family: ui-monospace, monospace;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+.z3d-top .lbl {
+  margin-top: 3px;
   font-size: 11px;
-  font-weight: 700;
-  color: #334155;
+  font-weight: 600;
+  opacity: 0.9;
 }`
 
 export function createDefaultCardListData(): CardListWorkspaceData {

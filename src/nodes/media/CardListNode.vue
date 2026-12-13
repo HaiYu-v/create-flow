@@ -183,7 +183,7 @@ function resolveMediaFullUrl(url?: string): string {
 function buildCss3dPreviewDoc(card: CardListItem): string {
   const html = card.css3dHtml || DEFAULT_CSS3D_HTML
   const css = card.css3dCss || DEFAULT_CSS3D_CSS
-  return `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;perspective:900px}.wrap{width:100%;height:100%;transform:rotateX(22deg);transform-style:preserve-3d;display:flex;align-items:center;justify-content:center}${css}</style></head><body><div class="wrap">${html}</div></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;perspective:900px}.wrap{width:100%;height:100%;transform:rotateX(36deg) scale(0.68);transform-style:preserve-3d;display:flex;align-items:center;justify-content:center}${css}</style></head><body><div class="wrap">${html}</div></body></html>`
 }
 
 function addChapter() {
