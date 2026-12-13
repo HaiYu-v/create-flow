@@ -240,6 +240,32 @@ function stripTags(raw: unknown): string {
   return raw.replace(/<[^>]+>/g, '').trim()
 }
 
+/** 从卡片代码中解析阶段注释（如 // 1. 底座出现 / // 阶段2：柱体生长），生成可单独编排的内部子动效 */
+function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number) {
+  if (typeof code !== 'string' || !code.trim()) return []
+  const labels: string[] = []
+  const lines = code.split(/\r?\n/)
+  for (const line of lines) {
+    const trimmed = line.trim()
+    const m = trimmed.match(/^\/\/\s*(?:(?:阶段|步骤|动效|Step|Phase)\s*\d*[:：.\s-]*|\d+[.、)\s]+)(.{2,24})$/i)
+    if (m && m[1]) {
+      const clean = m[1].trim()
+      if (clean && !labels.includes(clean)) {
+        labels.push(clean)
+      }
+    }
+  }
+  if (labels.length === 0) return []
+  const limited = labels.slice(0, 8)
+  const segDur = Math.max(500, Math.round(totalDurationMs / limited.length))
+  return limited.map((label, idx) => ({
+    id: `${cardId}-sub-${idx}`,
+    label,
+    offsetMs: idx * segDur,
+    durationMs: segDur,
+  }))
+}
+
 /** 从上游 WorkbenchSceneSchema 提取全部卡片清单（兼容 board.rows[].cells 与 board.cells） */
 export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
   let obj: unknown = schemaRaw
@@ -259,7 +285,7 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
     kind?: string
     title?: string
     topSlot?: { content?: string; html?: string; componentProps?: { text?: string; title?: string } }
-    card?: { componentProps?: { title?: string } }
+    card?: { componentProps?: { title?: string; code?: string; durationSec?: number } }
   }
   type RawBoard = {
     cells?: RawCell[]
@@ -267,15 +293,17 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
   }
 
   const result: SchemaCardSummary[] = []
-  for (const node of nodes) {
-    if (!node || typeof node !== 'object') continue
+  nodes.forEach((node, nIdx) => {
+    if (!node || typeof node !== 'object') return
     const n = node as {
+      id?: string
       title?: string
       shortLabel?: string
       topBoard?: RawBoard
       bottomBoard?: RawBoard
     }
-    const chapterTitle = stripTags(n.shortLabel || n.title) || '未命名章节'
+    const chapterId = n.id || `ch-${nIdx + 1}`
+    const chapterTitle = stripTags(n.shortLabel || n.title) || `第 ${nIdx + 1} 章`
     const collectCells = (cells: RawCell[] | undefined, position: 'top' | 'bottom') => {
       if (!Array.isArray(cells)) return
       for (const cell of cells) {
@@ -290,7 +318,9 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
           ''
         const title = stripTags(rawTitle) || cell.id
         const kind: 'web' | '3d' = cell.kind === '3d' ? '3d' : 'web'
-        result.push({ id: cell.id, title, chapterTitle, position, kind })
+        const durationMs = Math.max(1000, Math.round((cell.card?.componentProps?.durationSec || 4) * 1000))
+        const subAnims = extractCardSubAnims(cell.id, cell.card?.componentProps?.code, durationMs)
+        result.push({ id: cell.id, title, chapterId, chapterTitle, position, kind, durationMs, subAnims })
       }
     }
     const collectBoard = (board: RawBoard | undefined, position: 'top' | 'bottom') => {
@@ -304,7 +334,7 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
     }
     collectBoard(n.topBoard, 'top')
     collectBoard(n.bottomBoard, 'bottom')
-  }
+  })
   return result
 }
 

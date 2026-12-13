@@ -106,10 +106,20 @@ export interface DirectorEvaluatedFrame {
   deterministic?: boolean
 }
 
+export interface SchemaCardSubAnim {
+  id: string
+  label: string
+  offsetMs: number
+  durationMs: number
+}
+
 export interface SchemaCardSummary {
   id: string
   title: string
+  chapterId: string
   chapterTitle: string
   position: 'top' | 'bottom'
   kind: 'web' | '3d'
+  durationMs: number
+  subAnims: SchemaCardSubAnim[]
 }
