@@ -233,6 +233,23 @@ export function useCanvasContextMenu(opts: {
       return
     }
     if (isTypingTarget(event.target)) return
+
+    // 仅在节点外框（边框热区 / 标题栏 / 端口外框）右键时弹出节点菜单，不干涉组件内部内容区的右键行为
+    const targetEl = event.target instanceof Element ? event.target : null
+    const contentEl = targetEl?.closest('[data-node-content="true"]') ?? null
+    if (contentEl) {
+      const nodeEl = targetEl?.closest('.vue-flow__node')
+      const rect = nodeEl?.getBoundingClientRect()
+      const borderHotZone = 10
+      const onNodeBorder =
+        rect != null &&
+        (event.clientX - rect.left <= borderHotZone ||
+          rect.right - event.clientX <= borderHotZone ||
+          event.clientY - rect.top <= borderHotZone ||
+          rect.bottom - event.clientY <= borderHotZone)
+      if (!onNodeBorder) return
+    }
+
     event.preventDefault()
     graph.selectNode(payload.node.id)
     const isGroup = payload.node.type === 'group'

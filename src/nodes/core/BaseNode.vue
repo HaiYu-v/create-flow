@@ -412,6 +412,7 @@ const summary = computed(() => {
       <!-- 统一内容容器：随节点宽高拉伸，超出组件框时内部滚动，绝不溢出组件边框外 -->
       <div
         v-if="$slots.widgets"
+        data-node-content="true"
         class="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-2.5 pb-2"
         @wheel="onWidgetsWheel"
       >
