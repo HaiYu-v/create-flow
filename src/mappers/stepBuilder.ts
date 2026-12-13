@@ -144,6 +144,19 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       }
     }
   }
+  if (node.data.kind.startsWith('plugin:')) {
+    const rawSaved = String(node.data.widgets?.__pluginOutputs ?? '').trim()
+    if (rawSaved) {
+      try {
+        const parsed = JSON.parse(rawSaved) as Record<string, unknown>
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.trim()) out[k] = v
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   return out
 }
 

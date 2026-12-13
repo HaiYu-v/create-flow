@@ -49,6 +49,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useMediaStore } from '@/stores/useMediaStore'
+import { usePluginStore } from '@/stores/usePluginStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTabsStore } from '@/stores/useTabsStore'
@@ -61,6 +62,7 @@ const task = useTaskStore()
 const toast = useToastStore()
 const projects = useProjectStore()
 const media = useMediaStore()
+const plugins = usePluginStore()
 const settings = useSettingsStore()
 const tabs = useTabsStore()
 useLivePatchEvents()
@@ -367,7 +369,8 @@ async function checkEngineStatus() {
     settings.serverDetail = res.detail
     if (res.ok) {
       if (res.dbPath) settings.dbPath = res.dbPath
-      await Promise.all([settings.hydrateFromDb(), projects.hydrateFromDb(), media.refresh()])
+      await Promise.all([settings.hydrateFromDb(), plugins.refresh()])
+      await Promise.all([projects.hydrateFromDb(), media.refresh()])
       if (engineStatusDisposed) return
       stopWorkspaceEvents?.()
       stopWorkspaceEvents = subscribeWorkspaceEvents(settings.normalizedUrl, (ev) => {

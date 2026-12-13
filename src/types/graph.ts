@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import type { ImageCapabilities, ModelKind } from '@/types/model'
 import type { Edge, Node } from '@vue-flow/core'
+import type { PluginNodeUiView } from '@/types/plugin'
 
 /** Strict port types: content/media types, MEDIA aggregator, TOOL capability, CONFIG sync. */
 export type PortType =
@@ -16,7 +17,7 @@ export type PortType =
 
 export type NodeCategory = 'input' | 'generate' | 'transform' | 'output'
 
-export type NodeKind =
+export type BuiltinNodeKind =
   | 'text-input'
   | 'image-input'
   | 'text-to-image'
@@ -84,6 +85,8 @@ export type NodeKind =
   | 'save-file'
   | 'group'
 
+export type NodeKind = BuiltinNodeKind | `plugin:${string}`
+
 export type WidgetKind =
   | 'slider'
   | 'number'
@@ -143,6 +146,12 @@ export interface NodeDefinition {
   isAgentBased?: boolean
   /** Extra legacy input handle IDs accepted as tool ports in addition to `type === 'TOOL'` inputs. */
   extraToolHandles?: string[]
+  /** Plugin metadata when dynamically registered from an installed plugin. */
+  pluginId?: string
+  pluginName?: string
+  pluginNodeKey?: string
+  pluginUiUrl?: string
+  pluginUiView?: PluginNodeUiView
 }
 
 export type StepExecutor = 'auto' | 'agent'

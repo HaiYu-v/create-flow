@@ -1,9 +1,10 @@
-import { markRaw } from 'vue'
+import { markRaw, reactive } from 'vue'
 import type { NodeTypesObject } from '@vue-flow/core'
 import AgentNode from '@/nodes/ai/AgentNode.vue'
 import ApiFilterNode from '@/nodes/integration/ApiFilterNode.vue'
 import ApiRequestNode from '@/nodes/integration/ApiRequestNode.vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import PluginNode from '@/nodes/core/PluginNode.vue'
 import CanvasStoryboardNode from '@/nodes/media/CanvasStoryboardNode.vue'
 import DataFilterNode from '@/nodes/integration/DataFilterNode.vue'
 import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
@@ -54,7 +55,7 @@ import { SEARCH_PLATFORMS } from '@/data/searchPlatforms'
  * Vue Flow's NodeComponent type demands the full NodeProps surface; our nodes only
  * declare the props they actually read, so the registry is widened once here.
  */
-export const canvasNodeTypes = {
+export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'text-input': markRaw(TextInputNode),
   'image-input': markRaw(ImageInputNode),
   'text-to-image': markRaw(TextToImageNode),
@@ -103,4 +104,17 @@ export const canvasNodeTypes = {
   'web-search': markRaw(WebSearchNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
-} as unknown as NodeTypesObject
+}) as unknown as NodeTypesObject
+
+export function syncPluginNodeComponents(pluginKinds: string[]) {
+  const reg = canvasNodeTypes as unknown as Record<string, unknown>
+  for (const key of Object.keys(reg)) {
+    if (key.startsWith('plugin:')) {
+      delete reg[key]
+    }
+  }
+  const rawPluginNode = markRaw(PluginNode)
+  for (const kind of pluginKinds) {
+    reg[kind] = rawPluginNode
+  }
+}

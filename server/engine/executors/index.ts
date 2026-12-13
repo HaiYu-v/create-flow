@@ -29,6 +29,10 @@ export function registerNodeExecutor(kind: string, executor: NodeExecutor) {
   EXECUTOR_REGISTRY.set(kind, executor)
 }
 
+export function unregisterNodeExecutor(kind: string) {
+  EXECUTOR_REGISTRY.delete(kind)
+}
+
 export async function runAutoExecutor(
   step: PlanStep,
   resolvedInputs: Record<string, string>,

@@ -1,4 +1,5 @@
-import type { NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
+import { reactive } from 'vue'
+import type { BuiltinNodeKind, NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
 import { AI_NODE_DEFS } from './nodes/aiDefs'
 import { CORE_NODE_DEFS } from './nodes/coreDefs'
 import { INTEGRATION_NODE_DEFS } from './nodes/integrationDefs'
@@ -61,7 +62,7 @@ export function normalizeLegacyPortType(raw: unknown, fallback: PortType = 'TEXT
   return fallback
 }
 
-export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
+const BUILTIN_NODE_DEFS: Record<BuiltinNodeKind, NodeDefinition> = {
   ...CORE_NODE_DEFS,
   ...AI_NODE_DEFS,
   ...MEDIA_NODE_DEFS,
@@ -71,9 +72,27 @@ export const NODE_DEFS: Record<NodeKind, NodeDefinition> = {
   ...PREVIEW_WORK_NODE_DEFS,
 }
 
-export const NODE_LIST: NodeDefinition[] = Object.values(NODE_DEFS).filter(
-  (def) => def.kind !== 'group',
+export const NODE_DEFS = reactive<Record<string, NodeDefinition>>({
+  ...BUILTIN_NODE_DEFS,
+}) as Record<NodeKind, NodeDefinition>
+
+export const NODE_LIST: NodeDefinition[] = reactive<NodeDefinition[]>(
+  Object.values(BUILTIN_NODE_DEFS).filter((def) => def.kind !== 'group'),
 )
+
+export function syncPluginNodeDefs(pluginDefs: NodeDefinition[]) {
+  const mutableDefs = NODE_DEFS as Record<string, NodeDefinition>
+  for (const key of Object.keys(mutableDefs)) {
+    if (key.startsWith('plugin:')) {
+      delete mutableDefs[key]
+    }
+  }
+  for (const def of pluginDefs) {
+    mutableDefs[def.kind] = def
+  }
+  const nextList = Object.values(mutableDefs).filter((def) => def.kind !== 'group')
+  NODE_LIST.splice(0, NODE_LIST.length, ...nextList)
+}
 
 export const CATEGORY_ORDER: NodeCategory[] = ['input', 'generate', 'transform', 'output']
 
@@ -83,6 +102,6 @@ export function getDef(kind: NodeKind): NodeDefinition {
 
 export function defaultWidgets(kind: NodeKind): Record<string, string | number | boolean> {
   const def = NODE_DEFS[kind]
+  if (!def) return {}
   return Object.fromEntries(def.widgets.map((w) => [w.key, w.default]))
 }
-

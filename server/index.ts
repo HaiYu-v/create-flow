@@ -35,8 +35,15 @@ import {
 } from './routes/router'
 import { handleRunsRoutes } from './routes/runs'
 import { handleSkillRoutes } from './routes/skills'
+import { handlePluginRoutes } from './routes/plugins'
 import { handleStorageRoutes } from './routes/storage'
 import { defaultSkillsDir, resolveSkillsDir, setCustomSkillsDir } from './storage/skillStore'
+import {
+  defaultPluginsDir,
+  initPluginManager,
+  resolvePluginsDir,
+  setCustomPluginsDir,
+} from './plugins/pluginManager'
 
 const HOST = process.env.CREATEFLOW_HOST || '127.0.0.1'
 const PORT = Number(process.env.CREATEFLOW_PORT || 8188)
@@ -60,6 +67,7 @@ const initialSettings = db.loadSettings() as {
   saveFileDir?: string
   pythonScriptsDir?: string
   skillsDir?: string
+  pluginsDir?: string
   agentSubtaskConcurrency?: number
   autoCompactTokens?: number
   globalSystemPrompt?: string
@@ -68,6 +76,8 @@ if (initialSettings?.resourcesDir) setCustomResourcesDir(initialSettings.resourc
 if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileDir)
 if (initialSettings?.pythonScriptsDir) setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
 if (initialSettings?.skillsDir) setCustomSkillsDir(initialSettings.skillsDir)
+if (initialSettings?.pluginsDir) setCustomPluginsDir(initialSettings.pluginsDir)
+initPluginManager(db)
 if (initialSettings?.agentSubtaskConcurrency !== undefined) {
   setDefaultSubtaskConcurrency(initialSettings.agentSubtaskConcurrency)
 }
@@ -90,6 +100,7 @@ const routeHandlers: RouteHandler[] = [
   handleMotionCanvasRoutes,
   handleKbRoutes,
   handleSkillRoutes,
+  handlePluginRoutes,
   handleIntegrationRoutes,
   handleRunsRoutes,
 ]
@@ -139,6 +150,8 @@ const server = createServer(async (req, res) => {
         defaultPythonScriptsDir: defaultPythonScriptsDir(),
         skillsDir: resolveSkillsDir(),
         defaultSkillsDir: defaultSkillsDir(),
+        pluginsDir: resolvePluginsDir(),
+        defaultPluginsDir: defaultPluginsDir(),
       })
       return
     }

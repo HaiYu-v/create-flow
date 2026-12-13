@@ -15,6 +15,7 @@ import {
   Lock,
   Map,
   Maximize2,
+  Puzzle,
   Search,
   Send,
   Sparkles,
@@ -346,7 +347,36 @@ export function useCanvasContextMenu(opts: {
         ...previewWorkKinds,
       ])
 
-      const remainingDefs = NODE_LIST.filter((def) => !groupedKinds.has(def.kind))
+      const remainingDefs = NODE_LIST.filter(
+        (def) => !groupedKinds.has(def.kind) && !def.kind.startsWith('plugin:'),
+      )
+      const pluginDefs = NODE_LIST.filter((def) => def.kind.startsWith('plugin:'))
+      const pluginGroups: Record<string, typeof pluginDefs> = {}
+      for (const def of pluginDefs) {
+        const groupName = def.pluginName || def.typeName || '插件'
+        if (!pluginGroups[groupName]) pluginGroups[groupName] = []
+        pluginGroups[groupName]!.push(def)
+      }
+      const pluginMenuItem: MenuItem[] =
+        pluginDefs.length > 0
+          ? [
+              {
+                id: 'group-plugins',
+                label: '插件组件',
+                icon: Puzzle,
+                children: Object.entries(pluginGroups).map(([pluginName, defs]) => ({
+                  id: `plugin-group:${pluginName}`,
+                  label: pluginName,
+                  icon: Puzzle,
+                  children: defs.map((def) => ({
+                    id: `add:${def.kind}`,
+                    label: def.title,
+                    icon: def.icon,
+                  })),
+                })),
+              },
+            ]
+          : []
       const toMenuDefs = (kinds: NodeKind[]) =>
         kinds.map((k) => NODE_DEFS[k]).map((def) => ({
           id: `add:${def.kind}`,
@@ -388,6 +418,7 @@ export function useCanvasContextMenu(opts: {
           icon: def.icon,
         })),
         { id: 'material-management', label: '素材管理', icon: FolderKanban, children: toMenuDefs(materialKinds) },
+        ...pluginMenuItem,
         {
           id: 'special-components',
           label: '特殊组件',

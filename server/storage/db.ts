@@ -275,19 +275,27 @@ export class Database {
   // ---------- Settings ----------
 
   loadSettings(): unknown | null {
-    const row = this.db
-      .prepare(`SELECT value_json FROM kv_settings WHERE key = 'app_settings'`)
-      .get() as { value_json: string } | undefined
-    return row ? safeJsonParse<unknown>(row.value_json, null) : null
+    return this.loadKv<unknown>('app_settings')
   }
 
   saveSettings(value: unknown): void {
+    this.saveKv('app_settings', value)
+  }
+
+  loadKv<T = unknown>(key: string): T | null {
+    const row = this.db
+      .prepare(`SELECT value_json FROM kv_settings WHERE key = ?`)
+      .get(key) as { value_json: string } | undefined
+    return row ? safeJsonParse<T | null>(row.value_json, null) : null
+  }
+
+  saveKv(key: string, value: unknown): void {
     this.db
       .prepare(
-        `INSERT INTO kv_settings (key, value_json) VALUES ('app_settings', ?)
+        `INSERT INTO kv_settings (key, value_json) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
       )
-      .run(JSON.stringify(value))
+      .run(key, JSON.stringify(value))
   }
 
   // ---------- Runs & Steps ----------
