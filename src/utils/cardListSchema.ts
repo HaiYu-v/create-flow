@@ -157,7 +157,6 @@ for (let i = 0; i < 10; i++) {
 root.add(particleGroup);
 
 return (t) => {
-  root.rotation.y = Math.sin(t * 0.35) * 0.12;
   dots.forEach((d) => {
     const prog = ((t * 0.42 + d.phase) % 2.4) / 2.4;
     const a = d.angle + t * 0.45;
