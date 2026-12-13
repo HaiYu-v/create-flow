@@ -110,6 +110,29 @@ export function clampDurationNoOverlap(
   return Math.max(minDurationMs, Math.min(desiredDurationMs, maxDur))
 }
 
+/** 同轨防重叠：左边缘裁剪时，夹紧使其不越过左侧最近片段的终点，且不小于最小时长 */
+export function clampLeftTrimNoOverlap(
+  others: TimeSpanLike[],
+  origEndMs: number,
+  desiredStartMs: number,
+  minDurationMs: number,
+  fps: number,
+): { startMs: number; durationMs: number } {
+  let minStart = 0
+  for (const o of others) {
+    const oEnd = o.startMs + o.durationMs
+    if (oEnd <= origEndMs) {
+      minStart = Math.max(minStart, oEnd)
+    }
+  }
+  const maxStart = Math.max(minStart, origEndMs - minDurationMs)
+  const clampedStart = Math.max(minStart, Math.min(maxStart, snapMsToFrame(desiredStartMs, fps)))
+  return {
+    startMs: clampedStart,
+    durationMs: Math.max(minDurationMs, origEndMs - clampedStart),
+  }
+}
+
 export function getClipActionType(clip: DirectorCameraClip): DirectorMotionActionType {
   return clip.actionType || 'camera'
 }

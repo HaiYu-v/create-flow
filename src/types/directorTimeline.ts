@@ -12,6 +12,7 @@ export interface DirectorTrackDef {
   kind: DirectorTrackKind
   name: string
   muted?: boolean
+  locked?: boolean
 }
 
 /** 镜头/动效轨片段：块宽即过渡/持续时长，支持帧级精确编排 */
