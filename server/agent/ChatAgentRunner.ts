@@ -22,6 +22,22 @@ import {
 import { ReactAgentRunner } from './ReactAgentRunner'
 import type { StoryboardShotRecord } from './StoryboardAgent'
 import type { CardListWorkspaceData } from '../../src/types/cardList'
+import type {
+  DirectorAudioClip,
+  DirectorCameraClip,
+  DirectorMotionActionType,
+  DirectorSubtitleClip,
+  DirectorTimelineData,
+  DirectorTrackDef,
+  DirectorTrackKind,
+  SchemaCardSummary,
+} from '../../src/types/directorTimeline'
+import {
+  findNextFreeStart,
+  frameToMs,
+  msToFrame,
+  parseDirectorTimeline,
+} from '../../src/utils/directorTimeline'
 import type { AiSdkModel, ReactAgentContext, ReactSubStepResult } from './types'
 
 export interface ChatTurnMessage {
@@ -113,6 +129,12 @@ export interface ChatAgentOptions {
     script?: string
     prompt?: string
   }
+  directorTimeline?: {
+    data: DirectorTimelineData
+    cards: SchemaCardSummary[]
+    cardPanMap?: Record<string, { panX: number; panY: number }>
+    script?: string
+  }
   /** 「提示词调优」模式上下文：所连子智能体及其当前内置记忆 */
   tunerMode?: {
     versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
@@ -177,6 +199,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private workingRows: StoryboardShotRecord[]
   private workingCanvasShots: CanvasStoryboardShotRecord[]
   private workingCardList: CardListWorkspaceData | null = null
+  private workingDirectorTimeline: DirectorTimelineData | null = null
   private questionCard: AgentQuestionCard | null = null
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
@@ -194,6 +217,9 @@ export class ChatAgentRunner extends ReactAgentRunner {
         cards: (chatOpts.cardList.data.cards ?? []).map((c) => ({ ...c })),
       }
     }
+    if (chatOpts.directorTimeline?.data) {
+      this.workingDirectorTimeline = parseDirectorTimeline(chatOpts.directorTimeline.data)
+    }
   }
 
   private syncCanvasShots() {
@@ -203,6 +229,11 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private syncCardList() {
     if (!this.workingCardList) return
     this.emitWidgetSync(this.ctx.step.id, 'cardListJson', JSON.stringify(this.workingCardList))
+  }
+
+  private syncDirectorTimeline() {
+    if (!this.workingDirectorTimeline) return
+    this.emitWidgetSync(this.ctx.step.id, 'timelineJson', JSON.stringify(this.workingDirectorTimeline))
   }
 
   public getQuestionCard(): AgentQuestionCard | null {
@@ -572,6 +603,402 @@ export class ChatAgentRunner extends ReactAgentRunner {
             cardId: card.id,
             annotatedCount: annotations.length,
           }
+        },
+      })
+    }
+
+    if (this.chatOpts.directorTimeline && this.workingDirectorTimeline) {
+      const cardsInfo = this.chatOpts.directorTimeline.cards || []
+      const panMap = this.chatOpts.directorTimeline.cardPanMap || {}
+
+      const ensureTrack = (kind: DirectorTrackKind, preferredTrackId?: string): string => {
+        const cur = this.workingDirectorTimeline!
+        if (preferredTrackId && cur.tracks.some((t) => t.id === preferredTrackId && t.kind === kind)) {
+          return preferredTrackId
+        }
+        const existing = cur.tracks.find((t) => t.kind === kind && !t.locked)
+        if (existing) return existing.id
+        const count = cur.tracks.filter((t) => t.kind === kind).length
+        const labelMap: Record<DirectorTrackKind, string> = {
+          camera: '镜头',
+          effect: '动效',
+          subtitle: '字幕',
+          voice: '音效',
+          bgm: 'BGM',
+        }
+        const newTrk: DirectorTrackDef = {
+          id: `trk-${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`,
+          kind,
+          name: `${labelMap[kind]} ${count + 1}`,
+        }
+        cur.tracks.push(newTrk)
+        return newTrk.id
+      }
+
+      tools.get_director_state = tool({
+        description:
+          '查看当前「3D 镜头编排」的轨道列表、已有片段（含起始帧与持续帧），以及所有可编排卡片和它们的子动效列表。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          const cur = this.workingDirectorTimeline!
+          const fps = cur.fps || 30
+          return {
+            fps,
+            aspectRatio: cur.aspectRatio,
+            tracks: cur.tracks,
+            cameraAndEffectClips: cur.cameraClips.map((c) => ({
+              id: c.id,
+              trackId: c.trackId,
+              actionType: c.actionType || 'camera',
+              label: c.label,
+              targetCellId: c.targetCellId,
+              animKey: c.animKey,
+              startFrame: msToFrame(c.startMs, fps),
+              durationFrames: msToFrame(c.durationMs, fps),
+              tiltX: c.tiltX,
+              userScale: c.userScale,
+            })),
+            subtitleClips: cur.subtitleClips.map((s) => ({
+              id: s.id,
+              trackId: s.trackId,
+              text: s.text,
+              startFrame: msToFrame(s.startMs, fps),
+              durationFrames: msToFrame(s.durationMs, fps),
+            })),
+            audioClips: cur.audioClips.map((a) => ({
+              id: a.id,
+              trackId: a.trackId,
+              track: a.track,
+              label: a.label,
+              startFrame: msToFrame(a.startMs, fps),
+              durationFrames: msToFrame(a.durationMs, fps),
+              volume: a.volume,
+            })),
+            availableCards: cardsInfo.map((c) => ({
+              id: c.id,
+              title: c.title,
+              kind: c.kind,
+              chapterTitle: c.chapterTitle,
+              position: c.position,
+              durationFrames: msToFrame(c.durationMs, fps),
+              subAnims: c.subAnims,
+            })),
+          }
+        },
+      })
+
+      tools.manage_director_track = tool({
+        description: '新增、重命名、静音或删除轨道（5 种轨道类型：camera 镜头 / effect 动效 / subtitle 字幕 / voice 音效 / bgm 背景音乐）。',
+        inputSchema: z.object({
+          action: z.enum(['add', 'rename', 'mute', 'delete']),
+          kind: z.enum(['camera', 'effect', 'subtitle', 'voice', 'bgm']).optional().describe('action="add" 时必填'),
+          trackId: z.string().optional().describe('rename/mute/delete 时必填'),
+          name: z.string().optional().describe('轨道名称'),
+          muted: z.boolean().optional().describe('action="mute" 时指定是否静音/隐藏'),
+        }),
+        execute: async (input) => {
+          const cur = this.workingDirectorTimeline!
+          if (input.action === 'add') {
+            const kind = input.kind || 'effect'
+            const count = cur.tracks.filter((t) => t.kind === kind).length
+            const trk: DirectorTrackDef = {
+              id: `trk-${kind}-${Date.now().toString(36)}`,
+              kind,
+              name: input.name?.trim() || `${kind} ${count + 1}`,
+            }
+            cur.tracks.push(trk)
+            this.syncDirectorTimeline()
+            return { ok: true, track: trk }
+          }
+          const idx = cur.tracks.findIndex((t) => t.id === input.trackId)
+          if (idx < 0) return { ok: false, error: `未找到轨道：${input.trackId}` }
+          if (input.action === 'rename' && input.name?.trim()) {
+            cur.tracks[idx]!.name = input.name.trim()
+          } else if (input.action === 'mute') {
+            cur.tracks[idx]!.muted = input.muted ?? !cur.tracks[idx]!.muted
+          } else if (input.action === 'delete') {
+            if (cur.tracks.length <= 1) return { ok: false, error: '至少保留一条轨道' }
+            const [removed] = cur.tracks.splice(idx, 1)
+            cur.cameraClips = cur.cameraClips.filter((c) => c.trackId !== removed!.id)
+            cur.subtitleClips = cur.subtitleClips.filter((c) => c.trackId !== removed!.id)
+            cur.audioClips = cur.audioClips.filter((c) => c.trackId !== removed!.id)
+          }
+          this.syncDirectorTimeline()
+          return { ok: true, tracks: cur.tracks }
+        },
+      })
+
+      tools.upsert_director_clip = tool({
+        description:
+          '新增或更新一个镜头/动效/字幕片段（按帧编排，自动防同轨重叠）。镜头块（actionType="camera"）放 camera 轨，动效块（stand / enter-2d / exit-2d / card-anim）放 effect 轨，字幕放 subtitle 轨。',
+        inputSchema: z.object({
+          id: z.string().optional().describe('传已有 ID 为更新，不传为新增'),
+          clipKind: z.enum(['motion', 'subtitle']).default('motion').describe('motion=镜头或动效块；subtitle=字幕块'),
+          trackId: z.string().optional().describe('目标轨道 ID，不传自动匹配对应类型的第一条可用轨道'),
+          actionType: z
+            .enum(['camera', 'stand', 'enter-2d', 'exit-2d', 'card-anim'])
+            .optional()
+            .describe('clipKind="motion" 时必填：camera=移到居中/运镜，stand=立起，enter-2d=进2D，exit-2d=回3D，card-anim=卡片内部动效'),
+          targetCellId: z.string().optional().describe('目标卡片 ID，或 "overview" 全景'),
+          animKey: z.string().optional().describe('actionType="card-anim" 时：填子动效 level（如 "4.1"）或名称，填 "*" 表示整卡完整动效'),
+          label: z.string().optional().describe('片段显示名称或字幕内容'),
+          startFrame: z.number().int().min(0).describe('起始帧（0-based）'),
+          durationFrames: z.number().int().min(1).describe('持续帧数（块宽 = 过渡或播放时长）'),
+          tiltX: z.number().min(0).max(50).optional().describe('镜头倾角 0~50°'),
+          userScale: z.number().min(0.1).max(3).optional().describe('镜头缩放 0.1~3.0'),
+          easing: z.enum(['easeInOutCubic', 'easeOutExpo', 'easeInOutQuart', 'linear']).optional(),
+          animOffsetFrames: z.number().int().min(0).optional().describe('card-anim 起始偏移帧'),
+          animSourceDurationFrames: z.number().int().min(1).optional().describe('card-anim 原始动效帧数，用于拉长变慢'),
+        }),
+        execute: async (input) => {
+          const cur = this.workingDirectorTimeline!
+          const fps = cur.fps || 30
+          const durationMs = frameToMs(input.durationFrames, fps)
+          const desiredStartMs = frameToMs(input.startFrame, fps)
+
+          if (input.clipKind === 'subtitle') {
+            const trkId = ensureTrack('subtitle', input.trackId)
+            const id = input.id || `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`
+            const others = cur.subtitleClips.filter((c) => c.id !== id && c.trackId === trkId)
+            const startMs = findNextFreeStart(others, desiredStartMs, durationMs, fps)
+            const clip: DirectorSubtitleClip = {
+              id,
+              trackId: trkId,
+              text: (input.label || '').trim() || '字幕',
+              startMs,
+              durationMs,
+            }
+            const idx = cur.subtitleClips.findIndex((c) => c.id === id)
+            if (idx >= 0) cur.subtitleClips[idx] = clip
+            else cur.subtitleClips.push(clip)
+            this.syncDirectorTimeline()
+            return { ok: true, id: clip.id, startFrame: msToFrame(startMs, fps), durationFrames: input.durationFrames }
+          }
+
+          const actionType: DirectorMotionActionType = input.actionType || 'camera'
+          const trkKind: DirectorTrackKind = actionType === 'camera' ? 'camera' : 'effect'
+          const trkId = ensureTrack(trkKind, input.trackId)
+          const id = input.id || `cam-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`
+          const others = cur.cameraClips.filter((c) => c.id !== id && c.trackId === trkId)
+          const startMs = findNextFreeStart(others, desiredStartMs, durationMs, fps)
+          const cellId = input.targetCellId || (actionType === 'exit-2d' ? 'overview' : cardsInfo[0]?.id || 'overview')
+          const pan = cellId !== 'overview' && cellId !== 'custom' ? panMap[cellId] ?? { panX: 0, panY: 0 } : { panX: 0, panY: 0 }
+          const clip: DirectorCameraClip = {
+            id,
+            trackId: trkId,
+            actionType,
+            label: input.label?.trim() || (actionType === 'camera' ? '移到居中' : actionType),
+            startMs,
+            durationMs,
+            easing: input.easing || 'easeInOutCubic',
+            targetCellId: cellId,
+            panX: pan.panX,
+            panY: pan.panY,
+            userScale: input.userScale ?? (cellId === 'overview' ? 0.68 : 1.35),
+            tiltX: input.tiltX ?? (cellId === 'overview' ? 32 : 26),
+            tiltY: 0,
+            animKey: actionType === 'card-anim' ? input.animKey || '*' : undefined,
+            animSourceDurationMs:
+              actionType === 'card-anim'
+                ? frameToMs(input.animSourceDurationFrames ?? input.durationFrames, fps)
+                : undefined,
+            animOffsetMs:
+              actionType === 'card-anim' ? frameToMs(input.animOffsetFrames ?? 0, fps) : 0,
+            animSpeed: 1,
+          }
+          const idx = cur.cameraClips.findIndex((c) => c.id === id)
+          if (idx >= 0) cur.cameraClips[idx] = clip
+          else cur.cameraClips.push(clip)
+          this.syncDirectorTimeline()
+          return {
+            ok: true,
+            id: clip.id,
+            trackId: trkId,
+            actionType,
+            startFrame: msToFrame(startMs, fps),
+            durationFrames: input.durationFrames,
+          }
+        },
+      })
+
+      tools.set_director_timeline = tool({
+        description:
+          '一键替换并批量编排整条时间轴的镜头轨、动效轨与字幕轨片段（按帧编排，适合一次性完成全片节奏编排；若存在并行重叠动效，会自动分配多条动效轨防重叠）。',
+        inputSchema: z.object({
+          cameraMoves: z
+            .array(
+              z.object({
+                label: z.string(),
+                targetCellId: z.string().describe('"overview" 全景 或具体卡片 ID'),
+                startFrame: z.number().int().min(0),
+                durationFrames: z.number().int().min(1),
+                tiltX: z.number().min(0).max(50).optional(),
+                userScale: z.number().min(0.1).max(3).optional(),
+                easing: z.enum(['easeInOutCubic', 'easeOutExpo', 'easeInOutQuart', 'linear']).optional(),
+              }),
+            )
+            .optional(),
+          effects: z
+            .array(
+              z.object({
+                actionType: z.enum(['stand', 'enter-2d', 'exit-2d', 'card-anim']),
+                label: z.string(),
+                targetCellId: z.string(),
+                animKey: z.string().optional().describe('card-anim 对应子动效 level/名称，或 "*" 整卡'),
+                startFrame: z.number().int().min(0),
+                durationFrames: z.number().int().min(1),
+                animOffsetFrames: z.number().int().min(0).optional(),
+                animSourceDurationFrames: z.number().int().min(1).optional(),
+              }),
+            )
+            .optional(),
+          subtitles: z
+            .array(
+              z.object({
+                text: z.string(),
+                startFrame: z.number().int().min(0),
+                durationFrames: z.number().int().min(1),
+              }),
+            )
+            .optional(),
+        }),
+        execute: async (input) => {
+          const cur = this.workingDirectorTimeline!
+          const fps = cur.fps || 30
+          const nextClips: DirectorCameraClip[] = []
+
+          if (Array.isArray(input.cameraMoves)) {
+            const camTrkId = ensureTrack('camera')
+            const placed: DirectorCameraClip[] = []
+            for (const m of input.cameraMoves) {
+              const durationMs = frameToMs(m.durationFrames, fps)
+              const startMs = findNextFreeStart(placed, frameToMs(m.startFrame, fps), durationMs, fps)
+              const pan =
+                m.targetCellId !== 'overview' && m.targetCellId !== 'custom'
+                  ? panMap[m.targetCellId] ?? { panX: 0, panY: 0 }
+                  : { panX: 0, panY: 0 }
+              const clip: DirectorCameraClip = {
+                id: `cam-${Date.now().toString(36)}-${nextClips.length}`,
+                trackId: camTrkId,
+                actionType: 'camera',
+                label: m.label,
+                startMs,
+                durationMs,
+                easing: m.easing || 'easeInOutCubic',
+                targetCellId: m.targetCellId,
+                panX: pan.panX,
+                panY: pan.panY,
+                userScale: m.userScale ?? (m.targetCellId === 'overview' ? 0.68 : 1.35),
+                tiltX: m.tiltX ?? (m.targetCellId === 'overview' ? 32 : 26),
+                tiltY: 0,
+              }
+              placed.push(clip)
+              nextClips.push(clip)
+            }
+          } else {
+            nextClips.push(...cur.cameraClips.filter((c) => (c.actionType || 'camera') === 'camera'))
+          }
+
+          if (Array.isArray(input.effects)) {
+            // 若多个动效时间重叠，自动分配到多条动效轨，保证同轨永不重叠
+            const fxTrackBins: Array<{ trackId: string; clips: DirectorCameraClip[] }> = []
+            const existingFxTracks = cur.tracks.filter((t) => t.kind === 'effect' && !t.locked)
+            if (existingFxTracks.length > 0) {
+              for (const t of existingFxTracks) fxTrackBins.push({ trackId: t.id, clips: [] })
+            } else {
+              fxTrackBins.push({ trackId: ensureTrack('effect'), clips: [] })
+            }
+
+            const sortedFx = [...input.effects].sort((a, b) => a.startFrame - b.startFrame)
+            for (const fx of sortedFx) {
+              const startMs = frameToMs(fx.startFrame, fps)
+              const durationMs = frameToMs(fx.durationFrames, fps)
+              let chosen = fxTrackBins.find((bin) =>
+                bin.clips.every((o) => startMs + durationMs <= o.startMs || startMs >= o.startMs + o.durationMs),
+              )
+              if (!chosen) {
+                const newId = `trk-effect-${Date.now().toString(36)}-${fxTrackBins.length + 1}`
+                cur.tracks.push({
+                  id: newId,
+                  kind: 'effect',
+                  name: `动效 ${cur.tracks.filter((t) => t.kind === 'effect').length + 1}`,
+                })
+                chosen = { trackId: newId, clips: [] }
+                fxTrackBins.push(chosen)
+              }
+              const clip: DirectorCameraClip = {
+                id: `fx-${Date.now().toString(36)}-${nextClips.length}`,
+                trackId: chosen.trackId,
+                actionType: fx.actionType,
+                label: fx.label,
+                startMs,
+                durationMs,
+                easing: 'easeInOutCubic',
+                targetCellId: fx.targetCellId,
+                panX: 0,
+                panY: 0,
+                userScale: 1,
+                tiltX: 28,
+                tiltY: 0,
+                animKey: fx.actionType === 'card-anim' ? fx.animKey || '*' : undefined,
+                animSourceDurationMs:
+                  fx.actionType === 'card-anim'
+                    ? frameToMs(fx.animSourceDurationFrames ?? fx.durationFrames, fps)
+                    : undefined,
+                animOffsetMs: fx.actionType === 'card-anim' ? frameToMs(fx.animOffsetFrames ?? 0, fps) : 0,
+                animSpeed: 1,
+              }
+              chosen.clips.push(clip)
+              nextClips.push(clip)
+            }
+          } else {
+            nextClips.push(...cur.cameraClips.filter((c) => (c.actionType || 'camera') !== 'camera'))
+          }
+
+          cur.cameraClips = nextClips
+
+          if (Array.isArray(input.subtitles)) {
+            const subTrkId = ensureTrack('subtitle')
+            const placedSubs: DirectorSubtitleClip[] = []
+            for (const s of input.subtitles) {
+              const durationMs = frameToMs(s.durationFrames, fps)
+              const startMs = findNextFreeStart(placedSubs, frameToMs(s.startFrame, fps), durationMs, fps)
+              placedSubs.push({
+                id: `sub-${Date.now().toString(36)}-${placedSubs.length}`,
+                trackId: subTrkId,
+                text: s.text,
+                startMs,
+                durationMs,
+              })
+            }
+            cur.subtitleClips = placedSubs
+          }
+
+          this.syncDirectorTimeline()
+          return {
+            ok: true,
+            trackCount: cur.tracks.length,
+            motionClipCount: cur.cameraClips.length,
+            subtitleCount: cur.subtitleClips.length,
+          }
+        },
+      })
+
+      tools.delete_director_clip = tool({
+        description: '按 ID 删除一个镜头、动效、字幕或音频片段。',
+        inputSchema: z.object({
+          clipId: z.string().describe('要删除的片段 ID'),
+        }),
+        execute: async ({ clipId }) => {
+          const cur = this.workingDirectorTimeline!
+          const before = cur.cameraClips.length + cur.subtitleClips.length + cur.audioClips.length
+          cur.cameraClips = cur.cameraClips.filter((c) => c.id !== clipId)
+          cur.subtitleClips = cur.subtitleClips.filter((c) => c.id !== clipId)
+          cur.audioClips = cur.audioClips.filter((c) => c.id !== clipId)
+          const after = cur.cameraClips.length + cur.subtitleClips.length + cur.audioClips.length
+          if (before === after) return { ok: false, error: `未找到片段：${clipId}` }
+          this.syncDirectorTimeline()
+          return { ok: true, deletedId: clipId }
         },
       })
     }
@@ -2111,11 +2538,24 @@ export default makeScene2D(function* (view) {
             .join('\n\n')}\n</card_list_workbench>`
         : ''
 
+    const dt = this.chatOpts.directorTimeline
+    const directorTimelineBlock =
+      dt && this.workingDirectorTimeline
+        ? `<director_timeline_workbench>\n${[
+            `- 当前挂载在「3D 镜头编排」节点（${this.workingDirectorTimeline.fps}fps，${this.workingDirectorTimeline.aspectRatio}，共 ${this.workingDirectorTimeline.tracks.length} 条轨道、${dt.cards.length} 张可编排卡片）。`,
+            '- 你可以通过 `get_director_state` 查看当前所有轨道、片段与卡片子动效树；通过 `set_director_timeline` 一键批量编排全片镜头/动效/字幕；通过 `upsert_director_clip`、`delete_director_clip`、`manage_director_track` 精调单条轨道与片段。',
+            '- 编排规则：镜头块（`camera`）的块宽即飞镜过渡时长，两块之间的留白即停留欣赏时间；同一轨道内片段不可重叠，需同时触发多个动效时会自动分配到多条动效轨；`card-anim` 拉长块宽会自动变慢播放。',
+            dt.script?.trim() ? `### 已连入的参考文案\n\n${dt.script.trim()}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n')}\n</director_timeline_workbench>`
+        : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, tunerBlock, goalBlock, csbBlock, cardListBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -2129,7 +2569,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {

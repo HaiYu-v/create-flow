@@ -1,5 +1,6 @@
 import type { PlanStep } from '../../../src/types/plan'
 import type { CardListWorkspaceData } from '../../../src/types/cardList'
+import type { DirectorTimelineData, SchemaCardSummary } from '../../../src/types/directorTimeline'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { resolveCredential } from '../../storage/credentials'
@@ -77,6 +78,12 @@ export interface ChatAgentTurnRequest {
     data: CardListWorkspaceData
     script?: string
     prompt?: string
+  }
+  directorTimeline?: {
+    data: DirectorTimelineData
+    cards: SchemaCardSummary[]
+    cardPanMap?: Record<string, { panX: number; panY: number }>
+    script?: string
   }
   /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
   tunerMode?: {
@@ -757,6 +764,7 @@ async function executeChatAgentTurnInner(
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
         cardList: req.cardList,
+        directorTimeline: req.directorTimeline,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
       },
@@ -915,6 +923,7 @@ async function executeChatAgentTurnInner(
         storyboard: req.storyboard,
         canvasStoryboard: req.canvasStoryboard,
         cardList: req.cardList,
+        directorTimeline: req.directorTimeline,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
       },
@@ -1011,6 +1020,7 @@ export async function previewAgentSystemPrompt(req: {
     kind === 'prompt-tuner' ||
     kind === 'canvas-storyboard' ||
     kind === 'card-list' ||
+    kind === 'director-timeline' ||
     kind === 'storyboard'
   const runner = isChatRunnerKind
     ? new ChatAgentRunner(baseCtx, {
@@ -1026,6 +1036,23 @@ export async function previewAgentSystemPrompt(req: {
           : {}),
         ...(kind === 'card-list'
           ? { cardList: { data: { name: '3D 信息图卡片集', chapters: [], cards: [] } } }
+          : {}),
+        ...(kind === 'director-timeline'
+          ? {
+              directorTimeline: {
+                data: {
+                  version: 2,
+                  aspectRatio: '16:9' as const,
+                  fps: 30,
+                  showGrid: true,
+                  tracks: [],
+                  cameraClips: [],
+                  subtitleClips: [],
+                  audioClips: [],
+                },
+                cards: [],
+              },
+            }
           : {}),
         ...(kind === 'storyboard' ? { storyboard: { items: [] } } : {}),
       })

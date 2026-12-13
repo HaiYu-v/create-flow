@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
+  Bot,
   Camera,
   ChevronDown,
   ChevronLeft,
@@ -32,9 +33,11 @@ import {
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { cleanBaseUrl } from '@/services/http'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type {
@@ -77,8 +80,20 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
+
+const aiPanelOpen = ref(false)
+const textModelGroups = computed(() => models.groupedModelsFor('text'))
+const selectedModel = computed({
+  get: () => {
+    const saved = String(props.data.widgets?.model ?? '').trim()
+    if (saved) return saved
+    return textModelGroups.value[0]?.models[0]?.id ?? ''
+  },
+  set: (v: string) => graph.updateWidget(props.id, 'model', v),
+})
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
@@ -485,10 +500,11 @@ const EASING_OPTIONS: Array<{ value: DirectorEasing; label: string }> = [
   { value: 'linear', label: '匀速线性' },
 ]
 
-/** 实时收集上游连线数据（卡片列表 schema / 音频 / 字幕） */
+/** 实时收集上游连线数据（卡片列表 schema / 文案 / 音频 / 字幕） */
 const upstreamData = computed(() => {
   const edges = graph.edges.filter((e) => e.target === props.id)
   let schemaRaw = ''
+  let scriptRaw = ''
   const audioUrls: Array<{ label: string; url: string }> = []
   let subtitleRaw = ''
 
@@ -502,6 +518,9 @@ const upstreamData = computed(() => {
     if (handle === 'schema') {
       const val = String(direct ?? cached.schema ?? cached.TEXT ?? '').trim()
       if (val) schemaRaw = val
+    } else if (handle === 'script') {
+      const val = String(direct ?? cached.TEXT ?? cached.OUT ?? '').trim()
+      if (val) scriptRaw = scriptRaw ? `${scriptRaw}\n\n${val}` : val
     } else if (handle === 'audio') {
       const val = String(direct ?? cached.AUDIO ?? cached.OUT ?? '').trim()
       if (val) {
@@ -513,8 +532,19 @@ const upstreamData = computed(() => {
     }
   }
 
-  return { schemaRaw, audioUrls, subtitleRaw }
+  return { schemaRaw, scriptRaw, audioUrls, subtitleRaw }
 })
+
+function buildDirectorChatExtra() {
+  return {
+    directorTimeline: {
+      data: timeline.value,
+      cards: schemaCards.value,
+      cardPanMap: cardPanMap.value,
+      script: upstreamData.value.scriptRaw,
+    },
+  }
+}
 
 const schemaCards = computed(() => extractSchemaCards(upstreamData.value.schemaRaw))
 const totalDurationMs = computed(() => getTimelineTotalDurationMs(timeline.value))
@@ -2013,6 +2043,14 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             >
               <Magnet :size="12" />
             </a-button>
+            <a-button
+              size="small"
+              :type="aiPanelOpen ? 'primary' : 'default'"
+              @click="aiPanelOpen = !aiPanelOpen"
+            >
+              <Bot :size="12" />
+              <span>AI 编排</span>
+            </a-button>
             <a-button size="small" @click="handleAutoGenerateCamera">
               <Wand2 :size="12" />
               <span>一键生成镜头</span>
@@ -2046,8 +2084,11 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </a-button>
         </div>
 
-        <!-- 上半区：左侧 3D 舞台实时预览 + 右侧所有卡片动效素材库（直接拖进轨道） -->
-        <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
+        <!-- 上半区：左侧 3D 舞台实时预览 + 右侧切换「动效树」或「AI 编排助手」 -->
+        <div
+          class="grid min-h-[220px] flex-1 gap-2"
+          :class="aiPanelOpen ? 'grid-cols-[minmax(0,1fr)_310px]' : 'grid-cols-[minmax(0,1fr)_224px]'"
+        >
           <!-- 左侧：3D 舞台实时预览窗 -->
           <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
             <iframe
@@ -2064,8 +2105,48 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </div>
           </div>
 
-          <!-- 右侧：分区（节点）→ 一级（盒子）→ 二级（卡片）→ 3~5级（卡片内动效） -->
-          <div class="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2 select-none">
+          <!-- 右侧（AI 编排模式）：对话模型选择 + 智能编排助手 -->
+          <div
+            v-if="aiPanelOpen"
+            class="flex min-h-0 flex-col gap-1.5 overflow-hidden rounded-xl bg-[var(--overlay-faint)] p-2"
+          >
+            <div class="flex shrink-0 items-center gap-1.5">
+              <span class="shrink-0 text-[10.5px] font-semibold text-ui-300">AI 编排</span>
+              <select
+                v-model="selectedModel"
+                class="field h-[22px] min-w-0 flex-1 px-1.5 text-[10.5px] text-ui-200"
+                title="选择用于编排镜头与动效的对话模型"
+              >
+                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+                  <option v-for="m in group.models" :key="m.id" :value="m.id">
+                    {{ m.name || m.id }}
+                  </option>
+                </optgroup>
+              </select>
+              <a-button size="small" type="text" title="切回动效树" @click="aiPanelOpen = false">
+                <X :size="12" />
+              </a-button>
+            </div>
+            <div class="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--overlay-soft)]">
+              <AgentChatPanel
+                :node-id="id"
+                :node-title="data.title"
+                :data="data"
+                :model="selectedModel"
+                compact
+                placeholder="告诉 AI 怎么编排（如：先全景2秒，再移到3D卡居中，先播立柱生长再播轨道环旋转，并配字幕）…"
+                empty-title="3D 镜头 AI 编排已就绪"
+                empty-sub="自动调用编排工具操作镜头轨、动效轨、字幕轨并实时同步预览"
+                :extra-payload="buildDirectorChatExtra"
+              />
+            </div>
+          </div>
+
+          <!-- 右侧（默认模式）：分区（节点）→ 一级（盒子）→ 二级（卡片）→ 3~5级（卡片内动效） -->
+          <div
+            v-else
+            class="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2 select-none"
+          >
             <div class="flex items-center justify-between text-[10.5px] font-semibold text-ui-300">
               <span>动效树（拖入轨道）</span>
               <span class="text-[9.5px] font-normal text-ui-500">{{ schemaCards.length }} 卡</span>
