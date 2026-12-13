@@ -124,6 +124,29 @@ export const MEDIA_NODE_DEFS = {
       { key: 'cardListJson', label: '卡片列表数据', kind: 'textarea', rows: 4, default: '' },
     ],
   }),
+  'director-timeline': {
+    kind: 'director-timeline',
+    title: '3D 镜头编排',
+    typeName: 'DirectorTimeline',
+    category: 'generate',
+    icon: Clapperboard,
+    description:
+      '内置 3D 舞台实时预览 + 4 轨时间轴编排（镜头/字幕/配音音效/BGM），支持一键按卡片生成全片镜头、记录视角、全屏剪辑与 30/60fps MP4 导出。',
+    width: 860,
+    inputs: [
+      { id: 'schema', label: '场景 JSON', type: 'TEXT', optional: true },
+      { id: 'audio', label: '配音/音频', type: 'AUDIO', optional: true, multiple: true },
+      { id: 'subtitle', label: '字幕', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'VIDEO', label: '视频', type: 'VIDEO' },
+      { id: 'timeline', label: '编排 JSON', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'timelineJson', label: '时间轴数据', kind: 'textarea', rows: 3, default: '' },
+      { key: 'videoUrl', label: '导出视频缓存', kind: 'text', default: '' },
+    ],
+  },
   'video-read': {
     kind: 'video-read',
     title: '读视频',

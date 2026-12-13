@@ -27,6 +27,7 @@ export type BuiltinNodeKind =
   | 'storyboard'
   | 'canvas-storyboard'
   | 'card-list'
+  | 'director-timeline'
   | 'video-editor'
   | 'video-download'
   | 'video-read'

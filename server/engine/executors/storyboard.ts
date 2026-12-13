@@ -1039,8 +1039,23 @@ async function execCardList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   }
 }
 
+const execDirectorTimeline: NodeExecutor = async ({ step }) => {
+  const timelineRaw = paramStr(step, 'timelineJson').trim()
+  const videoUrl = paramStr(step, 'videoUrl').trim()
+  return {
+    handled: true,
+    outputs: {
+      ...(videoUrl ? { VIDEO: videoUrl } : {}),
+      timeline: timelineRaw,
+    },
+    previewText: videoUrl ? '3D 镜头编排（已导出视频）' : '3D 镜头编排',
+    logMessage: videoUrl ? `已输出 3D 编排视频：${videoUrl}` : '已输出 3D 镜头编排 JSON',
+  }
+}
+
 export const storyboardExecutors: Record<string, NodeExecutor> = {
   storyboard: execStoryboard,
   'canvas-storyboard': execCanvasStoryboard,
   'card-list': execCardList,
+  'director-timeline': execDirectorTimeline,
 }

@@ -26,6 +26,7 @@ import { handleIntegrationRoutes } from './routes/integrations'
 import { handleKbRoutes } from './routes/kb'
 import { handleMediaRoutes } from './routes/media'
 import { handleMotionCanvasRoutes } from './routes/motionCanvas'
+import { handleDirectorExportRoutes } from './routes/directorExport'
 import {
   readJsonBody,
   sendJson,
@@ -98,6 +99,7 @@ const routeHandlers: RouteHandler[] = [
   handleCliAcpTtsRoutes,
   handleAiRoutes,
   handleMotionCanvasRoutes,
+  handleDirectorExportRoutes,
   handleKbRoutes,
   handleSkillRoutes,
   handlePluginRoutes,
