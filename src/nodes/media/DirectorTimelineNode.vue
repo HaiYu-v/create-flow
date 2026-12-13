@@ -106,6 +106,13 @@ const TRACK_KIND_META: Record<
     clipBg: 'bg-sky-600/85 hover:bg-sky-500/90',
     clipActiveBg: 'bg-sky-500 ring-2 ring-white/80',
   },
+  effect: {
+    label: '动效',
+    colorText: 'text-orange-400',
+    laneBg: 'bg-orange-500/[0.04]',
+    clipBg: 'bg-orange-600/85 hover:bg-orange-500/90',
+    clipActiveBg: 'bg-orange-500 ring-2 ring-white/80',
+  },
   subtitle: {
     label: '字幕',
     colorText: 'text-emerald-400',
@@ -329,6 +336,7 @@ const ACTION_META: Record<
 }
 
 const ACTION_LIST: DirectorMotionActionType[] = ['camera', 'stand', 'enter-2d', 'exit-2d', 'card-anim']
+const EFFECT_ACTION_LIST: DirectorMotionActionType[] = ['stand', 'enter-2d', 'exit-2d', 'card-anim']
 
 const EASING_OPTIONS: Array<{ value: DirectorEasing; label: string }> = [
   { value: 'easeInOutCubic', label: '柔和缓动' },
@@ -404,6 +412,10 @@ async function captureCameraIntoSelectedClip() {
 function addClipToTrack(track: DirectorTrackDef) {
   if (track.kind === 'camera') {
     addMotionClipToTrack(track.id, 'camera')
+    return
+  }
+  if (track.kind === 'effect') {
+    addMotionClipToTrack(track.id, 'stand')
     return
   }
   if (track.kind === 'subtitle') {
@@ -1000,6 +1012,7 @@ onBeforeUnmount(() => {
 const ASPECT_OPTIONS: DirectorAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
 const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
   { kind: 'camera', label: '镜头轨' },
+  { kind: 'effect', label: '动效轨' },
   { kind: 'subtitle', label: '字幕轨' },
   { kind: 'voice', label: '音效轨' },
   { kind: 'bgm', label: 'BGM轨' },
@@ -1143,24 +1156,25 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 >
                   <div class="flex min-w-0 items-center gap-1">
                     <Camera v-if="trk.kind === 'camera'" :size="11" class="shrink-0" />
+                    <Sparkles v-else-if="trk.kind === 'effect'" :size="11" class="shrink-0" />
                     <Type v-else-if="trk.kind === 'subtitle'" :size="11" class="shrink-0" />
                     <Volume2 v-else-if="trk.kind === 'voice'" :size="11" class="shrink-0" />
                     <Music v-else :size="11" class="shrink-0" />
                     <span class="truncate text-[10.5px]" :title="trk.name">{{ trk.name }}</span>
                   </div>
                   <div class="flex shrink-0 items-center">
-                    <a-dropdown v-if="trk.kind === 'camera'" :trigger="['click']" placement="bottomLeft">
+                    <a-dropdown v-if="trk.kind === 'effect'" :trigger="['click']" placement="bottomLeft">
                       <button
                         type="button"
                         class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
-                        title="添加动效块（运镜 / 立起 / 进2D / 回3D / 卡片动效）"
+                        title="添加动效块（卡片立起 / 进入2D / 回到3D / 卡片动效）"
                       >
                         <Plus :size="11" />
                       </button>
                       <template #overlay>
                         <a-menu>
                           <a-menu-item
-                            v-for="act in ACTION_LIST"
+                            v-for="act in EFFECT_ACTION_LIST"
                             :key="act"
                             @click="addMotionClipToTrack(trk.id, act)"
                           >
@@ -1173,7 +1187,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       v-else
                       type="button"
                       class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
-                      title="在此轨道添加片段"
+                      :title="trk.kind === 'camera' ? '添加运镜块（缩放+倾角+平移）' : '在此轨道添加片段'"
                       @click="addClipToTrack(trk)"
                     >
                       <Plus :size="11" />
@@ -1233,8 +1247,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     class="relative h-8"
                     :class="[TRACK_KIND_META[trk.kind].laneBg, trk.muted ? 'opacity-40' : '']"
                   >
-                    <!-- 镜头 / 动效片段（5 种统一动效块：运镜 / 立起 / 进入2D / 回到3D / 卡片动效） -->
-                    <template v-if="trk.kind === 'camera'">
+                    <!-- 镜头轨 / 动效轨片段（运镜三合一 / 立起 / 进入2D / 回到3D / 卡片动效） -->
+                    <template v-if="trk.kind === 'camera' || trk.kind === 'effect'">
                       <div
                         v-for="clip in getCameraClipsForTrack(trk.id)"
                         :key="clip.id"
@@ -1248,7 +1262,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                           left: `${(clip.startMs / 1000) * pxPerSec}px`,
                           width: `${Math.max(32, (clip.durationMs / 1000) * pxPerSec)}px`,
                         }"
-                        @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'move')"
+                        @pointerdown="(e) => startClipDrag(e, 'camera', trk.kind, clip.id, 'move')"
                       >
                         <span class="shrink-0 rounded bg-black/25 px-1 text-[9px]">
                           {{ ACTION_META[getClipActionType(clip)].short }}
@@ -1259,7 +1273,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         </span>
                         <div
                           class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
-                          @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'resize-right')"
+                          @pointerdown="(e) => startClipDrag(e, 'camera', trk.kind, clip.id, 'resize-right')"
                         />
                       </div>
                     </template>

@@ -32,6 +32,7 @@ export function getClipActionType(clip: DirectorCameraClip): DirectorMotionActio
 export function createDefaultTracks(): DirectorTrackDef[] {
   return [
     { id: 'trk-cam-1', kind: 'camera', name: '镜头 1' },
+    { id: 'trk-fx-1', kind: 'effect', name: '动效 1' },
     { id: 'trk-sub-1', kind: 'subtitle', name: '字幕 1' },
     { id: 'trk-sfx-1', kind: 'voice', name: '音效 1' },
     { id: 'trk-bgm-1', kind: 'bgm', name: 'BGM 1' },
@@ -89,15 +90,19 @@ export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
     Array.isArray(rec.tracks) && rec.tracks.length > 0 ? rec.tracks : createDefaultTracks()
 
   const defaultCamTrk = firstTrackIdOf(tracks, 'camera')
+  const defaultFxTrk = firstTrackIdOf(tracks, 'effect') || defaultCamTrk
   const defaultSubTrk = firstTrackIdOf(tracks, 'subtitle')
   const defaultVoiceTrk = firstTrackIdOf(tracks, 'voice')
   const defaultBgmTrk = firstTrackIdOf(tracks, 'bgm')
 
-  const cameraClips = (Array.isArray(rec.cameraClips) ? rec.cameraClips : []).map((c) => ({
-    ...c,
-    actionType: c.actionType || ('camera' as DirectorMotionActionType),
-    trackId: c.trackId || defaultCamTrk,
-  }))
+  const cameraClips = (Array.isArray(rec.cameraClips) ? rec.cameraClips : []).map((c) => {
+    const act = c.actionType || ('camera' as DirectorMotionActionType)
+    return {
+      ...c,
+      actionType: act,
+      trackId: c.trackId || (act === 'camera' ? defaultCamTrk : defaultFxTrk),
+    }
+  })
   const subtitleClips = (Array.isArray(rec.subtitleClips) ? rec.subtitleClips : []).map((c) => ({
     ...c,
     trackId: c.trackId || defaultSubTrk,

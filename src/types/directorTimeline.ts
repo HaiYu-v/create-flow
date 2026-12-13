@@ -2,7 +2,7 @@ export type DirectorAspectRatio = '16:9' | '4:3' | '3:4' | '9:16'
 
 export type DirectorEasing = 'easeInOutCubic' | 'easeOutExpo' | 'easeInOutQuart' | 'linear'
 
-export type DirectorTrackKind = 'camera' | 'subtitle' | 'voice' | 'bgm'
+export type DirectorTrackKind = 'camera' | 'effect' | 'subtitle' | 'voice' | 'bgm'
 
 /** 镜头轨内的 5 种统一动效类型 */
 export type DirectorMotionActionType = 'camera' | 'stand' | 'enter-2d' | 'exit-2d' | 'card-anim'
