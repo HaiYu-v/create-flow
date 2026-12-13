@@ -37,6 +37,8 @@ export interface DirectorCameraClip {
   tiltY: number
   /** 兼容旧字段 */
   standCard?: boolean
+  /** card-anim 专属：对应的具体子动效标识（如 "4.1" 或动效名；"*" 或空表示整卡全部动效） */
+  animKey?: string
   /** card-anim 专属：原始动效时长（ms），块拉长/缩短时自动按 sourceDuration / durationMs 等比变速 */
   animSourceDurationMs?: number
   /** card-anim 专属：倍速（兼容旧数据） */
@@ -101,6 +103,8 @@ export interface DirectorEvaluatedFrame {
   view2D: DirectorView2DState
   /** 被显式编排了「卡片动效」的卡片独立时间（秒）；未出现在此表里的卡片默认按全局时间自动循环 */
   cardTimes: Record<string, number>
+  /** 单卡多独立动效通道时间表：cardAnimTimes[cardId][animKeyOrLabel] = localSec（"*" 表示整卡） */
+  cardAnimTimes: Record<string, Record<string, number>>
   aspectRatio: DirectorAspectRatio
   subtitle: string
   showGrid: boolean
@@ -110,6 +114,8 @@ export interface DirectorEvaluatedFrame {
 
 export interface SchemaCardSubAnim {
   id: string
+  /** 层级编号（如 "4" / "4.1"），用于独立动效通道精准匹配 */
+  level?: string
   label: string
   offsetMs: number
   durationMs: number

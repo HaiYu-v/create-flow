@@ -248,7 +248,7 @@ function stripTags(raw: unknown): string {
  */
 function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number): SchemaCardSubAnim[] {
   if (typeof code !== 'string' || !code.trim()) return []
-  type RawItem = { depth: number; label: string; explicitOffsetMs?: number; explicitDurationMs?: number }
+  type RawItem = { depth: number; level: string; label: string; explicitOffsetMs?: number; explicitDurationMs?: number }
   const animMarked: RawItem[] = []
   const fallbackRaw: RawItem[] = []
   const lines = code.split(/\r?\n/)
@@ -260,7 +260,7 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
       /^\/\/\s*@anim\s+(?:(\d+(?:\.\d+){0,2})\s+)?(.+?)(?:\s*\[(\d+(?:\.\d+)?)s?\s*([~+\-])\s*(\d+(?:\.\d+)?)s?\])?\s*$/i,
     )
     if (animMatch && animMatch[2]) {
-      const levelStr = animMatch[1] || '1'
+      const levelStr = animMatch[1] || String(animMarked.length + 1)
       const depth = Math.min(3, levelStr.split('.').length)
       const label = animMatch[2].trim()
       let explicitOffsetMs: number | undefined
@@ -278,7 +278,7 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
         }
       }
       if (label) {
-        animMarked.push({ depth, label, explicitOffsetMs, explicitDurationMs })
+        animMarked.push({ depth, level: levelStr, label, explicitOffsetMs, explicitDurationMs })
       }
       continue
     }
@@ -287,12 +287,12 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
     const numMatch = trimmed.match(/^\/\/\s*(\d+(?:\.\d+){0,2})[.、)\s:：-]+(.{2,26})$/)
     if (numMatch && numMatch[1] && numMatch[2]) {
       const depth = numMatch[1].split('.').length
-      fallbackRaw.push({ depth: Math.min(3, depth), label: numMatch[2].trim() })
+      fallbackRaw.push({ depth: Math.min(3, depth), level: numMatch[1], label: numMatch[2].trim() })
       continue
     }
     const stageMatch = trimmed.match(/^\/\/\s*(?:阶段|步骤|动效|Step|Phase)\s*\d*[:：.\s-]+(.{2,26})$/i)
     if (stageMatch && stageMatch[1]) {
-      fallbackRaw.push({ depth: 1, label: stageMatch[1].trim() })
+      fallbackRaw.push({ depth: 1, level: String(fallbackRaw.length + 1), label: stageMatch[1].trim() })
     }
   }
 
@@ -302,6 +302,7 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
   const limited = raw.slice(0, 24)
   interface TempNode {
     id: string
+    level: string
     label: string
     depth: number
     offsetMs: number
@@ -316,6 +317,7 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
   limited.forEach((item, idx) => {
     const node: TempNode = {
       id: `${cardId}-sub-${idx}`,
+      level: item.level,
       label: item.label,
       depth: item.depth,
       offsetMs: item.explicitOffsetMs ?? 0,
@@ -355,6 +357,7 @@ function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: num
 
   const stripTemp = (n: TempNode): SchemaCardSubAnim => ({
     id: n.id,
+    level: n.level,
     label: n.label,
     offsetMs: n.offsetMs,
     durationMs: n.durationMs,
@@ -693,8 +696,9 @@ export function evaluateDirectorFrameAt(
     }
   }
 
-  // ---------- 4. 卡片动效（card-anim）：按每张卡的编排块算独立局部时间 ----------
+  // ---------- 4. 卡片动效（card-anim）：同时输出整卡时间 cardTimes 与独立子动效通道 cardAnimTimes ----------
   const cardTimes: Record<string, number> = {}
+  const cardAnimTimes: Record<string, Record<string, number>> = {}
   const animClips = activeClips.filter((c) => getClipActionType(c) === 'card-anim')
   const byCard = new Map<string, DirectorCameraClip[]>()
   for (const clip of animClips) {
@@ -704,9 +708,9 @@ export function evaluateDirectorFrameAt(
     list.push(clip)
     byCard.set(cid, list)
   }
-  for (const [cid, list] of byCard.entries()) {
-    // 默认首帧待机；按片段块宽自动拉伸/压缩源动效时长（拉长变慢、缩短变快）
-    let cardSec = (list[0].animOffsetMs ?? 0) / 1000
+
+  const evalClipListSec = (list: DirectorCameraClip[]): number => {
+    let sec = (list[0].animOffsetMs ?? 0) / 1000
     for (const clip of list) {
       const offsetSec = (clip.animOffsetMs ?? 0) / 1000
       const clipDurMs = Math.max(1, clip.durationMs)
@@ -714,20 +718,40 @@ export function evaluateDirectorFrameAt(
         typeof clip.animSourceDurationMs === 'number' && clip.animSourceDurationMs > 0
           ? clip.animSourceDurationMs / 1000
           : (clipDurMs / 1000) * (clip.animSpeed ?? 1)
-      if (timeMs < clip.startMs) {
-        break
-      }
+      if (timeMs < clip.startMs) break
       const endMs = clip.startMs + clipDurMs
       if (timeMs < endMs) {
         const progress = Math.max(0, Math.min(1, (timeMs - clip.startMs) / clipDurMs))
-        cardSec = offsetSec + progress * sourceDurSec
+        sec = offsetSec + progress * sourceDurSec
         break
       } else {
-        // 播完后精准定格在该动效段的末帧
-        cardSec = offsetSec + sourceDurSec
+        sec = offsetSec + sourceDurSec
       }
     }
-    cardTimes[cid] = Math.max(0, cardSec)
+    return Math.max(0, sec)
+  }
+
+  for (const [cid, list] of byCard.entries()) {
+    cardTimes[cid] = evalClipListSec(list)
+    // 按子动效 key（animKey / label）分别计算独立通道时间
+    const channelMap: Record<string, number> = {}
+    const byKey = new Map<string, DirectorCameraClip[]>()
+    for (const clip of list) {
+      const k = (clip.animKey || '').trim() || (clip.label?.startsWith('完整动效') ? '*' : clip.label?.trim() || '*')
+      const arr = byKey.get(k) ?? []
+      arr.push(clip)
+      byKey.set(k, arr)
+    }
+    for (const [k, kList] of byKey.entries()) {
+      const sec = evalClipListSec(kList)
+      channelMap[k] = sec
+      // 同时以 label 写入别名，方便源码按 level 或 label 双向匹配
+      const lbl = kList[0]?.label?.trim()
+      if (lbl && lbl !== k && !lbl.startsWith('完整动效')) {
+        channelMap[lbl] = sec
+      }
+    }
+    cardAnimTimes[cid] = channelMap
   }
 
   // ---------- 5. 多轨字幕 ----------
@@ -749,6 +773,7 @@ export function evaluateDirectorFrameAt(
     standCellId,
     view2D,
     cardTimes,
+    cardAnimTimes,
     aspectRatio: timeline.aspectRatio,
     subtitle: activeSubs.map((s) => s.text).filter(Boolean).join('\n'),
     showGrid: timeline.showGrid,

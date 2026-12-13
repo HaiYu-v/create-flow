@@ -132,6 +132,7 @@ interface PaletteDragItem {
   label: string
   targetTrackKind: 'camera' | 'effect'
   durationMs: number
+  animKey?: string
   animOffsetMs?: number
 }
 const paletteDrag = ref<{
@@ -192,6 +193,7 @@ function buildSubAnimDragItem(cardId: string, sub: SchemaCardSubAnim): PaletteDr
     label: sub.label,
     targetTrackKind: 'effect',
     durationMs: snapMsToFrame(sub.durationMs, fps),
+    animKey: sub.level || sub.label,
     animOffsetMs: snapMsToFrame(sub.offsetMs, fps),
   }
 }
@@ -235,6 +237,7 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
     label: `完整动效 · ${shortTitle}`,
     targetTrackKind: 'effect',
     durationMs: snapMsToFrame(card.durationMs || frameToMs(fps * 3, fps), fps),
+    animKey: '*',
     animOffsetMs: 0,
   }
   return { moveAndModeActions, fullAnimAction }
@@ -286,6 +289,7 @@ function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desire
     userScale: item.targetCellId === 'overview' ? 0.68 : 1.35,
     tiltX: item.targetCellId === 'overview' ? 32 : 26,
     tiltY: 0,
+    animKey: item.animKey,
     animSourceDurationMs: item.durationMs,
     animSpeed: 1,
     animOffsetMs: item.animOffsetMs ?? 0,

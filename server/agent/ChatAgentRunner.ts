@@ -500,7 +500,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
 
       tools.annotate_card_animations = tool({
         description:
-          '在指定卡片源码的对应行上方插入标准动效标注注释（// @anim <层级> <名称> [开始s~结束s]），不改动原有代码逻辑。下游「3D 镜头编排」会自动解析这些标注并生成可拖拽的 4~5 级动效树。',
+          '在指定卡片源码的动画执行语句上方插入标准动效标注注释（// @anim <层级> <名称> [开始s+时长s]），不改动原有代码逻辑。注意：对于 Three.js 3D 卡，请把 @anim 标注放在 return (t, dt) => { ... } 内部各独立动画语句上方（不要标在静态创建 Mesh 处），这样编排某一个动效时就能单独播放该动效而不影响其他动效；对于 Motion Canvas 网页卡，放在对应 yield* 语句上方。',
         inputSchema: z.object({
           cardId: z.string().describe('目标卡片 ID'),
           replaceExisting: z
