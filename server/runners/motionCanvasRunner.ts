@@ -675,10 +675,15 @@ async function boot() {
     0,
   );
 
-  // 响应 3D 导演时间轴发来的逐帧定帧指令（支持单卡独立编排与 60fps 导出同步）
+  // 响应 3D 导演时间轴发来的逐帧定帧与恢复自由播放指令
   window.addEventListener('message', (ev: MessageEvent) => {
     const d = ev.data as any;
-    if (!d || typeof d !== 'object' || d.type !== 'cf:mc-seek') return;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'cf:mc-resume') {
+      player.togglePlayback(true);
+      return;
+    }
+    if (d.type !== 'cf:mc-seek') return;
     const tSec = Math.max(0, Number(d.timeSec) || 0);
     const totalF = Math.max(1, (player as any).playback?.duration || Math.round(CONFIG.fps * 4));
     const targetF = Math.floor(tSec * CONFIG.fps) % totalF;
