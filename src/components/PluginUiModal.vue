@@ -94,7 +94,9 @@ async function handleWindowMessage(event: MessageEvent) {
         typeof data.schema === 'string' ? data.schema : JSON.stringify(data.schema, null, 2)
     }
     emit('save-outputs', nextOutputs)
-    toast.push('success', '已保存到画布节点', props.title)
+    if (!data.silent) {
+      toast.push('success', '已保存到画布节点', props.title)
+    }
     return
   }
 

@@ -173,7 +173,9 @@ async function handleInlineMessage(event: MessageEvent) {
         typeof msg.schema === 'string' ? msg.schema : JSON.stringify(msg.schema, null, 2)
     }
     handleSaveOutputs(nextOutputs)
-    toast.push('success', '已保存到画布节点', props.data.title)
+    if (!msg.silent) {
+      toast.push('success', '已保存到画布节点', props.data.title)
+    }
     return
   }
 
