@@ -33,56 +33,136 @@ export default makeScene2D(function* (view) {
   yield* waitFor(2.2);
 });`
 
-export const DEFAULT_THREE_CARD_CODE = `// 已自动注入: THREE, scene, camera, width, height（并自带三点摄影棚灯光与透明背景）
+export const DEFAULT_THREE_CARD_CODE = `// 精致 3D 立体阶梯对比台（带圆角倒角柱体、顶面高清数值贴图、柔和光点与磨砂底座）
 const root = new THREE.Group();
 scene.add(root);
 
-// 科技感环形底座
-const ring = new THREE.Mesh(
-  new THREE.RingGeometry(2.15, 2.35, 48),
-  new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
-);
-ring.rotation.x = -Math.PI / 2;
-ring.position.y = -0.02;
-root.add(ring);
+// 工具：生成带圆角的矩形 Shape
+function roundedRectShape(w, d, r) {
+  const s = new THREE.Shape();
+  const hw = w / 2, hd = d / 2;
+  s.moveTo(-hw + r, -hd);
+  s.lineTo(hw - r, -hd);
+  s.quadraticCurveTo(hw, -hd, hw, -hd + r);
+  s.lineTo(hw, hd - r);
+  s.quadraticCurveTo(hw, hd, hw - r, hd);
+  s.lineTo(-hw + r, hd);
+  s.quadraticCurveTo(-hw, hd, -hw, hd - r);
+  s.lineTo(-hw, -hd + r);
+  s.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+  return s;
+}
 
-// 三根立体对比柱
-const bars = [
-  { x: -1.45, h: 1.1, color: 0x334155 },
-  { x: 0, h: 1.85, color: 0x3b82f6 },
-  { x: 1.45, h: 2.65, color: 0x10b981 },
+// 工具：生成柱顶高清数值 + 标签 CanvasTexture
+function makeTopLabelTexture(valueText, labelText, bgHex) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(14, 14, 228, 228);
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(20, 20, 216, 216);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 74px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(valueText, 128, 108);
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.font = '700 32px system-ui, -apple-system, sans-serif';
+  ctx.fillText(labelText, 128, 178);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// 1. 浅色圆角展示底座台面（稳贴地面 y=0）
+const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(4.8, 2.3, 0.28), {
+  depth: 0.12,
+  bevelEnabled: true,
+  bevelThickness: 0.04,
+  bevelSize: 0.04,
+  bevelSegments: 4,
+});
+baseGeo.rotateX(-Math.PI / 2);
+const baseMesh = new THREE.Mesh(
+  baseGeo,
+  new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55, metalness: 0.08 })
+);
+baseMesh.position.y = -0.14;
+root.add(baseMesh);
+
+// 2. 三根圆角倒角立体对比柱 + 顶面高清数值牌
+const specs = [
+  { x: -1.45, h: 0.72, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
+  { x: 0, h: 1.48, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
+  { x: 1.45, h: 2.28, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
 ];
 
-const meshes = bars.map((b) => {
-  const geo = new THREE.BoxGeometry(0.88, b.h, 0.88);
-  const mat = new THREE.MeshStandardMaterial({
-    color: b.color,
-    roughness: 0.25,
-    metalness: 0.2,
+const pillarShape = roundedRectShape(0.92, 0.92, 0.16);
+const capMeshes = [];
+
+specs.forEach((sp) => {
+  const geo = new THREE.ExtrudeGeometry(pillarShape, {
+    depth: sp.h,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.05,
+    bevelSegments: 4,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(b.x, b.h / 2, 0);
-  root.add(mesh);
-  return { mesh, baseH: b.h };
+  geo.rotateX(-Math.PI / 2);
+  const body = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({
+      color: sp.bodyHex,
+      roughness: 0.28,
+      metalness: 0.18,
+    })
+  );
+  body.position.set(sp.x, 0.02, 0);
+  root.add(body);
+
+  // 顶面数值贴图平面（略高于倒角顶面，0° 俯视到 50° 斜视皆清晰可读）
+  const cap = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.84, 0.84),
+    new THREE.MeshBasicMaterial({ map: makeTopLabelTexture(sp.val, sp.label, sp.topHex) })
+  );
+  cap.rotation.x = -Math.PI / 2;
+  cap.position.set(sp.x, sp.h + 0.085, 0);
+  root.add(cap);
+  capMeshes.push(cap);
 });
 
-// 悬浮光环
-const torus = new THREE.Mesh(
-  new THREE.TorusGeometry(0.42, 0.06, 16, 40),
-  new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x059669, emissiveIntensity: 0.6, roughness: 0.2 })
-);
-torus.position.set(1.45, 3.15, 0);
-root.add(torus);
+// 3. 克制的上升微光粒子（环绕最高柱，增加活力和空间纵深）
+const particleGroup = new THREE.Group();
+const dots = [];
+for (let i = 0; i < 10; i++) {
+  const dot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.042, 12, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.75,
+    })
+  );
+  const angle = (i / 10) * Math.PI * 2;
+  const r = 0.68 + (i % 3) * 0.14;
+  dot.position.set(1.45 + Math.cos(angle) * r, 0.3 + (i % 5) * 0.45, Math.sin(angle) * r);
+  particleGroup.add(dot);
+  dots.push({ mesh: dot, angle, r, phase: i * 0.63 });
+}
+root.add(particleGroup);
 
 return (t) => {
-  root.rotation.y = Math.sin(t * 0.55) * 0.32;
-  torus.rotation.x = t * 1.4;
-  torus.rotation.y = t * 0.9;
-  torus.position.y = 3.15 + Math.sin(t * 2.2) * 0.12;
-  meshes.forEach((m, i) => {
-    const pulse = 1 + Math.sin(t * 1.8 + i * 0.9) * 0.03;
-    m.mesh.scale.y = pulse;
-    m.mesh.position.y = (m.baseH * pulse) / 2;
+  root.rotation.y = Math.sin(t * 0.35) * 0.12;
+  dots.forEach((d) => {
+    const prog = ((t * 0.42 + d.phase) % 2.4) / 2.4;
+    const a = d.angle + t * 0.45;
+    d.mesh.position.set(1.45 + Math.cos(a) * d.r, 0.25 + prog * 2.35, Math.sin(a) * d.r);
+    d.mesh.material.opacity = Math.sin(prog * Math.PI) * 0.85;
   });
 };`
 
