@@ -358,27 +358,8 @@ export class ChatAgentRunner extends ReactAgentRunner {
           chapterId: z.string().describe('所属章节 ID（需在 chapters 中存在）'),
           position: z.enum(['top', 'bottom']).default('top').describe('放在该章的上盒子 top 还是下盒子 bottom'),
           kind: z.enum(['web', '3d']).describe('web=Motion Canvas 2D 网页卡；3d=Three.js 3D 立体卡'),
-          title: z.string().describe('卡片上区标题'),
-          conclusion: z.string().optional().describe('卡片下区结论说明'),
-          topSlot: z
-            .object({
-              mode: z.enum(['text', 'html']).default('text'),
-              text: z.string().optional(),
-              accent: z.enum(['dark', 'emerald']).optional(),
-              size: z.enum(['md', 'sm']).optional(),
-              html: z.string().optional(),
-            })
-            .optional()
-            .describe('上区详细配置：可配置文本配色(dark/emerald)、字号(md/sm)或自定义 HTML'),
-          bottomSlot: z
-            .object({
-              mode: z.enum(['text', 'html']).default('text'),
-              text: z.string().optional(),
-              accent: z.enum(['dark', 'emerald']).optional(),
-              html: z.string().optional(),
-            })
-            .optional()
-            .describe('下区详细配置：可配置文本配色(dark/emerald)或自定义 HTML'),
+          title: z.string().describe('卡片上区内容（支持纯文本或直接写 HTML）'),
+          conclusion: z.string().optional().describe('卡片下区内容（支持纯文本或直接写 HTML，留空不显示）'),
           motionCanvasCode: z.string().optional().describe('当 kind="web" 时：完整 Motion Canvas 2D 代码'),
           durationSec: z.number().optional().describe('当 kind="web" 时：循环时长（秒），默认 4'),
           darkFrame: z.boolean().optional().describe('当 kind="web" 时：是否深色外壳，默认 true'),
@@ -452,8 +433,6 @@ export class ChatAgentRunner extends ReactAgentRunner {
             kind: input.kind,
             title: input.title.trim(),
             conclusion: input.conclusion ?? prev?.conclusion ?? '',
-            topSlot: input.topSlot ?? prev?.topSlot,
-            bottomSlot: input.bottomSlot ?? prev?.bottomSlot,
             motionCanvasCode: input.motionCanvasCode ?? prev?.motionCanvasCode ?? '',
             durationSec: input.durationSec ?? prev?.durationSec ?? 4,
             darkFrame: input.darkFrame ?? prev?.darkFrame ?? true,
@@ -2021,7 +2000,7 @@ export default makeScene2D(function* (view) {
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
             '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状。',
             '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让底座乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
-            '- **上区 / 下区槽位配置**：每张卡片都支持 `topSlot`（上区标题/徽标）与 `bottomSlot`（下区结论/指标），可用 `mode: "text"`（支持 `accent: "dark" | "emerald"`、`size: "md" | "sm"`）或 `mode: "html"` 自定义富文本 HTML。',
+            '- **上区 / 下区内容**：`title`（上区）和 `conclusion`（下区）均支持直接写纯文本或 HTML，系统会自动识别并渲染。',
             '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
             cl.prompt?.trim() ? `### 已连入的生成要求\n\n${cl.prompt.trim()}` : '',
             cl.script?.trim() ? `### 已连入的原始文案/大纲\n\n${cl.script.trim()}` : '',

@@ -4,6 +4,7 @@ import {
   ArrowDownUp,
   Box,
   Code2,
+  Eye,
   Film,
   Lock,
   Plus,
@@ -28,8 +29,6 @@ import type {
   CardListItem,
   CardListKind,
   CardListWorkspaceData,
-  CardSlotAccent,
-  CardSlotMode,
 } from '@/types/cardList'
 import type { GraphNodeData } from '@/types/graph'
 import {
@@ -80,19 +79,65 @@ const editorOpen = ref(false)
 const editingCardId = ref('')
 const draftTitle = ref('')
 const draftConclusion = ref('')
-const draftTopMode = ref<CardSlotMode>('text')
-const draftTopAccent = ref<CardSlotAccent>('dark')
-const draftTopSize = ref<'md' | 'sm'>('md')
-const draftTopHtml = ref('')
-const draftBottomMode = ref<CardSlotMode>('text')
-const draftBottomAccent = ref<CardSlotAccent>('dark')
-const draftBottomHtml = ref('')
 const draftKind = ref<CardListKind>('web')
 const draftPosition = ref<CardBoardPosition>('top')
 const draftMotionCode = ref('')
 const draftDurationSec = ref(4)
 const draftDarkFrame = ref(true)
 const draftThreeCode = ref('')
+const draftHtmlUrl = ref('')
+const compilingPreview = ref(false)
+
+// 独立预览弹窗
+const previewModalOpen = ref(false)
+const previewCard = ref<CardListItem | null>(null)
+
+function isHtmlText(raw?: string): boolean {
+  return Boolean(raw && /<[a-z][\s\S]*>/i.test(raw))
+}
+
+function stripHtmlTags(raw?: string): string {
+  return (raw || '').replace(/<[^>]+>/g, '').trim()
+}
+
+function openCardPreview(card: CardListItem) {
+  previewCard.value = card
+  previewModalOpen.value = true
+}
+
+async function compileDraftWebPreview() {
+  if (draftKind.value !== 'web' || !draftMotionCode.value.trim()) return
+  compilingPreview.value = true
+  try {
+    const res = await fetch(`${cleanBaseUrl(settings.normalizedUrl)}/api/motion-canvas/bundle-html`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: stripHtmlTags(draftTitle.value) || '网页卡预览',
+        width: 1280,
+        height: 720,
+        fps: 30,
+        cardMode: true,
+        scenes: [
+          {
+            id: editingCardId.value || 'draft',
+            name: stripHtmlTags(draftTitle.value) || 'draft',
+            shotType: 'canvas',
+            code: draftMotionCode.value,
+            durationSec: draftDurationSec.value || 4,
+          },
+        ],
+      }),
+    })
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
+    if (!res.ok || !data.url) throw new Error(data.error || `编译失败 (${res.status})`)
+    draftHtmlUrl.value = data.url
+  } catch (err) {
+    toast.push('error', '编译预览失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    compilingPreview.value = false
+  }
+}
 
 let internalSyncing = false
 
@@ -294,21 +339,15 @@ function removeCard(cardId: string) {
 
 function openCardEditor(card: CardListItem) {
   editingCardId.value = card.id
-  draftTitle.value = card.topSlot?.text ?? card.title
-  draftConclusion.value = card.bottomSlot?.text ?? card.conclusion ?? ''
-  draftTopMode.value = card.topSlot?.mode === 'html' ? 'html' : 'text'
-  draftTopAccent.value = card.topSlot?.accent === 'emerald' ? 'emerald' : 'dark'
-  draftTopSize.value = card.topSlot?.size === 'sm' ? 'sm' : 'md'
-  draftTopHtml.value = card.topSlot?.html || ''
-  draftBottomMode.value = card.bottomSlot?.mode === 'html' ? 'html' : 'text'
-  draftBottomAccent.value = card.bottomSlot?.accent === 'emerald' ? 'emerald' : 'dark'
-  draftBottomHtml.value = card.bottomSlot?.html || ''
+  draftTitle.value = card.title || ''
+  draftConclusion.value = card.conclusion || ''
   draftKind.value = card.kind
   draftPosition.value = card.position
   draftMotionCode.value = card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE
   draftDurationSec.value = card.durationSec || 4
   draftDarkFrame.value = card.darkFrame !== false
   draftThreeCode.value = card.threeCode || DEFAULT_THREE_CARD_CODE
+  draftHtmlUrl.value = card.htmlUrl || ''
   editorOpen.value = true
 }
 
@@ -382,25 +421,12 @@ async function saveCardEditor() {
             ...c,
             title: draftTitle.value.trim() || '未命名卡片',
             conclusion: draftConclusion.value.trim(),
-            topSlot: {
-              mode: draftTopMode.value,
-              text: draftTitle.value.trim(),
-              accent: draftTopAccent.value,
-              size: draftTopSize.value,
-              html: draftTopHtml.value.trim(),
-            },
-            bottomSlot: {
-              mode: draftBottomMode.value,
-              text: draftConclusion.value.trim(),
-              accent: draftBottomAccent.value,
-              html: draftBottomHtml.value.trim(),
-            },
             kind: draftKind.value,
             position: draftPosition.value,
             motionCanvasCode: draftKind.value === 'web' ? draftMotionCode.value : c.motionCanvasCode,
             durationSec: draftDurationSec.value || 4,
             darkFrame: draftDarkFrame.value,
-            htmlUrl: codeChanged ? '' : c.htmlUrl,
+            htmlUrl: draftHtmlUrl.value || (codeChanged ? '' : c.htmlUrl),
             threeCode: draftKind.value === '3d' ? draftThreeCode.value : c.threeCode,
           }
         : c,
@@ -585,10 +611,13 @@ async function saveCardEditor() {
 
                 <!-- 卡片标题与操作 -->
                 <div class="flex items-center justify-between gap-1">
-                  <span class="truncate text-[11px] font-medium text-ui-100" :title="card.title">
-                    {{ card.title }}
+                  <span class="truncate text-[11px] font-medium text-ui-100" :title="stripHtmlTags(card.title)">
+                    {{ stripHtmlTags(card.title) || '未命名卡片' }}
                   </span>
                   <div class="flex shrink-0 items-center gap-0.5">
+                    <a-button size="small" type="text" title="预览整张卡片" @click="openCardPreview(card)">
+                      <Eye :size="11" />
+                    </a-button>
                     <a-button size="small" type="text" title="编辑代码与内容" @click="openCardEditor(card)">
                       <Code2 :size="11" />
                     </a-button>
@@ -656,10 +685,13 @@ async function saveCardEditor() {
                 </div>
 
                 <div class="flex items-center justify-between gap-1">
-                  <span class="truncate text-[11px] font-medium text-ui-100" :title="card.title">
-                    {{ card.title }}
+                  <span class="truncate text-[11px] font-medium text-ui-100" :title="stripHtmlTags(card.title)">
+                    {{ stripHtmlTags(card.title) || '未命名卡片' }}
                   </span>
                   <div class="flex shrink-0 items-center gap-0.5">
+                    <a-button size="small" type="text" title="预览整张卡片" @click="openCardPreview(card)">
+                      <Eye :size="11" />
+                    </a-button>
                     <a-button size="small" type="text" title="编辑代码与内容" @click="openCardEditor(card)">
                       <Code2 :size="11" />
                     </a-button>
@@ -683,123 +715,163 @@ async function saveCardEditor() {
     </template>
   </BaseNode>
 
-  <!-- 单卡代码与属性编辑弹窗 -->
+  <!-- 单卡代码与属性编辑弹窗（左编辑 + 右实时预览，无冗余预选项） -->
   <a-modal
     v-model:open="editorOpen"
-    :width="760"
+    :width="980"
     title="编辑卡片"
     centered
     ok-text="保存并同步"
     cancel-text="取消"
     @ok="saveCardEditor"
   >
-    <div class="flex flex-col gap-3 pt-1">
-      <!-- 上区配置（标题 / 自定义 HTML） -->
-      <div class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span class="font-medium text-ui-200">上区配置</span>
-          <div class="flex items-center gap-2">
-            <a-radio-group v-model:value="draftTopMode" size="small">
-              <a-radio-button value="text">文本</a-radio-button>
-              <a-radio-button value="html">HTML</a-radio-button>
-            </a-radio-group>
-            <template v-if="draftTopMode === 'text'">
-              <a-radio-group v-model:value="draftTopAccent" size="small">
-                <a-radio-button value="dark">深色</a-radio-button>
-                <a-radio-button value="emerald">翡翠绿</a-radio-button>
-              </a-radio-group>
-              <a-radio-group v-model:value="draftTopSize" size="small">
-                <a-radio-button value="md">标准</a-radio-button>
-                <a-radio-button value="sm">小号</a-radio-button>
-              </a-radio-group>
-            </template>
-          </div>
-        </div>
-        <a-input
-          v-if="draftTopMode === 'text'"
+    <div class="grid grid-cols-[minmax(0,1fr)_360px] gap-4 pt-1">
+      <!-- 左侧：编辑区 -->
+      <div class="flex min-w-0 flex-col gap-2.5">
+        <a-textarea
           v-model:value="draftTitle"
-          placeholder="卡片上区标题"
-        />
-        <a-textarea
-          v-else
-          v-model:value="draftTopHtml"
           :rows="2"
-          class="mono text-[11.5px]"
-          placeholder="输入上区自定义 HTML（可写徽标、编号、彩色高亮等）"
+          class="mono text-[12px]"
+          placeholder="上区内容（可直接写文字或 HTML）"
         />
-      </div>
 
-      <!-- 下区配置（结论 / 自定义 HTML） -->
-      <div class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span class="font-medium text-ui-200">下区配置</span>
-          <div class="flex items-center gap-2">
-            <a-radio-group v-model:value="draftBottomMode" size="small">
-              <a-radio-button value="text">文本</a-radio-button>
-              <a-radio-button value="html">HTML</a-radio-button>
-            </a-radio-group>
-            <a-radio-group v-if="draftBottomMode === 'text'" v-model:value="draftBottomAccent" size="small">
-              <a-radio-button value="dark">深色</a-radio-button>
-              <a-radio-button value="emerald">翡翠绿</a-radio-button>
-            </a-radio-group>
-          </div>
+        <div class="flex flex-wrap items-center gap-2.5 text-[12px]">
+          <a-radio-group v-model:value="draftKind" size="small" button-style="solid">
+            <a-radio-button value="web">网页卡（Motion Canvas）</a-radio-button>
+            <a-radio-button value="3d">3D 卡（Three.js）</a-radio-button>
+          </a-radio-group>
+
+          <a-radio-group v-model:value="draftPosition" size="small">
+            <a-radio-button value="top">上盒子</a-radio-button>
+            <a-radio-button value="bottom">下盒子</a-radio-button>
+          </a-radio-group>
+
+          <template v-if="draftKind === 'web'">
+            <label class="flex items-center gap-1.5">
+              <span>时长(s)</span>
+              <a-input-number v-model:value="draftDurationSec" size="small" :min="1" :max="60" class="w-16" />
+            </label>
+            <label class="flex items-center gap-1.5">
+              <a-switch v-model:checked="draftDarkFrame" size="small" />
+              <span>深色外壳</span>
+            </label>
+            <a-button size="small" :loading="compilingPreview" @click="compileDraftWebPreview">
+              <Sparkles v-if="!compilingPreview" :size="11" />
+              <span>编译预览</span>
+            </a-button>
+          </template>
         </div>
-        <a-input
-          v-if="draftBottomMode === 'text'"
-          v-model:value="draftConclusion"
-          placeholder="卡片下区结论说明（留空则不显示下区）"
-        />
+
         <a-textarea
-          v-else
-          v-model:value="draftBottomHtml"
-          :rows="2"
-          class="mono text-[11.5px]"
-          placeholder="输入下区自定义 HTML（可写指标对比、高亮结论、标签等）"
-        />
-      </div>
-
-      <div class="flex flex-wrap items-center gap-3 text-[12px]">
-        <a-radio-group v-model:value="draftKind" size="small" button-style="solid">
-          <a-radio-button value="web">网页卡（Motion Canvas）</a-radio-button>
-          <a-radio-button value="3d">3D 卡（Three.js）</a-radio-button>
-        </a-radio-group>
-
-        <a-radio-group v-model:value="draftPosition" size="small">
-          <a-radio-button value="top">上盒子</a-radio-button>
-          <a-radio-button value="bottom">下盒子</a-radio-button>
-        </a-radio-group>
-
-        <template v-if="draftKind === 'web'">
-          <label class="flex items-center gap-1.5">
-            <span>时长(s)</span>
-            <a-input-number v-model:value="draftDurationSec" size="small" :min="1" :max="60" class="w-16" />
-          </label>
-          <label class="flex items-center gap-1.5">
-            <a-switch v-model:checked="draftDarkFrame" size="small" />
-            <span>深色外壳</span>
-          </label>
-        </template>
-      </div>
-
-      <!-- Motion Canvas 代码 -->
-      <template v-if="draftKind === 'web'">
-        <a-textarea
+          v-if="draftKind === 'web'"
           v-model:value="draftMotionCode"
-          :rows="14"
+          :rows="11"
           class="mono text-[12px]"
           placeholder="输入 Motion Canvas 2D 场景代码..."
         />
-      </template>
-
-      <!-- Three.js 3D 场景代码 -->
-      <template v-else>
         <a-textarea
+          v-else
           v-model:value="draftThreeCode"
-          :rows="14"
+          :rows="11"
           class="mono text-[12px]"
-          placeholder="输入 Three.js 场景代码（已自动注入 THREE, scene, camera, width, height，可 return (t, dt) => {}）..."
+          placeholder="输入 Three.js 场景代码（XY 为平面，+Z 为高度）..."
         />
-      </template>
+
+        <a-textarea
+          v-model:value="draftConclusion"
+          :rows="2"
+          class="mono text-[12px]"
+          placeholder="下区内容（可直接写文字或 HTML，留空不显示）"
+        />
+      </div>
+
+      <!-- 右侧：4:3 完整卡片实时预览（上区 + 中区 + 下区） -->
+      <div class="flex flex-col gap-2">
+        <span class="text-[11px] font-medium text-ui-400">卡片实时预览</span>
+        <div class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-2xl bg-white p-3 text-slate-900 shadow-sm">
+          <!-- 上区预览 -->
+          <div class="flex items-center overflow-hidden">
+            <div v-if="isHtmlText(draftTitle)" class="w-full" v-html="draftTitle" />
+            <div v-else class="truncate text-[14px] font-extrabold text-slate-900">
+              {{ draftTitle }}
+            </div>
+          </div>
+
+          <!-- 中区预览 -->
+          <div class="relative h-full w-full overflow-hidden rounded-xl bg-slate-100">
+            <iframe
+              v-if="draftKind === 'web' && draftHtmlUrl"
+              :src="resolveMediaFullUrl(draftHtmlUrl)"
+              class="h-full w-full border-0"
+            />
+            <div
+              v-else-if="draftKind === 'web'"
+              class="flex h-full w-full items-center justify-center text-[11px] text-slate-400"
+            >
+              点击「编译预览」查看 Motion Canvas 动效
+            </div>
+            <ThreeCardThumb
+              v-else
+              :code="draftThreeCode || DEFAULT_THREE_CARD_CODE"
+            />
+          </div>
+
+          <!-- 下区预览 -->
+          <div class="flex items-center justify-center overflow-hidden">
+            <div v-if="isHtmlText(draftConclusion)" class="w-full text-center" v-html="draftConclusion" />
+            <div v-else class="truncate text-[13px] font-bold text-slate-800">
+              {{ draftConclusion }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </a-modal>
+
+  <!-- 卡片大图预览弹窗 -->
+  <a-modal
+    v-model:open="previewModalOpen"
+    :width="680"
+    :title="stripHtmlTags(previewCard?.title) || '卡片预览'"
+    centered
+    :footer="null"
+    :destroy-on-close="true"
+  >
+    <div
+      v-if="previewCard"
+      class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-2xl bg-white p-4 text-slate-900"
+    >
+      <div class="flex items-center overflow-hidden">
+        <div v-if="isHtmlText(previewCard.title)" class="w-full" v-html="previewCard.title" />
+        <div v-else class="truncate text-[18px] font-extrabold text-slate-900">
+          {{ previewCard.title }}
+        </div>
+      </div>
+
+      <div class="relative h-full w-full overflow-hidden rounded-xl bg-slate-100">
+        <iframe
+          v-if="previewCard.kind === 'web' && previewCard.htmlUrl"
+          :src="resolveMediaFullUrl(previewCard.htmlUrl)"
+          class="h-full w-full border-0"
+        />
+        <div
+          v-else-if="previewCard.kind === 'web'"
+          class="flex h-full w-full items-center justify-center text-[12px] text-slate-400"
+        >
+          请先编译网页卡
+        </div>
+        <ThreeCardThumb
+          v-else
+          :code="previewCard.threeCode || DEFAULT_THREE_CARD_CODE"
+        />
+      </div>
+
+      <div class="flex items-center justify-center overflow-hidden">
+        <div v-if="isHtmlText(previewCard.conclusion)" class="w-full text-center" v-html="previewCard.conclusion" />
+        <div v-else class="truncate text-[16px] font-bold text-slate-800">
+          {{ previewCard.conclusion }}
+        </div>
+      </div>
     </div>
   </a-modal>
 </template>

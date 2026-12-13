@@ -1,4 +1,4 @@
-import type { CardChapterItem, CardListItem, CardListWorkspaceData, CardSlotConfig } from '@/types/cardList'
+import type { CardChapterItem, CardListItem, CardListWorkspaceData } from '@/types/cardList'
 
 export const DEFAULT_MOTION_CANVAS_CARD_CODE = `import { makeScene2D, Rect, Txt } from '@motion-canvas/2d';
 import { createRef, easeOutCubic, waitFor } from '@motion-canvas/core';
@@ -163,16 +163,20 @@ export function createDefaultCardListData(): CardListWorkspaceData {
   }
 }
 
-function normalizeSlotConfig(raw: unknown): CardSlotConfig | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const r = raw as Record<string, unknown>
-  const mode = r.mode === 'html' ? 'html' : 'text'
+function looksLikeHtml(raw: string): boolean {
+  return /<[a-z][\s\S]*>/i.test(raw)
+}
+
+function buildSlotOutput(raw: string, componentName: 'SlotTitle' | 'SlotConclusion') {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (looksLikeHtml(trimmed)) {
+    return { mode: 'html', html: trimmed }
+  }
   return {
-    mode,
-    text: typeof r.text === 'string' ? r.text : undefined,
-    accent: r.accent === 'emerald' ? 'emerald' : 'dark',
-    size: r.size === 'sm' ? 'sm' : 'md',
-    html: typeof r.html === 'string' ? r.html : undefined,
+    mode: 'component',
+    componentName,
+    componentProps: { text: trimmed },
   }
 }
 
@@ -199,10 +203,16 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
               : fallbackChapterId,
             position: item.position === 'bottom' ? 'bottom' : 'top',
             kind: item.kind === '3d' ? '3d' : 'web',
-            title: String(item.title || `卡片 ${idx + 1}`),
-            conclusion: typeof item.conclusion === 'string' ? item.conclusion : '',
-            topSlot: normalizeSlotConfig(item.topSlot),
-            bottomSlot: normalizeSlotConfig(item.bottomSlot),
+            title: String(
+              (item.topSlot?.mode === 'html' ? item.topSlot.html : item.topSlot?.text) ||
+                item.title ||
+                `卡片 ${idx + 1}`,
+            ),
+            conclusion: String(
+              (item.bottomSlot?.mode === 'html' ? item.bottomSlot.html : item.bottomSlot?.text) ??
+                item.conclusion ??
+                '',
+            ),
             motionCanvasCode: typeof item.motionCanvasCode === 'string' ? item.motionCanvasCode : '',
             durationSec: typeof item.durationSec === 'number' && item.durationSec > 0 ? item.durationSec : 4,
             darkFrame: item.darkFrame !== false,
@@ -243,36 +253,8 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
       columns: slice.length === 3 ? 3 : 2,
       showMiddleDivider: slice.length === 2,
       cells: slice.map((card) => {
-        const topCfg = card.topSlot
-        const topSlot =
-          topCfg?.mode === 'html' && topCfg.html?.trim()
-            ? { mode: 'html', html: topCfg.html.trim() }
-            : (topCfg?.text ?? card.title)?.trim()
-              ? {
-                  mode: 'component',
-                  componentName: 'SlotTitle',
-                  componentProps: {
-                    text: (topCfg?.text ?? card.title).trim(),
-                    accent: topCfg?.accent === 'emerald' ? 'emerald' : 'dark',
-                    size: topCfg?.size === 'sm' ? 'sm' : 'md',
-                  },
-                }
-              : undefined
-
-        const bottomCfg = card.bottomSlot
-        const bottomSlot =
-          bottomCfg?.mode === 'html' && bottomCfg.html?.trim()
-            ? { mode: 'html', html: bottomCfg.html.trim() }
-            : (bottomCfg?.text ?? card.conclusion ?? '').trim()
-              ? {
-                  mode: 'component',
-                  componentName: 'SlotConclusion',
-                  componentProps: {
-                    text: (bottomCfg?.text ?? card.conclusion ?? '').trim(),
-                    accent: bottomCfg?.accent === 'emerald' ? 'emerald' : 'dark',
-                  },
-                }
-              : undefined
+        const topSlot = buildSlotOutput(card.title || '', 'SlotTitle')
+        const bottomSlot = buildSlotOutput(card.conclusion || '', 'SlotConclusion')
 
         if (card.kind === '3d') {
           return {
