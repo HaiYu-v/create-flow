@@ -58,8 +58,11 @@ function renderFrame(dt: number) {
   if (!canvas || !scene || !camera) return
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const w = Math.max(160, Math.round(canvas.clientWidth || 240))
-  const h = Math.max(90, Math.round(canvas.clientHeight || 135))
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const cssW = Math.max(160, Math.round(canvas.clientWidth || 240))
+  const cssH = Math.max(90, Math.round(canvas.clientHeight || 135))
+  const w = Math.round(cssW * dpr)
+  const h = Math.round(cssH * dpr)
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w
     canvas.height = h
@@ -67,7 +70,7 @@ function renderFrame(dt: number) {
   const renderer = getSharedRenderer()
   renderer.setPixelRatio(1)
   renderer.setSize(w, h, false)
-  camera.aspect = w / h
+  camera.aspect = cssW / cssH
   camera.updateProjectionMatrix()
 
   elapsed += dt
@@ -101,11 +104,11 @@ function mount() {
   if (!raw) return
 
   scene = new THREE.Scene()
-  const tiltRad = (34 * Math.PI) / 180
-  camera = new THREE.PerspectiveCamera(26, 16 / 9, 0.1, 100)
-  camera.position.set(0, -8.5 * Math.sin(tiltRad), 8.5 * Math.cos(tiltRad))
+  const tiltRad = (32 * Math.PI) / 180
+  camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 100)
+  camera.position.set(0, -6.6 * Math.sin(tiltRad), 6.6 * Math.cos(tiltRad))
   camera.up.set(0, Math.cos(tiltRad), Math.sin(tiltRad))
-  camera.lookAt(0, 0, 0.5)
+  camera.lookAt(0, 0, 0.52)
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.85)
   hemi.position.set(0, 0, 10)
