@@ -19,6 +19,10 @@ export interface CardChapterItem {
   title: string
   /** 与上一章之间的网格间距（默认 4） */
   gapGrids?: number
+  /** 上盒子每行列数（不填则自动按卡片数自适应） */
+  topColumns?: number
+  /** 下盒子每行列数（不填则自动按卡片数自适应） */
+  bottomColumns?: number
 }
 
 export interface CardListItem {

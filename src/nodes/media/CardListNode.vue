@@ -124,8 +124,20 @@ const bottomCards = computed(() =>
 )
 
 const cardBoxes = computed(() => [
-  { position: 'top' as CardBoardPosition, label: '上盒子', toggleTitle: '移到下盒子', cards: topCards.value },
-  { position: 'bottom' as CardBoardPosition, label: '下盒子', toggleTitle: '移到上盒子', cards: bottomCards.value },
+  {
+    position: 'top' as CardBoardPosition,
+    label: '上盒子',
+    toggleTitle: '移到下盒子',
+    cards: topCards.value,
+    columns: activeChapter.value?.topColumns ?? 0,
+  },
+  {
+    position: 'bottom' as CardBoardPosition,
+    label: '下盒子',
+    toggleTitle: '移到上盒子',
+    cards: bottomCards.value,
+    columns: activeChapter.value?.bottomColumns ?? 0,
+  },
 ])
 
 const textModelGroups = computed(() => models.groupedModelsFor('text'))
@@ -203,6 +215,23 @@ function renameActiveChapter(newTitle: string) {
     ...workspace.value,
     chapters: workspace.value.chapters.map((c) =>
       c.id === ch.id ? { ...c, title: trimmed, shortLabel: trimmed } : c,
+    ),
+  }
+  persistWorkspace(next)
+}
+
+function setBoxColumns(position: CardBoardPosition, value: number) {
+  const ch = activeChapter.value
+  if (!ch) return
+  const col = value >= 1 ? Math.floor(value) : undefined
+  const next: CardListWorkspaceData = {
+    ...workspace.value,
+    chapters: workspace.value.chapters.map((c) =>
+      c.id === ch.id
+        ? position === 'top'
+          ? { ...c, topColumns: col }
+          : { ...c, bottomColumns: col }
+        : c,
     ),
   }
   persistWorkspace(next)
@@ -464,8 +493,23 @@ async function compileAllWebCards() {
               class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-2"
             >
               <!-- 盒子顶部栏 -->
-              <div class="flex items-center justify-between">
-                <span class="text-[11px] font-medium text-ui-300">{{ box.label }}（{{ box.cards.length }}）</span>
+              <div class="flex items-center justify-between gap-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] font-medium text-ui-300">{{ box.label }}（{{ box.cards.length }}）</span>
+                  <select
+                    :value="box.columns"
+                    class="nodrag nopan field h-[20px] px-1 text-[9.5px] text-ui-300"
+                    title="设置该盒子在 3D 工作台中的列数"
+                    @mousedown.stop
+                    @change="(e) => setBoxColumns(box.position, Number((e.target as HTMLSelectElement).value))"
+                  >
+                    <option :value="0">自动列</option>
+                    <option :value="1">1列</option>
+                    <option :value="2">2列</option>
+                    <option :value="3">3列</option>
+                    <option :value="4">4列</option>
+                  </select>
+                </div>
                 <div class="flex items-center gap-1">
                   <a-button size="small" type="text" @click="addCard('web', box.position)">
                     <Film :size="11" />

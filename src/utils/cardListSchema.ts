@@ -285,23 +285,40 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
   return createDefaultCardListData()
 }
 
-function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListItem[]) {
+function buildBoardFromCards(
+  boardId: string,
+  ariaLabel: string,
+  list: CardListItem[],
+  explicitColumns?: number,
+) {
   if (list.length === 0) return undefined
   const rows: Array<{
     id: string
-    columns: 2 | 3
+    columns: number
     showMiddleDivider?: boolean
     cells: unknown[]
   }> = []
 
-  // 按每行 2 张切分；如果刚好 3 张则单行 3 列展示更匀称
-  const chunkSize: 2 | 3 = list.length === 3 ? 3 : 2
+  // 支持自定义列数（1/2/3/4...）；未指定时按卡片数自适应（1张→1列、2/4张→2列、3/5+张→3列）
+  const chunkSize =
+    typeof explicitColumns === 'number' && explicitColumns >= 1
+      ? Math.floor(explicitColumns)
+      : list.length === 1
+        ? 1
+        : list.length === 3 || list.length >= 5
+          ? 3
+          : 2
+
   for (let i = 0; i < list.length; i += chunkSize) {
     const slice = list.slice(i, i + chunkSize)
+    const rowCols =
+      typeof explicitColumns === 'number' && explicitColumns >= 1
+        ? Math.min(Math.floor(explicitColumns), Math.max(1, slice.length))
+        : Math.max(1, slice.length)
     rows.push({
       id: `${boardId}-row-${rows.length + 1}`,
-      columns: slice.length === 3 ? 3 : 2,
-      showMiddleDivider: slice.length === 2,
+      columns: rowCols,
+      showMiddleDivider: rowCols === 2 && slice.length === 2,
       cells: slice.map((card) => {
         const topSlot = buildSlotOutput(card.title || '', 'SlotTitle')
         const bottomSlot = buildSlotOutput(card.conclusion || '', 'SlotConclusion')
@@ -363,8 +380,8 @@ export function buildWorkbenchSceneFromCardList(data: CardListWorkspaceData) {
       title: chapter.title,
       shortLabel: chapter.shortLabel || chapter.title,
       gapGrids: typeof chapter.gapGrids === 'number' ? chapter.gapGrids : idx === 0 ? 0 : 4,
-      topBoard: buildBoardFromCards(`${chapter.id}-top`, `${chapter.title} · 上画板`, topCards),
-      bottomBoard: buildBoardFromCards(`${chapter.id}-bottom`, `${chapter.title} · 下画板`, bottomCards),
+      topBoard: buildBoardFromCards(`${chapter.id}-top`, `${chapter.title} · 上画板`, topCards, chapter.topColumns),
+      bottomBoard: buildBoardFromCards(`${chapter.id}-bottom`, `${chapter.title} · 下画板`, bottomCards, chapter.bottomColumns),
     }
   })
 
