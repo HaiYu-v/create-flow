@@ -120,3 +120,11 @@ export function syncPluginNodeComponents(pluginKinds: string[]) {
     reg[kind] = rawPluginNode
   }
 }
+
+export function ensurePluginNodeComponent(kind: string) {
+  if (!kind.startsWith('plugin:')) return
+  const reg = canvasNodeTypes as unknown as Record<string, unknown>
+  if (!reg[kind]) {
+    reg[kind] = markRaw(PluginNode)
+  }
+}

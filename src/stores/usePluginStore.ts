@@ -17,6 +17,8 @@ import { useSettingsStore } from './useSettingsStore'
 import type { NodeDefinition, WidgetValue } from '@/types/graph'
 import { makePluginNodeKind, type InstalledPluginRecord } from '@/types/plugin'
 
+const PLUGINS_CACHE_KEY = 'cf_plugins_cache_v1'
+
 export const usePluginStore = defineStore('plugins', () => {
   const settings = useSettingsStore()
 
@@ -28,8 +30,15 @@ export const usePluginStore = defineStore('plugins', () => {
 
   const enabledPlugins = computed(() => plugins.value.filter((p) => p.enabled && !p.error))
 
-  function applyPluginsToCanvas(list: InstalledPluginRecord[]) {
+  function applyPluginsToCanvas(list: InstalledPluginRecord[], persistCache = true) {
     plugins.value = list
+    if (persistCache) {
+      try {
+        localStorage.setItem(PLUGINS_CACHE_KEY, JSON.stringify(list))
+      } catch {
+        /* ignore */
+      }
+    }
     const defs: NodeDefinition[] = []
     const kinds: string[] = []
     for (const plugin of list) {
@@ -58,6 +67,19 @@ export const usePluginStore = defineStore('plugins', () => {
     }
     syncPluginNodeDefs(defs)
     syncPluginNodeComponents(kinds)
+  }
+
+  // 启动或热重载时，先同步从本地缓存恢复已启用插件，避免首屏加载或 HMR 丢失插件节点
+  try {
+    const rawCache = localStorage.getItem(PLUGINS_CACHE_KEY)
+    if (rawCache) {
+      const cached = JSON.parse(rawCache) as InstalledPluginRecord[]
+      if (Array.isArray(cached) && cached.length > 0) {
+        applyPluginsToCanvas(cached, false)
+      }
+    }
+  } catch {
+    /* ignore */
   }
 
   async function refresh() {

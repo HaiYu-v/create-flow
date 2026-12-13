@@ -7,8 +7,10 @@ import {
   PORT_LABELS,
   canConnectPort,
   defaultWidgets,
+  ensurePluginPlaceholderDef,
   normalizeLegacyPortType,
 } from '@/data/nodeDefs'
+import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
@@ -90,6 +92,12 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function applySnapshot(workflow: SerializedWorkflow) {
+    for (const node of workflow.nodes) {
+      if (node.type.startsWith('plugin:') && !NODE_DEFS[node.type]) {
+        ensurePluginPlaceholderDef(node.type)
+        ensurePluginNodeComponent(node.type)
+      }
+    }
     const validNodes = workflow.nodes.filter((node) => Boolean(NODE_DEFS[node.type]))
     const validIds = new Set(validNodes.map((node) => node.id))
     const lockedGroups = new Set(

@@ -1,4 +1,5 @@
-import { reactive } from 'vue'
+import { markRaw, reactive } from 'vue'
+import { Puzzle } from '@lucide/vue'
 import type { BuiltinNodeKind, NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
 import { AI_NODE_DEFS } from './nodes/aiDefs'
 import { CORE_NODE_DEFS } from './nodes/coreDefs'
@@ -92,6 +93,27 @@ export function syncPluginNodeDefs(pluginDefs: NodeDefinition[]) {
   }
   const nextList = Object.values(mutableDefs).filter((def) => def.kind !== 'group')
   NODE_LIST.splice(0, NODE_LIST.length, ...nextList)
+}
+
+/** 在插件列表尚未拉取完成或插件被临时停用时，返回兜底占位定义，防止画布加载时丢弃已有插件节点 */
+export function ensurePluginPlaceholderDef(kind: string): NodeDefinition | null {
+  if (!kind.startsWith('plugin:')) return null
+  const mutableDefs = NODE_DEFS as Record<string, NodeDefinition>
+  if (mutableDefs[kind]) return mutableDefs[kind]!
+  const placeholder: NodeDefinition = {
+    kind: kind as NodeKind,
+    title: '插件节点',
+    typeName: 'Plugin',
+    category: 'transform',
+    icon: markRaw(Puzzle),
+    description: '正在加载插件或插件未启用',
+    inputs: [{ id: 'schema', label: '输入', type: 'TEXT', optional: true }],
+    outputs: [{ id: 'schema', label: '输出', type: 'TEXT' }],
+    widgets: [],
+    width: 320,
+  }
+  mutableDefs[kind] = placeholder
+  return placeholder
 }
 
 export const CATEGORY_ORDER: NodeCategory[] = ['input', 'generate', 'transform', 'output']
