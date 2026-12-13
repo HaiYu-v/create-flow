@@ -143,14 +143,22 @@ const paletteDrag = ref<{
   hoverStartMs: number
 } | null>(null)
 
-// 树节点折叠状态（默认全部展开；存在 Set 里表示折叠）
+// 树节点折叠状态：一级盒子/四级子动效默认展开（在 collapsedTreeKeys 中表示折叠）；二级卡片的三级内容默认收起（在 expandedCardKeys 中表示展开）
 const collapsedTreeKeys = ref<Set<string>>(new Set())
+const expandedCardKeys = ref<Set<string>>(new Set())
 
 function toggleTreeKey(key: string) {
   const next = new Set(collapsedTreeKeys.value)
   if (next.has(key)) next.delete(key)
   else next.add(key)
   collapsedTreeKeys.value = next
+}
+
+function toggleCardExpand(cardId: string) {
+  const next = new Set(expandedCardKeys.value)
+  if (next.has(cardId)) next.delete(cardId)
+  else next.add(cardId)
+  expandedCardKeys.value = next
 }
 
 /** 分区（节点） -> 一级（上/下盒子） -> 二级（卡片） */
@@ -2118,12 +2126,12 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     <button
                       type="button"
                       class="flex items-center justify-between gap-1 rounded-md py-0.5 pl-3.5 pr-1.5 text-left hover:bg-white/5"
-                      @click="toggleTreeKey(`card:${card.id}`)"
+                      @click="toggleCardExpand(card.id)"
                     >
                       <div class="flex min-w-0 items-center gap-1">
                         <span class="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-ui-500">
-                          <ChevronRight v-if="collapsedTreeKeys.has(`card:${card.id}`)" :size="11" />
-                          <ChevronDown v-else :size="11" />
+                          <ChevronDown v-if="expandedCardKeys.has(card.id)" :size="11" />
+                          <ChevronRight v-else :size="11" />
                         </span>
                         <span class="truncate text-[10.5px] font-medium text-ui-100" :title="card.title">
                           {{ card.title }}
@@ -2134,9 +2142,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       </span>
                     </button>
 
-                    <!-- 三级：居中 / 立起 / 2D / 动效（对齐卡片文字起始线） -->
+                    <!-- 三级：居中 / 立起 / 2D / 动效（默认收起，点击卡片展开） -->
                     <div
-                      v-if="!collapsedTreeKeys.has(`card:${card.id}`)"
+                      v-if="expandedCardKeys.has(card.id)"
                       class="flex flex-col gap-0.5"
                     >
                       <div class="flex flex-wrap items-center gap-1 py-0.5 pl-7 pr-1">
