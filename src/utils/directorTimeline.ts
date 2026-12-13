@@ -260,19 +260,20 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
     const n = node as {
       title?: string
       shortLabel?: string
-      topBoard?: { cells?: Array<{ id?: string; title?: string; topSlot?: { content?: string } }> }
-      bottomBoard?: { cells?: Array<{ id?: string; title?: string; topSlot?: { content?: string } }> }
+      topBoard?: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> }
+      bottomBoard?: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> }
     }
     const chapterTitle = stripTags(n.shortLabel || n.title) || '未命名章节'
     const collectBoard = (
-      board: { cells?: Array<{ id?: string; title?: string; topSlot?: { content?: string } }> } | undefined,
+      board: { cells?: Array<{ id?: string; kind?: string; title?: string; topSlot?: { content?: string } }> } | undefined,
       position: 'top' | 'bottom',
     ) => {
       if (!board || !Array.isArray(board.cells)) return
       for (const cell of board.cells) {
         if (!cell?.id) continue
         const title = stripTags(cell.title || cell.topSlot?.content) || cell.id
-        result.push({ id: cell.id, title, chapterTitle, position })
+        const kind: 'web' | '3d' = cell.kind === '3d' ? '3d' : 'web'
+        result.push({ id: cell.id, title, chapterTitle, position, kind })
       }
     }
     collectBoard(n.topBoard, 'top')

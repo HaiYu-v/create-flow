@@ -122,6 +122,185 @@ const ctxMenu = ref<
   | null
 >(null)
 
+// 从右侧「卡片动效库」直接拖拽放到时间轴轨道的状态
+interface PaletteDragItem {
+  actionType: DirectorMotionActionType
+  targetCellId: string
+  label: string
+  targetTrackKind: 'camera' | 'effect'
+  durationMs: number
+}
+const paletteDrag = ref<{
+  item: PaletteDragItem
+  clientX: number
+  clientY: number
+  hoverTrackId: string
+  hoverStartMs: number
+} | null>(null)
+
+function getPaletteActionsForCard(card: { id: string; title: string; kind: 'web' | '3d' }): PaletteDragItem[] {
+  const fps = timeline.value.fps || 30
+  const shortTitle = card.title.slice(0, 10) || card.id
+  const list: PaletteDragItem[] = [
+    {
+      actionType: 'camera',
+      targetCellId: card.id,
+      label: shortTitle,
+      targetTrackKind: 'camera',
+      durationMs: frameToMs(fps, fps),
+    },
+    {
+      actionType: 'card-anim',
+      targetCellId: card.id,
+      label: shortTitle,
+      targetTrackKind: 'effect',
+      durationMs: frameToMs(fps * 3, fps),
+    },
+  ]
+  if (card.kind === 'web') {
+    list.push(
+      {
+        actionType: 'stand',
+        targetCellId: card.id,
+        label: shortTitle,
+        targetTrackKind: 'effect',
+        durationMs: frameToMs(fps * 3, fps),
+      },
+      {
+        actionType: 'enter-2d',
+        targetCellId: card.id,
+        label: shortTitle,
+        targetTrackKind: 'effect',
+        durationMs: frameToMs(fps, fps),
+      },
+    )
+  }
+  return list
+}
+
+const globalPaletteItems = computed<PaletteDragItem[]>(() => {
+  const fps = timeline.value.fps || 30
+  return [
+    {
+      actionType: 'camera',
+      targetCellId: 'overview',
+      label: '全景视角',
+      targetTrackKind: 'camera',
+      durationMs: frameToMs(fps, fps),
+    },
+    {
+      actionType: 'exit-2d',
+      targetCellId: 'overview',
+      label: '回到 3D',
+      targetTrackKind: 'effect',
+      durationMs: frameToMs(fps, fps),
+    },
+  ]
+})
+
+function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desiredStartMs: number) {
+  if (isTrackLocked(trackId)) {
+    toast.push('info', '该轨道已锁定')
+    return
+  }
+  const fps = timeline.value.fps || 30
+  const sameTrackOthers = getCameraClipsForTrack(trackId)
+  const startMs = findNextFreeStart(sameTrackOthers, desiredStartMs, item.durationMs, fps)
+  const pan =
+    item.targetCellId !== 'overview' && item.targetCellId !== 'custom'
+      ? cardPanMap.value[item.targetCellId] ?? { panX: 0, panY: 0 }
+      : { panX: 0, panY: 0 }
+  const clip: DirectorCameraClip = {
+    id: `cam-${Date.now().toString(36)}`,
+    trackId,
+    actionType: item.actionType,
+    label: item.label,
+    startMs,
+    durationMs: item.durationMs,
+    easing: 'easeInOutCubic',
+    targetCellId: item.targetCellId,
+    panX: pan.panX,
+    panY: pan.panY,
+    userScale: item.targetCellId === 'overview' ? 0.68 : 1.35,
+    tiltX: item.targetCellId === 'overview' ? 32 : 26,
+    tiltY: 0,
+    animSpeed: 1,
+    animOffsetMs: 0,
+  }
+  persistTimeline({ ...timeline.value, cameraClips: [...timeline.value.cameraClips, clip] })
+  selectedClip.value = { kind: 'camera', id: clip.id }
+  applyFrameToIframe(currentTimeMs.value)
+}
+
+function startPaletteDrag(e: PointerEvent, item: PaletteDragItem) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  e.stopPropagation()
+
+  const startX = e.clientX
+  const startY = e.clientY
+  let moved = false
+
+  paletteDrag.value = {
+    item,
+    clientX: e.clientX,
+    clientY: e.clientY,
+    hoverTrackId: '',
+    hoverStartMs: 0,
+  }
+
+  const onMove = (ev: PointerEvent) => {
+    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 4) moved = true
+    let hoverTrackId = ''
+    let hoverStartMs = 0
+    const els = document.elementsFromPoint(ev.clientX, ev.clientY)
+    for (const el of els) {
+      const laneEl = (el as HTMLElement).closest?.('[data-track-id]') as HTMLElement | null
+      if (laneEl && laneEl.dataset.trackKind === item.targetTrackKind && laneEl.dataset.trackId) {
+        if (!isTrackLocked(laneEl.dataset.trackId)) {
+          hoverTrackId = laneEl.dataset.trackId
+          const rect = laneEl.getBoundingClientRect()
+          const rawMs = Math.max(0, ((ev.clientX - rect.left) / pxPerSec.value) * 1000)
+          hoverStartMs = findNextFreeStart(
+            getCameraClipsForTrack(hoverTrackId),
+            snapMsToFrame(rawMs, timeline.value.fps),
+            item.durationMs,
+            timeline.value.fps,
+          )
+        }
+        break
+      }
+    }
+    paletteDrag.value = {
+      item,
+      clientX: ev.clientX,
+      clientY: ev.clientY,
+      hoverTrackId,
+      hoverStartMs,
+    }
+  }
+
+  const onUp = () => {
+    const cur = paletteDrag.value
+    paletteDrag.value = null
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    if (!cur) return
+    if (cur.hoverTrackId) {
+      dropPaletteItemIntoTrack(cur.item, cur.hoverTrackId, cur.hoverStartMs)
+    } else if (!moved) {
+      // 轻点胶囊：直接放到对应类型第一条未锁定轨道的当前播放头处
+      const trkId = ensureTrackOfKind(cur.item.targetTrackKind)
+      if (trkId) dropPaletteItemIntoTrack(cur.item, trkId, currentTimeMs.value)
+    }
+  }
+
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+
 // 音频波形缓存（响应式映射：fullUrl -> peaks[]）
 const waveforms = reactive<Record<string, number[]>>({})
 
@@ -1778,19 +1957,76 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </a-button>
         </div>
 
-        <!-- 上半区：内置 3D 舞台实时预览窗 -->
-        <div class="relative min-h-[220px] flex-1 overflow-hidden rounded-xl bg-[#f1f3f5]">
-          <iframe
-            ref="iframeRef"
-            :src="workbenchUrl"
-            class="h-full w-full border-0"
-            allow="fullscreen"
-          />
-          <div
-            v-if="!iframeReady"
-            class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-[12px] text-white"
-          >
-            正在加载 3D 舞台预览...
+        <!-- 上半区：左侧 3D 舞台实时预览 + 右侧所有卡片动效素材库（直接拖进轨道） -->
+        <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
+          <!-- 左侧：3D 舞台实时预览窗 -->
+          <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
+            <iframe
+              ref="iframeRef"
+              :src="workbenchUrl"
+              class="h-full w-full border-0"
+              allow="fullscreen"
+            />
+            <div
+              v-if="!iframeReady"
+              class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-[12px] text-white"
+            >
+              正在加载 3D 舞台预览...
+            </div>
+          </div>
+
+          <!-- 右侧：所有卡片动效素材库（按住任意胶囊直接拖放到下方轨道） -->
+          <div class="flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2 select-none">
+            <div class="flex items-center justify-between text-[10.5px] font-semibold text-ui-300">
+              <span>动效素材（拖入轨道）</span>
+              <span class="text-[9.5px] font-normal text-ui-500">{{ schemaCards.length }} 卡</span>
+            </div>
+
+            <!-- 全局镜头/复位动作 -->
+            <div class="flex flex-wrap gap-1">
+              <div
+                v-for="item in globalPaletteItems"
+                :key="`${item.actionType}-${item.targetCellId}`"
+                class="flex cursor-grab items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-white shadow-sm transition active:cursor-grabbing"
+                :class="ACTION_META[item.actionType].bg"
+                title="拖到下方对应轨道，或单击直接添加到播放头位置"
+                @pointerdown="(e) => startPaletteDrag(e, item)"
+              >
+                <span>{{ item.label }}</span>
+              </div>
+            </div>
+
+            <!-- 按卡片列出每张卡片的全部可用动效 -->
+            <div v-if="schemaCards.length === 0" class="py-6 text-center text-[10.5px] text-ui-500">
+              连入「卡片列表」后自动列出所有卡片动效
+            </div>
+
+            <div
+              v-for="card in schemaCards"
+              :key="`pal-${card.id}`"
+              class="flex flex-col gap-1 rounded-lg bg-[var(--overlay-soft)] p-1.5"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span class="truncate text-[10.5px] font-medium text-ui-200" :title="card.title">
+                  {{ card.title }}
+                </span>
+                <span class="shrink-0 rounded bg-black/30 px-1 py-0.5 text-[9px] text-ui-400">
+                  {{ card.kind === '3d' ? '3D' : '网页' }}
+                </span>
+              </div>
+              <div class="flex flex-wrap gap-1">
+                <div
+                  v-for="act in getPaletteActionsForCard(card)"
+                  :key="`${card.id}-${act.actionType}`"
+                  class="flex cursor-grab items-center rounded px-1.5 py-0.5 text-[9.5px] font-medium text-white transition active:cursor-grabbing"
+                  :class="ACTION_META[act.actionType].bg"
+                  :title="`拖动到${act.targetTrackKind === 'camera' ? '镜头轨' : '动效轨'}：${ACTION_META[act.actionType].label}`"
+                  @pointerdown="(e) => startPaletteDrag(e, act)"
+                >
+                  {{ ACTION_META[act.actionType].short }}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1976,9 +2212,22 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       TRACK_KIND_META[trk.kind].laneBg,
                       trk.muted ? 'opacity-40' : '',
                       draggingTrackId === trk.id ? 'bg-accent/20 ring-1 ring-accent' : '',
+                      paletteDrag?.hoverTrackId === trk.id ? 'bg-accent/15 ring-1 ring-accent/80' : '',
                     ]"
                     @contextmenu="(e) => openLaneContextMenu(e, trk)"
                   >
+                    <!-- 从素材库拖入轨道时的实时落点预览块 -->
+                    <div
+                      v-if="paletteDrag && paletteDrag.hoverTrackId === trk.id"
+                      class="pointer-events-none absolute top-1 z-20 flex h-6 items-center gap-1 rounded-md border border-dashed border-white/90 px-2 text-[10px] font-medium text-white/95"
+                      :class="ACTION_META[paletteDrag.item.actionType].bg"
+                      :style="{
+                        left: `${(paletteDrag.hoverStartMs / 1000) * pxPerSec}px`,
+                        width: `${Math.max(32, (paletteDrag.item.durationMs / 1000) * pxPerSec)}px`,
+                      }"
+                    >
+                      <span class="truncate">{{ ACTION_META[paletteDrag.item.actionType].short }} · {{ paletteDrag.item.label }}</span>
+                    </div>
                     <!-- 镜头轨 / 动效轨片段 -->
                     <template v-if="trk.kind === 'camera' || trk.kind === 'effect'">
                       <div
@@ -2347,8 +2596,18 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         </div>
       </div>
 
-      <!-- 组件内部右键菜单（Teleport 到 body，避免被裁切） -->
+      <!-- 素材库拖拽跟随悬浮标签 -->
       <Teleport to="body">
+        <div
+          v-if="paletteDrag"
+          class="pointer-events-none fixed z-[10000] flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white shadow-xl"
+          :class="ACTION_META[paletteDrag.item.actionType].activeBg"
+          :style="{ left: `${paletteDrag.clientX + 10}px`, top: `${paletteDrag.clientY + 10}px` }"
+        >
+          <span>{{ ACTION_META[paletteDrag.item.actionType].short }}</span>
+          <span class="opacity-85">· {{ paletteDrag.item.label }}</span>
+        </div>
+
         <div
           v-if="ctxMenu"
           class="fixed z-[9999] min-w-[140px] rounded-xl bg-[#1b1f2a] p-1 text-[11.5px] text-ui-100 shadow-2xl ring-1 ring-white/10"

@@ -111,4 +111,5 @@ export interface SchemaCardSummary {
   title: string
   chapterTitle: string
   position: 'top' | 'bottom'
+  kind: 'web' | '3d'
 }
