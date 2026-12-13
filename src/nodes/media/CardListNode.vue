@@ -183,7 +183,23 @@ function resolveMediaFullUrl(url?: string): string {
 function buildCss3dPreviewDoc(card: CardListItem): string {
   const html = card.css3dHtml || DEFAULT_CSS3D_HTML
   const css = card.css3dCss || DEFAULT_CSS3D_CSS
-  return `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;perspective:900px}.wrap{width:100%;height:100%;transform:rotateX(36deg) scale(0.68);transform-style:preserve-3d;display:flex;align-items:center;justify-content:center}${css}</style></head><body><div class="wrap">${html}</div></body></html>`
+  const primitiveCss = `
+.cf-3d-row{position:relative;width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center;gap:48px;padding:16px 20px 28px;transform-style:preserve-3d}
+.cf-3d-grid{position:relative;width:100%;height:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:22px;padding:18px;transform-style:preserve-3d}
+.cf-stack{position:relative;width:280px;height:165px;transform-style:preserve-3d}
+.cf-pillar,.cf-block,.cf-layer{position:relative;transform-style:preserve-3d;--h:80px;--z:0px;--r:14px;--c-side:linear-gradient(115deg,#16181c 0%,#2d3138 28%,#101216 100%);--c-top:linear-gradient(145deg,#32363d 0%,#1d2024 100%);--c-ring:rgba(255,255,255,.16);--c-shadow:rgba(15,23,42,.32)}
+.cf-pillar{width:92px;height:92px}.cf-block{min-width:104px;min-height:70px;--h:40px}.cf-layer{position:absolute;inset:0;--h:16px;transform:translateZ(var(--z))}
+[data-theme="emerald"]{--c-side:linear-gradient(115deg,#0d7353 0%,#1eb988 28%,#0b6649 100%);--c-top:linear-gradient(145deg,#22c593 0%,#128e67 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(16,185,129,.36)}
+[data-theme="blue"]{--c-side:linear-gradient(115deg,#1d4ed8 0%,#3b82f6 28%,#1e40af 100%);--c-top:linear-gradient(145deg,#60a5fa 0%,#2563eb 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(37,99,235,.34)}
+[data-theme="amber"]{--c-side:linear-gradient(115deg,#b45309 0%,#f59e0b 28%,#92400e 100%);--c-top:linear-gradient(145deg,#fbbf24 0%,#d97706 100%);--c-ring:rgba(255,255,255,.3);--c-shadow:rgba(217,119,6,.34)}
+[data-theme="violet"]{--c-side:linear-gradient(115deg,#5b21b6 0%,#8b5cf6 28%,#4c1d95 100%);--c-top:linear-gradient(145deg,#a78bfa 0%,#7c3aed 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(124,58,237,.34)}
+[data-theme="rose"]{--c-side:linear-gradient(115deg,#be123c 0%,#f43f5e 28%,#9f1239 100%);--c-top:linear-gradient(145deg,#fb7185 0%,#e11d48 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(225,29,72,.34)}
+.cf-3d-shadow{position:absolute;inset:-4px;border-radius:16px;background:var(--c-shadow);opacity:.5;filter:blur(8px);transform:translateZ(1px) translate(8px,12px)}
+.cf-3d-slices{position:absolute;inset:0;transform-style:preserve-3d}.cf-3d-slices i{position:absolute;inset:0;border-radius:var(--r);background:var(--c-side)}
+.cf-3d-cap{position:absolute;inset:0;border-radius:var(--r);background:var(--c-top);box-shadow:inset 0 0 0 1.5px var(--c-ring);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px;text-align:center;transform:translateZ(var(--h))}
+.cf-3d-cap b{font-family:ui-monospace,monospace;font-size:20px;font-weight:800;line-height:1.08}.cf-3d-cap span{font-size:11px;font-weight:600;opacity:.9}`
+  const hydrateScript = `<script>document.querySelectorAll('.cf-pillar,.cf-block,.cf-layer').forEach(el=>{const isL=el.classList.contains('cf-layer');const defH=isL?16:el.classList.contains('cf-block')?40:80;const h=Number(el.dataset.h)||defH;el.style.setProperty('--h',h+'px');if(el.dataset.z!==undefined)el.style.setProperty('--z',Number(el.dataset.z)+'px');const n=isL?8:18;const raw=el.innerHTML;el.innerHTML='';if(!isL||Number(el.dataset.z||0)<=24){const s=document.createElement('div');s.className='cf-3d-shadow';el.appendChild(s)}const sl=document.createElement('div');sl.className='cf-3d-slices';for(let i=0;i<n;i++){const d=document.createElement('i');d.style.transform='translateZ('+(h*i/n).toFixed(2)+'px)';sl.appendChild(d)}el.appendChild(sl);const cap=document.createElement('div');cap.className='cf-3d-cap';cap.innerHTML=raw;el.appendChild(cap)});<\/script>`
+  return `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;perspective:900px}.wrap{width:100%;height:100%;transform:rotateX(36deg) scale(0.68);transform-style:preserve-3d;display:flex;align-items:center;justify-content:center}${primitiveCss}\n${css}</style></head><body><div class="wrap">${html}</div>${hydrateScript}</body></html>`
 }
 
 function addChapter() {

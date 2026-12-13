@@ -33,110 +33,18 @@ export default makeScene2D(function* (view) {
   yield* waitFor(2.2);
 });`
 
-function buildPillarSlicesHtml(count = 24): string {
-  return Array.from({ length: count }, (_, i) => `      <i style="--i:${i}"></i>`).join('\n')
-}
-
-export const DEFAULT_CSS3D_HTML = `<div class="p3d-stage">
-  <div class="p3d-pillar p3d-dark" style="--h:56px">
-    <div class="p3d-shadow"></div>
-    <div class="p3d-body">
-${buildPillarSlicesHtml(24)}
-    </div>
-    <div class="p3d-top">
-      <span class="val">32</span>
-      <span class="lbl">传统方案</span>
-    </div>
+export const DEFAULT_CSS3D_HTML = `<div class="cf-3d-row">
+  <div class="cf-pillar" data-h="56" data-theme="dark">
+    <b>32</b>
+    <span>传统方案</span>
   </div>
-  <div class="p3d-pillar p3d-emerald" style="--h:118px">
-    <div class="p3d-shadow"></div>
-    <div class="p3d-body">
-${buildPillarSlicesHtml(24)}
-    </div>
-    <div class="p3d-top">
-      <span class="val">94</span>
-      <span class="lbl">优化方案</span>
-    </div>
+  <div class="cf-pillar" data-h="120" data-theme="emerald">
+    <b>94</b>
+    <span>优化方案</span>
   </div>
 </div>`
 
-export const DEFAULT_CSS3D_CSS = `.p3d-stage {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 66px;
-  padding-bottom: 36px;
-  transform-style: preserve-3d;
-}
-.p3d-pillar {
-  position: relative;
-  width: 96px;
-  height: 96px;
-  transform-style: preserve-3d;
-}
-.p3d-shadow {
-  position: absolute;
-  inset: -4px;
-  border-radius: 16px;
-  opacity: 0.55;
-  filter: blur(10px);
-  transform: translateZ(1px) translate(8px, 14px);
-}
-.p3d-dark .p3d-shadow { background: rgba(15, 23, 42, 0.34); }
-.p3d-emerald .p3d-shadow { background: rgba(16, 185, 129, 0.38); }
-.p3d-body {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-  pointer-events: none;
-}
-.p3d-body i {
-  position: absolute;
-  inset: 0;
-  border-radius: 14px;
-  transform: translateZ(calc(var(--h) * var(--i) / 24));
-}
-.p3d-dark .p3d-body i {
-  background: linear-gradient(115deg, #16181c 0%, #2d3138 28%, #101216 100%);
-}
-.p3d-emerald .p3d-body i {
-  background: linear-gradient(115deg, #0d7353 0%, #1eb988 28%, #0b6649 100%);
-}
-.p3d-top {
-  position: absolute;
-  inset: 0;
-  border-radius: 14px;
-  color: #fff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  transform: translateZ(var(--h));
-  backface-visibility: hidden;
-}
-.p3d-dark .p3d-top {
-  background: linear-gradient(145deg, #32363d 0%, #1d2024 100%);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.14);
-}
-.p3d-emerald .p3d-top {
-  background: linear-gradient(145deg, #22c593 0%, #128e67 100%);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.28);
-}
-.p3d-top .val {
-  font-family: ui-monospace, monospace;
-  font-size: 24px;
-  font-weight: 800;
-  line-height: 1.05;
-}
-.p3d-top .lbl {
-  margin-top: 2px;
-  font-size: 11px;
-  font-weight: 600;
-  opacity: 0.85;
-}`
+export const DEFAULT_CSS3D_CSS = ``
 
 export function createDefaultCardListData(): CardListWorkspaceData {
   return {
