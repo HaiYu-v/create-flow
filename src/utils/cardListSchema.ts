@@ -76,9 +76,9 @@ function makeTopLabelTexture(valueText, labelText, bgHex) {
   return tex;
 }
 
-// 1. 贴合 XY 平面（z = 0）的圆角薄底座
-const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(4.4, 2.0, 0.22), {
-  depth: 0.06,
+// 1. 贴合 XY 平面（z = 0）的圆角薄底座（稳稳收在虚线框内部留足边距）
+const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(3.55, 1.65, 0.2), {
+  depth: 0.05,
   bevelEnabled: true,
   bevelThickness: 0.02,
   bevelSize: 0.02,
@@ -93,19 +93,19 @@ root.add(baseMesh);
 
 // 2. 三根沿 +Z 轴垂直画板拔地而起的圆角柱体
 const specs = [
-  { x: -1.35, zH: 0.65, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
-  { x: 0, zH: 1.25, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
-  { x: 1.35, zH: 1.95, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
+  { x: -1.08, zH: 0.52, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
+  { x: 0, zH: 0.96, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
+  { x: 1.08, zH: 1.48, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
 ];
 
-const pillarShape = roundedRectShape(0.88, 0.88, 0.14);
+const pillarShape = roundedRectShape(0.76, 0.76, 0.13);
 
 specs.forEach((sp) => {
   const geo = new THREE.ExtrudeGeometry(pillarShape, {
     depth: sp.zH,
     bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
+    bevelThickness: 0.035,
+    bevelSize: 0.035,
     bevelSegments: 4,
   });
   const body = new THREE.Mesh(
@@ -116,15 +116,15 @@ specs.forEach((sp) => {
       metalness: 0.18,
     })
   );
-  body.position.set(sp.x, 0, 0.06);
+  body.position.set(sp.x, 0, 0.05);
   root.add(body);
 
-  // 顶面数值牌（直接位于 z = sp.zH + 0.11，平行于 XY 平面）
+  // 顶面数值牌（直接位于 z = sp.zH + 0.095，平行于 XY 平面）
   const cap = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.8, 0.8),
+    new THREE.PlaneGeometry(0.68, 0.68),
     new THREE.MeshBasicMaterial({ map: makeTopLabelTexture(sp.val, sp.label, sp.topHex) })
   );
-  cap.position.set(sp.x, 0, sp.zH + 0.11);
+  cap.position.set(sp.x, 0, sp.zH + 0.095);
   root.add(cap);
 });
 
@@ -132,11 +132,11 @@ specs.forEach((sp) => {
 const dots = [];
 for (let i = 0; i < 8; i++) {
   const dot = new THREE.Mesh(
-    new THREE.SphereGeometry(0.036, 12, 12),
+    new THREE.SphereGeometry(0.032, 12, 12),
     new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.75 })
   );
   const angle = (i / 8) * Math.PI * 2;
-  const r = 0.62 + (i % 2) * 0.14;
+  const r = 0.52 + (i % 2) * 0.12;
   root.add(dot);
   dots.push({ mesh: dot, angle, r, phase: i * 0.7 });
 }
@@ -145,7 +145,7 @@ return (t) => {
   dots.forEach((d) => {
     const prog = ((t * 0.4 + d.phase) % 2.4) / 2.4;
     const a = d.angle + t * 0.45;
-    d.mesh.position.set(1.35 + Math.cos(a) * d.r, Math.sin(a) * d.r, 0.18 + prog * 2.1);
+    d.mesh.position.set(1.08 + Math.cos(a) * d.r, Math.sin(a) * d.r, 0.15 + prog * 1.65);
     d.mesh.material.opacity = Math.sin(prog * Math.PI) * 0.85;
   });
 };`
