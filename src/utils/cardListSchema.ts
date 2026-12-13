@@ -1,41 +1,67 @@
 import type { CardChapterItem, CardListItem, CardListWorkspaceData } from '@/types/cardList'
 
-export const DEFAULT_MOTION_CANVAS_CARD_CODE = `import { makeScene2D, Rect, Txt } from '@motion-canvas/2d';
-import { createRef, easeOutCubic, waitFor } from '@motion-canvas/core';
+export const DEFAULT_MOTION_CANVAS_CARD_CODE = `import { makeScene2D, Line, Rect, Txt } from '@motion-canvas/2d';
+import { all, createRef, easeOutBack, easeOutCubic, waitFor } from '@motion-canvas/core';
 
 export default makeScene2D(function* (view) {
   view.fill('#0f172a');
-  const card = createRef<Rect>();
-  const title = createRef<Txt>();
+  const header = createRef<Txt>();
+  const divider = createRef<Line>();
+  const leftBox = createRef<Rect>();
+  const flowLine = createRef<Line>();
+  const rightBox = createRef<Rect>();
+  const badge = createRef<Rect>();
+
   view.add(
-    <Rect
-      ref={card}
-      width={920}
-      height={420}
-      radius={28}
-      fill="#1e293b"
-      stroke="#38bdf8"
-      lineWidth={3}
-      scale={0.88}
-      opacity={0}
-      layout
-      direction="column"
-      alignItems="center"
-      justifyContent="center"
-      gap={20}
-    >
-      <Txt ref={title} text="Motion Canvas 网页卡" fontSize={54} fontWeight={700} fill="#f8fafc" />
-      <Txt text="由智能体生成并支持实时动效预览" fontSize={28} fill="#94a3b8" />
-    </Rect>
+    <>
+      <Txt ref={header} y={-210} text="核心架构演进流程" fontSize={46} fontWeight={800} fill="#f8fafc" opacity={0} />
+      <Line ref={divider} points={[[-260, -150], [260, -150]]} stroke="#38bdf8" lineWidth={4} end={0} />
+      <Rect ref={leftBox} x={-300} y={20} width={320} height={180} radius={24} fill="#1e293b" stroke="#64748b" lineWidth={3} scale={0.7} opacity={0} layout direction="column" alignItems="center" justifyContent="center" gap={10}>
+        <Txt text="传统方案" fontSize={32} fontWeight={700} fill="#e2e8f0" />
+        <Txt text="串行阻塞 · 32 QPS" fontSize={22} fill="#94a3b8" />
+      </Rect>
+      <Line ref={flowLine} points={[[-120, 20], [120, 20]]} stroke="#34d399" lineWidth={6} endArrow arrowSize={16} end={0} />
+      <Rect ref={rightBox} x={300} y={20} width={320} height={180} radius={24} fill="#064e3b" stroke="#10b981" lineWidth={4} scale={0.7} opacity={0} layout direction="column" alignItems="center" justifyContent="center" gap={10}>
+        <Txt text="优化方案" fontSize={32} fontWeight={700} fill="#ffffff" />
+        <Txt text="异步并发 · 96 QPS" fontSize={22} fill="#a7f3d0" />
+      </Rect>
+      <Rect ref={badge} y={200} width={380} height={64} radius={32} fill="#10b981" scale={0.6} opacity={0} layout alignItems="center" justifyContent="center">
+        <Txt text="吞吐量提升 300%" fontSize={28} fontWeight={800} fill="#ffffff" />
+      </Rect>
+    </>
   );
-  yield* card().opacity(1, 0.5, easeOutCubic);
-  yield* card().scale(1, 0.6, easeOutCubic);
-  yield* waitFor(2.2);
+
+  // 1. 舞台与标题入场
+  // 1.1 标题淡入上浮
+  yield* header().opacity(1, 0.45, easeOutCubic);
+  // 1.2 装饰分割线展开
+  yield* divider().end(1, 0.45, easeOutCubic);
+
+  // 2. 核心流程演绎
+  // 2.1 左侧基线节点弹出
+  yield* all(leftBox().opacity(1, 0.45, easeOutCubic), leftBox().scale(1, 0.5, easeOutBack));
+  // 2.2 数据流箭头推进
+  yield* flowLine().end(1, 0.5, easeOutCubic);
+  // 2.3 右侧目标节点点亮
+  yield* all(rightBox().opacity(1, 0.45, easeOutCubic), rightBox().scale(1, 0.5, easeOutBack));
+
+  // 3. 重点结论强调
+  // 3.1 结论徽章弹出
+  yield* all(badge().opacity(1, 0.4, easeOutCubic), badge().scale(1, 0.45, easeOutBack));
+  // 3.2 结论脉冲高亮
+  yield* badge().scale(1.08, 0.25, easeOutCubic);
+  yield* badge().scale(1, 0.25, easeOutCubic);
+  yield* waitFor(1.2);
 });`
 
 export const DEFAULT_THREE_CARD_CODE = `// 坐标系说明：XY 平面即 2D 画板平面（z = 0），+Z 轴垂直画板向上生长（1 unit = 100px）
 const root = new THREE.Group();
 scene.add(root);
+
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+function easeOutCubic(v) { const x = clamp01(v); return 1 - Math.pow(1 - x, 3); }
+function easeOutBack(v) { const x = clamp01(v); const c1 = 1.70158; const c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+function segProgress(t, start, dur) { return clamp01((t - start) / Math.max(0.01, dur)); }
 
 function roundedRectShape(w, h, r) {
   const s = new THREE.Shape();
@@ -76,7 +102,8 @@ function makeTopLabelTexture(valueText, labelText, bgHex) {
   return tex;
 }
 
-// 1. 贴合 XY 平面（z = 0）的圆角薄底座（稳稳收在虚线框内部留足边距）
+// 1. 立体底座入场
+// 1.1 磨砂圆角底座展开
 const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(3.55, 1.65, 0.2), {
   depth: 0.05,
   bevelEnabled: true,
@@ -91,15 +118,25 @@ const baseMesh = new THREE.Mesh(
 baseMesh.position.z = 0;
 root.add(baseMesh);
 
-// 2. 三根沿 +Z 轴垂直画板拔地而起的圆角柱体
+// 1.2 底座光环轨道浮现
+const ringMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.55 });
+const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.02, 12, 48), ringMat);
+ringMesh.position.set(1.08, 0, 0.12);
+root.add(ringMesh);
+
+// 2. 三根立柱依次拔地生长
 const specs = [
-  { x: -1.08, zH: 0.52, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
-  { x: 0, zH: 0.96, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
-  { x: 1.08, zH: 1.48, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
+  { x: -1.08, zH: 0.52, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b', start: 0.9 },
+  { x: 0, zH: 0.96, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8', start: 1.45 },
+  { x: 1.08, zH: 1.48, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669', start: 2.0 },
 ];
 
 const pillarShape = roundedRectShape(0.76, 0.76, 0.13);
+const pillars = [];
 
+// 2.1 基准柱(32)拔起
+// 2.2 优化柱(68)拔起
+// 2.3 极限柱(96)冲顶
 specs.forEach((sp) => {
   const geo = new THREE.ExtrudeGeometry(pillarShape, {
     depth: sp.zH,
@@ -108,45 +145,58 @@ specs.forEach((sp) => {
     bevelSize: 0.035,
     bevelSegments: 4,
   });
-  const body = new THREE.Mesh(
-    geo,
-    new THREE.MeshStandardMaterial({
-      color: sp.bodyHex,
-      roughness: 0.28,
-      metalness: 0.18,
-    })
-  );
+  const mat = new THREE.MeshStandardMaterial({ color: sp.bodyHex, roughness: 0.28, metalness: 0.18 });
+  const body = new THREE.Mesh(geo, mat);
   body.position.set(sp.x, 0, 0.05);
   root.add(body);
 
-  // 顶面数值牌（直接位于 z = sp.zH + 0.095，平行于 XY 平面）
-  const cap = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.68, 0.68),
-    new THREE.MeshBasicMaterial({ map: makeTopLabelTexture(sp.val, sp.label, sp.topHex) })
-  );
+  const capMat = new THREE.MeshBasicMaterial({ map: makeTopLabelTexture(sp.val, sp.label, sp.topHex), transparent: true });
+  const cap = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), capMat);
   cap.position.set(sp.x, 0, sp.zH + 0.095);
   root.add(cap);
+  pillars.push({ sp, body, cap, capMat });
 });
 
-// 3. 沿 +Z 轴缓缓上升的柔和光点粒子
+// 3. 高亮脉冲与光点环绕
+// 3.1 极限柱顶部高亮呼吸
+// 3.2 悬浮光点沿+Z轴环绕上升
 const dots = [];
 for (let i = 0; i < 8; i++) {
   const dot = new THREE.Mesh(
-    new THREE.SphereGeometry(0.032, 12, 12),
-    new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.75 })
+    new THREE.SphereGeometry(0.036, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.8 })
   );
   const angle = (i / 8) * Math.PI * 2;
-  const r = 0.52 + (i % 2) * 0.12;
+  const r = 0.56 + (i % 2) * 0.14;
   root.add(dot);
   dots.push({ mesh: dot, angle, r, phase: i * 0.7 });
 }
 
 return (t) => {
+  const cycle = t % 4.5;
+  const pBase = easeOutBack(segProgress(cycle, 0, 0.55));
+  baseMesh.scale.set(Math.max(0.001, pBase), Math.max(0.001, pBase), 1);
+
+  const pRing = easeOutCubic(segProgress(cycle, 0.4, 0.5));
+  ringMesh.scale.setScalar(Math.max(0.001, pRing));
+  ringMat.opacity = 0.55 * pRing;
+
+  pillars.forEach(({ sp, body, cap, capMat }, idx) => {
+    const pGrow = easeOutCubic(segProgress(cycle, sp.start, 0.65));
+    const pulse = idx === 2 && cycle > 2.8 ? 1 + Math.sin((cycle - 2.8) * 5) * 0.035 : 1;
+    const zScale = Math.max(0.001, pGrow * pulse);
+    body.scale.set(1, 1, zScale);
+    cap.position.z = 0.05 + (sp.zH + 0.045) * zScale;
+    capMat.opacity = clamp01(pGrow * 1.4);
+  });
+
+  const pDots = easeOutCubic(segProgress(cycle, 2.7, 0.5));
   dots.forEach((d) => {
     const prog = ((t * 0.4 + d.phase) % 2.4) / 2.4;
-    const a = d.angle + t * 0.45;
+    const a = d.angle + t * 0.55;
     d.mesh.position.set(1.08 + Math.cos(a) * d.r, Math.sin(a) * d.r, 0.15 + prog * 1.65);
-    d.mesh.material.opacity = Math.sin(prog * Math.PI) * 0.85;
+    d.mesh.material.opacity = Math.sin(prog * Math.PI) * 0.85 * pDots;
+    d.mesh.scale.setScalar(Math.max(0.001, pDots));
   });
 };`
 
