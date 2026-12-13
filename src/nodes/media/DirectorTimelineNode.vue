@@ -1913,7 +1913,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               <Play v-else :size="12" />
               <span>{{ isPlaying ? '暂停' : '播放' }}</span>
             </a-button>
-            <span class="font-mono text-[11px] font-semibold text-ui-200">
+            <span class="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-ui-200">
               {{ formatTimecode(currentTimeMs) }} / {{ formatTimecode(totalDurationMs) }}
             </span>
             <select
