@@ -5,6 +5,7 @@ import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { savePluginAssetApi } from '@/services/pluginApi'
 import { cleanBaseUrl } from '@/services/http'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -74,7 +75,7 @@ const inlineSrc = computed(() => {
   return hashPart ? `${withSeq}#${hashPart}` : withSeq
 })
 
-/** 收集连入当前节点的上游输出（方便工作台直接拿到上游 Schema/数据） */
+/** 收集连入当前节点的上游输出（直接联动上游 widgets 与 outputs，连线或上游修改后立即同步） */
 const upstreamInputs = computed<Record<string, string>>(() => {
   const result: Record<string, string> = {}
   const incoming = graph.edges.filter((e) => e.target === props.id)
@@ -83,7 +84,7 @@ const upstreamInputs = computed<Record<string, string>>(() => {
     if (!src) continue
     const targetPort = edge.targetHandle || def.value?.inputs[0]?.id || 'in'
     const srcPort = edge.sourceHandle || ''
-    const outMap = src.data.outputs ?? {}
+    const outMap = collectCachedOutputs(src)
     const val =
       (srcPort && outMap[srcPort]) ||
       outMap.schema ||
