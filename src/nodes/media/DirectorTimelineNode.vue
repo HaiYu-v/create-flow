@@ -1961,7 +1961,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </div>
 
           <!-- 右侧：智能体对话框 -->
-          <div class="flex h-[182px] min-w-0 flex-col rounded-lg bg-[var(--overlay-faint)] p-2">
+          <div class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg bg-[var(--overlay-faint)] p-2">
             <AgentChatPanel
               :node-id="id"
               :node-title="data.title"
