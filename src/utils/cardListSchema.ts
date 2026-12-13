@@ -181,13 +181,15 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
       showMiddleDivider: slice.length === 2,
       cells: slice.map((card) => {
         const topSlot = {
-          component: 'SlotTitle',
-          props: { text: card.title },
+          mode: 'component',
+          componentName: 'SlotTitle',
+          componentProps: { text: card.title },
         }
         const bottomSlot = card.conclusion?.trim()
           ? {
-              component: 'SlotConclusion',
-              props: { text: card.conclusion.trim() },
+              mode: 'component',
+              componentName: 'SlotConclusion',
+              componentProps: { text: card.conclusion.trim() },
             }
           : undefined
 
@@ -198,8 +200,8 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
             topSlot,
             bottomSlot,
             card: {
-              component: 'Card3DCustomCss',
-              props: {
+              componentName: 'Card3DCustomCss',
+              componentProps: {
                 title: card.title,
                 html: card.css3dHtml || DEFAULT_CSS3D_HTML,
                 css: card.css3dCss || DEFAULT_CSS3D_CSS,
@@ -214,10 +216,9 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
           topSlot,
           bottomSlot,
           card: {
-            component: 'WebCardMotionCanvas',
+            componentName: 'WebCardMotionCanvas',
             darkFrame: card.darkFrame !== false,
-            hintText: 'Motion Canvas',
-            props: {
+            componentProps: {
               title: card.title,
               code: card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE,
               htmlUrl: card.htmlUrl || '',
@@ -245,6 +246,8 @@ export function buildWorkbenchSceneFromCardList(data: CardListWorkspaceData) {
     const bottomCards = chapterCards.filter((c) => c.position === 'bottom')
     return {
       id: chapter.id,
+      time: String(idx + 1).padStart(2, '0'),
+      active: idx === 0,
       title: chapter.title,
       shortLabel: chapter.shortLabel || chapter.title,
       gapGrids: typeof chapter.gapGrids === 'number' ? chapter.gapGrids : idx === 0 ? 0 : 4,
