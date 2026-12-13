@@ -2089,7 +2089,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               </div>
 
               <!-- 一级：盒子（上盒子 / 下盒子） -->
-              <div v-for="box in sec.boxes" :key="`lv1-${box.id}`" class="flex flex-col gap-1 pl-1">
+              <div v-for="box in sec.boxes" :key="`lv1-${box.id}`" class="flex flex-col gap-1">
                 <button
                   type="button"
                   class="flex items-center justify-between rounded-md px-1 py-0.5 text-left text-[10.5px] font-semibold text-ui-200 hover:bg-white/5"
@@ -2106,7 +2106,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 <!-- 二级：卡片 -->
                 <div
                   v-if="!collapsedTreeKeys.has(`box:${box.id}`)"
-                  class="flex flex-col gap-1 pl-3"
+                  class="flex flex-col gap-1 pl-1.5"
                 >
                   <div
                     v-for="card in box.cards"
@@ -2137,7 +2137,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     <!-- 三级：居中 / 立起 / 2D / 动效 紧凑排在同一行（均可直接拖入对应轨道） -->
                     <div
                       v-if="!collapsedTreeKeys.has(`card:${card.id}`)"
-                      class="flex flex-col gap-1 pl-2"
+                      class="flex flex-col gap-1"
                     >
                       <div class="flex flex-wrap items-center gap-1">
                         <div
@@ -2159,23 +2159,12 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         >
                           <span>动效</span>
                         </div>
-
-                        <button
-                          v-if="card.subAnims.length > 0"
-                          type="button"
-                          class="flex h-4 w-4 items-center justify-center rounded text-ui-400 hover:bg-white/10"
-                          title="展开/收起内部子动效"
-                          @click="toggleTreeKey(`anim:${card.id}`)"
-                        >
-                          <ChevronRight v-if="collapsedTreeKeys.has(`anim:${card.id}`)" :size="10" />
-                          <ChevronDown v-else :size="10" />
-                        </button>
                       </div>
 
                       <!-- 四级：卡片内部阶段动效 -->
                       <div
-                        v-if="card.subAnims.length > 0 && !collapsedTreeKeys.has(`anim:${card.id}`)"
-                        class="flex flex-col gap-0.5 pl-2"
+                        v-if="card.subAnims.length > 0"
+                        class="flex flex-col gap-0.5 pl-1.5"
                       >
                         <div v-for="lv4 in card.subAnims" :key="`lv4-${lv4.id}`" class="flex flex-col gap-0.5">
                           <div class="flex items-center gap-0.5">
@@ -2203,7 +2192,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                           <!-- 五级：细分步骤动效 -->
                           <div
                             v-if="lv4.children && lv4.children.length > 0 && !collapsedTreeKeys.has(`sub:${lv4.id}`)"
-                            class="flex flex-col gap-0.5 pl-3.5"
+                            class="flex flex-col gap-0.5 pl-2.5"
                           >
                             <div
                               v-for="lv5 in lv4.children"
