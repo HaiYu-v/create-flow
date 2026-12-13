@@ -2115,97 +2115,88 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       </span>
                     </button>
 
-                    <!-- 三级：卡片动作 + 内部动效根组 -->
+                    <!-- 三级：居中 / 立起 / 2D / 动效 紧凑排在同一行（均可直接拖入对应轨道） -->
                     <div
                       v-if="!collapsedTreeKeys.has(`card:${card.id}`)"
-                      class="flex flex-col gap-1 pl-3"
+                      class="flex flex-col gap-1 pl-2"
                     >
-                      <div
-                        v-for="act in getCardLevel3Actions(card).moveAndModeActions"
-                        :key="`lv3-${card.id}-${act.actionType}`"
-                        class="flex cursor-grab items-center justify-between gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-white transition active:cursor-grabbing"
-                        :class="ACTION_META[act.actionType].bg"
-                        :title="`拖到${act.targetTrackKind === 'camera' ? '镜头轨' : '动效轨'}`"
-                        @pointerdown="(e) => startPaletteDrag(e, act)"
-                      >
-                        <span class="truncate">
-                          {{ act.actionType === 'camera' ? '移到居中' : act.actionType === 'stand' ? '卡片立起' : '进入 2D' }}
-                        </span>
-                        <span class="shrink-0 rounded bg-black/25 px-1 text-[8.5px]">
-                          {{ act.targetTrackKind === 'camera' ? '镜头' : '动效' }}
-                        </span>
-                      </div>
-
-                      <!-- 三级：卡片内部动效（有子级时可展开 4~5 级，本体也可直接拖入动效轨播完整段） -->
-                      <div class="flex flex-col gap-0.5">
-                        <div class="flex items-center gap-0.5">
-                          <button
-                            v-if="card.subAnims.length > 0"
-                            type="button"
-                            class="flex h-5 w-4 shrink-0 items-center justify-center rounded text-ui-400 hover:bg-white/10"
-                            @click="toggleTreeKey(`anim:${card.id}`)"
-                          >
-                            <ChevronRight v-if="collapsedTreeKeys.has(`anim:${card.id}`)" :size="10" />
-                            <ChevronDown v-else :size="10" />
-                          </button>
-                          <div
-                            class="flex flex-1 cursor-grab items-center justify-between gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-white transition active:cursor-grabbing"
-                            :class="ACTION_META['card-anim'].bg"
-                            title="拖到动效轨播放完整内部动效"
-                            @pointerdown="(e) => startPaletteDrag(e, getCardLevel3Actions(card).fullAnimAction)"
-                          >
-                            <span class="truncate">内部动效</span>
-                            <span class="shrink-0 font-mono text-[8.5px] opacity-85">
-                              {{ msToFrame(card.durationMs, timeline.fps) }}f
-                            </span>
-                          </div>
+                      <div class="flex flex-wrap items-center gap-1">
+                        <div
+                          v-for="act in getCardLevel3Actions(card).moveAndModeActions"
+                          :key="`lv3-${card.id}-${act.actionType}`"
+                          class="flex cursor-grab items-center justify-center rounded px-1.5 py-0.5 text-[9.5px] font-medium text-white transition active:cursor-grabbing"
+                          :class="ACTION_META[act.actionType].bg"
+                          :title="`拖到${act.targetTrackKind === 'camera' ? '镜头轨' : '动效轨'}：${ACTION_META[act.actionType].label}`"
+                          @pointerdown="(e) => startPaletteDrag(e, act)"
+                        >
+                          {{ act.actionType === 'camera' ? '居中' : act.actionType === 'stand' ? '立起' : '2D' }}
                         </div>
 
-                        <!-- 四级：卡片内部阶段动效 -->
                         <div
-                          v-if="card.subAnims.length > 0 && !collapsedTreeKeys.has(`anim:${card.id}`)"
-                          class="flex flex-col gap-0.5 pl-3"
+                          class="flex cursor-grab items-center justify-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-medium text-white transition active:cursor-grabbing"
+                          :class="ACTION_META['card-anim'].bg"
+                          :title="`拖到动效轨播放完整内部动效（${msToFrame(card.durationMs, timeline.fps)}f）`"
+                          @pointerdown="(e) => startPaletteDrag(e, getCardLevel3Actions(card).fullAnimAction)"
                         >
-                          <div v-for="lv4 in card.subAnims" :key="`lv4-${lv4.id}`" class="flex flex-col gap-0.5">
-                            <div class="flex items-center gap-0.5">
-                              <button
-                                v-if="lv4.children && lv4.children.length > 0"
-                                type="button"
-                                class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ui-400 hover:bg-white/10"
-                                @click="toggleTreeKey(`sub:${lv4.id}`)"
-                              >
-                                <ChevronRight v-if="collapsedTreeKeys.has(`sub:${lv4.id}`)" :size="9" />
-                                <ChevronDown v-else :size="9" />
-                              </button>
-                              <div
-                                class="flex flex-1 cursor-grab items-center justify-between gap-1 rounded bg-orange-500/25 px-1.5 py-0.5 text-[9.5px] text-orange-100 transition hover:bg-orange-500/40 active:cursor-grabbing"
-                                title="拖到动效轨触发此阶段动效"
-                                @pointerdown="(e) => startPaletteDrag(e, buildSubAnimDragItem(card.id, lv4))"
-                              >
-                                <span class="truncate">{{ lv4.label }}</span>
-                                <span class="shrink-0 font-mono text-[8.5px] opacity-80">
-                                  {{ msToFrame(lv4.durationMs, timeline.fps) }}f
-                                </span>
-                              </div>
-                            </div>
+                          <span>动效</span>
+                        </div>
 
-                            <!-- 五级：细分步骤动效 -->
-                            <div
-                              v-if="lv4.children && lv4.children.length > 0 && !collapsedTreeKeys.has(`sub:${lv4.id}`)"
-                              class="flex flex-col gap-0.5 pl-3.5"
+                        <button
+                          v-if="card.subAnims.length > 0"
+                          type="button"
+                          class="flex h-4 w-4 items-center justify-center rounded text-ui-400 hover:bg-white/10"
+                          title="展开/收起内部子动效"
+                          @click="toggleTreeKey(`anim:${card.id}`)"
+                        >
+                          <ChevronRight v-if="collapsedTreeKeys.has(`anim:${card.id}`)" :size="10" />
+                          <ChevronDown v-else :size="10" />
+                        </button>
+                      </div>
+
+                      <!-- 四级：卡片内部阶段动效 -->
+                      <div
+                        v-if="card.subAnims.length > 0 && !collapsedTreeKeys.has(`anim:${card.id}`)"
+                        class="flex flex-col gap-0.5 pl-2"
+                      >
+                        <div v-for="lv4 in card.subAnims" :key="`lv4-${lv4.id}`" class="flex flex-col gap-0.5">
+                          <div class="flex items-center gap-0.5">
+                            <button
+                              v-if="lv4.children && lv4.children.length > 0"
+                              type="button"
+                              class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ui-400 hover:bg-white/10"
+                              @click="toggleTreeKey(`sub:${lv4.id}`)"
                             >
-                              <div
-                                v-for="lv5 in lv4.children"
-                                :key="`lv5-${lv5.id}`"
-                                class="flex cursor-grab items-center justify-between gap-1 rounded bg-orange-500/15 px-1.5 py-0.5 text-[9px] text-orange-200 transition hover:bg-orange-500/30 active:cursor-grabbing"
-                                title="拖到动效轨触发此细分动效"
-                                @pointerdown="(e) => startPaletteDrag(e, buildSubAnimDragItem(card.id, lv5))"
-                              >
-                                <span class="truncate">· {{ lv5.label }}</span>
-                                <span class="shrink-0 font-mono text-[8px] opacity-75">
-                                  {{ msToFrame(lv5.durationMs, timeline.fps) }}f
-                                </span>
-                              </div>
+                              <ChevronRight v-if="collapsedTreeKeys.has(`sub:${lv4.id}`)" :size="9" />
+                              <ChevronDown v-else :size="9" />
+                            </button>
+                            <div
+                              class="flex flex-1 cursor-grab items-center justify-between gap-1 rounded bg-orange-500/25 px-1.5 py-0.5 text-[9.5px] text-orange-100 transition hover:bg-orange-500/40 active:cursor-grabbing"
+                              title="拖到动效轨触发此阶段动效"
+                              @pointerdown="(e) => startPaletteDrag(e, buildSubAnimDragItem(card.id, lv4))"
+                            >
+                              <span class="truncate">{{ lv4.label }}</span>
+                              <span class="shrink-0 font-mono text-[8.5px] opacity-80">
+                                {{ msToFrame(lv4.durationMs, timeline.fps) }}f
+                              </span>
+                            </div>
+                          </div>
+
+                          <!-- 五级：细分步骤动效 -->
+                          <div
+                            v-if="lv4.children && lv4.children.length > 0 && !collapsedTreeKeys.has(`sub:${lv4.id}`)"
+                            class="flex flex-col gap-0.5 pl-3.5"
+                          >
+                            <div
+                              v-for="lv5 in lv4.children"
+                              :key="`lv5-${lv5.id}`"
+                              class="flex cursor-grab items-center justify-between gap-1 rounded bg-orange-500/15 px-1.5 py-0.5 text-[9px] text-orange-200 transition hover:bg-orange-500/30 active:cursor-grabbing"
+                              title="拖到动效轨触发此细分动效"
+                              @pointerdown="(e) => startPaletteDrag(e, buildSubAnimDragItem(card.id, lv5))"
+                            >
+                              <span class="truncate">· {{ lv5.label }}</span>
+                              <span class="shrink-0 font-mono text-[8px] opacity-75">
+                                {{ msToFrame(lv5.durationMs, timeline.fps) }}f
+                              </span>
                             </div>
                           </div>
                         </div>
