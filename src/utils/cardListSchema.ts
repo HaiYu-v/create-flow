@@ -33,17 +33,60 @@ export default makeScene2D(function* (view) {
   yield* waitFor(2.2);
 });`
 
-export const DEFAULT_CSS3D_HTML = `<div class="cf-3d-row">
-  <div class="cf-pillar" data-h="56" data-theme="dark">
-    <b>32</b>
-    <span>传统方案</span>
-  </div>
-  <div class="cf-pillar" data-h="120" data-theme="emerald">
-    <b>94</b>
-    <span>优化方案</span>
-  </div>
-</div>`
+export const DEFAULT_THREE_CARD_CODE = `// 已自动注入: THREE, scene, camera, width, height（并自带三点摄影棚灯光与透明背景）
+const root = new THREE.Group();
+scene.add(root);
 
+// 科技感环形底座
+const ring = new THREE.Mesh(
+  new THREE.RingGeometry(2.15, 2.35, 48),
+  new THREE.MeshBasicMaterial({ color: 0x10b981, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = -0.02;
+root.add(ring);
+
+// 三根立体对比柱
+const bars = [
+  { x: -1.45, h: 1.1, color: 0x334155 },
+  { x: 0, h: 1.85, color: 0x3b82f6 },
+  { x: 1.45, h: 2.65, color: 0x10b981 },
+];
+
+const meshes = bars.map((b) => {
+  const geo = new THREE.BoxGeometry(0.88, b.h, 0.88);
+  const mat = new THREE.MeshStandardMaterial({
+    color: b.color,
+    roughness: 0.25,
+    metalness: 0.2,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(b.x, b.h / 2, 0);
+  root.add(mesh);
+  return { mesh, baseH: b.h };
+});
+
+// 悬浮光环
+const torus = new THREE.Mesh(
+  new THREE.TorusGeometry(0.42, 0.06, 16, 40),
+  new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x059669, emissiveIntensity: 0.6, roughness: 0.2 })
+);
+torus.position.set(1.45, 3.15, 0);
+root.add(torus);
+
+return (t) => {
+  root.rotation.y = Math.sin(t * 0.55) * 0.32;
+  torus.rotation.x = t * 1.4;
+  torus.rotation.y = t * 0.9;
+  torus.position.y = 3.15 + Math.sin(t * 2.2) * 0.12;
+  meshes.forEach((m, i) => {
+    const pulse = 1 + Math.sin(t * 1.8 + i * 0.9) * 0.03;
+    m.mesh.scale.y = pulse;
+    m.mesh.position.y = (m.baseH * pulse) / 2;
+  });
+};`
+
+export const DEFAULT_CSS3D_HTML = ``
 export const DEFAULT_CSS3D_CSS = ``
 
 export function createDefaultCardListData(): CardListWorkspaceData {
@@ -85,6 +128,7 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
             durationSec: typeof item.durationSec === 'number' && item.durationSec > 0 ? item.durationSec : 4,
             darkFrame: item.darkFrame !== false,
             htmlUrl: typeof item.htmlUrl === 'string' ? item.htmlUrl : '',
+            threeCode: typeof item.threeCode === 'string' ? item.threeCode : '',
             css3dHtml: typeof item.css3dHtml === 'string' ? item.css3dHtml : '',
             css3dCss: typeof item.css3dCss === 'string' ? item.css3dCss : '',
             locked: Boolean(item.locked),
@@ -134,6 +178,21 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
           : undefined
 
         if (card.kind === '3d') {
+          if (card.threeCode?.trim() || !card.css3dHtml?.trim()) {
+            return {
+              id: card.id,
+              kind: '3d',
+              topSlot,
+              bottomSlot,
+              card: {
+                componentName: 'Card3DThree',
+                componentProps: {
+                  title: card.title,
+                  code: card.threeCode?.trim() || DEFAULT_THREE_CARD_CODE,
+                },
+              },
+            }
+          }
           return {
             id: card.id,
             kind: '3d',
@@ -143,8 +202,8 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
               componentName: 'Card3DCustomCss',
               componentProps: {
                 title: card.title,
-                html: card.css3dHtml || DEFAULT_CSS3D_HTML,
-                css: card.css3dCss || DEFAULT_CSS3D_CSS,
+                html: card.css3dHtml,
+                css: card.css3dCss || '',
               },
             },
           }

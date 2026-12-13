@@ -42,6 +42,7 @@
     "pinia": "4.1.0",
     "prismjs": "^1.30.0",
     "sortablejs": "^1.15.7",
+    "three": "^0.187.0",
     "vue": "3.5.45",
     "wavesurfer.js": "^8.1.0",
     "zod": "^4.6.7"
@@ -54,6 +55,7 @@
     "@types/node": "26.6.6",
     "@types/prismjs": "^1.26.6",
     "@types/sortablejs": "^1.15.9",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-vue": "6.0.11",
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.15",

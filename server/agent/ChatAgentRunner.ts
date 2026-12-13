@@ -352,19 +352,18 @@ export class ChatAgentRunner extends ReactAgentRunner {
 
       tools.upsert_card = tool({
         description:
-          '新增或按 id 更新一张卡片。网页卡（kind="web"）请提供标准 Motion Canvas 2D 源码 motionCanvasCode，系统会自动编译校验并打包为可循环播放 HTML；3D 卡（kind="3d"）请提供纯 HTML（css3dHtml）与纯 CSS 3D 样式（css3dCss）。',
+          '新增或按 id 更新一张卡片。网页卡（kind="web"）请提供标准 Motion Canvas 2D 源码 motionCanvasCode，系统会自动编译校验并打包为可循环播放 HTML；3D 卡（kind="3d"）请提供 Three.js 场景脚本 threeCode（已自动注入 THREE、scene、camera、width、height 及三点摄影棚灯光，返回可选的 (t, dt) => void 动效函数）。',
         inputSchema: z.object({
           id: z.string().optional().describe('卡片唯一 ID；传已有 ID 为更新，不传或新 ID 为新增'),
           chapterId: z.string().describe('所属章节 ID（需在 chapters 中存在）'),
           position: z.enum(['top', 'bottom']).default('top').describe('放在该章的上盒子 top 还是下盒子 bottom'),
-          kind: z.enum(['web', '3d']).describe('web=Motion Canvas 2D 网页卡；3d=纯 CSS 3D 立体卡'),
+          kind: z.enum(['web', '3d']).describe('web=Motion Canvas 2D 网页卡；3d=Three.js 3D 立体卡'),
           title: z.string().describe('卡片上区标题'),
           conclusion: z.string().optional().describe('卡片下区结论说明'),
           motionCanvasCode: z.string().optional().describe('当 kind="web" 时：完整 Motion Canvas 2D 代码'),
           durationSec: z.number().optional().describe('当 kind="web" 时：循环时长（秒），默认 4'),
           darkFrame: z.boolean().optional().describe('当 kind="web" 时：是否深色外壳，默认 true'),
-          css3dHtml: z.string().optional().describe('当 kind="3d" 时：纯 CSS 3D HTML 片段'),
-          css3dCss: z.string().optional().describe('当 kind="3d" 时：纯 CSS 3D 样式表'),
+          threeCode: z.string().optional().describe('当 kind="3d" 时：Three.js 场景代码（无需 import，直接操作 THREE/scene/camera，可 return (t, dt) => {}）'),
         }),
         execute: async (input) => {
           const cur = this.workingCardList!
@@ -381,6 +380,20 @@ export class ChatAgentRunner extends ReactAgentRunner {
               title: input.chapterId,
               gapGrids: cur.chapters.length === 0 ? 0 : 4,
             })
+          }
+
+          if (input.kind === '3d' && input.threeCode?.trim()) {
+            try {
+              const cleaned = input.threeCode
+                .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+                .trim()
+              new Function('THREE', 'scene', 'camera', 'width', 'height', cleaned)
+            } catch (err) {
+              return {
+                ok: false,
+                error: `Three.js 代码语法错误，请修复后重试：${err instanceof Error ? err.message : String(err)}`,
+              }
+            }
           }
 
           let htmlUrl = existingIdx >= 0 ? cur.cards[existingIdx]!.htmlUrl || '' : ''
@@ -424,8 +437,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
             durationSec: input.durationSec ?? prev?.durationSec ?? 4,
             darkFrame: input.darkFrame ?? prev?.darkFrame ?? true,
             htmlUrl,
-            css3dHtml: input.css3dHtml ?? prev?.css3dHtml ?? '',
-            css3dCss: input.css3dCss ?? prev?.css3dCss ?? '',
+            threeCode: input.threeCode ?? prev?.threeCode ?? '',
             locked: prev?.locked ?? false,
           }
 
@@ -1987,7 +1999,7 @@ export default makeScene2D(function* (view) {
         ? `<card_list_workbench>\n${[
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
             '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状。',
-            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：**强烈优先使用内置真 3D 积木原语**（渲染器会自动为它们生成圆角实体切片挤出、阴影与顶盖高光，100% 不穿模且极简，通常 `css3dCss` 可留空或仅写微调样式！）：\n     - 可选主题色 `data-theme`：`dark`（黑曜石）/ `emerald`（翡翠绿）/ `blue`（科技蓝）/ `amber`（琥珀金）/ `violet`（紫晶）/ `rose`（珊瑚红）。\n     - **积木 1 · 3D 对比柱状图**（`data-h` 控制高度 30~150）：\n       `<div class="cf-3d-row"><div class="cf-pillar" data-h="56" data-theme="dark"><b>32ms</b><span>旧方案</span></div><div class="cf-pillar" data-h="128" data-theme="emerald"><b>4ms</b><span>新方案</span></div></div>`\n     - **积木 2 · 3D 悬浮分层架构**（`data-z` 控制悬浮高度，如 12 / 60 / 108）：\n       `<div class="cf-stack"><div class="cf-layer" data-z="12" data-h="18" data-theme="dark"><b>存储层</b><span>Disk / WAL</span></div><div class="cf-layer" data-z="60" data-h="18" data-theme="blue"><b>缓存层</b><span>Redis Cluster</span></div><div class="cf-layer" data-z="108" data-h="18" data-theme="emerald"><b>接入层</b><span>API Gateway</span></div></div>`\n     - **积木 3 · 3D 立体模块矩阵**（`cf-3d-grid` + `cf-block`，`data-h` 控制厚度 24~80）：\n       `<div class="cf-3d-grid"><div class="cf-block" data-h="46" data-theme="blue"><b>Master</b><span>写节点</span></div><div class="cf-block" data-h="36" data-theme="emerald"><b>Replica</b><span>读副本</span></div></div>`\n     - 如需补充自定义样式写在 `css3dCss` 中，注意**禁止**在 3D 容器上写 `overflow: hidden` / `filter` / `opacity < 1`。',
+            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - 运行环境已自动注入参数 `THREE`、`scene`、`camera`、`width`、`height`，且已配好透明背景与三点摄影棚灯光（HemisphereLight + 主方向光 + 补光），相机默认位于 `(0, 3.4, 6.2)` 看向 `(0, 0.6, 0)` 并自动随画板倾角联动。\n     - 请将主体模型放在 `x ∈ [-2.5, 2.5]`、`y ∈ [0, 3]`、`z ∈ [-2, 2]` 范围内，优先使用 `MeshStandardMaterial`（搭配 `roughness: 0.25, metalness: 0.2` 和适当的 `emissive` 发光），可自由创作 3D 柱状图、立体分层架构、数据流管道、旋转拓扑、粒子集群、发光芯片等任意立体场景。\n     - 如果需要实时动画，在代码末尾 `return (t, dt) => { ... }`（`t` 为累计秒数，`dt` 为帧间隔秒数）。',
             '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
             cl.prompt?.trim() ? `### 已连入的生成要求\n\n${cl.prompt.trim()}` : '',
             cl.script?.trim() ? `### 已连入的原始文案/大纲\n\n${cl.script.trim()}` : '',

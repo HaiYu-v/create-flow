@@ -109,7 +109,7 @@ export const MEDIA_NODE_DEFS = {
     category: 'generate',
     icon: LayoutGrid,
     description:
-      '基于智能体的 3D 信息图卡片列表工作台：按章节与上下盒子管理卡片，网页卡采用 Motion Canvas 2D 动效代码、3D 卡采用纯 CSS 3D 代码，支持 AI 对话批量生成与单卡精修，实时输出标准场景 JSON 直连 3D 信息图工作台。',
+      '基于智能体的 3D 信息图卡片列表工作台：按章节与上下盒子管理卡片，网页卡采用 Motion Canvas 2D 动效代码、3D 卡采用 Three.js 3D 场景代码，支持 AI 对话批量生成与单卡精修，实时输出标准场景 JSON 直连 3D 信息图工作台。',
     width: 820,
     inputs: [
       { id: 'script', label: '文案/大纲', type: 'TEXT', optional: true },

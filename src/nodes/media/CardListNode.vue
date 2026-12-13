@@ -14,6 +14,7 @@ import {
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
+import ThreeCardThumb from '@/components/ThreeCardThumb.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { cleanBaseUrl } from '@/services/http'
@@ -31,9 +32,8 @@ import type {
 import type { GraphNodeData } from '@/types/graph'
 import {
   buildWorkbenchSceneFromCardList,
-  DEFAULT_CSS3D_CSS,
-  DEFAULT_CSS3D_HTML,
   DEFAULT_MOTION_CANVAS_CARD_CODE,
+  DEFAULT_THREE_CARD_CODE,
   parseCardListData,
 } from '@/utils/cardListSchema'
 
@@ -83,8 +83,7 @@ const draftPosition = ref<CardBoardPosition>('top')
 const draftMotionCode = ref('')
 const draftDurationSec = ref(4)
 const draftDarkFrame = ref(true)
-const draftCss3dHtml = ref('')
-const draftCss3dCss = ref('')
+const draftThreeCode = ref('')
 
 let internalSyncing = false
 
@@ -180,28 +179,6 @@ function resolveMediaFullUrl(url?: string): string {
   return `${cleanBaseUrl(settings.normalizedUrl)}${url.startsWith('/') ? '' : '/'}${url}`
 }
 
-function buildCss3dPreviewDoc(card: CardListItem): string {
-  const html = card.css3dHtml || DEFAULT_CSS3D_HTML
-  const css = card.css3dCss || DEFAULT_CSS3D_CSS
-  const primitiveCss = `
-.cf-3d-row{position:relative;width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center;gap:48px;padding:16px 20px 28px;transform-style:preserve-3d}
-.cf-3d-grid{position:relative;width:100%;height:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:22px;padding:18px;transform-style:preserve-3d}
-.cf-stack{position:relative;width:280px;height:165px;transform-style:preserve-3d}
-.cf-pillar,.cf-block,.cf-layer{position:relative;transform-style:preserve-3d;--h:80px;--z:0px;--r:14px;--c-side:linear-gradient(115deg,#16181c 0%,#2d3138 28%,#101216 100%);--c-top:linear-gradient(145deg,#32363d 0%,#1d2024 100%);--c-ring:rgba(255,255,255,.16);--c-shadow:rgba(15,23,42,.32)}
-.cf-pillar{width:92px;height:92px}.cf-block{min-width:104px;min-height:70px;--h:40px}.cf-layer{position:absolute;inset:0;--h:16px;transform:translateZ(var(--z))}
-[data-theme="emerald"]{--c-side:linear-gradient(115deg,#0d7353 0%,#1eb988 28%,#0b6649 100%);--c-top:linear-gradient(145deg,#22c593 0%,#128e67 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(16,185,129,.36)}
-[data-theme="blue"]{--c-side:linear-gradient(115deg,#1d4ed8 0%,#3b82f6 28%,#1e40af 100%);--c-top:linear-gradient(145deg,#60a5fa 0%,#2563eb 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(37,99,235,.34)}
-[data-theme="amber"]{--c-side:linear-gradient(115deg,#b45309 0%,#f59e0b 28%,#92400e 100%);--c-top:linear-gradient(145deg,#fbbf24 0%,#d97706 100%);--c-ring:rgba(255,255,255,.3);--c-shadow:rgba(217,119,6,.34)}
-[data-theme="violet"]{--c-side:linear-gradient(115deg,#5b21b6 0%,#8b5cf6 28%,#4c1d95 100%);--c-top:linear-gradient(145deg,#a78bfa 0%,#7c3aed 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(124,58,237,.34)}
-[data-theme="rose"]{--c-side:linear-gradient(115deg,#be123c 0%,#f43f5e 28%,#9f1239 100%);--c-top:linear-gradient(145deg,#fb7185 0%,#e11d48 100%);--c-ring:rgba(255,255,255,.28);--c-shadow:rgba(225,29,72,.34)}
-.cf-3d-shadow{position:absolute;inset:-4px;border-radius:16px;background:var(--c-shadow);opacity:.5;filter:blur(8px);transform:translateZ(1px) translate(8px,12px)}
-.cf-3d-slices{position:absolute;inset:0;transform-style:preserve-3d}.cf-3d-slices i{position:absolute;inset:0;border-radius:var(--r);background:var(--c-side)}
-.cf-3d-cap{position:absolute;inset:0;border-radius:var(--r);background:var(--c-top);box-shadow:inset 0 0 0 1.5px var(--c-ring);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px;text-align:center;transform:translateZ(var(--h))}
-.cf-3d-cap b{font-family:ui-monospace,monospace;font-size:20px;font-weight:800;line-height:1.08}.cf-3d-cap span{font-size:11px;font-weight:600;opacity:.9}`
-  const hydrateScript = `<script>document.querySelectorAll('.cf-pillar,.cf-block,.cf-layer').forEach(el=>{const isL=el.classList.contains('cf-layer');const defH=isL?16:el.classList.contains('cf-block')?40:80;const h=Number(el.dataset.h)||defH;el.style.setProperty('--h',h+'px');if(el.dataset.z!==undefined)el.style.setProperty('--z',Number(el.dataset.z)+'px');const n=isL?8:18;const raw=el.innerHTML;el.innerHTML='';if(!isL||Number(el.dataset.z||0)<=24){const s=document.createElement('div');s.className='cf-3d-shadow';el.appendChild(s)}const sl=document.createElement('div');sl.className='cf-3d-slices';for(let i=0;i<n;i++){const d=document.createElement('i');d.style.transform='translateZ('+(h*i/n).toFixed(2)+'px)';sl.appendChild(d)}el.appendChild(sl);const cap=document.createElement('div');cap.className='cf-3d-cap';cap.innerHTML=raw;el.appendChild(cap)});<\/script>`
-  return `<!doctype html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;overflow:hidden;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;perspective:900px}.wrap{width:100%;height:100%;transform:rotateX(36deg) scale(0.68);transform-style:preserve-3d;display:flex;align-items:center;justify-content:center}${primitiveCss}\n${css}</style></head><body><div class="wrap">${html}</div>${hydrateScript}</body></html>`
-}
-
 function addChapter() {
   const idx = workspace.value.chapters.length + 1
   const id = `ch-${Date.now().toString(36)}`
@@ -263,14 +240,13 @@ function addCard(kind: CardListKind, position: CardBoardPosition) {
     chapterId: chId,
     position,
     kind,
-    title: kind === 'web' ? '新建 Motion Canvas 网页卡' : '新建 CSS 3D 卡',
+    title: kind === 'web' ? '新建 Motion Canvas 网页卡' : '新建 Three.js 3D 卡',
     conclusion: '',
     motionCanvasCode: kind === 'web' ? DEFAULT_MOTION_CANVAS_CARD_CODE : '',
     durationSec: 4,
     darkFrame: true,
     htmlUrl: '',
-    css3dHtml: kind === '3d' ? DEFAULT_CSS3D_HTML : '',
-    css3dCss: kind === '3d' ? DEFAULT_CSS3D_CSS : '',
+    threeCode: kind === '3d' ? DEFAULT_THREE_CARD_CODE : '',
     locked: false,
   }
   persistWorkspace({
@@ -316,8 +292,7 @@ function openCardEditor(card: CardListItem) {
   draftMotionCode.value = card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE
   draftDurationSec.value = card.durationSec || 4
   draftDarkFrame.value = card.darkFrame !== false
-  draftCss3dHtml.value = card.css3dHtml || DEFAULT_CSS3D_HTML
-  draftCss3dCss.value = card.css3dCss || DEFAULT_CSS3D_CSS
+  draftThreeCode.value = card.threeCode || DEFAULT_THREE_CARD_CODE
   editorOpen.value = true
 }
 
@@ -397,8 +372,7 @@ async function saveCardEditor() {
             durationSec: draftDurationSec.value || 4,
             darkFrame: draftDarkFrame.value,
             htmlUrl: codeChanged ? '' : c.htmlUrl,
-            css3dHtml: draftKind.value === '3d' ? draftCss3dHtml.value : c.css3dHtml,
-            css3dCss: draftKind.value === '3d' ? draftCss3dCss.value : c.css3dCss,
+            threeCode: draftKind.value === '3d' ? draftThreeCode.value : c.threeCode,
           }
         : c,
     ),
@@ -563,10 +537,9 @@ async function saveCardEditor() {
                     :src="resolveMediaFullUrl(card.htmlUrl)"
                     class="pointer-events-none h-full w-full border-0"
                   />
-                  <iframe
+                  <ThreeCardThumb
                     v-else-if="card.kind === '3d'"
-                    :srcdoc="buildCss3dPreviewDoc(card)"
-                    class="pointer-events-none h-full w-full border-0"
+                    :code="card.threeCode || DEFAULT_THREE_CARD_CODE"
                   />
                   <div
                     v-else
@@ -577,7 +550,7 @@ async function saveCardEditor() {
                   <span
                     class="absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[9px] text-white"
                   >
-                    {{ card.kind === 'web' ? 'Motion Canvas' : 'CSS 3D' }}
+                    {{ card.kind === 'web' ? 'Motion Canvas' : 'Three.js 3D' }}
                   </span>
                 </div>
 
@@ -636,10 +609,9 @@ async function saveCardEditor() {
                     :src="resolveMediaFullUrl(card.htmlUrl)"
                     class="pointer-events-none h-full w-full border-0"
                   />
-                  <iframe
+                  <ThreeCardThumb
                     v-else-if="card.kind === '3d'"
-                    :srcdoc="buildCss3dPreviewDoc(card)"
-                    class="pointer-events-none h-full w-full border-0"
+                    :code="card.threeCode || DEFAULT_THREE_CARD_CODE"
                   />
                   <div
                     v-else
@@ -650,7 +622,7 @@ async function saveCardEditor() {
                   <span
                     class="absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[9px] text-white"
                   >
-                    {{ card.kind === 'web' ? 'Motion Canvas' : 'CSS 3D' }}
+                    {{ card.kind === 'web' ? 'Motion Canvas' : 'Three.js 3D' }}
                   </span>
                 </div>
 
@@ -701,7 +673,7 @@ async function saveCardEditor() {
       <div class="flex flex-wrap items-center gap-3 text-[12px]">
         <a-radio-group v-model:value="draftKind" size="small" button-style="solid">
           <a-radio-button value="web">网页卡（Motion Canvas）</a-radio-button>
-          <a-radio-button value="3d">3D 卡（纯 CSS 3D）</a-radio-button>
+          <a-radio-button value="3d">3D 卡（Three.js）</a-radio-button>
         </a-radio-group>
 
         <a-radio-group v-model:value="draftPosition" size="small">
@@ -731,28 +703,14 @@ async function saveCardEditor() {
         />
       </template>
 
-      <!-- 纯 CSS 3D HTML + CSS -->
+      <!-- Three.js 3D 场景代码 -->
       <template v-else>
-        <div class="grid grid-cols-2 gap-2">
-          <div class="flex flex-col gap-1">
-            <span class="text-[11px] text-ui-400">HTML 结构</span>
-            <a-textarea
-              v-model:value="draftCss3dHtml"
-              :rows="13"
-              class="mono text-[12px]"
-              placeholder="输入 HTML 结构..."
-            />
-          </div>
-          <div class="flex flex-col gap-1">
-            <span class="text-[11px] text-ui-400">CSS 3D 样式</span>
-            <a-textarea
-              v-model:value="draftCss3dCss"
-              :rows="13"
-              class="mono text-[12px]"
-              placeholder="输入 CSS 3D 样式..."
-            />
-          </div>
-        </div>
+        <a-textarea
+          v-model:value="draftThreeCode"
+          :rows="14"
+          class="mono text-[12px]"
+          placeholder="输入 Three.js 场景代码（已自动注入 THREE, scene, camera, width, height，可 return (t, dt) => {}）..."
+        />
       </template>
     </div>
   </a-modal>

@@ -17,7 +17,7 @@ export interface CardListItem {
   chapterId: string
   /** 放入该章节的上盒子还是下盒子 */
   position: CardBoardPosition
-  /** 'web': Motion Canvas 2D 代码动效；'3d': 纯 CSS 3D HTML+CSS 代码 */
+  /** 'web': Motion Canvas 2D 代码动效；'3d': Three.js 3D 场景代码 */
   kind: CardListKind
   /** 上区标题 */
   title: string
@@ -31,9 +31,11 @@ export interface CardListItem {
   darkFrame?: boolean
   /** 网页卡：已打包的循环播放 HTML URL */
   htmlUrl?: string
-  /** 3D 卡：纯 CSS 3D HTML 片段 */
+  /** 3D 卡：Three.js 场景脚本（自动注入 THREE, scene, camera, width, height） */
+  threeCode?: string
+  /** 旧版兼容字段：纯 CSS 3D HTML 片段 */
   css3dHtml?: string
-  /** 3D 卡：纯 CSS 3D 样式 */
+  /** 旧版兼容字段：纯 CSS 3D 样式 */
   css3dCss?: string
   /** 锁定后 AI 不会覆盖该卡 */
   locked?: boolean
