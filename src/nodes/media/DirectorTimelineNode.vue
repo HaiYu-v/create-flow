@@ -1649,45 +1649,56 @@ function handleWorkspaceKeydown(e: KeyboardEvent) {
 
   if (e.code === 'Space') {
     e.preventDefault()
+    e.stopPropagation()
     togglePlay()
   } else if (e.key === 'ArrowLeft') {
     e.preventDefault()
+    e.stopPropagation()
     stepFrame(-1)
   } else if (e.key === 'ArrowRight') {
     e.preventDefault()
+    e.stopPropagation()
     stepFrame(1)
   } else if (e.key === 'Home') {
     e.preventDefault()
+    e.stopPropagation()
     stopPlayback()
     seekTo(0)
   } else if (e.key === 'End') {
     e.preventDefault()
+    e.stopPropagation()
     stopPlayback()
     seekTo(totalDurationMs.value)
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (selectedClip.value) {
       e.preventDefault()
+      e.stopPropagation()
       deleteSelectedClip()
     }
   } else if (ctrl && e.key.toLowerCase() === 'z' && !e.shiftKey) {
     e.preventDefault()
+    e.stopPropagation()
     handleUndo()
   } else if ((ctrl && e.key.toLowerCase() === 'y') || (ctrl && e.shiftKey && e.key.toLowerCase() === 'z')) {
     e.preventDefault()
+    e.stopPropagation()
     handleRedo()
   } else if (ctrl && e.key.toLowerCase() === 'c') {
     if (selectedClip.value) {
       e.preventDefault()
+      e.stopPropagation()
       copySelectedClip()
     }
   } else if (ctrl && e.key.toLowerCase() === 'v') {
     if (clipboardClip.value) {
       e.preventDefault()
+      e.stopPropagation()
       pasteClipAt()
     }
   } else if (ctrl && e.key.toLowerCase() === 'd') {
     if (selectedClip.value) {
       e.preventDefault()
+      e.stopPropagation()
       duplicateSelectedClip()
     }
   }

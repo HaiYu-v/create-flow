@@ -43,6 +43,31 @@ export function useCanvasShortcuts(opts: {
   let panFast = false
   let panRafId: number | null = null
   let panLastTime = 0
+  // 记录最后一次点击是否落在组件内部内容区（而非节点外边框/标题栏/画布空白处）
+  let lastPointerInsideNodeContent = false
+
+  function isPointInNodeContent(target: EventTarget | null, clientX?: number, clientY?: number): boolean {
+    const el = target instanceof Element ? target : null
+    const contentEl = el?.closest('[data-node-content="true"]') ?? null
+    if (!contentEl) return false
+    if (typeof clientX === 'number' && typeof clientY === 'number') {
+      const nodeEl = el?.closest('.vue-flow__node')
+      const rect = nodeEl?.getBoundingClientRect()
+      const borderHotZone = 10
+      const onNodeBorder =
+        rect != null &&
+        (clientX - rect.left <= borderHotZone ||
+          rect.right - clientX <= borderHotZone ||
+          clientY - rect.top <= borderHotZone ||
+          rect.bottom - clientY <= borderHotZone)
+      if (onNodeBorder) return false
+    }
+    return true
+  }
+
+  function onGlobalPointerDown(event: PointerEvent) {
+    lastPointerInsideNodeContent = isPointInNodeContent(event.target, event.clientX, event.clientY)
+  }
 
   function stopPanLoop() {
     heldPanDirs.clear()
@@ -140,6 +165,14 @@ export function useCanvasShortcuts(opts: {
       return
     }
     if (isTypingTarget(event.target)) return
+    // 焦点或最近点击位于组件内部内容区时，不触发画布/节点级快捷键（如 Delete 删除节点、方向键移画布、Ctrl+C/V/D/Z 等）
+    if (
+      lastPointerInsideNodeContent ||
+      isPointInNodeContent(event.target) ||
+      isPointInNodeContent(document.activeElement)
+    ) {
+      return
+    }
 
     const panDir = PAN_KEY_MAP[key]
     if (
@@ -239,12 +272,14 @@ export function useCanvasShortcuts(opts: {
   }
 
   onMounted(() => {
+    window.addEventListener('pointerdown', onGlobalPointerDown, true)
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('keyup', onKeyup)
     window.addEventListener('blur', stopPanLoop)
   })
 
   onBeforeUnmount(() => {
+    window.removeEventListener('pointerdown', onGlobalPointerDown, true)
     window.removeEventListener('keydown', onKeydown)
     window.removeEventListener('keyup', onKeyup)
     window.removeEventListener('blur', stopPanLoop)
