@@ -74,11 +74,22 @@ export interface DirectorAudioClip {
   ducking?: boolean
 }
 
+export interface DirectorSubtitleStyle {
+  posX: number
+  posY: number
+  fontSizePct: number
+  color: string
+  outlineColor: string
+  outlineWidth: number
+  bold: boolean
+}
+
 export interface DirectorTimelineData {
   version: number
   aspectRatio: DirectorAspectRatio
   fps: number
   showGrid: boolean
+  subtitleStyle?: DirectorSubtitleStyle
   tracks: DirectorTrackDef[]
   cameraClips: DirectorCameraClip[]
   subtitleClips: DirectorSubtitleClip[]
@@ -107,6 +118,7 @@ export interface DirectorEvaluatedFrame {
   cardAnimTimes: Record<string, Record<string, number>>
   aspectRatio: DirectorAspectRatio
   subtitle: string
+  subtitleStyle?: DirectorSubtitleStyle
   showGrid: boolean
   focusCellId: string | null
   deterministic?: boolean

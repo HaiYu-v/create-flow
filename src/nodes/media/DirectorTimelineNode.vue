@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
-  Bot,
   Camera,
   ChevronDown,
   ChevronRight,
@@ -20,6 +19,7 @@ import {
   Plus,
   Redo2,
   Sparkles,
+  Subtitles,
   Trash2,
   Type,
   Undo2,
@@ -31,6 +31,10 @@ import {
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
+import StoryboardSubtitleModal, {
+  DEFAULT_SUBTITLE_STYLE,
+  type StoryboardSubtitleStyle,
+} from '@/components/StoryboardSubtitleModal.vue'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { cleanBaseUrl } from '@/services/http'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -80,7 +84,7 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const aiPanelCollapsed = ref(false)
+const subtitleModalOpen = ref(false)
 const textModelGroups = computed(() => models.groupedModelsFor('text'))
 const selectedModel = computed({
   get: () => {
@@ -90,6 +94,18 @@ const selectedModel = computed({
   },
   set: (v: string) => graph.updateWidget(props.id, 'model', v),
 })
+
+const subtitleStyle = computed<StoryboardSubtitleStyle>({
+  get: () => ({ ...DEFAULT_SUBTITLE_STYLE, ...(timeline.value.subtitleStyle ?? {}) }),
+  set: (next) => {
+    persistTimeline({ ...timeline.value, subtitleStyle: { ...next } })
+    applyFrameToIframe(currentTimeMs.value)
+  },
+})
+
+const sampleSubtitleText = computed(
+  () => timeline.value.subtitleClips[0]?.text?.trim() || '这是 3D 镜头编排字幕样式预览',
+)
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
@@ -1856,41 +1872,92 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           @change="handleAudioFileSelected"
         />
 
-        <!-- 最上方：AI 编排对话区（模型选择 + 可折叠聊天框，全屏剪辑时自动收起） -->
+        <!-- 顶部区域：左侧设置项（204px）+ 右侧 AI 智能体对话框，与其它分镜组件保持一致 -->
         <div
           v-if="!isFullscreen"
-          class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-[var(--overlay-faint)] p-2"
+          class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2"
         >
-          <div class="flex items-center gap-2">
-            <div class="flex shrink-0 items-center gap-1 text-[10.5px] font-semibold text-ui-300">
-              <Bot :size="12" />
-              <span>AI 编排</span>
+          <!-- 左侧：编排设置项 -->
+          <div class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2">
+            <!-- 编排模型 -->
+            <div>
+              <div class="mb-0.5 text-[9px] text-ui-500">编排模型</div>
+              <select
+                v-model="selectedModel"
+                class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-300"
+                title="选择用于编排镜头与动效的对话模型"
+                @mousedown.stop
+              >
+                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+                  <option v-for="m in group.models" :key="m.id" :value="m.id">
+                    {{ m.name || m.id }}
+                  </option>
+                </optgroup>
+              </select>
             </div>
-            <select
-              v-model="selectedModel"
-              class="field h-[22px] min-w-0 flex-1 px-1.5 text-[10.5px] text-ui-200"
-              title="选择用于编排镜头与动效的对话模型"
-            >
-              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                <option v-for="m in group.models" :key="m.id" :value="m.id">
-                  {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
-            <a-button
-              size="small"
-              type="text"
-              :title="aiPanelCollapsed ? '展开 AI 编排聊天框' : '收起 AI 编排聊天框'"
-              @click="aiPanelCollapsed = !aiPanelCollapsed"
-            >
-              <ChevronRight v-if="aiPanelCollapsed" :size="12" />
-              <ChevronDown v-else :size="12" />
-            </a-button>
+
+            <!-- 画面比例 + 帧率 -->
+            <div class="grid grid-cols-2 gap-1.5">
+              <div>
+                <div class="mb-0.5 text-[9px] text-ui-500">画面比例</div>
+                <select
+                  :value="timeline.aspectRatio"
+                  class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-200"
+                  @mousedown.stop
+                  @change="(e) => persistTimeline({ ...timeline, aspectRatio: (e.target as HTMLSelectElement).value as DirectorAspectRatio })"
+                >
+                  <option v-for="ar in ASPECT_OPTIONS" :key="ar" :value="ar">{{ ar }}</option>
+                </select>
+              </div>
+              <div>
+                <div class="mb-0.5 text-[9px] text-ui-500">导出帧率</div>
+                <select
+                  :value="timeline.fps"
+                  class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-200"
+                  @mousedown.stop
+                  @change="(e) => persistTimeline({ ...timeline, fps: Number((e.target as HTMLSelectElement).value) })"
+                >
+                  <option :value="30">30fps</option>
+                  <option :value="60">60fps</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 字幕样式（复用视频-图片分镜同款弹窗配置） -->
+            <div>
+              <div class="mb-0.5 text-[9px] text-ui-500">字幕样式</div>
+              <button
+                type="button"
+                class="nodrag nopan flex h-[24px] w-full items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                title="设置视频字幕位置、大小与颜色（支持拖动预览）"
+                @mousedown.stop
+                @click.stop="subtitleModalOpen = true"
+              >
+                <Subtitles :size="10" />
+                <span
+                  class="inline-block size-2 rounded-full border"
+                  :style="{
+                    background: subtitleStyle.color,
+                    borderColor: subtitleStyle.outlineColor,
+                  }"
+                />
+                <span>配置</span>
+              </button>
+            </div>
+
+            <!-- 显示网格开关 -->
+            <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1">
+              <span class="text-[9.5px] text-ui-300">显示地面网格</span>
+              <a-switch
+                :checked="timeline.showGrid"
+                size="small"
+                @change="(v: boolean | string | number) => persistTimeline({ ...timeline, showGrid: Boolean(v) })"
+              />
+            </div>
           </div>
-          <div
-            v-if="!aiPanelCollapsed"
-            class="h-[176px] overflow-hidden rounded-lg bg-[var(--overlay-soft)]"
-          >
+
+          <!-- 右侧：智能体对话框 -->
+          <div class="flex h-[182px] min-w-0 flex-col rounded-lg bg-[var(--overlay-faint)] p-2">
             <AgentChatPanel
               :node-id="id"
               :node-title="data.title"
@@ -1905,9 +1972,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </div>
         </div>
 
-        <!-- 顶部：精简单行控制栏（播放 + 时间码 + 比例/帧率 + 撤销重做 + 导出 + 全屏） -->
+        <!-- 播放与导出控制栏（单行精简） -->
         <div class="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
-          <div class="flex shrink-0 items-center gap-1.5">
+          <div class="flex shrink-0 items-center gap-2">
             <a-button size="small" type="primary" @click="togglePlay">
               <Pause v-if="isPlaying" :size="12" />
               <Play v-else :size="12" />
@@ -1916,23 +1983,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             <span class="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-ui-200">
               {{ formatTimecode(currentTimeMs) }} / {{ formatTimecode(totalDurationMs) }}
             </span>
-            <select
-              :value="timeline.aspectRatio"
-              class="field h-[24px] px-1.5 text-[11px] text-ui-200"
-              title="画面比例"
-              @change="(e) => persistTimeline({ ...timeline, aspectRatio: (e.target as HTMLSelectElement).value as DirectorAspectRatio })"
-            >
-              <option v-for="ar in ASPECT_OPTIONS" :key="ar" :value="ar">{{ ar }}</option>
-            </select>
-            <select
-              :value="timeline.fps"
-              class="field h-[24px] px-1.5 text-[11px] text-ui-200"
-              title="导出帧率"
-              @change="(e) => persistTimeline({ ...timeline, fps: Number((e.target as HTMLSelectElement).value) })"
-            >
-              <option :value="30">30fps</option>
-              <option :value="60">60fps</option>
-            </select>
           </div>
 
           <div class="flex shrink-0 items-center gap-1">
@@ -2784,6 +2834,12 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </template>
         </div>
       </Teleport>
+      <!-- 字幕样式配置弹窗（直接复用视频-图片分镜同款组件） -->
+      <StoryboardSubtitleModal
+        v-model:open="subtitleModalOpen"
+        v-model="subtitleStyle"
+        :sample-text="sampleSubtitleText"
+      />
     </template>
   </BaseNode>
 </template>
