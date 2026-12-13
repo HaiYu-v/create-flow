@@ -686,7 +686,8 @@ async function boot() {
     if (d.type !== 'cf:mc-seek') return;
     const tSec = Math.max(0, Number(d.timeSec) || 0);
     const totalF = Math.max(1, (player as any).playback?.duration || Math.round(CONFIG.fps * 4));
-    const targetF = Math.floor(tSec * CONFIG.fps) % totalF;
+    const rawF = Math.floor(tSec * CONFIG.fps);
+    const targetF = d.clamp ? Math.min(totalF - 1, rawF) : rawF % totalF;
     player.togglePlayback(false);
     player.requestSeek(targetF);
   });

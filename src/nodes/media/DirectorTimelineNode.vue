@@ -381,8 +381,9 @@ let previewStopAtMs: number | null = null
 
 const audioElements = new Map<string, HTMLAudioElement>()
 
+const iframeNonce = ref(Date.now())
 const workbenchUrl = computed(
-  () => `${cleanBaseUrl(settings.normalizedUrl)}/api/plugins/3d-vs-workbench/ui/ui/index.html?director=1`,
+  () => `${cleanBaseUrl(settings.normalizedUrl)}/api/plugins/3d-vs-workbench/ui/ui/index.html?director=1&v=${iframeNonce.value}`,
 )
 
 const TRACK_KIND_META: Record<
@@ -1168,6 +1169,7 @@ function stopPlayback() {
     rafId = null
   }
   syncAudioAt(currentTimeMs.value, false)
+  applyFrameToIframe(currentTimeMs.value, false)
 }
 
 function autoFollowPlayhead(ms: number) {
