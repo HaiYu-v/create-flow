@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ExternalLink, Puzzle } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ExternalLink, Maximize2, Puzzle, RefreshCw } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { savePluginAssetApi } from '@/services/pluginApi'
+import { cleanBaseUrl } from '@/services/http'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { cleanBaseUrl } from '@/services/http'
+import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData, WidgetValue } from '@/types/graph'
 
 const props = defineProps<{
@@ -18,7 +20,12 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 const settings = useSettingsStore()
+const toast = useToastStore()
+
 const modalOpen = ref(false)
+const inlineIframeRef = ref<HTMLIFrameElement | null>(null)
+const inlineLoading = ref(true)
+const inlineReloadSeq = ref(0)
 
 const def = computed(() => NODE_DEFS[props.data.kind])
 
@@ -30,7 +37,15 @@ const resolvedUiUrl = computed(() => {
   return route ? `${base}${route}` : base
 })
 
-/** 收集连入当前节点的上游输出（方便交互弹窗打开时直接拿到上游 Schema/数据） */
+const inlineSrc = computed(() => {
+  if (!resolvedUiUrl.value) return ''
+  const [basePart, hashPart] = resolvedUiUrl.value.split('#')
+  const sep = basePart!.includes('?') ? '&' : '?'
+  const withSeq = `${basePart}${sep}_v=${inlineReloadSeq.value}`
+  return hashPart ? `${withSeq}#${hashPart}` : withSeq
+})
+
+/** 收集连入当前节点的上游输出（方便工作台直接拿到上游 Schema/数据） */
 const upstreamInputs = computed<Record<string, string>>(() => {
   const result: Record<string, string> = {}
   const incoming = graph.edges.filter((e) => e.target === props.id)
@@ -94,16 +109,136 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
     }
   }
 }
+
+function postInitToInlineIframe() {
+  const win = inlineIframeRef.value?.contentWindow
+  if (!win || !def.value) return
+  win.postMessage(
+    {
+      type: 'cf:init',
+      pluginId: def.value.pluginId || '',
+      nodeId: props.id,
+      nodeKey: def.value.pluginNodeKey || '',
+      inputs: { ...upstreamInputs.value },
+      widgets: { ...props.data.widgets },
+      outputs: { ...currentOutputs.value },
+    },
+    '*',
+  )
+}
+
+function handleInlineLoad() {
+  inlineLoading.value = false
+  postInitToInlineIframe()
+}
+
+function reloadInlineIframe() {
+  inlineLoading.value = true
+  inlineReloadSeq.value += 1
+}
+
+// 上游输入变化时自动同步到内联工作台
+watch(
+  () => JSON.stringify(upstreamInputs.value),
+  () => {
+    if (def.value?.pluginUiView?.mode === 'inline' && !inlineLoading.value) {
+      postInitToInlineIframe()
+    }
+  },
+)
+
+async function handleInlineMessage(event: MessageEvent) {
+  if (def.value?.pluginUiView?.mode !== 'inline') return
+  if (!inlineIframeRef.value?.contentWindow || event.source !== inlineIframeRef.value.contentWindow) {
+    return
+  }
+  const msg = event.data as Record<string, unknown> | null
+  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+
+  if (msg.type === 'cf:ready') {
+    postInitToInlineIframe()
+    return
+  }
+
+  if (msg.type === 'cf:save') {
+    const nextOutputs: Record<string, string> = { ...currentOutputs.value }
+    if (msg.outputs && typeof msg.outputs === 'object') {
+      for (const [k, v] of Object.entries(msg.outputs as Record<string, unknown>)) {
+        if (typeof v === 'string') nextOutputs[k] = v
+        else if (v !== undefined && v !== null) nextOutputs[k] = JSON.stringify(v, null, 2)
+      }
+    }
+    if (msg.schema !== undefined) {
+      nextOutputs.schema =
+        typeof msg.schema === 'string' ? msg.schema : JSON.stringify(msg.schema, null, 2)
+    }
+    handleSaveOutputs(nextOutputs)
+    toast.push('success', '已保存到画布节点', props.data.title)
+    return
+  }
+
+  if (msg.type === 'cf:export-asset') {
+    const dataUrl = typeof msg.dataUrl === 'string' ? msg.dataUrl : ''
+    if (!dataUrl) return
+    const portId = typeof msg.portId === 'string' && msg.portId ? msg.portId : 'image'
+    try {
+      const res = await savePluginAssetApi(settings.normalizedUrl, {
+        pluginId: def.value?.pluginId || '',
+        dataUrl,
+        kind: msg.kind === 'video' || msg.kind === 'audio' || msg.kind === 'html' ? msg.kind : 'image',
+        nodeTitle: props.data.title,
+      })
+      const nextOutputs: Record<string, string> = { ...currentOutputs.value, [portId]: res.url }
+      if (msg.schema !== undefined) {
+        nextOutputs.schema =
+          typeof msg.schema === 'string' ? msg.schema : JSON.stringify(msg.schema, null, 2)
+      }
+      handleSaveOutputs(nextOutputs, res.url)
+      toast.push('success', '已导出到素材目录', props.data.title)
+    } catch (err) {
+      toast.push('error', '导出素材失败', err instanceof Error ? err.message : String(err))
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('message', handleInlineMessage)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('message', handleInlineMessage)
+})
 </script>
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <template #header-actions>
+      <template v-if="def?.pluginUiView?.mode === 'inline' && resolvedUiUrl">
+        <button
+          class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          title="刷新工作台"
+          @mousedown.stop
+          @click.stop="reloadInlineIframe"
+        >
+          <RefreshCw :size="11" />
+        </button>
+        <button
+          class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          title="全屏查看"
+          @mousedown.stop
+          @click.stop="modalOpen = true"
+        >
+          <Maximize2 :size="11" />
+        </button>
+      </template>
+    </template>
+
     <template #widgets>
-      <div class="mt-1.5 flex flex-col gap-2">
+      <div class="mt-1.5 flex min-h-0 flex-1 flex-col gap-2">
         <!-- 插件来源标识 -->
         <div
           v-if="def?.pluginName"
-          class="flex items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[10px] text-ui-400"
+          class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[10px] text-ui-400"
         >
           <span class="flex items-center justify-center text-accent-hi">
             <Puzzle :size="11" />
@@ -120,9 +255,9 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
           @update="(val: WidgetValue) => onWidgetUpdate(widget.key, val)"
         />
 
-        <!-- 交互快照预览 -->
+        <!-- 交互快照预览（非内联视图时展示） -->
         <div
-          v-if="previewImageUrl"
+          v-if="previewImageUrl && def?.pluginUiView?.mode !== 'inline'"
           class="overflow-hidden rounded-lg bg-black/20"
         >
           <img
@@ -132,15 +267,26 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
           />
         </div>
 
-        <!-- 内联 UI 视图 -->
+        <!-- 内联 UI 视图：直接在工作区画布内渲染 -->
         <div
-          v-if="def?.pluginUiView?.mode === 'inline' && resolvedUiUrl"
-          class="nodrag nopan overflow-hidden rounded-lg bg-black/20"
-          :style="{ height: `${def.pluginUiView.height ?? 220}px` }"
+          v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc"
+          class="nodrag nopan relative min-h-[260px] flex-1 overflow-hidden rounded-xl bg-black/15"
+          :style="data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
+          @mousedown.stop
+          @wheel.stop
         >
+          <div
+            v-if="inlineLoading"
+            class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/25"
+          >
+            <a-spin size="small" />
+          </div>
           <iframe
-            :src="resolvedUiUrl"
+            ref="inlineIframeRef"
+            :src="inlineSrc"
             class="h-full w-full border-0"
+            allow="clipboard-read; clipboard-write"
+            @load="handleInlineLoad"
           />
         </div>
 
@@ -161,9 +307,9 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
     </template>
   </BaseNode>
 
-  <!-- 插件弹窗工作台 -->
+  <!-- 全屏弹窗工作台（modal 模式主入口 / inline 模式点击右上角全屏查看） -->
   <PluginUiModal
-    v-if="def?.pluginUiView?.mode === 'modal' && resolvedUiUrl"
+    v-if="def?.pluginUiView && resolvedUiUrl"
     v-model:open="modalOpen"
     :title="`${def.pluginName || '插件'} · ${data.title}`"
     :plugin-id="def.pluginId || ''"
