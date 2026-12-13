@@ -1164,7 +1164,11 @@ function applyFrameToIframe(timeMs: number, deterministic = false) {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return
   const frame = evaluateDirectorFrameAt(timeline.value, timeMs, cardPanMap.value, deterministic)
-  win.postMessage({ type: 'cf:director-apply', state: frame }, '*')
+  try {
+    win.postMessage({ type: 'cf:director-apply', state: frame }, '*')
+  } catch {
+    win.postMessage({ type: 'cf:director-apply', state: JSON.parse(JSON.stringify(frame)) }, '*')
+  }
 }
 
 function syncAudioAt(timeMs: number, playing: boolean) {

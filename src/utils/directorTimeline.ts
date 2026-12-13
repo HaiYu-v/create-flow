@@ -794,7 +794,17 @@ export function evaluateDirectorFrameAt(
     cardAnimTimes,
     aspectRatio: timeline.aspectRatio,
     subtitle: activeSubs.map((s) => s.text).filter(Boolean).join('\n'),
-    subtitleStyle: timeline.subtitleStyle,
+    subtitleStyle: timeline.subtitleStyle
+      ? {
+          posX: timeline.subtitleStyle.posX,
+          posY: timeline.subtitleStyle.posY,
+          fontSizePct: timeline.subtitleStyle.fontSizePct,
+          color: timeline.subtitleStyle.color,
+          outlineColor: timeline.subtitleStyle.outlineColor,
+          outlineWidth: timeline.subtitleStyle.outlineWidth,
+          bold: timeline.subtitleStyle.bold,
+        }
+      : undefined,
     showGrid: timeline.showGrid,
     focusCellId,
     deterministic,
