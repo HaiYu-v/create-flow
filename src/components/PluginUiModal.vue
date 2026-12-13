@@ -139,10 +139,8 @@ onBeforeUnmount(() => {
         <span class="truncate text-[13px] font-medium">{{ title }}</span>
         <div class="flex items-center gap-1.5">
           <a-button size="small" @click="reloadIframe">
-            <span class="flex items-center justify-center gap-1">
-              <RefreshCw :size="12" />
-              刷新
-            </span>
+            <RefreshCw :size="12" />
+            <span>刷新</span>
           </a-button>
           <a-button
             v-if="fullSrc"
@@ -150,10 +148,8 @@ onBeforeUnmount(() => {
             :href="fullSrc"
             target="_blank"
           >
-            <span class="flex items-center justify-center gap-1">
-              <ExternalLink :size="12" />
-              新窗口打开
-            </span>
+            <ExternalLink :size="12" />
+            <span>新窗口打开</span>
           </a-button>
         </div>
       </div>

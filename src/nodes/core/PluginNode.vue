@@ -154,10 +154,8 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
           @mousedown.stop
           @click.stop="modalOpen = true"
         >
-          <span class="flex items-center justify-center gap-1.5">
-            <ExternalLink :size="12" />
-            {{ def.pluginUiView.buttonLabel || '打开插件工作台' }}
-          </span>
+          <ExternalLink :size="12" />
+          <span>{{ def.pluginUiView.buttonLabel || '打开插件工作台' }}</span>
         </a-button>
       </div>
     </template>

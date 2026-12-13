@@ -147,20 +147,16 @@ async function handleOpenDir(path?: string) {
           :loading="importingDir"
           @click="handleImportDir"
         >
-          <span class="flex items-center justify-center gap-1">
-            <FolderPlus :size="13" />
-            导入目录
-          </span>
+          <FolderPlus v-if="!importingDir" :size="13" />
+          <span>导入目录</span>
         </a-button>
         <a-button
           size="small"
           :loading="importingZip"
           @click="triggerZipUpload"
         >
-          <span class="flex items-center justify-center gap-1">
-            <Upload :size="13" />
-            导入 ZIP
-          </span>
+          <Upload v-if="!importingZip" :size="13" />
+          <span>导入 ZIP</span>
         </a-button>
         <input
           ref="zipInputRef"
@@ -179,16 +175,12 @@ async function handleOpenDir(path?: string) {
 
         <div class="flex items-center gap-1.5">
           <a-button size="small" type="text" @click="handleOpenDir()">
-            <span class="flex items-center justify-center gap-1 text-[11px]">
-              <FolderOpen :size="12" />
-              插件目录
-            </span>
+            <FolderOpen :size="12" />
+            <span>插件目录</span>
           </a-button>
           <a-button size="small" type="text" :loading="reloading" @click="handleReload">
-            <span class="flex items-center justify-center gap-1 text-[11px]">
-              <RefreshCw :size="12" />
-              重载
-            </span>
+            <RefreshCw v-if="!reloading" :size="12" />
+            <span>重载</span>
           </a-button>
         </div>
       </div>
@@ -266,9 +258,7 @@ async function handleOpenDir(path?: string) {
                   title="插件配置"
                   @click="expandedConfigId = expandedConfigId === plugin.id ? '' : plugin.id"
                 >
-                  <span class="flex items-center justify-center">
-                    <SlidersHorizontal :size="13" />
-                  </span>
+                  <SlidersHorizontal :size="13" />
                 </a-button>
 
                 <a-button
@@ -277,9 +267,7 @@ async function handleOpenDir(path?: string) {
                   title="打开所在目录"
                   @click="handleOpenDir(plugin.installDir)"
                 >
-                  <span class="flex items-center justify-center">
-                    <FolderOpen :size="13" />
-                  </span>
+                  <FolderOpen :size="13" />
                 </a-button>
 
                 <a-switch
@@ -303,9 +291,7 @@ async function handleOpenDir(path?: string) {
                     :loading="removingId === plugin.id"
                     title="移除插件"
                   >
-                    <span class="flex items-center justify-center">
-                      <Trash2 :size="13" />
-                    </span>
+                    <Trash2 v-if="removingId !== plugin.id" :size="13" />
                   </a-button>
                 </a-popconfirm>
               </div>
