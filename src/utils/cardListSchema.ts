@@ -33,27 +33,25 @@ export default makeScene2D(function* (view) {
   yield* waitFor(2.2);
 });`
 
-export const DEFAULT_THREE_CARD_CODE = `// 精致 3D 立体阶梯对比台（带圆角倒角柱体、顶面高清数值贴图、柔和光点与磨砂底座）
+export const DEFAULT_THREE_CARD_CODE = `// 坐标系说明：XY 平面即 2D 画板平面（z = 0），+Z 轴垂直画板向上生长（1 unit = 100px）
 const root = new THREE.Group();
 scene.add(root);
 
-// 工具：生成带圆角的矩形 Shape
-function roundedRectShape(w, d, r) {
+function roundedRectShape(w, h, r) {
   const s = new THREE.Shape();
-  const hw = w / 2, hd = d / 2;
-  s.moveTo(-hw + r, -hd);
-  s.lineTo(hw - r, -hd);
-  s.quadraticCurveTo(hw, -hd, hw, -hd + r);
-  s.lineTo(hw, hd - r);
-  s.quadraticCurveTo(hw, hd, hw - r, hd);
-  s.lineTo(-hw + r, hd);
-  s.quadraticCurveTo(-hw, hd, -hw, hd - r);
-  s.lineTo(-hw, -hd + r);
-  s.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+  const hw = w / 2, hh = h / 2;
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
   return s;
 }
 
-// 工具：生成柱顶高清数值 + 标签 CanvasTexture
 function makeTopLabelTexture(valueText, labelText, bgHex) {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -61,10 +59,9 @@ function makeTopLabelTexture(valueText, labelText, bgHex) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = bgHex;
   ctx.fillRect(0, 0, 256, 256);
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
-  ctx.fillRect(14, 14, 228, 228);
-  ctx.fillStyle = bgHex;
-  ctx.fillRect(20, 20, 216, 216);
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, 228, 228);
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 74px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.textAlign = 'center';
@@ -79,41 +76,38 @@ function makeTopLabelTexture(valueText, labelText, bgHex) {
   return tex;
 }
 
-// 1. 浅色圆角展示底座台面（稳贴地面 y=0）
-const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(4.8, 2.3, 0.28), {
-  depth: 0.12,
+// 1. 贴合 XY 平面（z = 0）的圆角薄底座
+const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(4.4, 2.0, 0.22), {
+  depth: 0.06,
   bevelEnabled: true,
-  bevelThickness: 0.04,
-  bevelSize: 0.04,
-  bevelSegments: 4,
+  bevelThickness: 0.02,
+  bevelSize: 0.02,
+  bevelSegments: 3,
 });
-baseGeo.rotateX(-Math.PI / 2);
 const baseMesh = new THREE.Mesh(
   baseGeo,
   new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55, metalness: 0.08 })
 );
-baseMesh.position.y = -0.14;
+baseMesh.position.z = 0;
 root.add(baseMesh);
 
-// 2. 三根圆角倒角立体对比柱 + 顶面高清数值牌
+// 2. 三根沿 +Z 轴垂直画板拔地而起的圆角柱体
 const specs = [
-  { x: -1.45, h: 0.72, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
-  { x: 0, h: 1.48, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
-  { x: 1.45, h: 2.28, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
+  { x: -1.35, zH: 0.65, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b' },
+  { x: 0, zH: 1.25, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8' },
+  { x: 1.35, zH: 1.95, val: '96', label: '极限', bodyHex: 0x10b981, topHex: '#059669' },
 ];
 
-const pillarShape = roundedRectShape(0.92, 0.92, 0.16);
-const capMeshes = [];
+const pillarShape = roundedRectShape(0.88, 0.88, 0.14);
 
 specs.forEach((sp) => {
   const geo = new THREE.ExtrudeGeometry(pillarShape, {
-    depth: sp.h,
+    depth: sp.zH,
     bevelEnabled: true,
-    bevelThickness: 0.05,
-    bevelSize: 0.05,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
     bevelSegments: 4,
   });
-  geo.rotateX(-Math.PI / 2);
   const body = new THREE.Mesh(
     geo,
     new THREE.MeshStandardMaterial({
@@ -122,45 +116,36 @@ specs.forEach((sp) => {
       metalness: 0.18,
     })
   );
-  body.position.set(sp.x, 0.02, 0);
+  body.position.set(sp.x, 0, 0.06);
   root.add(body);
 
-  // 顶面数值贴图平面（略高于倒角顶面，0° 俯视到 50° 斜视皆清晰可读）
+  // 顶面数值牌（直接位于 z = sp.zH + 0.11，平行于 XY 平面）
   const cap = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.84, 0.84),
+    new THREE.PlaneGeometry(0.8, 0.8),
     new THREE.MeshBasicMaterial({ map: makeTopLabelTexture(sp.val, sp.label, sp.topHex) })
   );
-  cap.rotation.x = -Math.PI / 2;
-  cap.position.set(sp.x, sp.h + 0.085, 0);
+  cap.position.set(sp.x, 0, sp.zH + 0.11);
   root.add(cap);
-  capMeshes.push(cap);
 });
 
-// 3. 克制的上升微光粒子（环绕最高柱，增加活力和空间纵深）
-const particleGroup = new THREE.Group();
+// 3. 沿 +Z 轴缓缓上升的柔和光点粒子
 const dots = [];
-for (let i = 0; i < 10; i++) {
+for (let i = 0; i < 8; i++) {
   const dot = new THREE.Mesh(
-    new THREE.SphereGeometry(0.042, 12, 12),
-    new THREE.MeshBasicMaterial({
-      color: 0x34d399,
-      transparent: true,
-      opacity: 0.75,
-    })
+    new THREE.SphereGeometry(0.036, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.75 })
   );
-  const angle = (i / 10) * Math.PI * 2;
-  const r = 0.68 + (i % 3) * 0.14;
-  dot.position.set(1.45 + Math.cos(angle) * r, 0.3 + (i % 5) * 0.45, Math.sin(angle) * r);
-  particleGroup.add(dot);
-  dots.push({ mesh: dot, angle, r, phase: i * 0.63 });
+  const angle = (i / 8) * Math.PI * 2;
+  const r = 0.62 + (i % 2) * 0.14;
+  root.add(dot);
+  dots.push({ mesh: dot, angle, r, phase: i * 0.7 });
 }
-root.add(particleGroup);
 
 return (t) => {
   dots.forEach((d) => {
-    const prog = ((t * 0.42 + d.phase) % 2.4) / 2.4;
+    const prog = ((t * 0.4 + d.phase) % 2.4) / 2.4;
     const a = d.angle + t * 0.45;
-    d.mesh.position.set(1.45 + Math.cos(a) * d.r, 0.25 + prog * 2.35, Math.sin(a) * d.r);
+    d.mesh.position.set(1.35 + Math.cos(a) * d.r, Math.sin(a) * d.r, 0.18 + prog * 2.1);
     d.mesh.material.opacity = Math.sin(prog * Math.PI) * 0.85;
   });
 };`

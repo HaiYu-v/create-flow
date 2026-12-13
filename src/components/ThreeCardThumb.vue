@@ -101,15 +101,18 @@ function mount() {
   if (!raw) return
 
   scene = new THREE.Scene()
-  camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 100)
-  camera.position.set(0, 3.4, 6.2)
-  camera.lookAt(0, 0.6, 0)
+  const tiltRad = (34 * Math.PI) / 180
+  camera = new THREE.PerspectiveCamera(26, 16 / 9, 0.1, 100)
+  camera.position.set(0, -8.5 * Math.sin(tiltRad), 8.5 * Math.cos(tiltRad))
+  camera.up.set(0, Math.cos(tiltRad), Math.sin(tiltRad))
+  camera.lookAt(0, 0, 0.5)
 
-  const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.9)
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x334155, 0.85)
+  hemi.position.set(0, 0, 10)
   const key = new THREE.DirectionalLight(0xffffff, 1.35)
-  key.position.set(5, 8, 6)
+  key.position.set(5, -4, 10)
   const fill = new THREE.DirectionalLight(0x93c5fd, 0.55)
-  fill.position.set(-6, 4, -4)
+  fill.position.set(-6, 5, 6)
   scene.add(hemi, key, fill)
 
   try {
