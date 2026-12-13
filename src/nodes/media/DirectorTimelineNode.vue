@@ -84,7 +84,7 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const aiPanelOpen = ref(false)
+const aiPanelCollapsed = ref(false)
 const textModelGroups = computed(() => models.groupedModelsFor('text'))
 const selectedModel = computed({
   get: () => {
@@ -500,13 +500,11 @@ const EASING_OPTIONS: Array<{ value: DirectorEasing; label: string }> = [
   { value: 'linear', label: '匀速线性' },
 ]
 
-/** 实时收集上游连线数据（卡片列表 schema / 文案 / 音频 / 字幕） */
+/** 实时收集上游连线数据（场景 JSON / 文案） */
 const upstreamData = computed(() => {
   const edges = graph.edges.filter((e) => e.target === props.id)
   let schemaRaw = ''
   let scriptRaw = ''
-  const audioUrls: Array<{ label: string; url: string }> = []
-  let subtitleRaw = ''
 
   for (const edge of edges) {
     const src = graph.nodes.find((n) => n.id === edge.source)
@@ -521,18 +519,10 @@ const upstreamData = computed(() => {
     } else if (handle === 'script') {
       const val = String(direct ?? cached.TEXT ?? cached.OUT ?? '').trim()
       if (val) scriptRaw = scriptRaw ? `${scriptRaw}\n\n${val}` : val
-    } else if (handle === 'audio') {
-      const val = String(direct ?? cached.AUDIO ?? cached.OUT ?? '').trim()
-      if (val) {
-        audioUrls.push({ label: src.data.title || '上游音频', url: val })
-      }
-    } else if (handle === 'subtitle') {
-      const val = String(direct ?? cached.SRT ?? cached.SEGMENTS ?? cached.TEXT ?? '').trim()
-      if (val) subtitleRaw = val
     }
   }
 
-  return { schemaRaw, scriptRaw, audioUrls, subtitleRaw }
+  return { schemaRaw, scriptRaw }
 })
 
 function buildDirectorChatExtra() {
@@ -630,14 +620,14 @@ function handleRedo() {
   applyFrameToIframe(currentTimeMs.value)
 }
 
-function syncNodeOutputs(data: DirectorTimelineData, videoUrl?: string) {
+function syncNodeOutputs(data: DirectorTimelineData, videoUrl?: string, htmlUrl?: string) {
   const node = graph.nodes.find((n) => n.id === props.id)
   if (!node) return
   const prev = node.data.outputs ?? {}
   node.data.outputs = {
     ...prev,
-    timeline: JSON.stringify(data, null, 2),
     ...(videoUrl ? { VIDEO: videoUrl } : {}),
+    ...(htmlUrl ? { HTML: htmlUrl } : {}),
   }
   node.data.previewText = `${data.tracks.length} 轨 · ${data.cameraClips.length} 镜头 · ${formatTimecode(getTimelineTotalDurationMs(data))}`
 }
@@ -888,7 +878,6 @@ function addClipToTrack(track: DirectorTrackDef, desiredStartMs?: number) {
     applyFrameToIframe(currentTimeMs.value)
     return
   }
-  const upstream = upstreamData.value.audioUrls[0]
   const durationMs = track.kind === 'bgm' ? totalDurationMs.value : 4000
   const startMs = findNextFreeStart(
     getAudioClipsForTrack(track.id),
@@ -900,8 +889,8 @@ function addClipToTrack(track: DirectorTrackDef, desiredStartMs?: number) {
     id: `aud-${Date.now().toString(36)}`,
     trackId: track.id,
     track: track.kind,
-    label: track.kind === 'voice' ? upstream?.label || '配音/音效' : '背景音乐',
-    url: track.kind === 'voice' ? upstream?.url || '' : '',
+    label: track.kind === 'voice' ? '配音/音效' : '背景音乐',
+    url: '',
     startMs,
     durationMs,
     volume: track.kind === 'bgm' ? 0.35 : 1,
@@ -1330,71 +1319,6 @@ async function handleRecordCurrentCamera() {
   })
   selectedClip.value = { kind: 'camera', id: newClip.id }
   toast.push('success', '已记录当前视角到镜头轨')
-}
-
-function importUpstreamSubtitles() {
-  const raw = upstreamData.value.subtitleRaw
-  if (!raw) {
-    toast.push('info', '左侧字幕端口暂无上游数据')
-    return
-  }
-  const subTrackId = ensureTrackOfKind('subtitle')
-  if (isTrackLocked(subTrackId)) {
-    toast.push('info', '字幕轨已锁定')
-    return
-  }
-  const imported: DirectorSubtitleClip[] = []
-  try {
-    const parsed = JSON.parse(raw) as Array<{ text?: string; start?: number; end?: number; startMs?: number; endMs?: number }>
-    if (Array.isArray(parsed)) {
-      parsed.forEach((seg, idx) => {
-        const text = String(seg.text || '').trim()
-        if (!text) return
-        const startMs = typeof seg.startMs === 'number' ? seg.startMs : Math.round((seg.start ?? idx * 3) * 1000)
-        const endMs = typeof seg.endMs === 'number' ? seg.endMs : Math.round((seg.end ?? startMs / 1000 + 2.5) * 1000)
-        imported.push({
-          id: `sub-${Date.now().toString(36)}-${idx}`,
-          trackId: subTrackId,
-          text,
-          startMs: Math.max(0, startMs),
-          durationMs: Math.max(500, endMs - startMs),
-        })
-      })
-    }
-  } catch {
-    const blocks = raw.split(/\r?\n\r?\n+/)
-    const parseSrtTs = (ts: string) => {
-      const m = ts.match(/(\d+):(\d+):(\d+)[,.](\d+)/)
-      if (!m) return 0
-      return (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 + Number(m[4].padEnd(3, '0'))
-    }
-    blocks.forEach((blk, idx) => {
-      const lines = blk.trim().split(/\r?\n/)
-      const timeLine = lines.find((l) => l.includes('-->'))
-      if (!timeLine) return
-      const [a, b] = timeLine.split('-->').map((s) => s.trim())
-      const text = lines.slice(lines.indexOf(timeLine) + 1).join(' ').trim()
-      if (!text) return
-      const startMs = parseSrtTs(a)
-      const endMs = parseSrtTs(b)
-      imported.push({
-        id: `sub-${Date.now().toString(36)}-${idx}`,
-        trackId: subTrackId,
-        text,
-        startMs,
-        durationMs: Math.max(500, endMs - startMs),
-      })
-    })
-  }
-  if (imported.length === 0) {
-    toast.push('info', '未能从上游解析出字幕片段')
-    return
-  }
-  persistTimeline({
-    ...timeline.value,
-    subtitleClips: [...timeline.value.subtitleClips.filter((s) => s.trackId !== subTrackId), ...imported],
-  })
-  toast.push('success', `已导入 ${imported.length} 条字幕`)
 }
 
 function updateSelectedCamera(patch: Partial<DirectorCameraClip>, recordHistory = true) {
@@ -1944,7 +1868,11 @@ onMounted(() => {
   window.addEventListener('message', handleWindowMessage)
   window.addEventListener('click', closeContextMenu)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
-  syncNodeOutputs(timeline.value, String(props.data.widgets?.videoUrl || '') || undefined)
+  syncNodeOutputs(
+    timeline.value,
+    String(props.data.widgets?.videoUrl || '') || undefined,
+    String(props.data.widgets?.htmlUrl || '') || undefined,
+  )
   ensureWaveformsLoaded()
 })
 
@@ -1988,6 +1916,55 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           class="hidden"
           @change="handleAudioFileSelected"
         />
+
+        <!-- 最上方：AI 编排对话区（模型选择 + 可折叠聊天框，全屏剪辑时自动收起） -->
+        <div
+          v-if="!isFullscreen"
+          class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-[var(--overlay-faint)] p-2"
+        >
+          <div class="flex items-center gap-2">
+            <div class="flex shrink-0 items-center gap-1 text-[10.5px] font-semibold text-ui-300">
+              <Bot :size="12" />
+              <span>AI 编排</span>
+            </div>
+            <select
+              v-model="selectedModel"
+              class="field h-[22px] min-w-0 flex-1 px-1.5 text-[10.5px] text-ui-200"
+              title="选择用于编排镜头与动效的对话模型"
+            >
+              <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
+                <option v-for="m in group.models" :key="m.id" :value="m.id">
+                  {{ m.name || m.id }}
+                </option>
+              </optgroup>
+            </select>
+            <a-button
+              size="small"
+              type="text"
+              :title="aiPanelCollapsed ? '展开 AI 编排聊天框' : '收起 AI 编排聊天框'"
+              @click="aiPanelCollapsed = !aiPanelCollapsed"
+            >
+              <ChevronRight v-if="aiPanelCollapsed" :size="12" />
+              <ChevronDown v-else :size="12" />
+            </a-button>
+          </div>
+          <div
+            v-if="!aiPanelCollapsed"
+            class="h-[176px] overflow-hidden rounded-lg bg-[var(--overlay-soft)]"
+          >
+            <AgentChatPanel
+              :node-id="id"
+              :node-title="data.title"
+              :data="data"
+              :model="selectedModel"
+              compact
+              placeholder="告诉 AI 怎么编排（如：先全景2秒，再移到3D卡居中，先播立柱生长再播轨道环旋转，并配字幕）…"
+              empty-title="3D 镜头 AI 编排已就绪"
+              empty-sub="自动调用编排工具操作镜头轨、动效轨、字幕轨并实时同步预览"
+              :extra-payload="buildDirectorChatExtra"
+            />
+          </div>
+        </div>
 
         <!-- 顶部：播放控制 + 帧步进 + 撤销重做 + 一键编排 + 导出工具栏 -->
         <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
@@ -2043,14 +2020,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             >
               <Magnet :size="12" />
             </a-button>
-            <a-button
-              size="small"
-              :type="aiPanelOpen ? 'primary' : 'default'"
-              @click="aiPanelOpen = !aiPanelOpen"
-            >
-              <Bot :size="12" />
-              <span>AI 编排</span>
-            </a-button>
             <a-button size="small" @click="handleAutoGenerateCamera">
               <Wand2 :size="12" />
               <span>一键生成镜头</span>
@@ -2084,11 +2053,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </a-button>
         </div>
 
-        <!-- 上半区：左侧 3D 舞台实时预览 + 右侧切换「动效树」或「AI 编排助手」 -->
-        <div
-          class="grid min-h-[220px] flex-1 gap-2"
-          :class="aiPanelOpen ? 'grid-cols-[minmax(0,1fr)_310px]' : 'grid-cols-[minmax(0,1fr)_224px]'"
-        >
+        <!-- 中间区：左侧 3D 舞台实时预览 + 右侧常驻动效树 -->
+        <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
           <!-- 左侧：3D 舞台实时预览窗 -->
           <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
             <iframe
@@ -2105,48 +2071,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </div>
           </div>
 
-          <!-- 右侧（AI 编排模式）：对话模型选择 + 智能编排助手 -->
-          <div
-            v-if="aiPanelOpen"
-            class="flex min-h-0 flex-col gap-1.5 overflow-hidden rounded-xl bg-[var(--overlay-faint)] p-2"
-          >
-            <div class="flex shrink-0 items-center gap-1.5">
-              <span class="shrink-0 text-[10.5px] font-semibold text-ui-300">AI 编排</span>
-              <select
-                v-model="selectedModel"
-                class="field h-[22px] min-w-0 flex-1 px-1.5 text-[10.5px] text-ui-200"
-                title="选择用于编排镜头与动效的对话模型"
-              >
-                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                  <option v-for="m in group.models" :key="m.id" :value="m.id">
-                    {{ m.name || m.id }}
-                  </option>
-                </optgroup>
-              </select>
-              <a-button size="small" type="text" title="切回动效树" @click="aiPanelOpen = false">
-                <X :size="12" />
-              </a-button>
-            </div>
-            <div class="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--overlay-soft)]">
-              <AgentChatPanel
-                :node-id="id"
-                :node-title="data.title"
-                :data="data"
-                :model="selectedModel"
-                compact
-                placeholder="告诉 AI 怎么编排（如：先全景2秒，再移到3D卡居中，先播立柱生长再播轨道环旋转，并配字幕）…"
-                empty-title="3D 镜头 AI 编排已就绪"
-                empty-sub="自动调用编排工具操作镜头轨、动效轨、字幕轨并实时同步预览"
-                :extra-payload="buildDirectorChatExtra"
-              />
-            </div>
-          </div>
-
-          <!-- 右侧（默认模式）：分区（节点）→ 一级（盒子）→ 二级（卡片）→ 3~5级（卡片内动效） -->
-          <div
-            v-else
-            class="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2 select-none"
-          >
+          <!-- 右侧：分区（节点）→ 一级（盒子）→ 二级（卡片）→ 3~5级（卡片内动效） -->
+          <div class="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2 select-none">
             <div class="flex items-center justify-between text-[10.5px] font-semibold text-ui-300">
               <span>动效树（拖入轨道）</span>
               <span class="text-[9.5px] font-normal text-ui-500">{{ schemaCards.length }} 卡</span>
@@ -2322,10 +2248,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               >
                 <Plus :size="11" />
                 <span>{{ opt.label }}</span>
-              </a-button>
-              <a-button v-if="upstreamData.subtitleRaw" size="small" type="text" @click="importUpstreamSubtitles">
-                <Sparkles :size="11" />
-                <span>导入上游字幕</span>
               </a-button>
             </div>
 

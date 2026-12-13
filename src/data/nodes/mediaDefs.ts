@@ -135,13 +135,11 @@ export const MEDIA_NODE_DEFS = {
     width: 920,
     inputs: [
       { id: 'schema', label: '场景 JSON', type: 'TEXT', optional: true },
-      { id: 'script', label: '参考文案', type: 'TEXT', optional: true },
-      { id: 'audio', label: '配音/音频', type: 'AUDIO', optional: true, multiple: true },
-      { id: 'subtitle', label: '字幕', type: 'TEXT', optional: true },
+      { id: 'script', label: '文案', type: 'TEXT', optional: true },
     ],
     outputs: [
       { id: 'VIDEO', label: '视频', type: 'VIDEO' },
-      { id: 'timeline', label: '编排 JSON', type: 'TEXT' },
+      { id: 'HTML', label: 'HTML', type: 'HTML' },
     ],
     widgets: [
       { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
@@ -149,6 +147,7 @@ export const MEDIA_NODE_DEFS = {
       { key: 'model', label: '编排模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'timelineJson', label: '时间轴数据', kind: 'textarea', rows: 3, default: '' },
       { key: 'videoUrl', label: '导出视频缓存', kind: 'text', default: '' },
+      { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },
     ],
   }),
   'video-read': {

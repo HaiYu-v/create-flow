@@ -1040,16 +1040,16 @@ async function execCardList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
 }
 
 const execDirectorTimeline: NodeExecutor = async ({ step }) => {
-  const timelineRaw = paramStr(step, 'timelineJson').trim()
   const videoUrl = paramStr(step, 'videoUrl').trim()
+  const htmlUrl = paramStr(step, 'htmlUrl').trim()
   return {
     handled: true,
     outputs: {
       ...(videoUrl ? { VIDEO: videoUrl } : {}),
-      timeline: timelineRaw,
+      ...(htmlUrl ? { HTML: htmlUrl } : {}),
     },
     previewText: videoUrl ? '3D 镜头编排（已导出视频）' : '3D 镜头编排',
-    logMessage: videoUrl ? `已输出 3D 编排视频：${videoUrl}` : '已输出 3D 镜头编排 JSON',
+    logMessage: videoUrl ? `已输出 3D 编排视频：${videoUrl}` : '3D 镜头编排已就绪',
   }
 }
 
