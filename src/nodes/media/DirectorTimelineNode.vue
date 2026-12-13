@@ -4,7 +4,6 @@ import {
   Bot,
   Camera,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Copy,
   Crosshair,
@@ -13,7 +12,6 @@ import {
   EyeOff,
   GripVertical,
   Lock,
-  Magnet,
   Maximize2,
   Minimize2,
   Music,
@@ -29,7 +27,6 @@ import {
   Upload,
   Volume2,
   VolumeX,
-  Wand2,
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -56,7 +53,6 @@ import type {
 import type { GraphNodeData } from '@/types/graph'
 import { loadAudioWaveform } from '@/utils/audioWaveform'
 import {
-  autoGenerateCameraTrack,
   clampDurationNoOverlap,
   clampLeftTrimNoOverlap,
   evaluateDirectorFrameAt,
@@ -538,8 +534,6 @@ function buildDirectorChatExtra() {
 
 const schemaCards = computed(() => extractSchemaCards(upstreamData.value.schemaRaw))
 const totalDurationMs = computed(() => getTimelineTotalDurationMs(timeline.value))
-const currentFrame = computed(() => msToFrame(currentTimeMs.value, timeline.value.fps))
-const totalFrames = computed(() => msToFrame(totalDurationMs.value, timeline.value.fps))
 const trackWidthPx = computed(() => Math.max(680, Math.ceil((totalDurationMs.value / 1000) * pxPerSec.value) + 160))
 
 const voiceAudioClips = computed(() => timeline.value.audioClips.filter((a) => a.track === 'voice'))
@@ -1260,65 +1254,10 @@ function seekTo(ms: number) {
 
 function stepFrame(delta: number) {
   stopPlayback()
-  const nextFrame = Math.max(0, Math.min(totalFrames.value, currentFrame.value + delta))
+  const curF = msToFrame(currentTimeMs.value, timeline.value.fps)
+  const maxF = msToFrame(totalDurationMs.value, timeline.value.fps)
+  const nextFrame = Math.max(0, Math.min(maxF, curF + delta))
   seekTo(frameToMs(nextFrame, timeline.value.fps))
-}
-
-async function handleAutoGenerateCamera() {
-  if (schemaCards.value.length === 0) {
-    toast.push('info', '请先将「卡片列表」连入左侧场景端口')
-    return
-  }
-  const camTrackId = ensureTrackOfKind('camera')
-  if (isTrackLocked(camTrackId)) {
-    toast.push('info', '镜头轨已锁定')
-    return
-  }
-  await refreshCardPanMap()
-  const generated = autoGenerateCameraTrack(schemaCards.value, cardPanMap.value, camTrackId)
-  persistTimeline({
-    ...timeline.value,
-    cameraClips: [...timeline.value.cameraClips.filter((c) => c.trackId !== camTrackId), ...generated],
-  })
-  seekTo(0)
-  toast.push('success', `已自动生成 ${generated.length} 段运镜`)
-}
-
-async function handleRecordCurrentCamera() {
-  stopPlayback()
-  const snap = await requestCameraFromIframe()
-  if (!snap) {
-    toast.push('error', '无法读取当前视角，请先等 3D 舞台加载完成')
-    return
-  }
-  const camTrackId = ensureTrackOfKind('camera')
-  if (isTrackLocked(camTrackId)) {
-    toast.push('info', '镜头轨已锁定')
-    return
-  }
-  const durationMs = frameToMs(timeline.value.fps, timeline.value.fps)
-  const startMs = findNextFreeStart(getCameraClipsForTrack(camTrackId), currentTimeMs.value, durationMs, timeline.value.fps)
-  const newClip: DirectorCameraClip = {
-    id: `cam-${Date.now().toString(36)}`,
-    trackId: camTrackId,
-    actionType: 'camera',
-    label: `运镜 ${timeline.value.cameraClips.length + 1}`,
-    startMs,
-    durationMs,
-    easing: 'easeInOutCubic',
-    targetCellId: 'custom',
-    panX: snap.panX,
-    panY: snap.panY,
-    userScale: snap.userScale,
-    tiltX: snap.tiltX,
-    tiltY: snap.tiltY,
-  }
-  persistTimeline({
-    ...timeline.value,
-    cameraClips: [...timeline.value.cameraClips, newClip].sort((a, b) => a.startMs - b.startMs),
-  })
-  selectedClip.value = { kind: 'camera', id: newClip.id }
-  toast.push('success', '已记录当前视角到镜头轨')
 }
 
 function updateSelectedCamera(patch: Partial<DirectorCameraClip>, recordHistory = true) {
@@ -1966,24 +1905,16 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           </div>
         </div>
 
-        <!-- 顶部：播放控制 + 帧步进 + 撤销重做 + 一键编排 + 导出工具栏 -->
-        <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
-          <div class="flex flex-wrap items-center gap-1.5">
+        <!-- 顶部：精简单行控制栏（播放 + 时间码 + 比例/帧率 + 撤销重做 + 导出 + 全屏） -->
+        <div class="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
+          <div class="flex shrink-0 items-center gap-1.5">
             <a-button size="small" type="primary" @click="togglePlay">
               <Pause v-if="isPlaying" :size="12" />
               <Play v-else :size="12" />
               <span>{{ isPlaying ? '暂停' : '播放' }}</span>
             </a-button>
-            <div class="flex items-center gap-0.5">
-              <a-button size="small" type="text" title="上一帧 (←)" @click="stepFrame(-1)">
-                <ChevronLeft :size="13" />
-              </a-button>
-              <a-button size="small" type="text" title="下一帧 (→)" @click="stepFrame(1)">
-                <ChevronRight :size="13" />
-              </a-button>
-            </div>
             <span class="font-mono text-[11px] font-semibold text-ui-200">
-              {{ formatTimecode(currentTimeMs) }} · {{ currentFrame }}f / {{ totalFrames }}f
+              {{ formatTimecode(currentTimeMs) }} / {{ formatTimecode(totalDurationMs) }}
             </span>
             <select
               :value="timeline.aspectRatio"
@@ -2004,29 +1935,12 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </select>
           </div>
 
-          <div class="flex flex-wrap items-center gap-1">
+          <div class="flex shrink-0 items-center gap-1">
             <a-button size="small" type="text" :disabled="undoStack.length === 0" title="撤销 (Ctrl+Z)" @click="handleUndo">
               <Undo2 :size="12" />
             </a-button>
             <a-button size="small" type="text" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="handleRedo">
               <Redo2 :size="12" />
-            </a-button>
-            <a-button
-              size="small"
-              :type="snapEnabled ? 'primary' : 'text'"
-              :ghost="snapEnabled"
-              title="磁吸对齐开关（拖动时按住 Alt 可临时关闭）"
-              @click="snapEnabled = !snapEnabled"
-            >
-              <Magnet :size="12" />
-            </a-button>
-            <a-button size="small" @click="handleAutoGenerateCamera">
-              <Wand2 :size="12" />
-              <span>一键生成镜头</span>
-            </a-button>
-            <a-button size="small" @click="handleRecordCurrentCamera">
-              <Camera :size="12" />
-              <span>记录运镜</span>
             </a-button>
             <a-button size="small" type="primary" :loading="exporting" @click="handleExportVideo">
               <Download v-if="!exporting" :size="12" />
