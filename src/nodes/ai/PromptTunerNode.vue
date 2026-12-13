@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { GitCommitHorizontal, RotateCcw, Trash2 } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
+import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import { buildTunerModePayload, parseTunerVersions, type PromptVersion, type TunerTarget } from '@/mappers/tunerPayload'
 import { useConfirmStore } from '@/stores/useConfirmStore'
@@ -261,12 +262,14 @@ function buildTunerExtraPayload() {
               </div>
             </div>
 
-            <!-- 版本内容预览（内置记忆） -->
-            <pre
+            <!-- 版本内容预览（内置记忆 Markdown 渲染） -->
+            <div
               v-else
-              class="max-h-[160px] w-full min-w-0 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-ui-950/80 px-2 py-1.5 text-[10.5px] leading-relaxed text-ui-200"
-              >{{ item.text || '（空）' }}</pre
+              class="max-h-[200px] w-full min-w-0 overflow-y-auto break-words rounded-lg bg-ui-950/80 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-ui-200"
             >
+              <MarkdownRenderer v-if="item.text?.trim()" :source="item.text" />
+              <span v-else class="text-ui-500">（空）</span>
+            </div>
           </template>
         </a-tree>
 

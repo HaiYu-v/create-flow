@@ -12,6 +12,7 @@ import {
   Waypoints,
   Workflow,
 } from '@lucide/vue'
+import MarkdownRenderer from './MarkdownRenderer.vue'
 import MediaCachePanel from './MediaCachePanel.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -332,14 +333,16 @@ function setExecutor(executor: StepExecutor) {
                   class="rounded-lg text-[11px]"
                   @blur="saveMemory()"
                 />
+                <!-- 内置记忆 Markdown 预览态（双击进入编辑） -->
                 <div
                   v-else
-                  class="min-h-[144px] max-h-[200px] cursor-text overflow-y-auto whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
+                  class="min-h-[144px] max-h-[260px] cursor-text overflow-y-auto rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
                   :class="builtinMemory.trim() ? 'text-ui-200' : 'text-ui-500'"
                   title="双击编辑内置记忆"
                   @dblclick="startEditMemory"
                 >
-                  {{ builtinMemory.trim() ? builtinMemory : '双击编辑内置记忆' }}
+                  <MarkdownRenderer v-if="builtinMemory.trim()" :source="builtinMemory" />
+                  <span v-else>双击编辑内置记忆</span>
                 </div>
               </section>
             </template>
