@@ -161,6 +161,9 @@ interface PaletteDragItem {
   durationMs: number
   animKey?: string
   animOffsetMs?: number
+  presetUserScale?: number
+  presetTiltX?: number
+  inheritTarget?: boolean
 }
 const paletteDrag = ref<{
   item: PaletteDragItem
@@ -284,16 +287,20 @@ const globalPaletteItems = computed<PaletteDragItem[]>(() => {
     {
       actionType: 'camera',
       targetCellId: 'overview',
-      label: '全景视角',
+      label: '放大(200%)',
       targetTrackKind: 'camera',
       durationMs: frameToMs(fps, fps),
+      presetUserScale: 2.0,
+      inheritTarget: true,
     },
     {
-      actionType: 'exit-2d',
+      actionType: 'camera',
       targetCellId: 'overview',
-      label: '回到 3D',
-      targetTrackKind: 'effect',
+      label: '回正(100%)',
+      targetTrackKind: 'camera',
       durationMs: frameToMs(fps, fps),
+      presetUserScale: 1.0,
+      presetTiltX: 28,
     },
   ]
 })
@@ -306,10 +313,30 @@ function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desire
   const fps = timeline.value.fps || 30
   const sameTrackOthers = getCameraClipsForTrack(trackId)
   const startMs = findNextFreeStart(sameTrackOthers, desiredStartMs, item.durationMs, fps)
-  const pan =
+  let resolvedTargetCellId = item.targetCellId
+  let resolvedTiltX = item.presetTiltX ?? (item.targetCellId === 'overview' ? 28 : 26)
+  let resolvedTiltY = 0
+  let resolvedPan =
     item.targetCellId !== 'overview' && item.targetCellId !== 'custom'
       ? cardPanMap.value[item.targetCellId] ?? { panX: 0, panY: 0 }
       : { panX: 0, panY: 0 }
+
+  if (item.inheritTarget) {
+    const prevCam = [...timeline.value.cameraClips]
+      .filter((c) => getClipActionType(c) === 'camera' && c.startMs <= startMs)
+      .sort((a, b) => a.startMs - b.startMs)
+      .pop()
+    if (prevCam) {
+      resolvedTargetCellId = prevCam.targetCellId
+      resolvedTiltX = prevCam.tiltX
+      resolvedTiltY = prevCam.tiltY
+      resolvedPan =
+        prevCam.targetCellId !== 'overview' && prevCam.targetCellId !== 'custom'
+          ? cardPanMap.value[prevCam.targetCellId] ?? { panX: prevCam.panX, panY: prevCam.panY }
+          : { panX: prevCam.panX, panY: prevCam.panY }
+    }
+  }
+
   const clip: DirectorCameraClip = {
     id: `cam-${Date.now().toString(36)}`,
     trackId,
@@ -318,12 +345,12 @@ function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desire
     startMs,
     durationMs: item.durationMs,
     easing: 'easeInOutCubic',
-    targetCellId: item.targetCellId,
-    panX: pan.panX,
-    panY: pan.panY,
-    userScale: item.targetCellId === 'overview' ? 0.68 : 1.35,
-    tiltX: item.targetCellId === 'overview' ? 32 : 26,
-    tiltY: 0,
+    targetCellId: resolvedTargetCellId,
+    panX: resolvedPan.panX,
+    panY: resolvedPan.panY,
+    userScale: item.presetUserScale ?? (resolvedTargetCellId === 'overview' ? 1.0 : 1.35),
+    tiltX: resolvedTiltX,
+    tiltY: resolvedTiltY,
     animKey: item.animKey,
     animSourceDurationMs: item.durationMs,
     animSpeed: 1,
@@ -2048,14 +2075,15 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               <span class="text-[9.5px] font-normal text-ui-500">{{ schemaCards.length }} 卡</span>
             </div>
 
-            <!-- 全局镜头/复位动作 -->
-            <div class="flex flex-wrap gap-1">
+            <!-- 场景快捷动作：放大(200%) / 回正(100%) -->
+            <div class="flex flex-wrap items-center gap-1">
+              <span class="text-[10px] font-medium text-ui-400">场景:</span>
               <div
                 v-for="item in globalPaletteItems"
-                :key="`${item.actionType}-${item.targetCellId}`"
+                :key="`${item.actionType}-${item.targetCellId}-${item.label}`"
                 class="flex cursor-grab items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-white shadow-sm transition active:cursor-grabbing"
                 :class="ACTION_META[item.actionType].bg"
-                title="拖到下方对应轨道，或单击直接添加到播放头位置"
+                title="拖到下方镜头轨，或单击直接添加到播放头位置"
                 @pointerdown="(e) => startPaletteDrag(e, item)"
               >
                 <span>{{ item.label }}</span>
