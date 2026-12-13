@@ -25,6 +25,91 @@ export function snapMsToFrame(ms: number, fps: number): number {
   return frameToMs(msToFrame(ms, fps), fps)
 }
 
+export interface TimeSpanLike {
+  id: string
+  startMs: number
+  durationMs: number
+}
+
+/**
+ * 同轨防重叠：给定期望起点 desiredStart 与持续时长 durationMs，
+ * 若不与同轨其他片段重叠直接返回；否则自动贴齐最近合法边界（不穿透、不重叠）。
+ */
+export function resolveNonOverlappingStart(
+  others: TimeSpanLike[],
+  desiredStart: number,
+  durationMs: number,
+  fallbackStart: number,
+  fps: number,
+): number {
+  const safeStart = Math.max(0, snapMsToFrame(desiredStart, fps))
+  const safeDur = Math.max(frameToMs(1, fps), durationMs)
+  const sorted = [...others].sort((a, b) => a.startMs - b.startMs)
+
+  const overlapsAny = (s: number) =>
+    sorted.some((o) => s < o.startMs + o.durationMs && s + safeDur > o.startMs)
+
+  if (!overlapsAny(safeStart)) return safeStart
+
+  // 收集所有合法的贴边候选位置（紧贴各片段左侧或右侧）
+  const candidates: number[] = []
+  for (const o of sorted) {
+    const leftSnap = snapMsToFrame(o.startMs - safeDur, fps)
+    if (leftSnap >= 0 && !overlapsAny(leftSnap)) candidates.push(leftSnap)
+    const rightSnap = snapMsToFrame(o.startMs + o.durationMs, fps)
+    if (!overlapsAny(rightSnap)) candidates.push(rightSnap)
+  }
+
+  if (candidates.length === 0) return fallbackStart
+  // 选择距离 desiredStart 最近的合法位置
+  let best = candidates[0]
+  let bestDist = Math.abs(best - safeStart)
+  for (const c of candidates) {
+    const d = Math.abs(c - safeStart)
+    if (d < bestDist) {
+      best = c
+      bestDist = d
+    }
+  }
+  return best
+}
+
+/** 新增片段时，在同轨寻找从 desiredStart 开始的第一个不重叠起点（向后顺延） */
+export function findNextFreeStart(
+  others: TimeSpanLike[],
+  desiredStart: number,
+  durationMs: number,
+  fps: number,
+): number {
+  let cursor = Math.max(0, snapMsToFrame(desiredStart, fps))
+  const sorted = [...others].sort((a, b) => a.startMs - b.startMs)
+  for (const o of sorted) {
+    const oEnd = o.startMs + o.durationMs
+    if (cursor + durationMs <= o.startMs) break
+    if (cursor < oEnd) {
+      cursor = snapMsToFrame(oEnd, fps)
+    }
+  }
+  return cursor
+}
+
+/** 同轨防重叠：拉伸/修改持续时长时，夹紧使其不超过右侧最近片段的起点 */
+export function clampDurationNoOverlap(
+  others: TimeSpanLike[],
+  startMs: number,
+  desiredDurationMs: number,
+  minDurationMs: number,
+): number {
+  let maxEnd = Infinity
+  for (const o of others) {
+    if (o.startMs >= startMs) {
+      maxEnd = Math.min(maxEnd, o.startMs)
+    }
+  }
+  const maxDur = Number.isFinite(maxEnd) ? Math.max(minDurationMs, maxEnd - startMs) : Infinity
+  return Math.max(minDurationMs, Math.min(desiredDurationMs, maxDur))
+}
+
 export function getClipActionType(clip: DirectorCameraClip): DirectorMotionActionType {
   return clip.actionType || 'camera'
 }

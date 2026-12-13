@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  GripVertical,
   Maximize2,
   Minimize2,
   Music,
@@ -40,8 +41,10 @@ import type {
 import type { GraphNodeData } from '@/types/graph'
 import {
   autoGenerateCameraTrack,
+  clampDurationNoOverlap,
   evaluateDirectorFrameAt,
   extractSchemaCards,
+  findNextFreeStart,
   formatTimecode,
   frameToMs,
   getAudioGainAt,
@@ -49,6 +52,7 @@ import {
   getTimelineTotalDurationMs,
   msToFrame,
   parseDirectorTimeline,
+  resolveNonOverlappingStart,
   snapMsToFrame,
 } from '@/utils/directorTimeline'
 
@@ -76,6 +80,40 @@ const pxPerSec = ref(64)
 
 type SelectionKind = 'camera' | 'subtitle' | 'audio'
 const selectedClip = ref<{ kind: SelectionKind; id: string } | null>(null)
+const draggingTrackId = ref('')
+const dragOverTrackId = ref('')
+
+function onTrackDragStart(trackId: string, e: DragEvent) {
+  draggingTrackId.value = trackId
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', trackId)
+  }
+}
+
+function onTrackDragOver(trackId: string) {
+  if (!draggingTrackId.value || draggingTrackId.value === trackId) return
+  dragOverTrackId.value = trackId
+}
+
+function onTrackDrop(targetTrackId: string) {
+  const fromId = draggingTrackId.value
+  draggingTrackId.value = ''
+  dragOverTrackId.value = ''
+  if (!fromId || fromId === targetTrackId) return
+  const tracks = [...timeline.value.tracks]
+  const fromIdx = tracks.findIndex((t) => t.id === fromId)
+  const toIdx = tracks.findIndex((t) => t.id === targetTrackId)
+  if (fromIdx < 0 || toIdx < 0) return
+  const [moved] = tracks.splice(fromIdx, 1)
+  tracks.splice(toIdx, 0, moved)
+  persistTimeline({ ...timeline.value, tracks })
+}
+
+function onTrackDragEnd() {
+  draggingTrackId.value = ''
+  dragOverTrackId.value = ''
+}
 
 // 每张卡片的真实世界中心坐标（由内嵌 3D 舞台精确计算后回传）
 const cardPanMap = ref<Record<string, { panX: number; panY: number }>>({})
@@ -356,9 +394,11 @@ function stepFrame(delta: number) {
 
 function addMotionClipToTrack(trackId: string, actionType: DirectorMotionActionType) {
   const fps = timeline.value.fps || 30
-  const startMs = snapMsToFrame(currentTimeMs.value, fps)
   const firstCardId = schemaCards.value[0]?.id || 'overview'
   const defaultFrames = actionType === 'stand' || actionType === 'card-anim' ? fps * 3 : fps
+  const durationMs = frameToMs(defaultFrames, fps)
+  const sameTrackOthers = getCameraClipsForTrack(trackId)
+  const startMs = findNextFreeStart(sameTrackOthers, currentTimeMs.value, durationMs, fps)
   const clip: DirectorCameraClip = {
     id: `cam-${Date.now().toString(36)}`,
     trackId,
@@ -374,7 +414,7 @@ function addMotionClipToTrack(trackId: string, actionType: DirectorMotionActionT
               ? '回到 3D'
               : '卡片动效',
     startMs,
-    durationMs: frameToMs(defaultFrames, fps),
+    durationMs,
     easing: 'easeInOutCubic',
     targetCellId: actionType === 'exit-2d' ? 'overview' : firstCardId,
     panX: 0,
@@ -419,12 +459,14 @@ function addClipToTrack(track: DirectorTrackDef) {
     return
   }
   if (track.kind === 'subtitle') {
+    const durationMs = 3000
+    const startMs = findNextFreeStart(getSubtitleClipsForTrack(track.id), currentTimeMs.value, durationMs, timeline.value.fps)
     const clip: DirectorSubtitleClip = {
       id: `sub-${Date.now().toString(36)}`,
       trackId: track.id,
       text: '输入字幕文案',
-      startMs: Math.round(currentTimeMs.value / 100) * 100,
-      durationMs: 3000,
+      startMs,
+      durationMs,
     }
     persistTimeline({ ...timeline.value, subtitleClips: [...timeline.value.subtitleClips, clip] })
     selectedClip.value = { kind: 'subtitle', id: clip.id }
@@ -432,14 +474,17 @@ function addClipToTrack(track: DirectorTrackDef) {
     return
   }
   const upstream = upstreamData.value.audioUrls[0]
+  const durationMs = track.kind === 'bgm' ? totalDurationMs.value : 4000
+  const desiredStart = track.kind === 'bgm' ? 0 : currentTimeMs.value
+  const startMs = findNextFreeStart(getAudioClipsForTrack(track.id), desiredStart, durationMs, timeline.value.fps)
   const clip: DirectorAudioClip = {
     id: `aud-${Date.now().toString(36)}`,
     trackId: track.id,
     track: track.kind,
     label: track.kind === 'voice' ? upstream?.label || '配音/音效' : '背景音乐',
     url: track.kind === 'voice' ? upstream?.url || '' : '',
-    startMs: track.kind === 'bgm' ? 0 : Math.round(currentTimeMs.value / 100) * 100,
-    durationMs: track.kind === 'bgm' ? totalDurationMs.value : 4000,
+    startMs,
+    durationMs,
     volume: track.kind === 'bgm' ? 0.35 : 1,
     fadeInMs: track.kind === 'bgm' ? 800 : 0,
     fadeOutMs: track.kind === 'bgm' ? 1000 : 0,
@@ -637,13 +682,15 @@ async function handleRecordCurrentCamera() {
     return
   }
   const camTrackId = ensureTrackOfKind('camera')
+  const durationMs = frameToMs(timeline.value.fps, timeline.value.fps)
+  const startMs = findNextFreeStart(getCameraClipsForTrack(camTrackId), currentTimeMs.value, durationMs, timeline.value.fps)
   const newClip: DirectorCameraClip = {
     id: `cam-${Date.now().toString(36)}`,
     trackId: camTrackId,
     actionType: 'camera',
     label: `运镜 ${timeline.value.cameraClips.length + 1}`,
-    startMs: snapMsToFrame(currentTimeMs.value, timeline.value.fps),
-    durationMs: frameToMs(timeline.value.fps, timeline.value.fps),
+    startMs,
+    durationMs,
     easing: 'easeInOutCubic',
     targetCellId: 'custom',
     panX: snap.panX,
@@ -725,11 +772,30 @@ function importUpstreamSubtitles() {
 }
 
 function updateSelectedCamera(patch: Partial<DirectorCameraClip>) {
-  const id = selectedCameraClip.value?.id
-  if (!id) return
+  const cur = selectedCameraClip.value
+  if (!cur) return
+  const nextPatch = { ...patch }
+  const sameTrackOthers = timeline.value.cameraClips.filter(
+    (c) => c.id !== cur.id && c.trackId === cur.trackId,
+  )
+  const minDur = frameToMs(1, timeline.value.fps)
+  if (typeof nextPatch.startMs === 'number') {
+    const dur = typeof nextPatch.durationMs === 'number' ? nextPatch.durationMs : cur.durationMs
+    nextPatch.startMs = resolveNonOverlappingStart(
+      sameTrackOthers,
+      nextPatch.startMs,
+      dur,
+      cur.startMs,
+      timeline.value.fps,
+    )
+  }
+  if (typeof nextPatch.durationMs === 'number') {
+    const start = typeof nextPatch.startMs === 'number' ? nextPatch.startMs : cur.startMs
+    nextPatch.durationMs = clampDurationNoOverlap(sameTrackOthers, start, nextPatch.durationMs, minDur)
+  }
   persistTimeline({
     ...timeline.value,
-    cameraClips: timeline.value.cameraClips.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    cameraClips: timeline.value.cameraClips.map((c) => (c.id === cur.id ? { ...c, ...nextPatch } : c)),
   })
   applyFrameToIframe(currentTimeMs.value)
 }
@@ -836,33 +902,64 @@ function startClipDrag(
     }
 
     if (mode === 'move') {
-      const nextStart = Math.max(0, snapMs(origStart + deltaMs))
+      const desiredStart = Math.max(0, snapMs(origStart + deltaMs))
+      const targetTrackId = hoveredTrackId || target.trackId
+      const currentList =
+        kind === 'camera'
+          ? timeline.value.cameraClips
+          : kind === 'subtitle'
+            ? timeline.value.subtitleClips
+            : timeline.value.audioClips
+      const currentSelf = currentList.find((c) => c.id === clipId)
+      const fallbackStart = currentSelf ? currentSelf.startMs : origStart
+      const sameTrackOthers = currentList.filter((c) => c.id !== clipId && c.trackId === targetTrackId)
+      const safeStart = resolveNonOverlappingStart(
+        sameTrackOthers,
+        desiredStart,
+        origDuration,
+        fallbackStart,
+        timeline.value.fps,
+      )
+      // 若跨轨目标位置无法在不重叠的情况下放置，则保持原轨
+      const targetStillOverlaps = sameTrackOthers.some(
+        (o) => safeStart < o.startMs + o.durationMs && safeStart + origDuration > o.startMs,
+      )
+      const finalTrackId = targetStillOverlaps ? currentSelf?.trackId : targetTrackId
+      const finalStart = targetStillOverlaps ? fallbackStart : safeStart
+
       if (kind === 'camera') {
         persistTimeline({
           ...timeline.value,
           cameraClips: timeline.value.cameraClips.map((c) =>
-            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+            c.id === clipId ? { ...c, startMs: finalStart, trackId: finalTrackId } : c,
           ),
         })
       } else if (kind === 'subtitle') {
         persistTimeline({
           ...timeline.value,
           subtitleClips: timeline.value.subtitleClips.map((c) =>
-            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+            c.id === clipId ? { ...c, startMs: finalStart, trackId: finalTrackId } : c,
           ),
         })
       } else {
         persistTimeline({
           ...timeline.value,
           audioClips: timeline.value.audioClips.map((c) =>
-            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+            c.id === clipId ? { ...c, startMs: finalStart, trackId: finalTrackId } : c,
           ),
         })
       }
     } else {
       const nextEnd = snapMs(origStart + origDuration + deltaMs)
-      const minDur = frameToMs(3, timeline.value.fps)
-      const nextDur = Math.max(minDur, nextEnd - origStart)
+      const minDur = frameToMs(1, timeline.value.fps)
+      const currentList =
+        kind === 'camera'
+          ? timeline.value.cameraClips
+          : kind === 'subtitle'
+            ? timeline.value.subtitleClips
+            : timeline.value.audioClips
+      const sameTrackOthers = currentList.filter((c) => c.id !== clipId && c.trackId === target.trackId)
+      const nextDur = clampDurationNoOverlap(sameTrackOthers, origStart, nextEnd - origStart, minDur)
       if (kind === 'camera') {
         persistTimeline({
           ...timeline.value,
@@ -1151,10 +1248,21 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 <div
                   v-for="trk in timeline.tracks"
                   :key="`head-${trk.id}`"
-                  class="flex h-8 items-center justify-between gap-1 px-1.5"
-                  :class="[TRACK_KIND_META[trk.kind].colorText, trk.muted ? 'opacity-45' : '']"
+                  draggable="true"
+                  class="flex h-8 cursor-grab items-center justify-between gap-1 px-1 transition-colors active:cursor-grabbing"
+                  :class="[
+                    TRACK_KIND_META[trk.kind].colorText,
+                    trk.muted ? 'opacity-45' : '',
+                    dragOverTrackId === trk.id ? 'bg-accent/20 ring-1 ring-accent' : '',
+                    draggingTrackId === trk.id ? 'opacity-50' : '',
+                  ]"
+                  @dragstart="(e) => onTrackDragStart(trk.id, e)"
+                  @dragover.prevent="onTrackDragOver(trk.id)"
+                  @drop.prevent="onTrackDrop(trk.id)"
+                  @dragend="onTrackDragEnd"
                 >
-                  <div class="flex min-w-0 items-center gap-1">
+                  <div class="flex min-w-0 items-center gap-0.5">
+                    <GripVertical :size="11" class="shrink-0 text-ui-500" />
                     <Camera v-if="trk.kind === 'camera'" :size="11" class="shrink-0" />
                     <Sparkles v-else-if="trk.kind === 'effect'" :size="11" class="shrink-0" />
                     <Type v-else-if="trk.kind === 'subtitle'" :size="11" class="shrink-0" />
