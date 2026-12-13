@@ -8,6 +8,7 @@ import type {
   DirectorTrackDef,
   DirectorTrackKind,
   DirectorView2DState,
+  SchemaCardSubAnim,
   SchemaCardSummary,
 } from '@/types/directorTimeline'
 
@@ -240,30 +241,87 @@ function stripTags(raw: unknown): string {
   return raw.replace(/<[^>]+>/g, '').trim()
 }
 
-/** 从卡片代码中解析阶段注释（如 // 1. 底座出现 / // 阶段2：柱体生长），生成可单独编排的内部子动效 */
+/**
+ * 从卡片代码中解析多级阶段注释（支持 1. / 1.1 / 1.1.1 或 // 阶段1：），
+ * 生成 3~5 级可折叠且每个节点都可独立拖入动效轨的子动效树。
+ */
 function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number) {
   if (typeof code !== 'string' || !code.trim()) return []
-  const labels: string[] = []
+  type RawItem = { depth: number; label: string }
+  const raw: RawItem[] = []
   const lines = code.split(/\r?\n/)
   for (const line of lines) {
     const trimmed = line.trim()
-    const m = trimmed.match(/^\/\/\s*(?:(?:阶段|步骤|动效|Step|Phase)\s*\d*[:：.\s-]*|\d+[.、)\s]+)(.{2,24})$/i)
-    if (m && m[1]) {
-      const clean = m[1].trim()
-      if (clean && !labels.includes(clean)) {
-        labels.push(clean)
-      }
+    // 匹配 // 1.2.3 标题  或 // 1.2 标题  或 // 1. 标题  或 // 阶段1: 标题
+    const numMatch = trimmed.match(/^\/\/\s*(\d+(?:\.\d+){0,2})[.、)\s:：-]+(.{2,26})$/)
+    if (numMatch && numMatch[1] && numMatch[2]) {
+      const depth = numMatch[1].split('.').length // 1 -> 4级, 2 -> 5级, 3 -> 更深
+      raw.push({ depth: Math.min(3, depth), label: numMatch[2].trim() })
+      continue
+    }
+    const stageMatch = trimmed.match(/^\/\/\s*(?:阶段|步骤|动效|Step|Phase)\s*\d*[:：.\s-]+(.{2,26})$/i)
+    if (stageMatch && stageMatch[1]) {
+      raw.push({ depth: 1, label: stageMatch[1].trim() })
     }
   }
-  if (labels.length === 0) return []
-  const limited = labels.slice(0, 8)
-  const segDur = Math.max(500, Math.round(totalDurationMs / limited.length))
-  return limited.map((label, idx) => ({
-    id: `${cardId}-sub-${idx}`,
-    label,
-    offsetMs: idx * segDur,
-    durationMs: segDur,
-  }))
+  if (raw.length === 0) return []
+
+  const limited = raw.slice(0, 16)
+  // 先构建嵌套树
+  interface TempNode {
+    id: string
+    label: string
+    depth: number
+    offsetMs: number
+    durationMs: number
+    children: TempNode[]
+  }
+  const roots: TempNode[] = []
+  const stack: TempNode[] = []
+
+  limited.forEach((item, idx) => {
+    const node: TempNode = {
+      id: `${cardId}-sub-${idx}`,
+      label: item.label,
+      depth: item.depth,
+      offsetMs: 0,
+      durationMs: 0,
+      children: [],
+    }
+    while (stack.length > 0 && stack[stack.length - 1].depth >= item.depth) {
+      stack.pop()
+    }
+    if (stack.length === 0) {
+      roots.push(node)
+    } else {
+      stack[stack.length - 1].children.push(node)
+    }
+    stack.push(node)
+  })
+
+  // 按层均匀分配 offsetMs 和 durationMs
+  const assignTimes = (list: TempNode[], startMs: number, spanMs: number) => {
+    if (list.length === 0) return
+    const seg = Math.max(400, Math.round(spanMs / list.length))
+    list.forEach((node, i) => {
+      node.offsetMs = startMs + i * seg
+      node.durationMs = seg
+      if (node.children.length > 0) {
+        assignTimes(node.children, node.offsetMs, node.durationMs)
+      }
+    })
+  }
+  assignTimes(roots, 0, totalDurationMs)
+
+  const stripTemp = (n: TempNode): SchemaCardSubAnim => ({
+    id: n.id,
+    label: n.label,
+    offsetMs: n.offsetMs,
+    durationMs: n.durationMs,
+    ...(n.children.length > 0 ? { children: n.children.map(stripTemp) } : {}),
+  })
+
+  return roots.map(stripTemp)
 }
 
 /** 从上游 WorkbenchSceneSchema 提取全部卡片清单（兼容 board.rows[].cells 与 board.cells） */

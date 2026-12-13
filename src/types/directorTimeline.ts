@@ -111,6 +111,7 @@ export interface SchemaCardSubAnim {
   label: string
   offsetMs: number
   durationMs: number
+  children?: SchemaCardSubAnim[]
 }
 
 export interface SchemaCardSummary {
