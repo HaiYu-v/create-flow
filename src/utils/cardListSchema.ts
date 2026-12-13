@@ -31,24 +31,24 @@ export default makeScene2D(function* (view) {
     </>
   );
 
-  // 1. 舞台与标题入场
-  // 1.1 标题淡入上浮
+  // @anim 1 舞台与标题入场 [0s+0.9s]
+  // @anim 1.1 标题淡入上浮 [0s+0.45s]
   yield* header().opacity(1, 0.45, easeOutCubic);
-  // 1.2 装饰分割线展开
+  // @anim 1.2 装饰分割线展开 [0.45s+0.45s]
   yield* divider().end(1, 0.45, easeOutCubic);
 
-  // 2. 核心流程演绎
-  // 2.1 左侧基线节点弹出
+  // @anim 2 核心流程演绎 [0.9s+1.5s]
+  // @anim 2.1 左侧基线节点弹出 [0.9s+0.5s]
   yield* all(leftBox().opacity(1, 0.45, easeOutCubic), leftBox().scale(1, 0.5, easeOutBack));
-  // 2.2 数据流箭头推进
+  // @anim 2.2 数据流箭头推进 [1.4s+0.5s]
   yield* flowLine().end(1, 0.5, easeOutCubic);
-  // 2.3 右侧目标节点点亮
+  // @anim 2.3 右侧目标节点点亮 [1.9s+0.5s]
   yield* all(rightBox().opacity(1, 0.45, easeOutCubic), rightBox().scale(1, 0.5, easeOutBack));
 
-  // 3. 重点结论强调
-  // 3.1 结论徽章弹出
+  // @anim 3 重点结论强调 [2.4s+0.95s]
+  // @anim 3.1 结论徽章弹出 [2.4s+0.45s]
   yield* all(badge().opacity(1, 0.4, easeOutCubic), badge().scale(1, 0.45, easeOutBack));
-  // 3.2 结论脉冲高亮
+  // @anim 3.2 结论脉冲高亮 [2.85s+0.5s]
   yield* badge().scale(1.08, 0.25, easeOutCubic);
   yield* badge().scale(1, 0.25, easeOutCubic);
   yield* waitFor(1.2);
@@ -102,8 +102,8 @@ function makeTopLabelTexture(valueText, labelText, bgHex) {
   return tex;
 }
 
-// 1. 立体底座入场
-// 1.1 磨砂圆角底座展开
+// @anim 1 立体底座入场 [0s+0.9s]
+// @anim 1.1 磨砂圆角底座展开 [0s+0.55s]
 const baseGeo = new THREE.ExtrudeGeometry(roundedRectShape(3.55, 1.65, 0.2), {
   depth: 0.05,
   bevelEnabled: true,
@@ -118,13 +118,13 @@ const baseMesh = new THREE.Mesh(
 baseMesh.position.z = 0;
 root.add(baseMesh);
 
-// 1.2 底座光环轨道浮现
+// @anim 1.2 底座光环轨道浮现 [0.4s+0.5s]
 const ringMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.55 });
 const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.02, 12, 48), ringMat);
 ringMesh.position.set(1.08, 0, 0.12);
 root.add(ringMesh);
 
-// 2. 三根立柱依次拔地生长
+// @anim 2 三根立柱依次拔地生长 [0.9s+1.75s]
 const specs = [
   { x: -1.08, zH: 0.52, val: '32', label: '基准', bodyHex: 0x334155, topHex: '#1e293b', start: 0.9 },
   { x: 0, zH: 0.96, val: '68', label: '优化', bodyHex: 0x2563eb, topHex: '#1d4ed8', start: 1.45 },
@@ -134,9 +134,9 @@ const specs = [
 const pillarShape = roundedRectShape(0.76, 0.76, 0.13);
 const pillars = [];
 
-// 2.1 基准柱(32)拔起
-// 2.2 优化柱(68)拔起
-// 2.3 极限柱(96)冲顶
+// @anim 2.1 基准柱(32)拔起 [0.9s+0.65s]
+// @anim 2.2 优化柱(68)拔起 [1.45s+0.65s]
+// @anim 2.3 极限柱(96)冲顶 [2.0s+0.65s]
 specs.forEach((sp) => {
   const geo = new THREE.ExtrudeGeometry(pillarShape, {
     depth: sp.zH,
@@ -157,9 +157,9 @@ specs.forEach((sp) => {
   pillars.push({ sp, body, cap, capMat });
 });
 
-// 3. 高亮脉冲与光点环绕
-// 3.1 极限柱顶部高亮呼吸
-// 3.2 悬浮光点沿+Z轴环绕上升
+// @anim 3 高亮脉冲与光点环绕 [2.7s+1.8s]
+// @anim 3.1 极限柱顶部高亮呼吸 [2.8s+1.5s]
+// @anim 3.2 悬浮光点沿+Z轴环绕上升 [2.7s+1.8s]
 const dots = [];
 for (let i = 0; i < 8; i++) {
   const dot = new THREE.Mesh(
