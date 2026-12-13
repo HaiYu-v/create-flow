@@ -1129,6 +1129,8 @@ function pushSchemaToIframe() {
 function requestCameraFromIframe(
   focusCellId?: string | null,
   userScale?: number,
+  tiltX?: number,
+  tiltY?: number,
 ): Promise<{ panX: number; panY: number; userScale: number; tiltX: number; tiltY: number; standCellId: string | null } | null> {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return Promise.resolve(null)
@@ -1143,7 +1145,7 @@ function requestCameraFromIframe(
       resolve(snap)
     })
     win.postMessage(
-      { type: 'cf:director-get-camera', requestId, focusCellId: focusCellId ?? null, userScale },
+      { type: 'cf:director-get-camera', requestId, focusCellId: focusCellId ?? null, userScale, tiltX, tiltY },
       '*',
     )
   })
@@ -1153,7 +1155,7 @@ async function refreshCardPanMap() {
   if (!iframeReady.value || schemaCards.value.length === 0) return
   const nextMap: Record<string, { panX: number; panY: number }> = { ...cardPanMap.value }
   for (const card of schemaCards.value) {
-    const snap = await requestCameraFromIframe(card.id, 1.35)
+    const snap = await requestCameraFromIframe(card.id, 1.35, 26, 0)
     if (snap) nextMap[card.id] = { panX: snap.panX, panY: snap.panY }
   }
   cardPanMap.value = nextMap

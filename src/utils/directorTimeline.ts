@@ -1,6 +1,7 @@
 import type {
   DirectorAudioClip,
   DirectorCameraClip,
+  DirectorCameraTransition,
   DirectorEasing,
   DirectorEvaluatedFrame,
   DirectorMotionActionType,
@@ -595,6 +596,7 @@ export function evaluateDirectorFrameAt(
   let tiltX = 28
   let tiltY = 0
   let focusCellId: string | null = null
+  let cameraTransition: DirectorCameraTransition | null = null
 
   if (camMoves.length > 0) {
     // 初始基准状态 = 第一段运镜（若第一段从 0ms 开始则直接定位，否则以默认全景为起点）
@@ -613,7 +615,8 @@ export function evaluateDirectorFrameAt(
       const isCard = Boolean(
         clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom',
       )
-      const targetFocus = isCard && !cardPanMap[clip.targetCellId] ? clip.targetCellId : null
+      // 只要目标是具体卡片，始终传递 focusCellId，让 3D 工作台按当前视口尺寸/缩放/倾角/透视原点实时精准居中
+      const targetFocus = isCard ? clip.targetCellId : null
       const targetState = {
         panX: targetPan.panX,
         panY: targetPan.panY,
@@ -645,6 +648,25 @@ export function evaluateDirectorFrameAt(
         // 正在本运镜块的过渡区间内：块宽即过渡时长
         const rawT = (timeMs - clip.startMs) / clip.durationMs
         const p = applyEasing(rawT, clip.easing)
+        cameraTransition = {
+          from: {
+            cellId: curState.focusCellId,
+            panX: curState.panX,
+            panY: curState.panY,
+            userScale: curState.userScale,
+            tiltX: curState.tiltX,
+            tiltY: curState.tiltY,
+          },
+          to: {
+            cellId: targetState.focusCellId,
+            panX: targetState.panX,
+            panY: targetState.panY,
+            userScale: targetState.userScale,
+            tiltX: targetState.tiltX,
+            tiltY: targetState.tiltY,
+          },
+          progress: p,
+        }
         curState = {
           panX: lerp(curState.panX, targetState.panX, p),
           panY: lerp(curState.panY, targetState.panY, p),
@@ -807,6 +829,7 @@ export function evaluateDirectorFrameAt(
       : undefined,
     showGrid: timeline.showGrid,
     focusCellId,
+    cameraTransition,
     deterministic,
   }
 }

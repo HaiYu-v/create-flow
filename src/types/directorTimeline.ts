@@ -102,6 +102,22 @@ export interface DirectorView2DState {
   progress: number
 }
 
+export interface DirectorCameraAnchor {
+  cellId: string | null
+  panX: number
+  panY: number
+  userScale: number
+  tiltX: number
+  tiltY: number
+}
+
+export interface DirectorCameraTransition {
+  from: DirectorCameraAnchor
+  to: DirectorCameraAnchor
+  /** 已经过缓动函数计算后的进度 0..1 */
+  progress: number
+}
+
 export interface DirectorEvaluatedFrame {
   frame: number
   timeMs: number
@@ -121,6 +137,8 @@ export interface DirectorEvaluatedFrame {
   subtitleStyle?: DirectorSubtitleStyle
   showGrid: boolean
   focusCellId: string | null
+  /** 运镜过渡期间的两端锚点，交由渲染端按当前视口尺寸实时反解并插值 */
+  cameraTransition?: DirectorCameraTransition | null
   deterministic?: boolean
 }
 
