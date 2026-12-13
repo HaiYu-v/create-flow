@@ -111,9 +111,14 @@ const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
+const playheadElRef = ref<HTMLElement | null>(null)
+const timecodeElRef = ref<HTMLElement | null>(null)
 
 const timeline = ref<DirectorTimelineData>(parseDirectorTimeline(props.data.widgets?.timelineJson))
 const currentTimeMs = ref(0)
+let livePlayMs = 0
+let lastAudioSyncWall = 0
+let lastTimecodeText = ''
 const isPlaying = ref(false)
 const isFullscreen = ref(false)
 const iframeReady = ref(false)
@@ -1129,8 +1134,12 @@ function previewSelectedCameraClip() {
   const start = Math.max(0, clip.startMs - frameToMs(6, timeline.value.fps))
   previewStopAtMs = clip.startMs + clip.durationMs + frameToMs(10, timeline.value.fps)
   seekTo(start)
+  livePlayMs = start
+  lastAudioSyncWall = 0
   isPlaying.value = true
   lastPlayWallTime = 0
+  syncAudioAt(livePlayMs, true)
+  if (rafId !== null) cancelAnimationFrame(rafId)
   rafId = requestAnimationFrame(tickPlayback)
 }
 
@@ -1235,13 +1244,29 @@ function syncAudioAt(timeMs: number, playing: boolean) {
   }
 }
 
+function syncPlayheadDom(ms: number) {
+  if (playheadElRef.value) {
+    playheadElRef.value.style.transform = `translateX(${((ms / 1000) * pxPerSec.value).toFixed(2)}px)`
+  }
+  if (timecodeElRef.value) {
+    const text = formatTimecode(ms)
+    if (text !== lastTimecodeText) {
+      lastTimecodeText = text
+      timecodeElRef.value.textContent = text
+    }
+  }
+}
+
 function stopPlayback() {
+  const finalMs = isPlaying.value ? livePlayMs : currentTimeMs.value
   isPlaying.value = false
   previewStopAtMs = null
   if (rafId !== null) {
     cancelAnimationFrame(rafId)
     rafId = null
   }
+  currentTimeMs.value = Math.round(finalMs)
+  syncPlayheadDom(currentTimeMs.value)
   syncAudioAt(currentTimeMs.value, false)
   applyFrameToIframe(currentTimeMs.value, false)
 }
@@ -1264,18 +1289,24 @@ function tickPlayback(now: number) {
   if (!lastPlayWallTime) lastPlayWallTime = now
   const dt = Math.min(100, now - lastPlayWallTime)
   lastPlayWallTime = now
-  const nextMs = currentTimeMs.value + dt
+  const nextMs = livePlayMs + dt
   const stopBoundary = previewStopAtMs ?? totalDurationMs.value
   if (nextMs >= stopBoundary) {
-    currentTimeMs.value = Math.min(stopBoundary, totalDurationMs.value)
-    applyFrameToIframe(currentTimeMs.value, true)
+    livePlayMs = Math.min(stopBoundary, totalDurationMs.value)
+    syncPlayheadDom(livePlayMs)
+    applyFrameToIframe(livePlayMs, true)
     stopPlayback()
     return
   }
-  currentTimeMs.value = nextMs
-  applyFrameToIframe(currentTimeMs.value, true)
-  syncAudioAt(currentTimeMs.value, true)
-  autoFollowPlayhead(currentTimeMs.value)
+  livePlayMs = nextMs
+  syncPlayheadDom(livePlayMs)
+  applyFrameToIframe(livePlayMs, true)
+  // 音频由浏览器原生线程推进，每 ~100ms 校准一次启停与淡入淡出即可，避免每帧创建 Set 与遍历
+  if (now - lastAudioSyncWall >= 100) {
+    lastAudioSyncWall = now
+    syncAudioAt(livePlayMs, true)
+  }
+  autoFollowPlayhead(livePlayMs)
   rafId = requestAnimationFrame(tickPlayback)
 }
 
@@ -1288,15 +1319,20 @@ function togglePlay() {
   if (currentTimeMs.value >= totalDurationMs.value - 50) {
     currentTimeMs.value = 0
   }
+  livePlayMs = currentTimeMs.value
+  lastAudioSyncWall = 0
   previewStopAtMs = null
   isPlaying.value = true
   lastPlayWallTime = 0
+  syncAudioAt(livePlayMs, true)
   rafId = requestAnimationFrame(tickPlayback)
 }
 
 function seekTo(ms: number) {
   const clamped = Math.max(0, Math.min(totalDurationMs.value, Math.round(ms)))
+  livePlayMs = clamped
   currentTimeMs.value = clamped
+  syncPlayheadDom(clamped)
   applyFrameToIframe(clamped, isPlaying.value)
   syncAudioAt(clamped, isPlaying.value)
 }
@@ -2014,7 +2050,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               <span>{{ isPlaying ? '暂停' : '播放' }}</span>
             </a-button>
             <span class="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-ui-200">
-              {{ formatTimecode(currentTimeMs) }} / {{ formatTimecode(totalDurationMs) }}
+              <span ref="timecodeElRef">{{ formatTimecode(currentTimeMs) }}</span> / {{ formatTimecode(totalDurationMs) }}
             </span>
           </div>
 
@@ -2551,8 +2587,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
                   <!-- 播放头红线 -->
                   <div
-                    class="pointer-events-none absolute inset-y-0 z-20 w-[2px] bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]"
-                    :style="{ left: `${(currentTimeMs / 1000) * pxPerSec}px` }"
+                    ref="playheadElRef"
+                    class="pointer-events-none absolute inset-y-0 left-0 z-20 w-[2px] bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] will-change-transform"
+                    :style="{ transform: `translateX(${((currentTimeMs / 1000) * pxPerSec).toFixed(2)}px)` }"
                   >
                     <div class="absolute -left-[4px] top-0 h-2.5 w-2.5 rounded-full bg-rose-500" />
                   </div>
