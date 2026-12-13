@@ -246,12 +246,29 @@ function stripTags(raw: unknown): string {
  * 1) 优先解析 annotate_card_animations 工具生成的标准标记：// @anim 1.1 名称 [0s~0.6s] 或 [0.5s+1.2s]
  * 2) 若无 @anim 标记，兼容解析多级编号注释：// 1. / // 1.1 / // 阶段1：
  */
-function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number): SchemaCardSubAnim[] {
+function extractCardSubAnims(cardId: string, code: unknown, totalDurationMs: number, kind: 'web' | '3d' = 'web'): SchemaCardSubAnim[] {
   if (typeof code !== 'string' || !code.trim()) return []
   type RawItem = { depth: number; level: string; label: string; explicitOffsetMs?: number; explicitDurationMs?: number }
   const animMarked: RawItem[] = []
   const fallbackRaw: RawItem[] = []
-  const lines = code.split(/\r?\n/)
+
+  // 对于 Three.js 3D 卡：如果 return (t...) => { ... } 内部已有 // @anim 标注，
+  // 仅提取动画循环内部真正会动的 @anim，过滤掉外面静态创建 Mesh 的非动画注释
+  let scanCode = code
+  if (kind === '3d') {
+    const retRegex = /return\s*\(\s*[a-zA-Z_$][\w$]*(?:\s*,\s*[a-zA-Z_$][\w$]*)?\s*\)\s*=>\s*\{/g
+    let lastM: RegExpExecArray | null = null
+    let m: RegExpExecArray | null
+    while ((m = retRegex.exec(code)) !== null) lastM = m
+    if (lastM) {
+      const bodyPart = code.slice(lastM.index + lastM[0].length)
+      if (/^\s*\/\/\s*@anim\b/im.test(bodyPart)) {
+        scanCode = bodyPart
+      }
+    }
+  }
+
+  const lines = scanCode.split(/\r?\n/)
 
   for (const line of lines) {
     const trimmed = line.trim()
@@ -420,7 +437,7 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
         const title = stripTags(rawTitle) || cell.id
         const kind: 'web' | '3d' = cell.kind === '3d' ? '3d' : 'web'
         const durationMs = Math.max(1000, Math.round((cell.card?.componentProps?.durationSec || 4) * 1000))
-        const subAnims = extractCardSubAnims(cell.id, cell.card?.componentProps?.code, durationMs)
+        const subAnims = extractCardSubAnims(cell.id, cell.card?.componentProps?.code, durationMs, kind)
         result.push({ id: cell.id, title, chapterId, chapterTitle, position, kind, durationMs, subAnims })
       }
     }
