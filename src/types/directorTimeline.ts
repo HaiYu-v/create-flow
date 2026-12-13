@@ -4,6 +4,9 @@ export type DirectorEasing = 'easeInOutCubic' | 'easeOutExpo' | 'easeInOutQuart'
 
 export type DirectorTrackKind = 'camera' | 'subtitle' | 'voice' | 'bgm'
 
+/** 镜头轨内的 5 种统一动效类型 */
+export type DirectorMotionActionType = 'camera' | 'stand' | 'enter-2d' | 'exit-2d' | 'card-anim'
+
 export interface DirectorTrackDef {
   id: string
   kind: DirectorTrackKind
@@ -11,14 +14,18 @@ export interface DirectorTrackDef {
   muted?: boolean
 }
 
+/** 镜头/动效轨片段：块宽即过渡/持续时长，支持帧级精确编排 */
 export interface DirectorCameraClip {
   id: string
   trackId?: string
+  /** 动效类型：camera(运镜三合一) / stand(立起) / enter-2d(进入2D) / exit-2d(回到3D) / card-anim(卡片动效) */
+  actionType?: DirectorMotionActionType
   label: string
   startMs: number
+  /** 块宽 = 过渡时长（camera / enter-2d / exit-2d）或持续时长（stand / card-anim） */
   durationMs: number
-  /** 从上一镜头过渡到本镜头的飞镜时长（ms） */
-  transitionMs: number
+  /** 兼容旧字段（新模型以 durationMs 作为过渡时长） */
+  transitionMs?: number
   easing: DirectorEasing
   /** 'overview' 全景 | 'custom' 手动坐标 | 具体卡片 cellId */
   targetCellId: string
@@ -27,8 +34,14 @@ export interface DirectorCameraClip {
   userScale: number
   tiltX: number
   tiltY: number
-  /** 到达该镜头后是否让目标卡片起立 */
-  standCard: boolean
+  /** 兼容旧字段 */
+  standCard?: boolean
+  /** card-anim 专属：倍速（默认 1） */
+  animSpeed?: number
+  /** card-anim 专属：起始偏移（ms，默认 0） */
+  animOffsetMs?: number
+  /** card-anim 专属：是否在片段内循环（默认 false，播完定格） */
+  animLoop?: boolean
 }
 
 export interface DirectorSubtitleClip {
@@ -67,7 +80,14 @@ export interface DirectorTimelineData {
   audioClips: DirectorAudioClip[]
 }
 
+export interface DirectorView2DState {
+  cellId: string | null
+  /** 0 = 纯 3D，0..1 = 展开/缩回过渡中，1 = 纯 2D 全屏 */
+  progress: number
+}
+
 export interface DirectorEvaluatedFrame {
+  frame: number
   timeMs: number
   panX: number
   panY: number
@@ -75,6 +95,9 @@ export interface DirectorEvaluatedFrame {
   tiltX: number
   tiltY: number
   standCellId: string | null
+  view2D: DirectorView2DState
+  /** 被显式编排了「卡片动效」的卡片独立时间（秒）；未出现在此表里的卡片默认按全局时间自动循环 */
+  cardTimes: Record<string, number>
   aspectRatio: DirectorAspectRatio
   subtitle: string
   showGrid: boolean

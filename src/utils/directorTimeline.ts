@@ -3,11 +3,31 @@ import type {
   DirectorCameraClip,
   DirectorEasing,
   DirectorEvaluatedFrame,
+  DirectorMotionActionType,
   DirectorTimelineData,
   DirectorTrackDef,
   DirectorTrackKind,
+  DirectorView2DState,
   SchemaCardSummary,
 } from '@/types/directorTimeline'
+
+export function msToFrame(ms: number, fps: number): number {
+  const safeFps = Math.max(1, fps || 30)
+  return Math.max(0, Math.round((ms / 1000) * safeFps))
+}
+
+export function frameToMs(frame: number, fps: number): number {
+  const safeFps = Math.max(1, fps || 30)
+  return Math.max(0, Math.round((frame / safeFps) * 1000))
+}
+
+export function snapMsToFrame(ms: number, fps: number): number {
+  return frameToMs(msToFrame(ms, fps), fps)
+}
+
+export function getClipActionType(clip: DirectorCameraClip): DirectorMotionActionType {
+  return clip.actionType || 'camera'
+}
 
 export function createDefaultTracks(): DirectorTrackDef[] {
   return [
@@ -20,7 +40,7 @@ export function createDefaultTracks(): DirectorTrackDef[] {
 
 export function createDefaultDirectorTimeline(): DirectorTimelineData {
   return {
-    version: 1,
+    version: 2,
     aspectRatio: '16:9',
     fps: 30,
     showGrid: true,
@@ -29,10 +49,10 @@ export function createDefaultDirectorTimeline(): DirectorTimelineData {
       {
         id: 'cam-overview-start',
         trackId: 'trk-cam-1',
+        actionType: 'camera',
         label: '全景开场',
         startMs: 0,
-        durationMs: 3000,
-        transitionMs: 600,
+        durationMs: 1000,
         easing: 'easeInOutCubic',
         targetCellId: 'overview',
         panX: 0,
@@ -40,7 +60,6 @@ export function createDefaultDirectorTimeline(): DirectorTimelineData {
         userScale: 0.72,
         tiltX: 28,
         tiltY: 0,
-        standCard: false,
       },
     ],
     subtitleClips: [],
@@ -76,6 +95,7 @@ export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
 
   const cameraClips = (Array.isArray(rec.cameraClips) ? rec.cameraClips : []).map((c) => ({
     ...c,
+    actionType: c.actionType || ('camera' as DirectorMotionActionType),
     trackId: c.trackId || defaultCamTrk,
   }))
   const subtitleClips = (Array.isArray(rec.subtitleClips) ? rec.subtitleClips : []).map((c) => ({
@@ -88,7 +108,7 @@ export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
   }))
 
   return {
-    version: 1,
+    version: 2,
     aspectRatio:
       rec.aspectRatio === '4:3' || rec.aspectRatio === '3:4' || rec.aspectRatio === '9:16'
         ? rec.aspectRatio
@@ -148,11 +168,11 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
   return result
 }
 
-/** 计算时间轴总时长（至少 5 秒） */
+/** 计算时间轴总时长（至少 5 秒，末尾多留 1 秒缓冲） */
 export function getTimelineTotalDurationMs(timeline: DirectorTimelineData): number {
   let maxEnd = 5000
   for (const c of timeline.cameraClips) {
-    maxEnd = Math.max(maxEnd, c.startMs + c.durationMs)
+    maxEnd = Math.max(maxEnd, c.startMs + c.durationMs + 1000)
   }
   for (const s of timeline.subtitleClips) {
     maxEnd = Math.max(maxEnd, s.startMs + s.durationMs)
@@ -163,7 +183,7 @@ export function getTimelineTotalDurationMs(timeline: DirectorTimelineData): numb
   return Math.ceil(maxEnd / 500) * 500
 }
 
-/** 按卡片清单一键生成标准全片镜头轨（全景开场 → 逐卡特写 → 全景收尾） */
+/** 按卡片清单一键生成标准运镜轨（块宽 = 过渡时长，两块之间的间隔 = 停留欣赏时间） */
 export function autoGenerateCameraTrack(
   cards: SchemaCardSummary[],
   cardPanMap: Record<string, { panX: number; panY: number }> = {},
@@ -175,10 +195,10 @@ export function autoGenerateCameraTrack(
   clips.push({
     id: `cam-${Date.now().toString(36)}-open`,
     trackId,
+    actionType: 'camera',
     label: '全景开场',
     startMs: cursor,
-    durationMs: 2500,
-    transitionMs: 600,
+    durationMs: 1000,
     easing: 'easeInOutCubic',
     targetCellId: 'overview',
     panX: 0,
@@ -186,8 +206,8 @@ export function autoGenerateCameraTrack(
     userScale: 0.65,
     tiltX: 32,
     tiltY: 0,
-    standCard: false,
   })
+  // 过渡 1s + 停留 1.5s
   cursor += 2500
 
   cards.forEach((card, idx) => {
@@ -195,10 +215,10 @@ export function autoGenerateCameraTrack(
     clips.push({
       id: `cam-${Date.now().toString(36)}-${idx}`,
       trackId,
+      actionType: 'camera',
       label: card.title.slice(0, 14) || `卡片 ${idx + 1}`,
       startMs: cursor,
-      durationMs: 3600,
-      transitionMs: 900,
+      durationMs: 1000,
       easing: 'easeInOutCubic',
       targetCellId: card.id,
       panX: pan.panX,
@@ -206,18 +226,18 @@ export function autoGenerateCameraTrack(
       userScale: 1.35,
       tiltX: 26,
       tiltY: 0,
-      standCard: false,
     })
-    cursor += 3600
+    // 飞镜 1s + 停留 2.5s
+    cursor += 3500
   })
 
   clips.push({
     id: `cam-${Date.now().toString(36)}-end`,
     trackId,
+    actionType: 'camera',
     label: '全景收尾',
     startMs: cursor,
-    durationMs: 2500,
-    transitionMs: 1000,
+    durationMs: 1200,
     easing: 'easeOutExpo',
     targetCellId: 'overview',
     panX: 0,
@@ -225,7 +245,6 @@ export function autoGenerateCameraTrack(
     userScale: 0.62,
     tiltX: 34,
     tiltY: 0,
-    standCard: false,
   })
 
   return clips
@@ -250,15 +269,24 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
 }
 
-/** 确定性求值：给定毫秒时间 timeMs，精确算出该帧的镜头坐标、倾角、缩放、起立卡与字幕 */
+/**
+ * 确定性帧级求值：扫描所有未隐藏镜头轨，一次性算出当前帧的：
+ * 1) 三合一运镜（panX/panY/userScale/tiltX/tiltY，块宽 = 过渡时长）
+ * 2) 卡片立起（stand）
+ * 3) 进入 2D / 回到 3D 过渡进度（view2D）
+ * 4) 单卡独立动效时间（cardTimes；未编排的卡片自动按全局时间循环）
+ * 5) 多轨字幕
+ */
 export function evaluateDirectorFrameAt(
   timeline: DirectorTimelineData,
   timeMs: number,
   cardPanMap: Record<string, { panX: number; panY: number }> = {},
   deterministic = false,
 ): DirectorEvaluatedFrame {
+  const fps = timeline.fps || 30
+  const frame = msToFrame(timeMs, fps)
   const mutedTrackIds = new Set((timeline.tracks || []).filter((t) => t.muted).map((t) => t.id))
-  const sorted = [...timeline.cameraClips]
+  const activeClips = timeline.cameraClips
     .filter((c) => !c.trackId || !mutedTrackIds.has(c.trackId))
     .sort((a, b) => a.startMs - b.startMs)
 
@@ -270,54 +298,168 @@ export function evaluateDirectorFrameAt(
     return { panX: clip.panX, panY: clip.panY }
   }
 
+  // ---------- 1. 三合一运镜（camera）：块宽就是过渡时长，块后保持目标视角 ----------
+  const camMoves = activeClips.filter((c) => getClipActionType(c) === 'camera')
   let panX = 0
   let panY = 0
   let userScale = 0.72
   let tiltX = 28
   let tiltY = 0
-  let standCellId: string | null = null
   let focusCellId: string | null = null
 
-  if (sorted.length > 0) {
-    // 找到当前所处或最近已开始的镜头段
-    let activeIdx = 0
-    for (let i = 0; i < sorted.length; i++) {
-      if (sorted[i].startMs <= timeMs) {
-        activeIdx = i
+  if (camMoves.length > 0) {
+    // 初始基准状态 = 第一段运镜（若第一段从 0ms 开始则直接定位，否则以默认全景为起点）
+    let curState = {
+      panX: 0,
+      panY: 0,
+      userScale: 0.72,
+      tiltX: 28,
+      tiltY: 0,
+      focusCellId: null as string | null,
+    }
+
+    for (let i = 0; i < camMoves.length; i++) {
+      const clip = camMoves[i]
+      const targetPan = resolveClipPan(clip)
+      const isCard = Boolean(
+        clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom',
+      )
+      const targetFocus = isCard && !cardPanMap[clip.targetCellId] ? clip.targetCellId : null
+      const targetState = {
+        panX: targetPan.panX,
+        panY: targetPan.panY,
+        userScale: clip.userScale,
+        tiltX: clip.tiltX,
+        tiltY: clip.tiltY,
+        focusCellId: targetFocus,
+      }
+
+      if (timeMs < clip.startMs) {
+        // 还没到这个运镜块，保持上一状态
+        if (i === 0) {
+          curState = targetState
+        }
+        break
+      }
+
+      const endMs = clip.startMs + Math.max(0, clip.durationMs)
+      if (i === 0 && clip.startMs === 0) {
+        // 位于 0ms 的首段运镜：直接以它为初始定格状态（或后续块再过渡）
+        curState = targetState
+        continue
+      }
+
+      if (timeMs >= endMs || clip.durationMs <= 0) {
+        // 已经过渡完毕，停留在目标状态
+        curState = targetState
       } else {
+        // 正在本运镜块的过渡区间内：块宽即过渡时长
+        const rawT = (timeMs - clip.startMs) / clip.durationMs
+        const p = applyEasing(rawT, clip.easing)
+        curState = {
+          panX: lerp(curState.panX, targetState.panX, p),
+          panY: lerp(curState.panY, targetState.panY, p),
+          userScale: lerp(curState.userScale, targetState.userScale, p),
+          tiltX: lerp(curState.tiltX, targetState.tiltX, p),
+          tiltY: lerp(curState.tiltY, targetState.tiltY, p),
+          focusCellId: null,
+        }
         break
       }
     }
-    const cur = sorted[activeIdx]
-    const prev = activeIdx > 0 ? sorted[activeIdx - 1] : null
-    const curPan = resolveClipPan(cur)
 
-    const elapsedInCur = timeMs - cur.startMs
-    const transMs = Math.max(0, Math.min(cur.transitionMs || 0, cur.durationMs))
+    panX = curState.panX
+    panY = curState.panY
+    userScale = curState.userScale
+    tiltX = curState.tiltX
+    tiltY = curState.tiltY
+    focusCellId = curState.focusCellId
+  }
 
-    if (prev && transMs > 0 && elapsedInCur >= 0 && elapsedInCur < transMs) {
-      const prevPan = resolveClipPan(prev)
-      const p = applyEasing(elapsedInCur / transMs, cur.easing)
-      panX = lerp(prevPan.panX, curPan.panX, p)
-      panY = lerp(prevPan.panY, curPan.panY, p)
-      userScale = lerp(prev.userScale, cur.userScale, p)
-      tiltX = lerp(prev.tiltX, cur.tiltX, p)
-      tiltY = lerp(prev.tiltY, cur.tiltY, p)
-      standCellId = null
-      focusCellId = null
-    } else {
-      panX = curPan.panX
-      panY = curPan.panY
-      userScale = cur.userScale
-      tiltX = cur.tiltX
-      tiltY = cur.tiltY
-      const isCard = cur.targetCellId && cur.targetCellId !== 'overview' && cur.targetCellId !== 'custom'
-      standCellId = cur.standCard && isCard ? cur.targetCellId : null
-      // 如果前端尚未拿到该卡精确 pan，允许工作台直接按 focusCellId 居中
-      focusCellId = isCard && !cardPanMap[cur.targetCellId] ? cur.targetCellId : null
+  // ---------- 2. 卡片立起（stand）：命中块区间即立起，离开即放平 ----------
+  let standCellId: string | null = null
+  const standClips = activeClips.filter((c) => getClipActionType(c) === 'stand')
+  for (const clip of standClips) {
+    if (timeMs >= clip.startMs && timeMs < clip.startMs + clip.durationMs) {
+      if (clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom') {
+        standCellId = clip.targetCellId
+      }
+    }
+  }
+  // 兼容旧数据的 standCard 标记
+  if (!standCellId) {
+    for (const clip of camMoves) {
+      if (clip.standCard && timeMs >= clip.startMs && timeMs < clip.startMs + clip.durationMs) {
+        if (clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom') {
+          standCellId = clip.targetCellId
+        }
+      }
     }
   }
 
+  // ---------- 3. 进入 2D / 回到 3D（enter-2d / exit-2d）：块宽即展开/缩回过渡时长 ----------
+  const view2D: DirectorView2DState = { cellId: null, progress: 0 }
+  const modeClips = activeClips.filter((c) => {
+    const t = getClipActionType(c)
+    return t === 'enter-2d' || t === 'exit-2d'
+  })
+  for (const clip of modeClips) {
+    if (timeMs < clip.startMs) break
+    const type = getClipActionType(clip)
+    const dur = Math.max(1, clip.durationMs)
+    const rawT = Math.min(1, Math.max(0, (timeMs - clip.startMs) / dur))
+    const p = applyEasing(rawT, clip.easing)
+    if (type === 'enter-2d') {
+      if (clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom') {
+        view2D.cellId = clip.targetCellId
+        view2D.progress = p
+      }
+    } else if (type === 'exit-2d') {
+      if (view2D.cellId) {
+        view2D.progress = 1 - p
+        if (rawT >= 1) {
+          view2D.cellId = null
+          view2D.progress = 0
+        }
+      }
+    }
+  }
+
+  // ---------- 4. 卡片动效（card-anim）：按每张卡的编排块算独立局部时间 ----------
+  const cardTimes: Record<string, number> = {}
+  const animClips = activeClips.filter((c) => getClipActionType(c) === 'card-anim')
+  const byCard = new Map<string, DirectorCameraClip[]>()
+  for (const clip of animClips) {
+    const cid = clip.targetCellId
+    if (!cid || cid === 'overview' || cid === 'custom') continue
+    const list = byCard.get(cid) ?? []
+    list.push(clip)
+    byCard.set(cid, list)
+  }
+  for (const [cid, list] of byCard.entries()) {
+    // 默认首帧待机，命中或过块后按倍速与偏移推进
+    let cardSec = (list[0].animOffsetMs ?? 0) / 1000
+    for (const clip of list) {
+      const speed = clip.animSpeed ?? 1
+      const offsetSec = (clip.animOffsetMs ?? 0) / 1000
+      if (timeMs < clip.startMs) {
+        break
+      }
+      const endMs = clip.startMs + Math.max(1, clip.durationMs)
+      if (timeMs < endMs) {
+        const elapsedSec = ((timeMs - clip.startMs) / 1000) * speed
+        cardSec = offsetSec + elapsedSec
+        break
+      } else {
+        // 播完后定格在片段末帧
+        const totalSec = (clip.durationMs / 1000) * speed
+        cardSec = offsetSec + totalSec
+      }
+    }
+    cardTimes[cid] = Math.max(0, cardSec)
+  }
+
+  // ---------- 5. 多轨字幕 ----------
   const activeSubs = timeline.subtitleClips.filter(
     (s) =>
       (!s.trackId || !mutedTrackIds.has(s.trackId)) &&
@@ -326,6 +468,7 @@ export function evaluateDirectorFrameAt(
   )
 
   return {
+    frame,
     timeMs,
     panX,
     panY,
@@ -333,6 +476,8 @@ export function evaluateDirectorFrameAt(
     tiltX,
     tiltY,
     standCellId,
+    view2D,
+    cardTimes,
     aspectRatio: timeline.aspectRatio,
     subtitle: activeSubs.map((s) => s.text).filter(Boolean).join('\n'),
     showGrid: timeline.showGrid,
@@ -363,7 +508,7 @@ export function getAudioGainAt(
   if (fadeIn > 0 && local < fadeIn) {
     gain *= local / fadeIn
   }
-  if (fadeOut > 0 && clip.durationMs - local < fadeOut) {
+  if (clip.durationMs - local < fadeOut && fadeOut > 0) {
     gain *= Math.max(0, (clip.durationMs - local) / fadeOut)
   }
   if (clip.track === 'bgm' && clip.ducking) {

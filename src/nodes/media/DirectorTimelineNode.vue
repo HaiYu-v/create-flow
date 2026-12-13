@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   EyeOff,
@@ -28,6 +30,8 @@ import type {
   DirectorAspectRatio,
   DirectorAudioClip,
   DirectorCameraClip,
+  DirectorEasing,
+  DirectorMotionActionType,
   DirectorSubtitleClip,
   DirectorTimelineData,
   DirectorTrackDef,
@@ -39,9 +43,13 @@ import {
   evaluateDirectorFrameAt,
   extractSchemaCards,
   formatTimecode,
+  frameToMs,
   getAudioGainAt,
+  getClipActionType,
   getTimelineTotalDurationMs,
+  msToFrame,
   parseDirectorTimeline,
+  snapMsToFrame,
 } from '@/utils/directorTimeline'
 
 const props = defineProps<{
@@ -284,28 +292,118 @@ function getAudioClipsForTrack(trackId: string): DirectorAudioClip[] {
   return timeline.value.audioClips.filter((c) => c.trackId === trackId)
 }
 
+const ACTION_META: Record<
+  DirectorMotionActionType,
+  { short: string; label: string; bg: string; activeBg: string }
+> = {
+  camera: {
+    short: '运镜',
+    label: '运镜（缩放+倾角+平移）',
+    bg: 'bg-sky-600/85 hover:bg-sky-500/90',
+    activeBg: 'bg-sky-500 ring-2 ring-white/85',
+  },
+  stand: {
+    short: '立起',
+    label: '卡片立起',
+    bg: 'bg-indigo-600/85 hover:bg-indigo-500/90',
+    activeBg: 'bg-indigo-500 ring-2 ring-white/85',
+  },
+  'enter-2d': {
+    short: '进2D',
+    label: '进入 2D 全屏',
+    bg: 'bg-cyan-600/85 hover:bg-cyan-500/90',
+    activeBg: 'bg-cyan-500 ring-2 ring-white/85',
+  },
+  'exit-2d': {
+    short: '回3D',
+    label: '回到 3D 沙盘',
+    bg: 'bg-slate-600/90 hover:bg-slate-500/95',
+    activeBg: 'bg-slate-500 ring-2 ring-white/85',
+  },
+  'card-anim': {
+    short: '动效',
+    label: '卡片内部动效',
+    bg: 'bg-orange-600/85 hover:bg-orange-500/90',
+    activeBg: 'bg-orange-500 ring-2 ring-white/85',
+  },
+}
+
+const ACTION_LIST: DirectorMotionActionType[] = ['camera', 'stand', 'enter-2d', 'exit-2d', 'card-anim']
+
+const EASING_OPTIONS: Array<{ value: DirectorEasing; label: string }> = [
+  { value: 'easeInOutCubic', label: '柔和缓动' },
+  { value: 'easeOutExpo', label: '快进慢停' },
+  { value: 'easeInOutQuart', label: '强力缓动' },
+  { value: 'linear', label: '匀速线性' },
+]
+
+const currentFrame = computed(() => msToFrame(currentTimeMs.value, timeline.value.fps))
+const totalFrames = computed(() => msToFrame(totalDurationMs.value, timeline.value.fps))
+
+function stepFrame(delta: number) {
+  stopPlayback()
+  const nextFrame = Math.max(0, Math.min(totalFrames.value, currentFrame.value + delta))
+  seekTo(frameToMs(nextFrame, timeline.value.fps))
+}
+
+function addMotionClipToTrack(trackId: string, actionType: DirectorMotionActionType) {
+  const fps = timeline.value.fps || 30
+  const startMs = snapMsToFrame(currentTimeMs.value, fps)
+  const firstCardId = schemaCards.value[0]?.id || 'overview'
+  const defaultFrames = actionType === 'stand' || actionType === 'card-anim' ? fps * 3 : fps
+  const clip: DirectorCameraClip = {
+    id: `cam-${Date.now().toString(36)}`,
+    trackId,
+    actionType,
+    label:
+      actionType === 'camera'
+        ? `运镜 ${timeline.value.cameraClips.length + 1}`
+        : actionType === 'stand'
+          ? '卡片立起'
+          : actionType === 'enter-2d'
+            ? '进入 2D'
+            : actionType === 'exit-2d'
+              ? '回到 3D'
+              : '卡片动效',
+    startMs,
+    durationMs: frameToMs(defaultFrames, fps),
+    easing: 'easeInOutCubic',
+    targetCellId: actionType === 'exit-2d' ? 'overview' : firstCardId,
+    panX: 0,
+    panY: 0,
+    userScale: 1.25,
+    tiltX: 28,
+    tiltY: 0,
+    animSpeed: 1,
+    animOffsetMs: 0,
+  }
+  persistTimeline({ ...timeline.value, cameraClips: [...timeline.value.cameraClips, clip] })
+  selectedClip.value = { kind: 'camera', id: clip.id }
+  applyFrameToIframe(currentTimeMs.value)
+}
+
+async function captureCameraIntoSelectedClip() {
+  if (!selectedCameraClip.value) return
+  stopPlayback()
+  const snap = await requestCameraFromIframe()
+  if (!snap) {
+    toast.push('error', '无法读取当前视角')
+    return
+  }
+  updateSelectedCamera({
+    targetCellId: 'custom',
+    panX: snap.panX,
+    panY: snap.panY,
+    userScale: snap.userScale,
+    tiltX: snap.tiltX,
+    tiltY: snap.tiltY,
+  })
+  toast.push('success', '已捕获当前缩放+倾角+平移到该运镜块')
+}
+
 function addClipToTrack(track: DirectorTrackDef) {
   if (track.kind === 'camera') {
-    const trackClips = getCameraClipsForTrack(track.id)
-    const lastEnd = trackClips.reduce((m, c) => Math.max(m, c.startMs + c.durationMs), 0)
-    const clip: DirectorCameraClip = {
-      id: `cam-${Date.now().toString(36)}`,
-      trackId: track.id,
-      label: `镜头 ${timeline.value.cameraClips.length + 1}`,
-      startMs: lastEnd,
-      durationMs: 3000,
-      transitionMs: 800,
-      easing: 'easeInOutCubic',
-      targetCellId: schemaCards.value[0]?.id || 'overview',
-      panX: 0,
-      panY: 0,
-      userScale: 1.2,
-      tiltX: 28,
-      tiltY: 0,
-      standCard: false,
-    }
-    persistTimeline({ ...timeline.value, cameraClips: [...timeline.value.cameraClips, clip] })
-    selectedClip.value = { kind: 'camera', id: clip.id }
+    addMotionClipToTrack(track.id, 'camera')
     return
   }
   if (track.kind === 'subtitle') {
@@ -530,10 +628,10 @@ async function handleRecordCurrentCamera() {
   const newClip: DirectorCameraClip = {
     id: `cam-${Date.now().toString(36)}`,
     trackId: camTrackId,
-    label: `视角 ${timeline.value.cameraClips.length + 1}`,
-    startMs: Math.round(currentTimeMs.value / 100) * 100,
-    durationMs: 3000,
-    transitionMs: 800,
+    actionType: 'camera',
+    label: `运镜 ${timeline.value.cameraClips.length + 1}`,
+    startMs: snapMsToFrame(currentTimeMs.value, timeline.value.fps),
+    durationMs: frameToMs(timeline.value.fps, timeline.value.fps),
     easing: 'easeInOutCubic',
     targetCellId: 'custom',
     panX: snap.panX,
@@ -541,7 +639,6 @@ async function handleRecordCurrentCamera() {
     userScale: snap.userScale,
     tiltX: snap.tiltX,
     tiltY: snap.tiltY,
-    standCard: Boolean(snap.standCellId),
   }
   persistTimeline({
     ...timeline.value,
@@ -664,7 +761,7 @@ function handleRulerPointerDown(e: PointerEvent) {
   const rect = el.getBoundingClientRect()
   const updateFromClientX = (clientX: number) => {
     const x = Math.max(0, clientX - rect.left)
-    seekTo((x / pxPerSec.value) * 1000)
+    seekTo(snapMsToFrame((x / pxPerSec.value) * 1000, timeline.value.fps))
   }
   updateFromClientX(e.clientX)
   const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX)
@@ -706,9 +803,9 @@ function startClipDrag(
   }
   const snapMs = (val: number) => {
     for (const sp of snapPoints) {
-      if (Math.abs(val - sp) < 180) return Math.round(sp)
+      if (Math.abs(val - sp) < 160) return snapMsToFrame(sp, timeline.value.fps)
     }
-    return Math.max(0, Math.round(val / 100) * 100)
+    return snapMsToFrame(Math.max(0, val), timeline.value.fps)
   }
 
   const onMove = (ev: PointerEvent) => {
@@ -752,7 +849,8 @@ function startClipDrag(
       }
     } else {
       const nextEnd = snapMs(origStart + origDuration + deltaMs)
-      const nextDur = Math.max(400, nextEnd - origStart)
+      const minDur = frameToMs(3, timeline.value.fps)
+      const nextDur = Math.max(minDur, nextEnd - origStart)
       if (kind === 'camera') {
         persistTimeline({
           ...timeline.value,
@@ -926,8 +1024,16 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               <Play v-else :size="12" />
               <span>{{ isPlaying ? '暂停' : '播放' }}</span>
             </a-button>
+            <div class="flex items-center gap-0.5">
+              <a-button size="small" type="text" title="上一帧 (-1f)" @click="stepFrame(-1)">
+                <ChevronLeft :size="13" />
+              </a-button>
+              <a-button size="small" type="text" title="下一帧 (+1f)" @click="stepFrame(1)">
+                <ChevronRight :size="13" />
+              </a-button>
+            </div>
             <span class="font-mono text-[11px] font-semibold text-ui-200">
-              {{ formatTimecode(currentTimeMs) }} / {{ formatTimecode(totalDurationMs) }}
+              {{ formatTimecode(currentTimeMs) }} · {{ currentFrame }}f / {{ totalFrames }}f
             </span>
             <select
               :value="timeline.aspectRatio"
@@ -955,7 +1061,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </a-button>
             <a-button size="small" @click="handleRecordCurrentCamera">
               <Camera :size="12" />
-              <span>记录视角</span>
+              <span>记录运镜</span>
             </a-button>
             <a-button size="small" type="primary" :loading="exporting" @click="handleExportVideo">
               <Download v-if="!exporting" :size="12" />
@@ -1043,7 +1149,28 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     <span class="truncate text-[10.5px]" :title="trk.name">{{ trk.name }}</span>
                   </div>
                   <div class="flex shrink-0 items-center">
+                    <a-dropdown v-if="trk.kind === 'camera'" :trigger="['click']" placement="bottomLeft">
+                      <button
+                        type="button"
+                        class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
+                        title="添加动效块（运镜 / 立起 / 进2D / 回3D / 卡片动效）"
+                      >
+                        <Plus :size="11" />
+                      </button>
+                      <template #overlay>
+                        <a-menu>
+                          <a-menu-item
+                            v-for="act in ACTION_LIST"
+                            :key="act"
+                            @click="addMotionClipToTrack(trk.id, act)"
+                          >
+                            {{ ACTION_META[act].label }}
+                          </a-menu-item>
+                        </a-menu>
+                      </template>
+                    </a-dropdown>
                     <button
+                      v-else
                       type="button"
                       class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
                       title="在此轨道添加片段"
@@ -1106,24 +1233,30 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     class="relative h-8"
                     :class="[TRACK_KIND_META[trk.kind].laneBg, trk.muted ? 'opacity-40' : '']"
                   >
-                    <!-- 镜头片段 -->
+                    <!-- 镜头 / 动效片段（5 种统一动效块：运镜 / 立起 / 进入2D / 回到3D / 卡片动效） -->
                     <template v-if="trk.kind === 'camera'">
                       <div
                         v-for="clip in getCameraClipsForTrack(trk.id)"
                         :key="clip.id"
-                        class="group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10.5px] font-medium text-white shadow-sm transition-colors"
+                        class="group absolute top-1 flex h-6 cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[10px] font-medium text-white shadow-sm transition-colors"
                         :class="
                           selectedClip?.kind === 'camera' && selectedClip.id === clip.id
-                            ? TRACK_KIND_META.camera.clipActiveBg
-                            : TRACK_KIND_META.camera.clipBg
+                            ? ACTION_META[getClipActionType(clip)].activeBg
+                            : ACTION_META[getClipActionType(clip)].bg
                         "
                         :style="{
                           left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                          width: `${Math.max(28, (clip.durationMs / 1000) * pxPerSec)}px`,
+                          width: `${Math.max(32, (clip.durationMs / 1000) * pxPerSec)}px`,
                         }"
                         @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'move')"
                       >
+                        <span class="shrink-0 rounded bg-black/25 px-1 text-[9px]">
+                          {{ ACTION_META[getClipActionType(clip)].short }}
+                        </span>
                         <span class="truncate">{{ clip.label }}</span>
+                        <span class="ml-auto shrink-0 font-mono text-[9px] opacity-80">
+                          {{ msToFrame(clip.durationMs, timeline.fps) }}f
+                        </span>
                         <div
                           class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
                           @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'resize-right')"
@@ -1194,65 +1327,120 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </div>
           </div>
 
-          <!-- 选中片段上下文属性栏（仅选中时出现） -->
+          <!-- 选中片段上下文属性栏（仅选中时出现，按帧精确编排） -->
           <div
             v-if="selectedCameraClip"
             class="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2.5 py-1.5 text-[11px] text-ui-200"
           >
             <select
+              :value="getClipActionType(selectedCameraClip)"
+              class="field h-[24px] px-1.5 text-[11px]"
+              title="动效类型"
+              @change="(e) => updateSelectedCamera({ actionType: (e.target as HTMLSelectElement).value as DirectorMotionActionType })"
+            >
+              <option v-for="act in ACTION_LIST" :key="act" :value="act">{{ ACTION_META[act].short }}</option>
+            </select>
+
+            <label class="flex items-center gap-1">
+              <span class="text-ui-400">起始帧</span>
+              <a-input-number
+                :value="msToFrame(selectedCameraClip.startMs, timeline.fps)"
+                size="small"
+                :min="0"
+                class="w-16"
+                @change="(v: number | string | null) => updateSelectedCamera({ startMs: frameToMs(Number(v ?? 0), timeline.fps) })"
+              />
+            </label>
+            <label class="flex items-center gap-1">
+              <span class="text-ui-400">持续帧</span>
+              <a-input-number
+                :value="msToFrame(selectedCameraClip.durationMs, timeline.fps)"
+                size="small"
+                :min="1"
+                class="w-16"
+                @change="(v: number | string | null) => updateSelectedCamera({ durationMs: frameToMs(Math.max(1, Number(v ?? 30)), timeline.fps) })"
+              />
+            </label>
+
+            <!-- 目标卡片（除 exit-2d 外均可选） -->
+            <select
+              v-if="getClipActionType(selectedCameraClip) !== 'exit-2d'"
               :value="selectedCameraClip.targetCellId"
               class="field h-[24px] max-w-[160px] px-1.5 text-[11px]"
               @change="(e) => updateSelectedCamera({ targetCellId: (e.target as HTMLSelectElement).value })"
             >
-              <option value="overview">全景视角</option>
-              <option value="custom">自定义视角</option>
+              <option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="overview">全景视角</option>
+              <option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="custom">自定义视角</option>
               <option v-for="c in schemaCards" :key="c.id" :value="c.id">
                 {{ c.chapterTitle }} · {{ c.title }}
               </option>
             </select>
-            <label class="flex items-center gap-1">
-              <span class="text-ui-400">倾角</span>
-              <a-input-number
-                :value="selectedCameraClip.tiltX"
-                size="small"
-                :min="0"
-                :max="50"
-                class="w-14"
-                @change="(v: number | string | null) => updateSelectedCamera({ tiltX: Number(v ?? 28) })"
-              />
-            </label>
-            <label class="flex items-center gap-1">
-              <span class="text-ui-400">缩放%</span>
-              <a-input-number
-                :value="Math.round(selectedCameraClip.userScale * 100)"
-                size="small"
-                :min="10"
-                :max="300"
-                :step="5"
-                class="w-16"
-                @change="(v: number | string | null) => updateSelectedCamera({ userScale: Number(v ?? 100) / 100 })"
-              />
-            </label>
-            <label class="flex items-center gap-1">
-              <span class="text-ui-400">过渡ms</span>
-              <a-input-number
-                :value="selectedCameraClip.transitionMs"
-                size="small"
-                :min="0"
-                :max="5000"
-                :step="100"
-                class="w-16"
-                @change="(v: number | string | null) => updateSelectedCamera({ transitionMs: Number(v ?? 800) })"
-              />
-            </label>
-            <label class="flex items-center gap-1">
-              <a-switch
-                :checked="selectedCameraClip.standCard"
-                size="small"
-                @change="(v: boolean | string | number) => updateSelectedCamera({ standCard: Boolean(v) })"
-              />
-              <span>起立</span>
-            </label>
+
+            <!-- 运镜（三合一）专属参数 -->
+            <template v-if="getClipActionType(selectedCameraClip) === 'camera'">
+              <label class="flex items-center gap-1">
+                <span class="text-ui-400">倾角</span>
+                <a-input-number
+                  :value="selectedCameraClip.tiltX"
+                  size="small"
+                  :min="0"
+                  :max="50"
+                  class="w-14"
+                  @change="(v: number | string | null) => updateSelectedCamera({ tiltX: Number(v ?? 28) })"
+                />
+              </label>
+              <label class="flex items-center gap-1">
+                <span class="text-ui-400">缩放%</span>
+                <a-input-number
+                  :value="Math.round(selectedCameraClip.userScale * 100)"
+                  size="small"
+                  :min="10"
+                  :max="300"
+                  :step="5"
+                  class="w-16"
+                  @change="(v: number | string | null) => updateSelectedCamera({ userScale: Number(v ?? 100) / 100 })"
+                />
+              </label>
+              <select
+                :value="selectedCameraClip.easing"
+                class="field h-[24px] px-1.5 text-[11px]"
+                title="过渡缓动"
+                @change="(e) => updateSelectedCamera({ easing: (e.target as HTMLSelectElement).value as DirectorEasing })"
+              >
+                <option v-for="eo in EASING_OPTIONS" :key="eo.value" :value="eo.value">{{ eo.label }}</option>
+              </select>
+              <a-button size="small" type="text" @click="captureCameraIntoSelectedClip">
+                <Camera :size="11" />
+                <span>捕获当前视角</span>
+              </a-button>
+            </template>
+
+            <!-- 卡片动效专属参数 -->
+            <template v-else-if="getClipActionType(selectedCameraClip) === 'card-anim'">
+              <label class="flex items-center gap-1">
+                <span class="text-ui-400">倍速</span>
+                <a-input-number
+                  :value="selectedCameraClip.animSpeed ?? 1"
+                  size="small"
+                  :min="0.1"
+                  :max="5"
+                  :step="0.1"
+                  class="w-16"
+                  @change="(v: number | string | null) => updateSelectedCamera({ animSpeed: Number(v ?? 1) })"
+                />
+              </label>
+              <label class="flex items-center gap-1">
+                <span class="text-ui-400">偏移帧</span>
+                <a-input-number
+                  :value="msToFrame(selectedCameraClip.animOffsetMs ?? 0, timeline.fps)"
+                  size="small"
+                  :min="0"
+                  class="w-16"
+                  @change="(v: number | string | null) => updateSelectedCamera({ animOffsetMs: frameToMs(Number(v ?? 0), timeline.fps) })"
+                />
+              </label>
+            </template>
+
             <a-button size="small" type="text" danger class="ml-auto" @click="deleteSelectedClip">
               <Trash2 :size="12" />
             </a-button>
