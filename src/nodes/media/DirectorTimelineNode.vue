@@ -2128,26 +2128,27 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               <option v-for="act in ACTION_LIST" :key="act" :value="act">{{ ACTION_META[act].short }}</option>
             </select>
 
-            <label class="flex items-center gap-1">
-              <span class="text-ui-400">起始帧</span>
+            <div class="flex items-center gap-1" title="起始帧 + 持续帧数">
+              <span class="text-ui-400">帧</span>
               <a-input-number
                 :value="msToFrame(selectedCameraClip.startMs, timeline.fps)"
                 size="small"
                 :min="0"
-                class="w-16"
+                class="w-14"
+                placeholder="起始"
                 @change="(v: number | string | null) => updateSelectedCamera({ startMs: frameToMs(Number(v ?? 0), timeline.fps) })"
               />
-            </label>
-            <label class="flex items-center gap-1">
-              <span class="text-ui-400">持续帧</span>
+              <span class="text-ui-500">+</span>
               <a-input-number
                 :value="msToFrame(selectedCameraClip.durationMs, timeline.fps)"
                 size="small"
                 :min="1"
-                class="w-16"
+                class="w-14"
+                placeholder="持续"
                 @change="(v: number | string | null) => updateSelectedCamera({ durationMs: frameToMs(Math.max(1, Number(v ?? 30)), timeline.fps) })"
               />
-            </label>
+              <span class="font-mono text-[10px] text-ui-400">f</span>
+            </div>
 
             <!-- 目标卡片（除 exit-2d 外均可选） -->
             <select
