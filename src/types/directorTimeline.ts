@@ -37,7 +37,9 @@ export interface DirectorCameraClip {
   tiltY: number
   /** 兼容旧字段 */
   standCard?: boolean
-  /** card-anim 专属：倍速（默认 1） */
+  /** card-anim 专属：原始动效时长（ms），块拉长/缩短时自动按 sourceDuration / durationMs 等比变速 */
+  animSourceDurationMs?: number
+  /** card-anim 专属：倍速（兼容旧数据） */
   animSpeed?: number
   /** card-anim 专属：起始偏移（ms，默认 0） */
   animOffsetMs?: number

@@ -286,6 +286,7 @@ function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desire
     userScale: item.targetCellId === 'overview' ? 0.68 : 1.35,
     tiltX: item.targetCellId === 'overview' ? 32 : 26,
     tiltY: 0,
+    animSourceDurationMs: item.durationMs,
     animSpeed: 1,
     animOffsetMs: item.animOffsetMs ?? 0,
   }
@@ -802,6 +803,7 @@ function addMotionClipToTrack(trackId: string, actionType: DirectorMotionActionT
     userScale: 1.25,
     tiltX: 28,
     tiltY: 0,
+    animSourceDurationMs: durationMs,
     animSpeed: 1,
     animOffsetMs: 0,
   }
@@ -2659,20 +2661,14 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
               </a-button>
             </template>
 
-            <!-- 卡片动效专属参数 -->
+            <!-- 卡片动效专属参数（块宽自动控制动效速度，拉长变慢、缩短变快） -->
             <template v-else-if="getClipActionType(selectedCameraClip) === 'card-anim'">
-              <label class="flex items-center gap-1">
-                <span class="text-ui-400">倍速</span>
-                <a-input-number
-                  :value="selectedCameraClip.animSpeed ?? 1"
-                  size="small"
-                  :min="0.1"
-                  :max="5"
-                  :step="0.1"
-                  class="w-16"
-                  @change="(v: number | string | null) => updateSelectedCamera({ animSpeed: Number(v ?? 1) })"
-                />
-              </label>
+              <span
+                class="rounded bg-orange-500/20 px-1.5 py-0.5 font-mono text-[10.5px] text-orange-200"
+                title="拖动块边缘拉长或缩短时自动等比变速"
+              >
+                速度 {{ (((selectedCameraClip.animSourceDurationMs || selectedCameraClip.durationMs) / Math.max(1, selectedCameraClip.durationMs))).toFixed(2) }}x
+              </span>
               <label class="flex items-center gap-1">
                 <span class="text-ui-400">偏移帧</span>
                 <a-input-number

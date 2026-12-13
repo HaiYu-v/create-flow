@@ -705,23 +705,26 @@ export function evaluateDirectorFrameAt(
     byCard.set(cid, list)
   }
   for (const [cid, list] of byCard.entries()) {
-    // 默认首帧待机，命中或过块后按倍速与偏移推进
+    // 默认首帧待机；按片段块宽自动拉伸/压缩源动效时长（拉长变慢、缩短变快）
     let cardSec = (list[0].animOffsetMs ?? 0) / 1000
     for (const clip of list) {
-      const speed = clip.animSpeed ?? 1
       const offsetSec = (clip.animOffsetMs ?? 0) / 1000
+      const clipDurMs = Math.max(1, clip.durationMs)
+      const sourceDurSec =
+        typeof clip.animSourceDurationMs === 'number' && clip.animSourceDurationMs > 0
+          ? clip.animSourceDurationMs / 1000
+          : (clipDurMs / 1000) * (clip.animSpeed ?? 1)
       if (timeMs < clip.startMs) {
         break
       }
-      const endMs = clip.startMs + Math.max(1, clip.durationMs)
+      const endMs = clip.startMs + clipDurMs
       if (timeMs < endMs) {
-        const elapsedSec = ((timeMs - clip.startMs) / 1000) * speed
-        cardSec = offsetSec + elapsedSec
+        const progress = Math.max(0, Math.min(1, (timeMs - clip.startMs) / clipDurMs))
+        cardSec = offsetSec + progress * sourceDurSec
         break
       } else {
-        // 播完后定格在片段末帧
-        const totalSec = (clip.durationMs / 1000) * speed
-        cardSec = offsetSec + totalSec
+        // 播完后精准定格在该动效段的末帧
+        cardSec = offsetSec + sourceDurSec
       }
     }
     cardTimes[cid] = Math.max(0, cardSec)
