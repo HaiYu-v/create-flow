@@ -178,32 +178,16 @@ function buildBoardFromCards(boardId: string, ariaLabel: string, list: CardListI
           : undefined
 
         if (card.kind === '3d') {
-          if (card.threeCode?.trim() || !card.css3dHtml?.trim()) {
-            return {
-              id: card.id,
-              kind: '3d',
-              topSlot,
-              bottomSlot,
-              card: {
-                componentName: 'Card3DThree',
-                componentProps: {
-                  title: card.title,
-                  code: card.threeCode?.trim() || DEFAULT_THREE_CARD_CODE,
-                },
-              },
-            }
-          }
           return {
             id: card.id,
             kind: '3d',
             topSlot,
             bottomSlot,
             card: {
-              componentName: 'Card3DCustomCss',
+              componentName: 'Card3DThree',
               componentProps: {
                 title: card.title,
-                html: card.css3dHtml,
-                css: card.css3dCss || '',
+                code: card.threeCode?.trim() || DEFAULT_THREE_CARD_CODE,
               },
             },
           }
