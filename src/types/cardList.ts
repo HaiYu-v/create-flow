@@ -1,5 +1,15 @@
 export type CardListKind = 'web' | '3d'
 export type CardBoardPosition = 'top' | 'bottom'
+export type CardSlotMode = 'text' | 'html'
+export type CardSlotAccent = 'dark' | 'emerald'
+
+export interface CardSlotConfig {
+  mode: CardSlotMode
+  text?: string
+  accent?: CardSlotAccent
+  size?: 'md' | 'sm'
+  html?: string
+}
 
 export interface CardChapterItem {
   id: string
@@ -23,6 +33,10 @@ export interface CardListItem {
   title: string
   /** 下区结论/说明 */
   conclusion?: string
+  /** 上区详细配置（文本配色/字号 或 自定义 HTML） */
+  topSlot?: CardSlotConfig
+  /** 下区详细配置（文本配色 或 自定义 HTML） */
+  bottomSlot?: CardSlotConfig
   /** 网页卡：Motion Canvas 2D 源码 */
   motionCanvasCode?: string
   /** 网页卡：动效时长（秒），默认 4 */

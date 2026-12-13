@@ -28,6 +28,8 @@ import type {
   CardListItem,
   CardListKind,
   CardListWorkspaceData,
+  CardSlotAccent,
+  CardSlotMode,
 } from '@/types/cardList'
 import type { GraphNodeData } from '@/types/graph'
 import {
@@ -78,6 +80,13 @@ const editorOpen = ref(false)
 const editingCardId = ref('')
 const draftTitle = ref('')
 const draftConclusion = ref('')
+const draftTopMode = ref<CardSlotMode>('text')
+const draftTopAccent = ref<CardSlotAccent>('dark')
+const draftTopSize = ref<'md' | 'sm'>('md')
+const draftTopHtml = ref('')
+const draftBottomMode = ref<CardSlotMode>('text')
+const draftBottomAccent = ref<CardSlotAccent>('dark')
+const draftBottomHtml = ref('')
 const draftKind = ref<CardListKind>('web')
 const draftPosition = ref<CardBoardPosition>('top')
 const draftMotionCode = ref('')
@@ -285,8 +294,15 @@ function removeCard(cardId: string) {
 
 function openCardEditor(card: CardListItem) {
   editingCardId.value = card.id
-  draftTitle.value = card.title
-  draftConclusion.value = card.conclusion || ''
+  draftTitle.value = card.topSlot?.text ?? card.title
+  draftConclusion.value = card.bottomSlot?.text ?? card.conclusion ?? ''
+  draftTopMode.value = card.topSlot?.mode === 'html' ? 'html' : 'text'
+  draftTopAccent.value = card.topSlot?.accent === 'emerald' ? 'emerald' : 'dark'
+  draftTopSize.value = card.topSlot?.size === 'sm' ? 'sm' : 'md'
+  draftTopHtml.value = card.topSlot?.html || ''
+  draftBottomMode.value = card.bottomSlot?.mode === 'html' ? 'html' : 'text'
+  draftBottomAccent.value = card.bottomSlot?.accent === 'emerald' ? 'emerald' : 'dark'
+  draftBottomHtml.value = card.bottomSlot?.html || ''
   draftKind.value = card.kind
   draftPosition.value = card.position
   draftMotionCode.value = card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE
@@ -366,6 +382,19 @@ async function saveCardEditor() {
             ...c,
             title: draftTitle.value.trim() || '未命名卡片',
             conclusion: draftConclusion.value.trim(),
+            topSlot: {
+              mode: draftTopMode.value,
+              text: draftTitle.value.trim(),
+              accent: draftTopAccent.value,
+              size: draftTopSize.value,
+              html: draftTopHtml.value.trim(),
+            },
+            bottomSlot: {
+              mode: draftBottomMode.value,
+              text: draftConclusion.value.trim(),
+              accent: draftBottomAccent.value,
+              html: draftBottomHtml.value.trim(),
+            },
             kind: draftKind.value,
             position: draftPosition.value,
             motionCanvasCode: draftKind.value === 'web' ? draftMotionCode.value : c.motionCanvasCode,
@@ -665,9 +694,68 @@ async function saveCardEditor() {
     @ok="saveCardEditor"
   >
     <div class="flex flex-col gap-3 pt-1">
-      <div class="grid grid-cols-2 gap-2">
-        <a-input v-model:value="draftTitle" placeholder="卡片上区标题" />
-        <a-input v-model:value="draftConclusion" placeholder="卡片下区结论说明（可选）" />
+      <!-- 上区配置（标题 / 自定义 HTML） -->
+      <div class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="font-medium text-ui-200">上区配置</span>
+          <div class="flex items-center gap-2">
+            <a-radio-group v-model:value="draftTopMode" size="small">
+              <a-radio-button value="text">文本</a-radio-button>
+              <a-radio-button value="html">HTML</a-radio-button>
+            </a-radio-group>
+            <template v-if="draftTopMode === 'text'">
+              <a-radio-group v-model:value="draftTopAccent" size="small">
+                <a-radio-button value="dark">深色</a-radio-button>
+                <a-radio-button value="emerald">翡翠绿</a-radio-button>
+              </a-radio-group>
+              <a-radio-group v-model:value="draftTopSize" size="small">
+                <a-radio-button value="md">标准</a-radio-button>
+                <a-radio-button value="sm">小号</a-radio-button>
+              </a-radio-group>
+            </template>
+          </div>
+        </div>
+        <a-input
+          v-if="draftTopMode === 'text'"
+          v-model:value="draftTitle"
+          placeholder="卡片上区标题"
+        />
+        <a-textarea
+          v-else
+          v-model:value="draftTopHtml"
+          :rows="2"
+          class="mono text-[11.5px]"
+          placeholder="输入上区自定义 HTML（可写徽标、编号、彩色高亮等）"
+        />
+      </div>
+
+      <!-- 下区配置（结论 / 自定义 HTML） -->
+      <div class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="font-medium text-ui-200">下区配置</span>
+          <div class="flex items-center gap-2">
+            <a-radio-group v-model:value="draftBottomMode" size="small">
+              <a-radio-button value="text">文本</a-radio-button>
+              <a-radio-button value="html">HTML</a-radio-button>
+            </a-radio-group>
+            <a-radio-group v-if="draftBottomMode === 'text'" v-model:value="draftBottomAccent" size="small">
+              <a-radio-button value="dark">深色</a-radio-button>
+              <a-radio-button value="emerald">翡翠绿</a-radio-button>
+            </a-radio-group>
+          </div>
+        </div>
+        <a-input
+          v-if="draftBottomMode === 'text'"
+          v-model:value="draftConclusion"
+          placeholder="卡片下区结论说明（留空则不显示下区）"
+        />
+        <a-textarea
+          v-else
+          v-model:value="draftBottomHtml"
+          :rows="2"
+          class="mono text-[11.5px]"
+          placeholder="输入下区自定义 HTML（可写指标对比、高亮结论、标签等）"
+        />
       </div>
 
       <div class="flex flex-wrap items-center gap-3 text-[12px]">
