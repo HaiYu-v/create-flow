@@ -81,38 +81,46 @@ const pxPerSec = ref(64)
 type SelectionKind = 'camera' | 'subtitle' | 'audio'
 const selectedClip = ref<{ kind: SelectionKind; id: string } | null>(null)
 const draggingTrackId = ref('')
-const dragOverTrackId = ref('')
 
-function onTrackDragStart(trackId: string, e: DragEvent) {
+function startTrackRowDrag(e: PointerEvent, trackId: string) {
+  if (e.button !== 0) return
+  // 点在轨头内的按钮/菜单触发器上时不启动轨道排序
+  const target = e.target as HTMLElement | null
+  if (target?.closest('button')) return
+  e.preventDefault()
+  e.stopPropagation()
   draggingTrackId.value = trackId
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', trackId)
+
+  const onMove = (ev: PointerEvent) => {
+    const els = document.elementsFromPoint(ev.clientX, ev.clientY)
+    let overTrackId = ''
+    for (const el of els) {
+      const rowEl = (el as HTMLElement).closest?.('[data-track-row-id]') as HTMLElement | null
+      if (rowEl?.dataset.trackRowId) {
+        overTrackId = rowEl.dataset.trackRowId
+        break
+      }
+    }
+    if (!overTrackId || overTrackId === draggingTrackId.value) return
+    const tracks = [...timeline.value.tracks]
+    const fromIdx = tracks.findIndex((t) => t.id === draggingTrackId.value)
+    const toIdx = tracks.findIndex((t) => t.id === overTrackId)
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return
+    const [moved] = tracks.splice(fromIdx, 1)
+    tracks.splice(toIdx, 0, moved)
+    persistTimeline({ ...timeline.value, tracks })
   }
-}
 
-function onTrackDragOver(trackId: string) {
-  if (!draggingTrackId.value || draggingTrackId.value === trackId) return
-  dragOverTrackId.value = trackId
-}
+  const onUp = () => {
+    draggingTrackId.value = ''
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+  }
 
-function onTrackDrop(targetTrackId: string) {
-  const fromId = draggingTrackId.value
-  draggingTrackId.value = ''
-  dragOverTrackId.value = ''
-  if (!fromId || fromId === targetTrackId) return
-  const tracks = [...timeline.value.tracks]
-  const fromIdx = tracks.findIndex((t) => t.id === fromId)
-  const toIdx = tracks.findIndex((t) => t.id === targetTrackId)
-  if (fromIdx < 0 || toIdx < 0) return
-  const [moved] = tracks.splice(fromIdx, 1)
-  tracks.splice(toIdx, 0, moved)
-  persistTimeline({ ...timeline.value, tracks })
-}
-
-function onTrackDragEnd() {
-  draggingTrackId.value = ''
-  dragOverTrackId.value = ''
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
 }
 
 // 每张卡片的真实世界中心坐标（由内嵌 3D 舞台精确计算后回传）
@@ -1248,18 +1256,14 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 <div
                   v-for="trk in timeline.tracks"
                   :key="`head-${trk.id}`"
-                  draggable="true"
+                  :data-track-row-id="trk.id"
                   class="flex h-8 cursor-grab items-center justify-between gap-1 px-1 transition-colors active:cursor-grabbing"
                   :class="[
                     TRACK_KIND_META[trk.kind].colorText,
                     trk.muted ? 'opacity-45' : '',
-                    dragOverTrackId === trk.id ? 'bg-accent/20 ring-1 ring-accent' : '',
-                    draggingTrackId === trk.id ? 'opacity-50' : '',
+                    draggingTrackId === trk.id ? 'bg-accent/25 ring-1 ring-accent' : '',
                   ]"
-                  @dragstart="(e) => onTrackDragStart(trk.id, e)"
-                  @dragover.prevent="onTrackDragOver(trk.id)"
-                  @drop.prevent="onTrackDrop(trk.id)"
-                  @dragend="onTrackDragEnd"
+                  @pointerdown="(e) => startTrackRowDrag(e, trk.id)"
                 >
                   <div class="flex min-w-0 items-center gap-0.5">
                     <GripVertical :size="11" class="shrink-0 text-ui-500" />
@@ -1351,9 +1355,14 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     v-for="trk in timeline.tracks"
                     :key="`lane-${trk.id}`"
                     :data-track-id="trk.id"
+                    :data-track-row-id="trk.id"
                     :data-track-kind="trk.kind"
-                    class="relative h-8"
-                    :class="[TRACK_KIND_META[trk.kind].laneBg, trk.muted ? 'opacity-40' : '']"
+                    class="relative h-8 transition-colors"
+                    :class="[
+                      TRACK_KIND_META[trk.kind].laneBg,
+                      trk.muted ? 'opacity-40' : '',
+                      draggingTrackId === trk.id ? 'bg-accent/20 ring-1 ring-accent' : '',
+                    ]"
                   >
                     <!-- 镜头轨 / 动效轨片段（运镜三合一 / 立起 / 进入2D / 回到3D / 卡片动效） -->
                     <template v-if="trk.kind === 'camera' || trk.kind === 'effect'">
