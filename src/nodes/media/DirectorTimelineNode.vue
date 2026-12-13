@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Camera,
   Download,
+  Eye,
+  EyeOff,
   Maximize2,
   Minimize2,
   Music,
@@ -13,6 +15,7 @@ import {
   Trash2,
   Type,
   Volume2,
+  VolumeX,
   Wand2,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -24,10 +27,11 @@ import { useToastStore } from '@/stores/useToastStore'
 import type {
   DirectorAspectRatio,
   DirectorAudioClip,
-  DirectorAudioTrackKind,
   DirectorCameraClip,
   DirectorSubtitleClip,
   DirectorTimelineData,
+  DirectorTrackDef,
+  DirectorTrackKind,
 } from '@/types/directorTimeline'
 import type { GraphNodeData } from '@/types/graph'
 import {
@@ -83,6 +87,40 @@ const workbenchUrl = computed(
   () => `${cleanBaseUrl(settings.normalizedUrl)}/api/plugins/3d-vs-workbench/ui/ui/index.html?director=1`,
 )
 
+const TRACK_KIND_META: Record<
+  DirectorTrackKind,
+  { label: string; colorText: string; laneBg: string; clipBg: string; clipActiveBg: string }
+> = {
+  camera: {
+    label: '镜头',
+    colorText: 'text-sky-400',
+    laneBg: 'bg-sky-500/[0.04]',
+    clipBg: 'bg-sky-600/85 hover:bg-sky-500/90',
+    clipActiveBg: 'bg-sky-500 ring-2 ring-white/80',
+  },
+  subtitle: {
+    label: '字幕',
+    colorText: 'text-emerald-400',
+    laneBg: 'bg-emerald-500/[0.04]',
+    clipBg: 'bg-emerald-600/80 hover:bg-emerald-500/90',
+    clipActiveBg: 'bg-emerald-500 ring-2 ring-white/80',
+  },
+  voice: {
+    label: '音效',
+    colorText: 'text-amber-400',
+    laneBg: 'bg-amber-500/[0.04]',
+    clipBg: 'bg-amber-600/80 hover:bg-amber-500/90',
+    clipActiveBg: 'bg-amber-500 ring-2 ring-white/80',
+  },
+  bgm: {
+    label: 'BGM',
+    colorText: 'text-purple-400',
+    laneBg: 'bg-purple-500/[0.04]',
+    clipBg: 'bg-purple-600/80 hover:bg-purple-500/90',
+    clipActiveBg: 'bg-purple-500 ring-2 ring-white/80',
+  },
+}
+
 /** 实时收集上游连线数据（卡片列表 schema / 音频 / 字幕） */
 const upstreamData = computed(() => {
   const edges = graph.edges.filter((e) => e.target === props.id)
@@ -119,7 +157,6 @@ const totalDurationMs = computed(() => getTimelineTotalDurationMs(timeline.value
 const trackWidthPx = computed(() => Math.max(680, Math.ceil((totalDurationMs.value / 1000) * pxPerSec.value) + 120))
 
 const voiceAudioClips = computed(() => timeline.value.audioClips.filter((a) => a.track === 'voice'))
-const bgmAudioClips = computed(() => timeline.value.audioClips.filter((a) => a.track === 'bgm'))
 
 const rulerTicks = computed(() => {
   const stepSec = pxPerSec.value >= 80 ? 1 : pxPerSec.value >= 40 ? 2 : 5
@@ -176,9 +213,133 @@ function syncNodeOutputs(data: DirectorTimelineData, videoUrl?: string) {
     timeline: JSON.stringify(data, null, 2),
     ...(videoUrl ? { VIDEO: videoUrl } : {}),
   }
-  node.data.previewText = `${data.cameraClips.length} 镜头 · ${formatTimecode(getTimelineTotalDurationMs(data))}`
+  node.data.previewText = `${data.tracks.length} 轨 · ${data.cameraClips.length} 镜头 · ${formatTimecode(getTimelineTotalDurationMs(data))}`
 }
 
+// ---------- 多轨管理（4 种轨道类型，每种可无限新增/静音/删除） ----------
+function addTrack(kind: DirectorTrackKind) {
+  const sameKindCount = timeline.value.tracks.filter((t) => t.kind === kind).length
+  const newTrack: DirectorTrackDef = {
+    id: `trk-${kind}-${Date.now().toString(36)}`,
+    kind,
+    name: `${TRACK_KIND_META[kind].label} ${sameKindCount + 1}`,
+  }
+  // 插入到同类型最后一条轨道之后，保持轨道分组整洁
+  const nextTracks = [...timeline.value.tracks]
+  let insertIdx = nextTracks.length
+  for (let i = nextTracks.length - 1; i >= 0; i--) {
+    if (nextTracks[i].kind === kind) {
+      insertIdx = i + 1
+      break
+    }
+  }
+  nextTracks.splice(insertIdx, 0, newTrack)
+  persistTimeline({ ...timeline.value, tracks: nextTracks })
+}
+
+function toggleTrackMute(trackId: string) {
+  persistTimeline({
+    ...timeline.value,
+    tracks: timeline.value.tracks.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t)),
+  })
+  applyFrameToIframe(currentTimeMs.value)
+  syncAudioAt(currentTimeMs.value, isPlaying.value)
+}
+
+function removeTrack(track: DirectorTrackDef) {
+  if (timeline.value.tracks.length <= 1) {
+    toast.push('info', '至少保留一条轨道')
+    return
+  }
+  const nextTracks = timeline.value.tracks.filter((t) => t.id !== track.id)
+  const nextCamera = timeline.value.cameraClips.filter((c) => c.trackId !== track.id)
+  const nextSub = timeline.value.subtitleClips.filter((c) => c.trackId !== track.id)
+  const nextAudio = timeline.value.audioClips.filter((c) => c.trackId !== track.id)
+  persistTimeline({
+    ...timeline.value,
+    tracks: nextTracks,
+    cameraClips: nextCamera,
+    subtitleClips: nextSub,
+    audioClips: nextAudio,
+  })
+  applyFrameToIframe(currentTimeMs.value)
+}
+
+function ensureTrackOfKind(kind: DirectorTrackKind): string {
+  const existing = timeline.value.tracks.find((t) => t.kind === kind)
+  if (existing) return existing.id
+  addTrack(kind)
+  return timeline.value.tracks.find((t) => t.kind === kind)?.id || ''
+}
+
+function getCameraClipsForTrack(trackId: string): DirectorCameraClip[] {
+  return timeline.value.cameraClips.filter((c) => c.trackId === trackId)
+}
+
+function getSubtitleClipsForTrack(trackId: string): DirectorSubtitleClip[] {
+  return timeline.value.subtitleClips.filter((c) => c.trackId === trackId)
+}
+
+function getAudioClipsForTrack(trackId: string): DirectorAudioClip[] {
+  return timeline.value.audioClips.filter((c) => c.trackId === trackId)
+}
+
+function addClipToTrack(track: DirectorTrackDef) {
+  if (track.kind === 'camera') {
+    const trackClips = getCameraClipsForTrack(track.id)
+    const lastEnd = trackClips.reduce((m, c) => Math.max(m, c.startMs + c.durationMs), 0)
+    const clip: DirectorCameraClip = {
+      id: `cam-${Date.now().toString(36)}`,
+      trackId: track.id,
+      label: `镜头 ${timeline.value.cameraClips.length + 1}`,
+      startMs: lastEnd,
+      durationMs: 3000,
+      transitionMs: 800,
+      easing: 'easeInOutCubic',
+      targetCellId: schemaCards.value[0]?.id || 'overview',
+      panX: 0,
+      panY: 0,
+      userScale: 1.2,
+      tiltX: 28,
+      tiltY: 0,
+      standCard: false,
+    }
+    persistTimeline({ ...timeline.value, cameraClips: [...timeline.value.cameraClips, clip] })
+    selectedClip.value = { kind: 'camera', id: clip.id }
+    return
+  }
+  if (track.kind === 'subtitle') {
+    const clip: DirectorSubtitleClip = {
+      id: `sub-${Date.now().toString(36)}`,
+      trackId: track.id,
+      text: '输入字幕文案',
+      startMs: Math.round(currentTimeMs.value / 100) * 100,
+      durationMs: 3000,
+    }
+    persistTimeline({ ...timeline.value, subtitleClips: [...timeline.value.subtitleClips, clip] })
+    selectedClip.value = { kind: 'subtitle', id: clip.id }
+    applyFrameToIframe(currentTimeMs.value)
+    return
+  }
+  const upstream = upstreamData.value.audioUrls[0]
+  const clip: DirectorAudioClip = {
+    id: `aud-${Date.now().toString(36)}`,
+    trackId: track.id,
+    track: track.kind,
+    label: track.kind === 'voice' ? upstream?.label || '配音/音效' : '背景音乐',
+    url: track.kind === 'voice' ? upstream?.url || '' : '',
+    startMs: track.kind === 'bgm' ? 0 : Math.round(currentTimeMs.value / 100) * 100,
+    durationMs: track.kind === 'bgm' ? totalDurationMs.value : 4000,
+    volume: track.kind === 'bgm' ? 0.35 : 1,
+    fadeInMs: track.kind === 'bgm' ? 800 : 0,
+    fadeOutMs: track.kind === 'bgm' ? 1000 : 0,
+    ducking: track.kind === 'bgm',
+  }
+  persistTimeline({ ...timeline.value, audioClips: [...timeline.value.audioClips, clip] })
+  selectedClip.value = { kind: 'audio', id: clip.id }
+}
+
+// ---------- 与内嵌 3D 舞台通信 ----------
 function pushSchemaToIframe() {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return
@@ -194,7 +355,6 @@ function pushSchemaToIframe() {
     },
     '*',
   )
-  // 延迟一帧采集所有卡片真实世界坐标
   window.setTimeout(() => {
     void refreshCardPanMap()
   }, 180)
@@ -255,7 +415,8 @@ function applyFrameToIframe(timeMs: number, deterministic = false) {
 }
 
 function syncAudioAt(timeMs: number, playing: boolean) {
-  const voiceList = voiceAudioClips.value
+  const mutedIds = new Set(timeline.value.tracks.filter((t) => t.muted).map((t) => t.id))
+  const activeVoiceList = voiceAudioClips.value.filter((v) => !v.trackId || !mutedIds.has(v.trackId))
   const activeIds = new Set(timeline.value.audioClips.map((c) => c.id))
   for (const [id, el] of audioElements.entries()) {
     if (!activeIds.has(id)) {
@@ -274,14 +435,15 @@ function syncAudioAt(timeMs: number, playing: boolean) {
       el.preload = 'auto'
       audioElements.set(clip.id, el)
     }
+    const isMuted = Boolean(clip.trackId && mutedIds.has(clip.trackId))
     const localMs = timeMs - clip.startMs
-    const inRange = localMs >= 0 && localMs < clip.durationMs
+    const inRange = !isMuted && localMs >= 0 && localMs < clip.durationMs
     if (playing && inRange) {
       const targetSec = localMs / 1000
       if (Math.abs(el.currentTime - targetSec) > 0.25) {
         el.currentTime = targetSec
       }
-      el.volume = Math.max(0, Math.min(1, getAudioGainAt(clip, timeMs, voiceList)))
+      el.volume = Math.max(0, Math.min(1, getAudioGainAt(clip, timeMs, activeVoiceList)))
       if (el.paused) {
         void el.play().catch(() => {})
       }
@@ -343,11 +505,15 @@ async function handleAutoGenerateCamera() {
     toast.push('info', '请先将「卡片列表」连入左侧场景端口')
     return
   }
+  const camTrackId = ensureTrackOfKind('camera')
   await refreshCardPanMap()
-  const generated = autoGenerateCameraTrack(schemaCards.value, cardPanMap.value)
+  const generated = autoGenerateCameraTrack(schemaCards.value, cardPanMap.value, camTrackId)
   persistTimeline({
     ...timeline.value,
-    cameraClips: generated,
+    cameraClips: [
+      ...timeline.value.cameraClips.filter((c) => c.trackId !== camTrackId),
+      ...generated,
+    ],
   })
   seekTo(0)
   toast.push('success', `已自动生成 ${generated.length} 段镜头`)
@@ -360,8 +526,10 @@ async function handleRecordCurrentCamera() {
     toast.push('error', '无法读取当前视角，请先等 3D 舞台加载完成')
     return
   }
+  const camTrackId = ensureTrackOfKind('camera')
   const newClip: DirectorCameraClip = {
     id: `cam-${Date.now().toString(36)}`,
+    trackId: camTrackId,
     label: `视角 ${timeline.value.cameraClips.length + 1}`,
     startMs: Math.round(currentTimeMs.value / 100) * 100,
     durationMs: 3000,
@@ -383,65 +551,14 @@ async function handleRecordCurrentCamera() {
   toast.push('success', '已记录当前视角到镜头轨')
 }
 
-function addCameraClip() {
-  const lastEnd = timeline.value.cameraClips.reduce((m, c) => Math.max(m, c.startMs + c.durationMs), 0)
-  const clip: DirectorCameraClip = {
-    id: `cam-${Date.now().toString(36)}`,
-    label: `镜头 ${timeline.value.cameraClips.length + 1}`,
-    startMs: lastEnd,
-    durationMs: 3000,
-    transitionMs: 800,
-    easing: 'easeInOutCubic',
-    targetCellId: schemaCards.value[0]?.id || 'overview',
-    panX: 0,
-    panY: 0,
-    userScale: 1.2,
-    tiltX: 28,
-    tiltY: 0,
-    standCard: false,
-  }
-  persistTimeline({ ...timeline.value, cameraClips: [...timeline.value.cameraClips, clip] })
-  selectedClip.value = { kind: 'camera', id: clip.id }
-}
-
-function addSubtitleClip() {
-  const clip: DirectorSubtitleClip = {
-    id: `sub-${Date.now().toString(36)}`,
-    text: '输入字幕文案',
-    startMs: Math.round(currentTimeMs.value / 100) * 100,
-    durationMs: 3000,
-  }
-  persistTimeline({ ...timeline.value, subtitleClips: [...timeline.value.subtitleClips, clip] })
-  selectedClip.value = { kind: 'subtitle', id: clip.id }
-  applyFrameToIframe(currentTimeMs.value)
-}
-
-function addAudioClip(track: DirectorAudioTrackKind) {
-  const upstream = upstreamData.value.audioUrls[0]
-  const clip: DirectorAudioClip = {
-    id: `aud-${Date.now().toString(36)}`,
-    track,
-    label: track === 'voice' ? upstream?.label || '配音/音效' : '背景音乐',
-    url: track === 'voice' ? upstream?.url || '' : '',
-    startMs: track === 'bgm' ? 0 : Math.round(currentTimeMs.value / 100) * 100,
-    durationMs: track === 'bgm' ? totalDurationMs.value : 4000,
-    volume: track === 'bgm' ? 0.35 : 1,
-    fadeInMs: track === 'bgm' ? 800 : 0,
-    fadeOutMs: track === 'bgm' ? 1000 : 0,
-    ducking: track === 'bgm',
-  }
-  persistTimeline({ ...timeline.value, audioClips: [...timeline.value.audioClips, clip] })
-  selectedClip.value = { kind: 'audio', id: clip.id }
-}
-
 function importUpstreamSubtitles() {
   const raw = upstreamData.value.subtitleRaw
   if (!raw) {
     toast.push('info', '左侧字幕端口暂无上游数据')
     return
   }
+  const subTrackId = ensureTrackOfKind('subtitle')
   const imported: DirectorSubtitleClip[] = []
-  // 尝试 JSON 分段格式
   try {
     const parsed = JSON.parse(raw) as Array<{ text?: string; start?: number; end?: number; startMs?: number; endMs?: number }>
     if (Array.isArray(parsed)) {
@@ -452,6 +569,7 @@ function importUpstreamSubtitles() {
         const endMs = typeof seg.endMs === 'number' ? seg.endMs : Math.round((seg.end ?? startMs / 1000 + 2.5) * 1000)
         imported.push({
           id: `sub-${Date.now().toString(36)}-${idx}`,
+          trackId: subTrackId,
           text,
           startMs: Math.max(0, startMs),
           durationMs: Math.max(500, endMs - startMs),
@@ -459,7 +577,6 @@ function importUpstreamSubtitles() {
       })
     }
   } catch {
-    // 解析 SRT 格式
     const blocks = raw.split(/\r?\n\r?\n+/)
     const parseSrtTs = (ts: string) => {
       const m = ts.match(/(\d+):(\d+):(\d+)[,.](\d+)/)
@@ -477,6 +594,7 @@ function importUpstreamSubtitles() {
       const endMs = parseSrtTs(b)
       imported.push({
         id: `sub-${Date.now().toString(36)}-${idx}`,
+        trackId: subTrackId,
         text,
         startMs,
         durationMs: Math.max(500, endMs - startMs),
@@ -487,7 +605,13 @@ function importUpstreamSubtitles() {
     toast.push('info', '未能从上游解析出字幕片段')
     return
   }
-  persistTimeline({ ...timeline.value, subtitleClips: imported })
+  persistTimeline({
+    ...timeline.value,
+    subtitleClips: [
+      ...timeline.value.subtitleClips.filter((s) => s.trackId !== subTrackId),
+      ...imported,
+    ],
+  })
   toast.push('success', `已导入 ${imported.length} 条字幕`)
 }
 
@@ -534,7 +658,7 @@ function deleteSelectedClip() {
   applyFrameToIframe(currentTimeMs.value)
 }
 
-// ---------- 时间轴标尺拖动 & 片段拖拽/改时长 ----------
+// ---------- 时间轴标尺拖动 & 片段跨轨拖拽/改时长 ----------
 function handleRulerPointerDown(e: PointerEvent) {
   const el = e.currentTarget as HTMLElement
   const rect = el.getBoundingClientRect()
@@ -555,6 +679,7 @@ function handleRulerPointerDown(e: PointerEvent) {
 function startClipDrag(
   e: PointerEvent,
   kind: SelectionKind,
+  trackKind: DirectorTrackKind,
   clipId: string,
   mode: 'move' | 'resize-right',
 ) {
@@ -574,7 +699,6 @@ function startClipDrag(
   const origStart = target.startMs
   const origDuration = target.durationMs
 
-  // 收集磁吸锚点（200ms 网格 + 同轨其他片段起止点 + 当前播放头）
   const snapPoints: number[] = [currentTimeMs.value]
   for (const item of list) {
     if (item.id === clipId) continue
@@ -589,22 +713,41 @@ function startClipDrag(
 
   const onMove = (ev: PointerEvent) => {
     const deltaMs = ((ev.clientX - startClientX) / pxPerSec.value) * 1000
+    // 检测鼠标是否拖到同类型其他轨道上
+    let hoveredTrackId: string | undefined
+    if (mode === 'move') {
+      const under = document.elementsFromPoint(ev.clientX, ev.clientY)
+      for (const el of under) {
+        const laneEl = (el as HTMLElement).closest?.('[data-track-id]') as HTMLElement | null
+        if (laneEl && laneEl.dataset.trackKind === trackKind && laneEl.dataset.trackId) {
+          hoveredTrackId = laneEl.dataset.trackId
+          break
+        }
+      }
+    }
+
     if (mode === 'move') {
       const nextStart = Math.max(0, snapMs(origStart + deltaMs))
       if (kind === 'camera') {
         persistTimeline({
           ...timeline.value,
-          cameraClips: timeline.value.cameraClips.map((c) => (c.id === clipId ? { ...c, startMs: nextStart } : c)),
+          cameraClips: timeline.value.cameraClips.map((c) =>
+            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+          ),
         })
       } else if (kind === 'subtitle') {
         persistTimeline({
           ...timeline.value,
-          subtitleClips: timeline.value.subtitleClips.map((c) => (c.id === clipId ? { ...c, startMs: nextStart } : c)),
+          subtitleClips: timeline.value.subtitleClips.map((c) =>
+            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+          ),
         })
       } else {
         persistTimeline({
           ...timeline.value,
-          audioClips: timeline.value.audioClips.map((c) => (c.id === clipId ? { ...c, startMs: nextStart } : c)),
+          audioClips: timeline.value.audioClips.map((c) =>
+            c.id === clipId ? { ...c, startMs: nextStart, ...(hoveredTrackId ? { trackId: hoveredTrackId } : {}) } : c,
+          ),
         })
       }
     } else {
@@ -663,7 +806,7 @@ async function handleExportVideo() {
     return
   }
   exporting.value = true
-  exportProgress.value = '准备导出...'
+  exportProgress.value = '导出中...'
   try {
     const res = await fetch(`${cleanBaseUrl(settings.normalizedUrl)}/api/director/export-video`, {
       method: 'POST',
@@ -757,20 +900,26 @@ onBeforeUnmount(() => {
 })
 
 const ASPECT_OPTIONS: DirectorAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
+const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
+  { kind: 'camera', label: '镜头轨' },
+  { kind: 'subtitle', label: '字幕轨' },
+  { kind: 'voice', label: '音效轨' },
+  { kind: 'bgm', label: 'BGM轨' },
+]
 </script>
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <!-- 编排主容器（支持原生单实例全屏剪辑） -->
+      <!-- 编排主容器：非全屏自动占满节点全部剩余高度，全屏铺满整个视口 -->
       <div
         ref="workspaceRef"
-        class="nodrag nopan mt-1.5 flex flex-col gap-2 rounded-xl"
-        :class="isFullscreen ? 'h-screen w-screen bg-[#0f1117] p-3' : 'h-[620px]'"
+        class="nodrag nopan mt-1.5 flex min-h-0 flex-1 flex-col gap-2 rounded-xl"
+        :class="isFullscreen ? 'h-screen w-screen bg-[#0f1117] p-3' : 'min-h-[540px]'"
         @mousedown.stop
       >
         <!-- 顶部：播放控制 + 一键编排 + 导出工具栏 -->
-        <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5">
           <div class="flex items-center gap-1.5">
             <a-button size="small" type="primary" @click="togglePlay">
               <Pause v-if="isPlaying" :size="12" />
@@ -819,11 +968,8 @@ const ASPECT_OPTIONS: DirectorAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
           </div>
         </div>
 
-        <!-- 上半区：内置 3D 舞台实时预览窗 -->
-        <div
-          class="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-[#f1f3f5]"
-          :class="isFullscreen ? 'min-h-[360px]' : 'min-h-[260px]'"
-        >
+        <!-- 上半区：内置 3D 舞台实时预览窗（随节点拉高自动填满剩余空间） -->
+        <div class="relative min-h-[220px] flex-1 overflow-hidden rounded-xl bg-[#f1f3f5]">
           <iframe
             ref="iframeRef"
             :src="workbenchUrl"
@@ -838,35 +984,29 @@ const ASPECT_OPTIONS: DirectorAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
           </div>
         </div>
 
-        <!-- 下半区：4 轨时间轴编辑器（镜头 / 字幕 / 配音音效 / BGM） -->
+        <!-- 下半区：4 种轨道类型自由扩展的多轨时间轴 -->
         <div class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-[var(--overlay-faint)] p-2">
-          <!-- 轨道快捷添加 + 刻度缩放 -->
-          <div class="flex items-center justify-between gap-2">
+          <!-- 新增轨道工具栏 + 刻度缩放 -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1">
-              <a-button size="small" type="text" @click="addCameraClip">
+              <a-button
+                v-for="opt in ADD_TRACK_OPTIONS"
+                :key="opt.kind"
+                size="small"
+                type="text"
+                @click="addTrack(opt.kind)"
+              >
                 <Plus :size="11" />
-                <span>镜头</span>
-              </a-button>
-              <a-button size="small" type="text" @click="addSubtitleClip">
-                <Type :size="11" />
-                <span>字幕</span>
+                <span>{{ opt.label }}</span>
               </a-button>
               <a-button v-if="upstreamData.subtitleRaw" size="small" type="text" @click="importUpstreamSubtitles">
                 <Sparkles :size="11" />
                 <span>导入上游字幕</span>
               </a-button>
-              <a-button size="small" type="text" @click="addAudioClip('voice')">
-                <Volume2 :size="11" />
-                <span>配音/音效</span>
-              </a-button>
-              <a-button size="small" type="text" @click="addAudioClip('bgm')">
-                <Music :size="11" />
-                <span>BGM</span>
-              </a-button>
             </div>
 
             <div class="flex items-center gap-1.5 text-[10.5px] text-ui-400">
-              <span>刻度</span>
+              <span>{{ timeline.tracks.length }} 轨</span>
               <input
                 v-model.number="pxPerSec"
                 type="range"
@@ -878,154 +1018,177 @@ const ASPECT_OPTIONS: DirectorAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
             </div>
           </div>
 
-          <!-- 左侧轨名 + 右侧可滚动 4 轨画布 -->
-          <div class="grid grid-cols-[66px_minmax(0,1fr)] overflow-hidden rounded-lg bg-[var(--overlay-soft)]">
-            <!-- 左侧轨名列 -->
-            <div class="flex flex-col text-[10.5px] font-medium text-ui-400 select-none">
-              <div class="flex h-6 items-center justify-center bg-black/15">时间</div>
-              <div class="flex h-8 items-center justify-center gap-1 text-sky-400">
-                <Camera :size="11" />
-                <span>镜头</span>
-              </div>
-              <div class="flex h-7 items-center justify-center gap-1 text-emerald-400">
-                <Type :size="11" />
-                <span>字幕</span>
-              </div>
-              <div class="flex h-7 items-center justify-center gap-1 text-amber-400">
-                <Volume2 :size="11" />
-                <span>音效</span>
-              </div>
-              <div class="flex h-7 items-center justify-center gap-1 text-purple-400">
-                <Music :size="11" />
-                <span>BGM</span>
-              </div>
-            </div>
-
-            <!-- 右侧时间标尺 + 4 条轨道 -->
-            <div class="relative overflow-x-auto">
-              <div class="relative select-none" :style="{ width: `${trackWidthPx}px` }">
-                <!-- 时间标尺（点击/拖动即时定帧） -->
+          <!-- 多轨滚动区（左侧轨头与右侧轨道行同步垂直滚动，支持任意数量轨道） -->
+          <div
+            class="overflow-y-auto rounded-lg bg-[var(--overlay-soft)]"
+            :class="isFullscreen ? 'max-h-[38vh]' : 'max-h-[220px]'"
+          >
+            <div class="grid grid-cols-[126px_minmax(0,1fr)]">
+              <!-- 左侧轨头列 -->
+              <div class="flex flex-col text-[10.5px] font-medium text-ui-400 select-none">
+                <div class="sticky top-0 z-10 flex h-6 items-center justify-center bg-[#181b24]/95 text-[10px]">
+                  轨道（{{ timeline.tracks.length }}）
+                </div>
                 <div
-                  class="relative h-6 cursor-ew-resize bg-black/20"
-                  @pointerdown="handleRulerPointerDown"
+                  v-for="trk in timeline.tracks"
+                  :key="`head-${trk.id}`"
+                  class="flex h-8 items-center justify-between gap-1 px-1.5"
+                  :class="[TRACK_KIND_META[trk.kind].colorText, trk.muted ? 'opacity-45' : '']"
                 >
-                  <div
-                    v-for="tick in rulerTicks"
-                    :key="tick.sec"
-                    class="pointer-events-none absolute top-0 flex h-full flex-col justify-between pl-1 font-mono text-[9.5px] text-ui-400"
-                    :style="{ left: `${tick.leftPx}px` }"
-                  >
-                    <span>{{ tick.label }}</span>
-                    <span class="h-1.5 w-[1px] bg-ui-500/60" />
+                  <div class="flex min-w-0 items-center gap-1">
+                    <Camera v-if="trk.kind === 'camera'" :size="11" class="shrink-0" />
+                    <Type v-else-if="trk.kind === 'subtitle'" :size="11" class="shrink-0" />
+                    <Volume2 v-else-if="trk.kind === 'voice'" :size="11" class="shrink-0" />
+                    <Music v-else :size="11" class="shrink-0" />
+                    <span class="truncate text-[10.5px]" :title="trk.name">{{ trk.name }}</span>
+                  </div>
+                  <div class="flex shrink-0 items-center">
+                    <button
+                      type="button"
+                      class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
+                      title="在此轨道添加片段"
+                      @click="addClipToTrack(trk)"
+                    >
+                      <Plus :size="11" />
+                    </button>
+                    <button
+                      type="button"
+                      class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-white/10 hover:text-ui-100"
+                      :title="trk.muted ? '取消静音/隐藏' : '静音/隐藏此轨道'"
+                      @click="toggleTrackMute(trk.id)"
+                    >
+                      <template v-if="trk.kind === 'voice' || trk.kind === 'bgm'">
+                        <VolumeX v-if="trk.muted" :size="11" />
+                        <Volume2 v-else :size="11" />
+                      </template>
+                      <template v-else>
+                        <EyeOff v-if="trk.muted" :size="11" />
+                        <Eye v-else :size="11" />
+                      </template>
+                    </button>
+                    <button
+                      type="button"
+                      class="flex h-5 w-5 items-center justify-center rounded text-ui-400 transition hover:bg-rose-500/20 hover:text-rose-400"
+                      title="删除此轨道"
+                      @click="removeTrack(trk)"
+                    >
+                      <Trash2 :size="10" />
+                    </button>
                   </div>
                 </div>
+              </div>
 
-                <!-- 轨 1：镜头 / 动效轨 -->
-                <div class="relative h-8 bg-sky-500/[0.04]">
+              <!-- 右侧时间标尺 + 动态多轨泳道 -->
+              <div class="relative overflow-x-auto">
+                <div class="relative select-none" :style="{ width: `${trackWidthPx}px` }">
+                  <!-- 时间标尺（点击/拖动即时定帧） -->
                   <div
-                    v-for="clip in timeline.cameraClips"
-                    :key="clip.id"
-                    class="group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10.5px] font-medium text-white shadow-sm transition-colors"
-                    :class="
-                      selectedClip?.kind === 'camera' && selectedClip.id === clip.id
-                        ? 'bg-sky-500 ring-2 ring-white/80'
-                        : 'bg-sky-600/85 hover:bg-sky-500/90'
-                    "
-                    :style="{
-                      left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                      width: `${Math.max(28, (clip.durationMs / 1000) * pxPerSec)}px`,
-                    }"
-                    @pointerdown="(e) => startClipDrag(e, 'camera', clip.id, 'move')"
+                    class="sticky top-0 z-10 h-6 cursor-ew-resize bg-[#181b24]/95"
+                    @pointerdown="handleRulerPointerDown"
                   >
-                    <span class="truncate">{{ clip.label }}</span>
                     <div
-                      class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
-                      @pointerdown="(e) => startClipDrag(e, 'camera', clip.id, 'resize-right')"
-                    />
+                      v-for="tick in rulerTicks"
+                      :key="tick.sec"
+                      class="pointer-events-none absolute top-0 flex h-full flex-col justify-between pl-1 font-mono text-[9.5px] text-ui-400"
+                      :style="{ left: `${tick.leftPx}px` }"
+                    >
+                      <span>{{ tick.label }}</span>
+                      <span class="h-1.5 w-[1px] bg-ui-500/60" />
+                    </div>
                   </div>
-                </div>
 
-                <!-- 轨 2：字幕轨 -->
-                <div class="relative h-7 bg-emerald-500/[0.04]">
+                  <!-- 动态轨道泳道 -->
                   <div
-                    v-for="clip in timeline.subtitleClips"
-                    :key="clip.id"
-                    class="group absolute top-0.5 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10px] font-medium text-white"
-                    :class="
-                      selectedClip?.kind === 'subtitle' && selectedClip.id === clip.id
-                        ? 'bg-emerald-500 ring-2 ring-white/80'
-                        : 'bg-emerald-600/80 hover:bg-emerald-500/90'
-                    "
-                    :style="{
-                      left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                      width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
-                    }"
-                    @pointerdown="(e) => startClipDrag(e, 'subtitle', clip.id, 'move')"
+                    v-for="trk in timeline.tracks"
+                    :key="`lane-${trk.id}`"
+                    :data-track-id="trk.id"
+                    :data-track-kind="trk.kind"
+                    class="relative h-8"
+                    :class="[TRACK_KIND_META[trk.kind].laneBg, trk.muted ? 'opacity-40' : '']"
                   >
-                    <span class="truncate">{{ clip.text }}</span>
-                    <div
-                      class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
-                      @pointerdown="(e) => startClipDrag(e, 'subtitle', clip.id, 'resize-right')"
-                    />
-                  </div>
-                </div>
+                    <!-- 镜头片段 -->
+                    <template v-if="trk.kind === 'camera'">
+                      <div
+                        v-for="clip in getCameraClipsForTrack(trk.id)"
+                        :key="clip.id"
+                        class="group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10.5px] font-medium text-white shadow-sm transition-colors"
+                        :class="
+                          selectedClip?.kind === 'camera' && selectedClip.id === clip.id
+                            ? TRACK_KIND_META.camera.clipActiveBg
+                            : TRACK_KIND_META.camera.clipBg
+                        "
+                        :style="{
+                          left: `${(clip.startMs / 1000) * pxPerSec}px`,
+                          width: `${Math.max(28, (clip.durationMs / 1000) * pxPerSec)}px`,
+                        }"
+                        @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'move')"
+                      >
+                        <span class="truncate">{{ clip.label }}</span>
+                        <div
+                          class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
+                          @pointerdown="(e) => startClipDrag(e, 'camera', 'camera', clip.id, 'resize-right')"
+                        />
+                      </div>
+                    </template>
 
-                <!-- 轨 3：配音 / 音效轨 -->
-                <div class="relative h-7 bg-amber-500/[0.04]">
+                    <!-- 字幕片段 -->
+                    <template v-else-if="trk.kind === 'subtitle'">
+                      <div
+                        v-for="clip in getSubtitleClipsForTrack(trk.id)"
+                        :key="clip.id"
+                        class="group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10.5px] font-medium text-white"
+                        :class="
+                          selectedClip?.kind === 'subtitle' && selectedClip.id === clip.id
+                            ? TRACK_KIND_META.subtitle.clipActiveBg
+                            : TRACK_KIND_META.subtitle.clipBg
+                        "
+                        :style="{
+                          left: `${(clip.startMs / 1000) * pxPerSec}px`,
+                          width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
+                        }"
+                        @pointerdown="(e) => startClipDrag(e, 'subtitle', 'subtitle', clip.id, 'move')"
+                      >
+                        <span class="truncate">{{ clip.text }}</span>
+                        <div
+                          class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
+                          @pointerdown="(e) => startClipDrag(e, 'subtitle', 'subtitle', clip.id, 'resize-right')"
+                        />
+                      </div>
+                    </template>
+
+                    <!-- 音效 / BGM 片段 -->
+                    <template v-else>
+                      <div
+                        v-for="clip in getAudioClipsForTrack(trk.id)"
+                        :key="clip.id"
+                        class="group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10.5px] font-medium text-white"
+                        :class="
+                          selectedClip?.kind === 'audio' && selectedClip.id === clip.id
+                            ? TRACK_KIND_META[trk.kind].clipActiveBg
+                            : TRACK_KIND_META[trk.kind].clipBg
+                        "
+                        :style="{
+                          left: `${(clip.startMs / 1000) * pxPerSec}px`,
+                          width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
+                        }"
+                        @pointerdown="(e) => startClipDrag(e, 'audio', trk.kind, clip.id, 'move')"
+                      >
+                        <span class="truncate">{{ clip.label }}{{ clip.ducking ? ' · 闪避' : '' }}</span>
+                        <div
+                          class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
+                          @pointerdown="(e) => startClipDrag(e, 'audio', trk.kind, clip.id, 'resize-right')"
+                        />
+                      </div>
+                    </template>
+                  </div>
+
+                  <!-- 播放头红线 -->
                   <div
-                    v-for="clip in voiceAudioClips"
-                    :key="clip.id"
-                    class="group absolute top-0.5 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10px] font-medium text-white"
-                    :class="
-                      selectedClip?.kind === 'audio' && selectedClip.id === clip.id
-                        ? 'bg-amber-500 ring-2 ring-white/80'
-                        : 'bg-amber-600/80 hover:bg-amber-500/90'
-                    "
-                    :style="{
-                      left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                      width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
-                    }"
-                    @pointerdown="(e) => startClipDrag(e, 'audio', clip.id, 'move')"
+                    class="pointer-events-none absolute inset-y-0 z-20 w-[2px] bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]"
+                    :style="{ left: `${(currentTimeMs / 1000) * pxPerSec}px` }"
                   >
-                    <span class="truncate">{{ clip.label }}</span>
-                    <div
-                      class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
-                      @pointerdown="(e) => startClipDrag(e, 'audio', clip.id, 'resize-right')"
-                    />
+                    <div class="absolute -left-[4px] top-0 h-2.5 w-2.5 rounded-full bg-rose-500" />
                   </div>
-                </div>
-
-                <!-- 轨 4：BGM 轨 -->
-                <div class="relative h-7 bg-purple-500/[0.04]">
-                  <div
-                    v-for="clip in bgmAudioClips"
-                    :key="clip.id"
-                    class="group absolute top-0.5 flex h-6 cursor-grab items-center overflow-hidden rounded-md px-2 text-[10px] font-medium text-white"
-                    :class="
-                      selectedClip?.kind === 'audio' && selectedClip.id === clip.id
-                        ? 'bg-purple-500 ring-2 ring-white/80'
-                        : 'bg-purple-600/80 hover:bg-purple-500/90'
-                    "
-                    :style="{
-                      left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                      width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
-                    }"
-                    @pointerdown="(e) => startClipDrag(e, 'audio', clip.id, 'move')"
-                  >
-                    <span class="truncate">{{ clip.label }}{{ clip.ducking ? ' · 闪避' : '' }}</span>
-                    <div
-                      class="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-white/25 opacity-0 transition group-hover:opacity-100"
-                      @pointerdown="(e) => startClipDrag(e, 'audio', clip.id, 'resize-right')"
-                    />
-                  </div>
-                </div>
-
-                <!-- 播放头红线 -->
-                <div
-                  class="pointer-events-none absolute inset-y-0 z-20 w-[2px] bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]"
-                  :style="{ left: `${(currentTimeMs / 1000) * pxPerSec}px` }"
-                >
-                  <div class="absolute -left-[4px] top-0 h-2.5 w-2.5 rounded-full bg-rose-500" />
                 </div>
               </div>
             </div>

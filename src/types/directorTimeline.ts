@@ -2,8 +2,18 @@ export type DirectorAspectRatio = '16:9' | '4:3' | '3:4' | '9:16'
 
 export type DirectorEasing = 'easeInOutCubic' | 'easeOutExpo' | 'easeInOutQuart' | 'linear'
 
+export type DirectorTrackKind = 'camera' | 'subtitle' | 'voice' | 'bgm'
+
+export interface DirectorTrackDef {
+  id: string
+  kind: DirectorTrackKind
+  name: string
+  muted?: boolean
+}
+
 export interface DirectorCameraClip {
   id: string
+  trackId?: string
   label: string
   startMs: number
   durationMs: number
@@ -23,6 +33,7 @@ export interface DirectorCameraClip {
 
 export interface DirectorSubtitleClip {
   id: string
+  trackId?: string
   text: string
   startMs: number
   durationMs: number
@@ -32,6 +43,7 @@ export type DirectorAudioTrackKind = 'voice' | 'bgm'
 
 export interface DirectorAudioClip {
   id: string
+  trackId?: string
   track: DirectorAudioTrackKind
   label: string
   url: string
@@ -49,6 +61,7 @@ export interface DirectorTimelineData {
   aspectRatio: DirectorAspectRatio
   fps: number
   showGrid: boolean
+  tracks: DirectorTrackDef[]
   cameraClips: DirectorCameraClip[]
   subtitleClips: DirectorSubtitleClip[]
   audioClips: DirectorAudioClip[]

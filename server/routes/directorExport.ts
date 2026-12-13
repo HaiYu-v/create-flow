@@ -261,10 +261,12 @@ export async function handleDirectorExportRoutes(ctx: RouteContext): Promise<boo
       await new Promise((r) => setTimeout(r, 350))
     }
 
-    // 3. 准备 FFmpeg 音视频合流参数
+    // 3. 准备 FFmpeg 音视频合流参数（自动跳过已静音的轨道）
+    const mutedTrackIds = new Set((timeline.tracks || []).filter((t) => t.muted).map((t) => t.id))
     const audioInputs: Array<{ path: string; startMs: number; volume: number }> = []
     for (const clip of timeline.audioClips || []) {
       if (!clip.url?.trim()) continue
+      if (clip.trackId && mutedTrackIds.has(clip.trackId)) continue
       const localPath = resolveCachedMediaLocalPath(clip.url) || (existsSync(clip.url) ? clip.url : null)
       if (localPath && existsSync(localPath)) {
         audioInputs.push({

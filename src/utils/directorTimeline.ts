@@ -4,8 +4,19 @@ import type {
   DirectorEasing,
   DirectorEvaluatedFrame,
   DirectorTimelineData,
+  DirectorTrackDef,
+  DirectorTrackKind,
   SchemaCardSummary,
 } from '@/types/directorTimeline'
+
+export function createDefaultTracks(): DirectorTrackDef[] {
+  return [
+    { id: 'trk-cam-1', kind: 'camera', name: '镜头 1' },
+    { id: 'trk-sub-1', kind: 'subtitle', name: '字幕 1' },
+    { id: 'trk-sfx-1', kind: 'voice', name: '音效 1' },
+    { id: 'trk-bgm-1', kind: 'bgm', name: 'BGM 1' },
+  ]
+}
 
 export function createDefaultDirectorTimeline(): DirectorTimelineData {
   return {
@@ -13,9 +24,11 @@ export function createDefaultDirectorTimeline(): DirectorTimelineData {
     aspectRatio: '16:9',
     fps: 30,
     showGrid: true,
+    tracks: createDefaultTracks(),
     cameraClips: [
       {
         id: 'cam-overview-start',
+        trackId: 'trk-cam-1',
         label: '全景开场',
         startMs: 0,
         durationMs: 3000,
@@ -35,6 +48,10 @@ export function createDefaultDirectorTimeline(): DirectorTimelineData {
   }
 }
 
+function firstTrackIdOf(tracks: DirectorTrackDef[], kind: DirectorTrackKind): string {
+  return tracks.find((t) => t.kind === kind)?.id || ''
+}
+
 export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
   if (!raw) return createDefaultDirectorTimeline()
   let obj: unknown = raw
@@ -49,6 +66,27 @@ export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
   }
   if (!obj || typeof obj !== 'object') return createDefaultDirectorTimeline()
   const rec = obj as Partial<DirectorTimelineData>
+  const tracks: DirectorTrackDef[] =
+    Array.isArray(rec.tracks) && rec.tracks.length > 0 ? rec.tracks : createDefaultTracks()
+
+  const defaultCamTrk = firstTrackIdOf(tracks, 'camera')
+  const defaultSubTrk = firstTrackIdOf(tracks, 'subtitle')
+  const defaultVoiceTrk = firstTrackIdOf(tracks, 'voice')
+  const defaultBgmTrk = firstTrackIdOf(tracks, 'bgm')
+
+  const cameraClips = (Array.isArray(rec.cameraClips) ? rec.cameraClips : []).map((c) => ({
+    ...c,
+    trackId: c.trackId || defaultCamTrk,
+  }))
+  const subtitleClips = (Array.isArray(rec.subtitleClips) ? rec.subtitleClips : []).map((c) => ({
+    ...c,
+    trackId: c.trackId || defaultSubTrk,
+  }))
+  const audioClips = (Array.isArray(rec.audioClips) ? rec.audioClips : []).map((c) => ({
+    ...c,
+    trackId: c.trackId || (c.track === 'bgm' ? defaultBgmTrk : defaultVoiceTrk),
+  }))
+
   return {
     version: 1,
     aspectRatio:
@@ -57,9 +95,10 @@ export function parseDirectorTimeline(raw: unknown): DirectorTimelineData {
         : '16:9',
     fps: typeof rec.fps === 'number' && rec.fps >= 15 && rec.fps <= 60 ? Math.round(rec.fps) : 30,
     showGrid: rec.showGrid !== false,
-    cameraClips: Array.isArray(rec.cameraClips) ? rec.cameraClips : [],
-    subtitleClips: Array.isArray(rec.subtitleClips) ? rec.subtitleClips : [],
-    audioClips: Array.isArray(rec.audioClips) ? rec.audioClips : [],
+    tracks,
+    cameraClips,
+    subtitleClips,
+    audioClips,
   }
 }
 
@@ -128,12 +167,14 @@ export function getTimelineTotalDurationMs(timeline: DirectorTimelineData): numb
 export function autoGenerateCameraTrack(
   cards: SchemaCardSummary[],
   cardPanMap: Record<string, { panX: number; panY: number }> = {},
+  trackId = 'trk-cam-1',
 ): DirectorCameraClip[] {
   const clips: DirectorCameraClip[] = []
   let cursor = 0
 
   clips.push({
     id: `cam-${Date.now().toString(36)}-open`,
+    trackId,
     label: '全景开场',
     startMs: cursor,
     durationMs: 2500,
@@ -153,6 +194,7 @@ export function autoGenerateCameraTrack(
     const pan = cardPanMap[card.id] ?? { panX: 0, panY: 0 }
     clips.push({
       id: `cam-${Date.now().toString(36)}-${idx}`,
+      trackId,
       label: card.title.slice(0, 14) || `卡片 ${idx + 1}`,
       startMs: cursor,
       durationMs: 3600,
@@ -171,6 +213,7 @@ export function autoGenerateCameraTrack(
 
   clips.push({
     id: `cam-${Date.now().toString(36)}-end`,
+    trackId,
     label: '全景收尾',
     startMs: cursor,
     durationMs: 2500,
@@ -214,7 +257,10 @@ export function evaluateDirectorFrameAt(
   cardPanMap: Record<string, { panX: number; panY: number }> = {},
   deterministic = false,
 ): DirectorEvaluatedFrame {
-  const sorted = [...timeline.cameraClips].sort((a, b) => a.startMs - b.startMs)
+  const mutedTrackIds = new Set((timeline.tracks || []).filter((t) => t.muted).map((t) => t.id))
+  const sorted = [...timeline.cameraClips]
+    .filter((c) => !c.trackId || !mutedTrackIds.has(c.trackId))
+    .sort((a, b) => a.startMs - b.startMs)
 
   const resolveClipPan = (clip: DirectorCameraClip): { panX: number; panY: number } => {
     if (clip.targetCellId && clip.targetCellId !== 'overview' && clip.targetCellId !== 'custom') {
@@ -272,8 +318,11 @@ export function evaluateDirectorFrameAt(
     }
   }
 
-  const activeSub = timeline.subtitleClips.find(
-    (s) => timeMs >= s.startMs && timeMs < s.startMs + s.durationMs,
+  const activeSubs = timeline.subtitleClips.filter(
+    (s) =>
+      (!s.trackId || !mutedTrackIds.has(s.trackId)) &&
+      timeMs >= s.startMs &&
+      timeMs < s.startMs + s.durationMs,
   )
 
   return {
@@ -285,7 +334,7 @@ export function evaluateDirectorFrameAt(
     tiltY,
     standCellId,
     aspectRatio: timeline.aspectRatio,
-    subtitle: activeSub?.text ?? '',
+    subtitle: activeSubs.map((s) => s.text).filter(Boolean).join('\n'),
     showGrid: timeline.showGrid,
     focusCellId,
     deterministic,
