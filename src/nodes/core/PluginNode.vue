@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ExternalLink, Maximize2, RefreshCw } from '@lucide/vue'
+import { ExternalLink, Maximize2, Minimize2, RefreshCw } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
@@ -23,9 +23,38 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const modalOpen = ref(false)
+const inlineWrapRef = ref<HTMLElement | null>(null)
+const isNativeFullscreen = ref(false)
 const inlineIframeRef = ref<HTMLIFrameElement | null>(null)
 const inlineLoading = ref(true)
 const inlineReloadSeq = ref(0)
+
+async function openFullscreenPreview() {
+  const el = inlineWrapRef.value
+  if (el && typeof el.requestFullscreen === 'function') {
+    try {
+      await el.requestFullscreen()
+      return
+    } catch {
+      /* 不支持或被拦截时回退到单实例全屏弹层 */
+    }
+  }
+  modalOpen.value = true
+}
+
+async function exitFullscreenPreview() {
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function handleFullscreenChange() {
+  isNativeFullscreen.value = Boolean(inlineWrapRef.value && document.fullscreenElement === inlineWrapRef.value)
+}
 
 const def = computed(() => NODE_DEFS[props.data.kind])
 
@@ -205,10 +234,12 @@ async function handleInlineMessage(event: MessageEvent) {
 
 onMounted(() => {
   window.addEventListener('message', handleInlineMessage)
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleInlineMessage)
+  document.removeEventListener('fullscreenchange', handleFullscreenChange)
 })
 </script>
 
@@ -228,7 +259,7 @@ onBeforeUnmount(() => {
           class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 text-[10px] text-ui-200 transition-colors duration-150 hover:bg-accent/20 hover:text-accent-hi"
           title="全屏预览"
           @mousedown.stop
-          @click.stop="modalOpen = true"
+          @click.stop="openFullscreenPreview"
         >
           <Maximize2 :size="10" />
           <span>全屏</span>
@@ -259,11 +290,12 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <!-- 内联 UI 视图：直接在工作区画布内渲染 -->
+        <!-- 内联 UI 视图：直接在工作区画布内渲染（全屏弹窗回退打开时自动卸载，保证永远单实例） -->
         <div
-          v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc"
+          v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc && !modalOpen"
+          ref="inlineWrapRef"
           class="nodrag nopan relative min-h-[260px] flex-1 overflow-hidden rounded-xl bg-black/15"
-          :style="data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
+          :style="isNativeFullscreen || data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
           @mousedown.stop
           @wheel.stop
         >
@@ -273,11 +305,23 @@ onBeforeUnmount(() => {
           >
             <a-spin size="small" />
           </div>
+
+          <!-- 原生全屏时左上角悬浮退出按钮 -->
+          <div
+            v-if="isNativeFullscreen"
+            class="absolute left-4 top-4 z-20 flex items-center gap-1.5"
+          >
+            <a-button type="primary" size="small" shape="round" @click="exitFullscreenPreview">
+              <Minimize2 :size="12" />
+              <span>退出全屏</span>
+            </a-button>
+          </div>
+
           <iframe
             ref="inlineIframeRef"
             :src="inlineSrc"
             class="h-full w-full border-0"
-            allow="clipboard-read; clipboard-write"
+            allow="clipboard-read; clipboard-write; fullscreen"
             @load="handleInlineLoad"
           />
         </div>
