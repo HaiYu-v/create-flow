@@ -802,10 +802,10 @@ export function evaluateDirectorFrameAt(
 export function formatTimecode(ms: number): string {
   const safe = Math.max(0, Math.floor(ms))
   const totalSec = Math.floor(safe / 1000)
-  const mins = Math.floor(totalSec / 60)
+  const hours = Math.floor(totalSec / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
   const secs = totalSec % 60
-  const tenths = Math.floor((safe % 1000) / 100)
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
 export function getAudioGainAt(

@@ -546,7 +546,7 @@ const rulerTicks = computed(() => {
     ticks.push({
       sec: s,
       leftPx: s * pxPerSec.value,
-      label: formatTimecode(s * 1000).slice(0, 5),
+      label: formatTimecode(s * 1000),
     })
   }
   return ticks
