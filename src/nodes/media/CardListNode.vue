@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowDownUp,
   Box,
@@ -100,6 +100,10 @@ watch(
     syncNodeSchemaOutput(next)
   },
 )
+
+onMounted(() => {
+  syncNodeSchemaOutput(workspace.value)
+})
 
 function syncNodeSchemaOutput(data: CardListWorkspaceData) {
   const node = graph.nodes.find((n) => n.id === props.id)
