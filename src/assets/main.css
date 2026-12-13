@@ -1005,6 +1005,11 @@ input[type='number'] {
   animation: cf-node-glow-spin 2.2s linear infinite;
 }
 
+/* 父画布拖拽节点、调整尺寸或拖动时间轴时，禁止 iframe 截获鼠标移动与松开事件 */
+body.cf-parent-dragging iframe {
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

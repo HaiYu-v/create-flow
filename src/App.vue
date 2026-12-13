@@ -389,16 +389,34 @@ async function checkEngineStatus() {
   }
 }
 
+// 父页面按住鼠标拖拽节点/调整大小/拉时间轴时临时屏蔽 iframe 拦截事件，防止鼠标滑入 3D 工作区丢失松开事件
+function onParentPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  document.body.classList.add('cf-parent-dragging')
+}
+function clearParentDragging() {
+  document.body.classList.remove('cf-parent-dragging')
+}
+
 onMounted(() => {
   engineStatusDisposed = false
   void checkEngineStatus()
   window.addEventListener('beforeunload', onBeforeUnload)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('pointerdown', onParentPointerDown, true)
+  window.addEventListener('pointerup', clearParentDragging, true)
+  window.addEventListener('pointercancel', clearParentDragging, true)
+  window.addEventListener('blur', clearParentDragging)
 })
 onBeforeUnmount(() => {
   engineStatusDisposed = true
   window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('pointerdown', onParentPointerDown, true)
+  window.removeEventListener('pointerup', clearParentDragging, true)
+  window.removeEventListener('pointercancel', clearParentDragging, true)
+  window.removeEventListener('blur', clearParentDragging)
+  clearParentDragging()
   if (syncActiveTimer) {
     clearTimeout(syncActiveTimer)
     syncActiveTimer = null
