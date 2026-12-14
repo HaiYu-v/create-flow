@@ -7,6 +7,31 @@ export interface QualityJudgePresetTemplate {
   description: string
   passThreshold: number
   criteria: QualityCriterionItem[]
+  custom?: boolean
+}
+
+const CUSTOM_TPL_KEY = 'createflow.qualityJudgeCustomTemplates.v1'
+
+export function loadCustomQualityTemplates(): QualityJudgePresetTemplate[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TPL_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((x): x is QualityJudgePresetTemplate => Boolean(x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string'))
+      .map((x) => ({ ...x, custom: true }))
+  } catch {
+    return []
+  }
+}
+
+export function saveCustomQualityTemplates(list: QualityJudgePresetTemplate[]): void {
+  try {
+    localStorage.setItem(CUSTOM_TPL_KEY, JSON.stringify(list))
+  } catch {
+    /* ignore */
+  }
 }
 
 /**

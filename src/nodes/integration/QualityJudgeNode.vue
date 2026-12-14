@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import {
+  BookmarkPlus,
   Bot,
   Check,
   ChevronDown,
@@ -36,7 +37,9 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import {
+  loadCustomQualityTemplates,
   QUALITY_JUDGE_PRESET_TEMPLATES,
+  saveCustomQualityTemplates,
   type QualityJudgePresetTemplate,
 } from '@/data/qualityJudgeTemplates'
 import type { GraphNodeData } from '@/types/graph'
@@ -522,6 +525,15 @@ function ruleShortTag(row: FlatCriterionRow): string {
   return `${row.item.maxScore}分 ≥${row.item.minScore}`
 }
 
+const customTemplates = ref<QualityJudgePresetTemplate[]>(loadCustomQualityTemplates())
+const saveTplOpen = ref(false)
+const newTplName = ref('')
+
+const allTemplates = computed<QualityJudgePresetTemplate[]>(() => [
+  ...customTemplates.value,
+  ...QUALITY_JUDGE_PRESET_TEMPLATES,
+])
+
 function applyPresetTemplate(tpl: QualityJudgePresetTemplate) {
   if (localCriteria.value.length > 0) {
     pushUndoSnapshot(`已套用模板「${tpl.name}」`, localCriteria.value)
@@ -531,6 +543,40 @@ function applyPresetTemplate(tpl: QualityJudgePresetTemplate) {
   commitCriteria(cloned, true)
   expandedId.value = null
   toast.push('success', `已套用质检模板「${tpl.name}」`)
+}
+
+function handleSaveAsTemplate() {
+  const name = newTplName.value.trim()
+  if (!name) {
+    toast.push('warning', '请输入模板名称')
+    return
+  }
+  if (localCriteria.value.length === 0) {
+    toast.push('warning', '当前没有可保存的评分项')
+    return
+  }
+  const tpl: QualityJudgePresetTemplate = {
+    id: `custom-${Date.now().toString(36)}`,
+    name,
+    tag: `自定义 · ${leafRows.value.length}项`,
+    description: localCriteria.value.map((c) => c.label).join(' / '),
+    passThreshold: passThreshold.value,
+    criteria: JSON.parse(JSON.stringify(localCriteria.value)) as QualityCriterionItem[],
+    custom: true,
+  }
+  const next = [tpl, ...customTemplates.value.filter((t) => t.name !== name)]
+  customTemplates.value = next
+  saveCustomQualityTemplates(next)
+  newTplName.value = ''
+  saveTplOpen.value = false
+  toast.push('success', `已保存模板「${name}」`)
+}
+
+function removeCustomTemplate(id: string) {
+  const next = customTemplates.value.filter((t) => t.id !== id)
+  customTemplates.value = next
+  saveCustomQualityTemplates(next)
+  toast.push('info', '已删除自定义模板')
 }
 
 /* ---------- AI 一键生成评分项树（支持撤销） ---------- */
@@ -752,16 +798,27 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
         <template #overlay>
           <a-menu>
             <a-menu-item
-              v-for="tpl in QUALITY_JUDGE_PRESET_TEMPLATES"
+              v-for="tpl in allTemplates"
               :key="tpl.id"
               @click="applyPresetTemplate(tpl)"
             >
               <div class="flex flex-col gap-0.5 py-0.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[12px] font-medium">{{ tpl.name }}</span>
-                  <span class="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] text-accent-hi">
-                    {{ tpl.tag }}
-                  </span>
+                  <div class="flex items-center gap-1">
+                    <span class="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] text-accent-hi">
+                      {{ tpl.tag }}
+                    </span>
+                    <button
+                      v-if="tpl.custom"
+                      type="button"
+                      class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-danger/15 hover:text-danger"
+                      title="删除自定义模板"
+                      @click.stop="removeCustomTemplate(tpl.id)"
+                    >
+                      <Trash2 :size="11" />
+                    </button>
+                  </div>
                 </div>
                 <span class="max-w-[240px] truncate text-[10px] text-ui-400">
                   {{ tpl.description }}
@@ -1241,8 +1298,8 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           </div>
         </div>
 
-        <!-- 底部操作行：新增顶层评分项 + 综合判定规则 -->
-        <div class="flex shrink-0 items-center justify-between gap-2 pt-0.5">
+        <!-- 底部操作行：新增顶层评分项 + 保存为模板 + 综合判定规则 -->
+        <div class="flex shrink-0 items-center justify-between gap-1.5 pt-0.5">
           <a-button size="small" type="dashed" class="shrink-0" @click="addTopCriterion">
             <template #icon>
               <span class="inline-flex items-center justify-center"><Plus :size="11" /></span>
@@ -1250,24 +1307,55 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
             添加评分项 ({{ leafRows.length }})
           </a-button>
 
-          <div
-            v-if="!isSingleChoiceMode"
-            class="flex shrink-0 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300"
-            title="判定顺序：先满足全部必过项，再要求树形加权综合分达到此及格线"
-          >
-            <span class="text-ui-400">必过 + ≥</span>
-            <a-input-number
-              v-model:value="passThreshold"
+          <div class="flex shrink-0 items-center gap-1.5">
+            <!-- 必过左边：保存为模板按钮 -->
+            <a-button
               size="small"
-              :min="0"
-              :max="100"
-              :step="5"
-              :controls="false"
-              :style="{ width: '48px' }"
-              class="text-center"
-            />
-            <span class="text-ui-400">%</span>
+              type="text"
+              class="flex shrink-0 items-center justify-center gap-1 px-1.5 text-[10.5px] text-ui-300 hover:text-ui-100"
+              @click="saveTplOpen = !saveTplOpen"
+            >
+              <template #icon>
+                <span class="inline-flex items-center justify-center"><BookmarkPlus :size="11" /></span>
+              </template>
+              保存为模板
+            </a-button>
+
+            <div
+              v-if="!isSingleChoiceMode"
+              class="flex shrink-0 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300"
+              title="判定顺序：先满足全部必过项，再要求树形加权综合分达到此及格线"
+            >
+              <span class="text-ui-400">必过 + ≥</span>
+              <a-input-number
+                v-model:value="passThreshold"
+                size="small"
+                :min="0"
+                :max="100"
+                :step="5"
+                :controls="false"
+                :style="{ width: '48px' }"
+                class="text-center"
+              />
+              <span class="text-ui-400">%</span>
+            </div>
           </div>
+        </div>
+
+        <!-- 行内保存为模板输入条（零弹窗） -->
+        <div
+          v-if="saveTplOpen"
+          class="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent/10 p-1.5"
+        >
+          <a-input
+            v-model:value="newTplName"
+            size="small"
+            class="min-w-0 flex-1"
+            placeholder="输入模板名称，回车保存"
+            @press-enter="handleSaveAsTemplate"
+          />
+          <a-button size="small" type="primary" @click="handleSaveAsTemplate">保存</a-button>
+          <a-button size="small" type="text" @click="saveTplOpen = false">取消</a-button>
         </div>
 
         <!-- 运行中实时进度反馈 -->
