@@ -168,7 +168,7 @@ export function createDefaultDirectorTimeline(): DirectorTimelineData {
         targetCellId: 'overview',
         panX: 0,
         panY: 0,
-        userScale: 0.72,
+        userScale: 1.0,
         tiltX: 28,
         tiltY: 0,
       },
@@ -592,18 +592,18 @@ export function evaluateDirectorFrameAt(
   const camMoves = activeClips.filter((c) => getClipActionType(c) === 'camera')
   let panX = 0
   let panY = 0
-  let userScale = 0.72
+  let userScale = 1.0
   let tiltX = 28
   let tiltY = 0
   let focusCellId: string | null = null
   let cameraTransition: DirectorCameraTransition | null = null
 
   if (camMoves.length > 0) {
-    // 初始基准状态 = 第一段运镜（若第一段从 0ms 开始则直接定位，否则以默认全景为起点）
+    // 初始基准状态 = 默认全景视角（100% 缩放）
     let curState = {
       panX: 0,
       panY: 0,
-      userScale: 0.72,
+      userScale: 1.0,
       tiltX: 28,
       tiltY: 0,
       focusCellId: null as string | null,
@@ -627,16 +627,13 @@ export function evaluateDirectorFrameAt(
       }
 
       if (timeMs < clip.startMs) {
-        // 还没到这个运镜块，保持上一状态
-        if (i === 0) {
-          curState = targetState
-        }
+        // 还没到这个运镜块，保持上一状态（首段之前保持默认全景视角，不提前跳变）
         break
       }
 
       const endMs = clip.startMs + Math.max(0, clip.durationMs)
-      if (i === 0 && clip.startMs === 0) {
-        // 位于 0ms 的首段运镜：直接以它为初始定格状态（或后续块再过渡）
+      if (i === 0 && clip.startMs === 0 && clip.targetCellId === 'overview') {
+        // 位于 0ms 的全景开场块：直接以它为初始定格状态
         curState = targetState
         continue
       }
