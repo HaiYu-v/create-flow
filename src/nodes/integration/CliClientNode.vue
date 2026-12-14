@@ -1,20 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, Copy, MessageSquare, RefreshCw, Send, Square, Terminal, Trash2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Check, Copy, Send, Settings2, Square, Terminal, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import {
-  detectLocalClis,
-  fetchCliSessions,
-  sendCliMessageStream,
-  type CliSessionInfo,
-  type DetectedCli,
-} from '@/services/cloudApi'
+import CliConfigFields from '@/components/settings/CliConfigFields.vue'
+import { sendCliMessageStream } from '@/services/cloudApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
-import type { CliConfig, CliSessionMode, CliToolId } from '@/types/model'
+import type { CliConfig } from '@/types/model'
 
 interface CliChatItem {
   id: string
@@ -23,17 +18,6 @@ interface CliChatItem {
   cliLabel?: string
   at: number
 }
-
-interface CliOptionItem {
-  value: string
-  label: string
-  group: string
-  fromSettings: boolean
-  cli: CliConfig
-  available?: boolean
-}
-
-type NodeSessionMode = 'inherit' | CliSessionMode
 
 const props = defineProps<{
   id: string
@@ -46,207 +30,76 @@ const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const detected = ref<DetectedCli[]>([])
-const detecting = ref(false)
-const cliSessions = ref<CliSessionInfo[]>([])
-const loadingSessions = ref(false)
+const configOpen = ref(false)
 const sending = ref(false)
 const streamingText = ref('')
 const copiedId = ref<string | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 let abortCtrl: AbortController | null = null
 
-const CLI_TOOL_GROUP_LABELS: Record<CliToolId, string> = {
-  agy: 'Antigravity CLI',
-  codex: 'Codex CLI',
-  dsh: 'DSH CLI',
-  custom: '自定义 CLI',
-}
-
-const PRESET_TOOLS: Array<{ tool: CliToolId; label: string; command: string }> = [
-  { tool: 'agy', label: 'Antigravity (agy)', command: 'agy' },
-  { tool: 'codex', label: 'Codex (codex)', command: 'codex' },
-  { tool: 'dsh', label: 'DSH (dsh)', command: 'dsh' },
-]
-
-const configuredOptions = computed<CliOptionItem[]>(() =>
-  models.providers
-    .filter((p) => p.protocol === 'local-cli' && p.cli)
-    .map((p) => {
-      const cli = p.cli!
-      const baseName = p.name || cli.command || cli.tool
-      const modelSuffix = cli.model?.trim() ? ` · ${cli.model.trim()}` : ''
-      return {
-        value: `provider:${p.id}`,
-        label: `${baseName}${modelSuffix}`,
-        group: CLI_TOOL_GROUP_LABELS[cli.tool] || '本地 CLI',
-        fromSettings: true,
-        cli: { ...cli },
-      }
-    }),
-)
-
-const presetOptions = computed<CliOptionItem[]>(() =>
-  PRESET_TOOLS.map((preset) => {
-    const hit = detected.value.find((d) => d.tool === preset.tool)
-    return {
-      value: `preset:${preset.tool}`,
-      label: hit?.available ? `${preset.label} · 已安装` : preset.label,
-      group: '未配置 · 本机检测',
-      fromSettings: false,
-      available: hit?.available,
-      cli: {
-        tool: preset.tool,
-        command: preset.command,
-        model: '',
-        sessionMode: 'new',
-        sessionId: '',
-        extraArgs: '',
-        cwd: '',
-      },
-    }
-  }),
-)
-
-const allOptions = computed<CliOptionItem[]>(() => [
-  ...configuredOptions.value,
-  ...presetOptions.value,
-])
-
-const selectGroups = computed(() => {
-  const groups: Array<{ label: string; options: Array<{ label: string; value: string }> }> = []
-  const byGroup = new Map<string, Array<{ label: string; value: string }>>()
-  for (const o of configuredOptions.value) {
-    const list = byGroup.get(o.group) ?? []
-    list.push({ label: o.label, value: o.value })
-    byGroup.set(o.group, list)
-  }
-  for (const [label, options] of byGroup.entries()) {
-    groups.push({ label: `${label}（模型设置）`, options })
-  }
-  if (configuredOptions.value.length === 0) {
-    groups.push({
-      label: '本机 CLI',
-      options: presetOptions.value.map((o) => ({ label: o.label, value: o.value })),
-    })
-  } else {
-    const configuredTools = new Set(configuredOptions.value.map((o) => o.cli.tool))
-    const unconfiguredPresets = presetOptions.value.filter((o) => !configuredTools.has(o.cli.tool))
-    if (unconfiguredPresets.length > 0) {
-      groups.push({
-        label: '本机其他 CLI',
-        options: unconfiguredPresets.map((o) => ({ label: o.label, value: o.value })),
-      })
-    }
-  }
-  return groups
-})
-
-const cliId = computed({
-  get: () => String(props.data.widgets.cliId ?? ''),
-  set: (v: string) => {
-    const prevTool = selectedOption.value?.cli.tool
-    graph.updateWidget(props.id, 'cliId', v)
-    const found = allOptions.value.find((o) => o.value === v)
-    if (found) {
-      if (found.fromSettings) {
-        graph.updateWidget(props.id, 'sessionMode', 'inherit')
-        graph.updateWidget(props.id, 'sessionId', '')
-      } else {
-        if (sessionMode.value === 'inherit') {
-          graph.updateWidget(props.id, 'sessionMode', 'new')
-        }
-        if (prevTool && prevTool !== found.cli.tool) {
-          graph.updateWidget(props.id, 'sessionId', '')
-        }
-      }
-      syncCliConfigWidget(v)
-      if (found.cli.tool !== 'custom' && sessionMode.value === 'specific') {
-        void loadSessions(found.cli.tool, true)
-      }
-    }
-  },
-})
-
-const sessionModeOptions = computed<Array<{ value: NodeSessionMode; label: string }>>(() => {
-  const opt = selectedOption.value
-  const base: Array<{ value: NodeSessionMode; label: string }> = [
-    { value: 'new', label: '新建会话' },
-    { value: 'continue', label: '继续最近' },
-    { value: 'specific', label: '指定会话' },
-  ]
-  if (opt?.fromSettings) {
-    const modeText =
-      opt.cli.sessionMode === 'continue'
-        ? '继续最近'
-        : opt.cli.sessionMode === 'specific'
-          ? '指定会话'
-          : '新建会话'
-    return [{ value: 'inherit', label: `沿用设置（${modeText}）` }, ...base]
-  }
-  return base
-})
-
-const sessionMode = computed<NodeSessionMode>({
-  get: () => {
-    const raw = String(props.data.widgets.sessionMode ?? 'inherit')
-    if (raw === 'inherit') {
-      return selectedOption.value?.fromSettings ? 'inherit' : 'new'
-    }
-    return raw === 'continue' || raw === 'specific' ? raw : 'new'
-  },
-  set: (v: NodeSessionMode) => {
-    graph.updateWidget(props.id, 'sessionMode', v)
-    syncCliConfigWidget(cliId.value)
-    if (v === 'specific' && selectedOption.value && selectedOption.value.cli.tool !== 'custom') {
-      void loadSessions(selectedOption.value.cli.tool, true)
-    }
-  },
-})
-
-const sessionId = computed({
-  get: () => String(props.data.widgets.sessionId ?? ''),
-  set: (v: string) => {
-    graph.updateWidget(props.id, 'sessionId', v ?? '')
-    syncCliConfigWidget(cliId.value)
-  },
-})
-
-const selectedOption = computed<CliOptionItem | null>(() => {
-  const id = cliId.value
-  if (!id) return null
-  return allOptions.value.find((o) => o.value === id) ?? null
-})
-
-const effectiveCli = computed<CliConfig | null>(() => {
-  const opt = selectedOption.value
-  if (!opt) return null
-  if (sessionMode.value === 'inherit' && opt.fromSettings) {
-    return { ...opt.cli }
-  }
-  const mode: CliSessionMode = sessionMode.value === 'inherit' ? 'new' : sessionMode.value
+function createDefaultCli(): CliConfig {
+  const firstSaved = models.providers.find((p) => p.protocol === 'local-cli' && p.cli)?.cli
+  if (firstSaved) return { ...firstSaved }
   return {
-    ...opt.cli,
-    sessionMode: mode,
-    sessionId: mode === 'specific' ? sessionId.value.trim() : '',
+    tool: 'agy',
+    command: 'agy',
+    model: '',
+    sessionMode: 'new',
+    sessionId: '',
+    extraArgs: '',
+    cwd: '',
   }
-})
-
-function formatSessionDate(ts: number): string {
-  const d = new Date(ts)
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
 }
 
-const sessionSelectOptions = computed(() =>
-  cliSessions.value.map((s) => ({
-    value: s.id,
-    label: `${s.title} (${formatSessionDate(s.updatedAt)})`,
-  })),
+function parseStoredCli(): CliConfig {
+  const raw = String(props.data.widgets.cliConfigJson ?? '').trim()
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<CliConfig>
+      if (parsed && typeof parsed === 'object' && parsed.tool) {
+        return {
+          tool: parsed.tool,
+          command: parsed.command ?? (parsed.tool === 'custom' ? '' : parsed.tool),
+          model: parsed.model ?? '',
+          sessionMode: parsed.sessionMode ?? 'new',
+          sessionId: parsed.sessionId ?? '',
+          extraArgs: parsed.extraArgs ?? '',
+          cwd: parsed.cwd ?? '',
+        }
+      }
+    } catch {
+      /* fallback to default */
+    }
+  }
+  return createDefaultCli()
+}
+
+const cliConfig = reactive<CliConfig>(parseStoredCli())
+
+const savedCliProviders = computed(() =>
+  models.providers.filter((p) => p.protocol === 'local-cli' && p.cli),
 )
+
+const cliSummary = computed(() => {
+  const cmd = cliConfig.command.trim() || cliConfig.tool
+  const modeText =
+    cliConfig.sessionMode === 'continue'
+      ? '继续最近'
+      : cliConfig.sessionMode === 'specific'
+        ? cliConfig.sessionId.trim()
+          ? `会话 ${cliConfig.sessionId.trim().slice(0, 8)}`
+          : '指定会话'
+        : '新建会话'
+  return cliConfig.model?.trim()
+    ? `${cmd} · ${cliConfig.model.trim()} · ${modeText}`
+    : `${cmd} · ${modeText}`
+})
+
+function applySavedProvider(providerId: string) {
+  const found = savedCliProviders.value.find((p) => p.id === providerId)
+  if (!found?.cli) return
+  Object.assign(cliConfig, { ...found.cli })
+}
 
 const messageInput = computed({
   get: () => String(props.data.widgets.message ?? ''),
@@ -278,23 +131,7 @@ function loadMessagesFromWidget() {
 }
 
 function saveMessagesToWidget() {
-  const trimmed = messages.value.slice(-40)
-  graph.updateWidget(props.id, 'messagesJson', JSON.stringify(trimmed))
-}
-
-function syncCliConfigWidget(targetId: string) {
-  const found = allOptions.value.find((o) => o.value === targetId)
-  if (!found) return
-  const mode = sessionMode.value
-  const cfg: CliConfig =
-    mode === 'inherit' && found.fromSettings
-      ? { ...found.cli }
-      : {
-          ...found.cli,
-          sessionMode: mode === 'inherit' ? 'new' : mode,
-          sessionId: mode === 'specific' ? sessionId.value.trim() : '',
-        }
-  graph.updateWidget(props.id, 'cliConfigJson', JSON.stringify(cfg))
+  graph.updateWidget(props.id, 'messagesJson', JSON.stringify(messages.value.slice(-40)))
 }
 
 function syncResponseToOutput(text: string) {
@@ -313,62 +150,6 @@ async function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-async function loadSessions(tool: CliToolId, silent = true) {
-  if (tool === 'custom') {
-    cliSessions.value = []
-    return
-  }
-  loadingSessions.value = true
-  try {
-    cliSessions.value = await fetchCliSessions(settings.normalizedUrl, tool)
-    if (
-      sessionMode.value === 'specific' &&
-      !sessionId.value.trim() &&
-      cliSessions.value.length > 0
-    ) {
-      sessionId.value = cliSessions.value[0].id
-    }
-    if (!silent) {
-      toast.push('success', `已刷新会话（${cliSessions.value.length} 个）`)
-    }
-  } catch {
-    if (!silent) {
-      toast.push('error', '读取会话列表失败')
-    }
-  } finally {
-    loadingSessions.value = false
-  }
-}
-
-async function refreshClis(silent = true) {
-  detecting.value = true
-  try {
-    detected.value = await detectLocalClis(settings.normalizedUrl)
-    if (!cliId.value) {
-      const firstConfigured = configuredOptions.value[0]
-      const firstInstalled = presetOptions.value.find((o) => o.available)
-      const fallback = firstConfigured ?? firstInstalled ?? presetOptions.value[0]
-      if (fallback) {
-        cliId.value = fallback.value
-      }
-    } else {
-      syncCliConfigWidget(cliId.value)
-    }
-    if (sessionMode.value === 'specific' && selectedOption.value && selectedOption.value.cli.tool !== 'custom') {
-      void loadSessions(selectedOption.value.cli.tool, true)
-    }
-    if (!silent) {
-      toast.push('success', '已刷新本机 CLI 列表')
-    }
-  } catch {
-    if (!silent) {
-      toast.push('error', '检测本机 CLI 失败')
-    }
-  } finally {
-    detecting.value = false
-  }
-}
-
 async function sendMessage() {
   if (sending.value) return
   const prompt = messageInput.value.trim()
@@ -376,24 +157,23 @@ async function sendMessage() {
     toast.push('info', '请输入要发送的消息')
     return
   }
-  const opt = selectedOption.value
-  const cli = effectiveCli.value
-  if (!opt || !cli) {
-    toast.push('info', '请先选择 CLI')
+  if (!cliConfig.command.trim() && cliConfig.tool === 'custom') {
+    toast.push('info', '请先配置 CLI 命令')
+    configOpen.value = true
     return
   }
-  if (cli.sessionMode === 'specific' && !cli.sessionId.trim()) {
+  if (cliConfig.sessionMode === 'specific' && !cliConfig.sessionId.trim()) {
     toast.push('info', '请先选择要使用的会话')
+    configOpen.value = true
     return
   }
 
-  const userItem: CliChatItem = {
+  messages.value.push({
     id: `u-${Date.now()}`,
     role: 'user',
     text: prompt,
     at: Date.now(),
-  }
-  messages.value.push(userItem)
+  })
   saveMessagesToWidget()
   messageInput.value = ''
   streamingText.value = ''
@@ -405,7 +185,7 @@ async function sendMessage() {
     const res = await sendCliMessageStream(
       settings.normalizedUrl,
       {
-        cli,
+        cli: { ...cliConfig },
         prompt,
       },
       {
@@ -421,13 +201,11 @@ async function sendMessage() {
       id: `a-${Date.now()}`,
       role: 'assistant',
       text: replyText || '（无文本返回）',
-      cliLabel: opt.label.replace(/\s*·\s*已安装$/, ''),
+      cliLabel: res.commandLabel || cliConfig.command || cliConfig.tool,
       at: Date.now(),
     })
     saveMessagesToWidget()
-    if (replyText) {
-      syncResponseToOutput(replyText)
-    }
+    if (replyText) syncResponseToOutput(replyText)
   } catch (err) {
     if (abortCtrl?.signal.aborted) {
       if (streamingText.value.trim()) {
@@ -436,7 +214,7 @@ async function sendMessage() {
           id: `a-${Date.now()}`,
           role: 'assistant',
           text: `${partial}\n\n（已停止接收）`,
-          cliLabel: opt.label.replace(/\s*·\s*已安装$/, ''),
+          cliLabel: cliConfig.command || cliConfig.tool,
           at: Date.now(),
         })
         saveMessagesToWidget()
@@ -489,21 +267,15 @@ function onTextareaKeydown(e: KeyboardEvent) {
   }
 }
 
-function filterSessionOption(input: string, option?: { label?: string; value?: string }) {
-  const q = input.trim().toLowerCase()
-  if (!q) return true
-  return (
-    String(option?.label ?? '').toLowerCase().includes(q) ||
-    String(option?.value ?? '').toLowerCase().includes(q)
-  )
-}
-
 watch(
-  () => configuredOptions.value,
+  cliConfig,
   () => {
-    if (cliId.value) syncCliConfigWidget(cliId.value)
+    const serialized = JSON.stringify({ ...cliConfig })
+    if (props.data.widgets.cliConfigJson !== serialized) {
+      graph.updateWidget(props.id, 'cliConfigJson', serialized)
+    }
   },
-  { deep: true },
+  { deep: true, immediate: true },
 )
 
 watch(
@@ -529,7 +301,7 @@ watch(
       id: `w-${Date.now()}`,
       role: 'assistant',
       text: clean,
-      cliLabel: selectedOption.value?.label.replace(/\s*·\s*已安装$/, ''),
+      cliLabel: cliConfig.command || cliConfig.tool,
       at: Date.now(),
     })
     saveMessagesToWidget()
@@ -539,7 +311,6 @@ watch(
 
 onMounted(() => {
   loadMessagesFromWidget()
-  void refreshClis(true)
   void scrollToBottom()
 })
 
@@ -552,36 +323,54 @@ onBeforeUnmount(() => {
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <div class="nodrag nopan mt-2 flex h-full min-h-[260px] flex-col gap-2" @mousedown.stop>
-        <!-- 顶部：CLI 选择器 -->
+      <div class="nodrag nopan mt-2 flex h-full min-h-[250px] flex-col gap-2" @mousedown.stop>
+        <!-- 顶部：CLI 配置摘要与复用配置弹窗 -->
         <div class="flex items-center gap-1.5">
-          <div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--overlay-faint)] text-emerald-300">
-            <Terminal :size="12" />
-          </div>
-          <a-select
-            v-model:value="cliId"
-            size="small"
-            class="min-w-0 flex-1"
-            placeholder="选择 CLI"
-            :options="selectGroups"
-            :loading="detecting"
+          <a-popover
+            v-model:open="configOpen"
+            trigger="click"
+            placement="bottomLeft"
             :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
-          />
-          <a-tooltip title="刷新 CLI 列表">
-            <a-button
-              size="small"
-              type="text"
-              class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
-              :loading="detecting"
-              @click="refreshClis(false)"
+          >
+            <template #content>
+              <div class="nodrag nopan w-[340px] space-y-2.5" @mousedown.stop @wheel.stop>
+                <!-- 快速载入模型设置中已保存的 CLI -->
+                <div v-if="savedCliProviders.length > 0" class="flex items-center gap-1.5">
+                  <span class="shrink-0 text-[10px] text-ui-400">载入预设</span>
+                  <a-select
+                    size="small"
+                    class="min-w-0 flex-1"
+                    placeholder="从模型设置导入 CLI 配置…"
+                    :value="undefined"
+                    :options="savedCliProviders.map((p) => ({ value: p.id, label: p.name }))"
+                    :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+                    @select="(val: string) => applySavedProvider(val)"
+                  />
+                </div>
+                <!-- 复用模型设置的 CLI 配置表单组件 -->
+                <CliConfigFields
+                  :cli="cliConfig"
+                  :show-name="false"
+                  :show-hint="false"
+                />
+              </div>
+            </template>
+
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-hover)]"
+              :title="cliSummary"
             >
-              <template #icon>
-                <span class="flex items-center justify-center">
-                  <RefreshCw :size="12" />
-                </span>
-              </template>
-            </a-button>
-          </a-tooltip>
+              <span class="flex shrink-0 items-center justify-center text-emerald-300">
+                <Terminal :size="12" />
+              </span>
+              <span class="min-w-0 flex-1 truncate">{{ cliSummary }}</span>
+              <span class="flex shrink-0 items-center justify-center text-ui-400">
+                <Settings2 :size="12" />
+              </span>
+            </button>
+          </a-popover>
+
           <a-tooltip v-if="messages.length > 0" title="清空记录">
             <a-button
               size="small"
@@ -599,69 +388,17 @@ onBeforeUnmount(() => {
           </a-tooltip>
         </div>
 
-        <!-- 会话选择区 -->
-        <div v-if="selectedOption" class="flex items-center gap-1.5">
-          <div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--overlay-faint)] text-ui-400">
-            <MessageSquare :size="12" />
-          </div>
-          <a-select
-            v-model:value="sessionMode"
-            size="small"
-            class="shrink-0"
-            :class="sessionMode === 'specific' ? 'w-[88px]' : 'flex-1'"
-            :options="sessionModeOptions"
-            :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
-          />
-          <template v-if="sessionMode === 'specific'">
-            <a-select
-              v-if="selectedOption.cli.tool !== 'custom'"
-              v-model:value="sessionId"
-              size="small"
-              show-search
-              :filter-option="filterSessionOption"
-              class="min-w-0 flex-1"
-              placeholder="选择会话"
-              :options="sessionSelectOptions"
-              :loading="loadingSessions"
-              :not-found-content="loadingSessions ? '加载中…' : '暂无历史会话'"
-              :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
-            />
-            <a-input
-              v-else
-              v-model:value="sessionId"
-              size="small"
-              class="mono min-w-0 flex-1"
-              placeholder="输入会话 ID"
-            />
-            <a-tooltip v-if="selectedOption.cli.tool !== 'custom'" title="刷新会话列表">
-              <a-button
-                size="small"
-                type="text"
-                class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
-                :loading="loadingSessions"
-                @click="loadSessions(selectedOption.cli.tool, false)"
-              >
-                <template #icon>
-                  <span class="flex items-center justify-center">
-                    <RefreshCw :size="11" />
-                  </span>
-                </template>
-              </a-button>
-            </a-tooltip>
-          </template>
-        </div>
-
         <!-- 中部：消息与返回值列表 -->
         <div
           ref="listRef"
-          class="flex min-h-[124px] flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2"
+          class="flex min-h-[130px] flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2"
           @wheel.stop
         >
           <div
             v-if="messages.length === 0 && !sending"
             class="flex flex-1 items-center justify-center text-[11px] text-ui-500"
           >
-            选择 CLI 与会话后发送消息，返回值将显示在此
+            点击上方配置 CLI，发送消息查看返回
           </div>
 
           <div
@@ -741,7 +478,7 @@ onBeforeUnmount(() => {
             type="primary"
             class="flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5"
             :loading="sending"
-            :disabled="!messageInput.trim() || !selectedOption"
+            :disabled="!messageInput.trim()"
             @click="sendMessage"
           >
             <span class="flex items-center justify-center">

@@ -10,12 +10,24 @@ import {
   type DetectedCli,
 } from '@/services/cloudApi'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import type { CliSessionMode, CliToolId, ModelProvider } from '@/types/model'
+import type { CliConfig, CliSessionMode, CliToolId, ModelProvider } from '@/types/model'
 
-const props = defineProps<{
-  draft: ModelProvider
-  errors: Record<string, string>
-}>()
+const props = withDefaults(
+  defineProps<{
+    draft?: ModelProvider
+    cli?: CliConfig
+    errors?: Record<string, string>
+    showName?: boolean
+    showHint?: boolean
+  }>(),
+  {
+    errors: () => ({}),
+    showName: true,
+    showHint: true,
+  },
+)
+
+const activeCli = computed<CliConfig | null>(() => props.cli ?? props.draft?.cli ?? null)
 
 const settings = useSettingsStore()
 
@@ -50,9 +62,13 @@ const SESSION_MODES: Array<{ id: CliSessionMode; label: string }> = [
   { id: 'specific', label: '指定会话' },
 ]
 
-function ensureCli() {
-  if (!props.draft.cli) {
-    props.draft.cli = {
+function ensureCli(): CliConfig {
+  if (props.cli) {
+    if (props.cli.model === undefined) props.cli.model = ''
+    return props.cli
+  }
+  if (!props.draft!.cli) {
+    props.draft!.cli = {
       tool: 'agy',
       command: 'agy',
       model: '',
@@ -61,10 +77,10 @@ function ensureCli() {
       extraArgs: '',
       cwd: '',
     }
-  } else if (props.draft.cli.model === undefined) {
-    props.draft.cli.model = ''
+  } else if (props.draft!.cli.model === undefined) {
+    props.draft!.cli.model = ''
   }
-  return props.draft.cli
+  return props.draft!.cli
 }
 
 function isAvailable(tool: CliToolId): boolean | null {
@@ -79,12 +95,14 @@ function selectTool(tool: CliToolId) {
   cli.tool = tool
   if (preset && tool !== 'custom') {
     cli.command = preset.command
-    if (!props.draft.name || TOOL_PRESETS.some((p) => p.displayName === props.draft.name)) {
-      props.draft.name = preset.displayName
-    }
-    if (props.draft.models[0]) {
-      props.draft.models[0].id = `cli:${props.draft.id}`
-      props.draft.models[0].name = preset.displayName
+    if (props.draft) {
+      if (!props.draft.name || TOOL_PRESETS.some((p) => p.displayName === props.draft!.name)) {
+        props.draft.name = preset.displayName
+      }
+      if (props.draft.models[0]) {
+        props.draft.models[0].id = `cli:${props.draft.id}`
+        props.draft.models[0].name = preset.displayName
+      }
     }
   }
   cli.model = ''
@@ -132,18 +150,29 @@ function formatDate(ts: number): string {
 }
 
 onMounted(async () => {
-  ensureCli()
+  const cli = ensureCli()
   detected.value = await detectLocalClis(settings.normalizedUrl)
   void loadModels()
-  if (props.draft.cli?.sessionMode === 'specific') {
+  if (cli.sessionMode === 'specific') {
     void loadSessions()
   }
 })
 
 watch(
-  () => props.draft.cli?.sessionMode,
+  () => activeCli.value?.sessionMode,
   (mode) => {
     if (mode === 'specific') {
+      void loadSessions()
+    }
+  },
+)
+
+watch(
+  () => activeCli.value?.tool,
+  (tool, prev) => {
+    if (!tool || tool === prev) return
+    void loadModels()
+    if (activeCli.value?.sessionMode === 'specific') {
       void loadSessions()
     }
   },
@@ -151,7 +180,7 @@ watch(
 </script>
 
 <template>
-  <div v-if="draft.cli" class="space-y-2.5">
+  <div v-if="activeCli" class="space-y-2.5">
     <div>
       <span class="label-cap mb-1 block">选择本地 CLI 工具</span>
       <div class="grid grid-cols-2 gap-1.5">
@@ -161,7 +190,7 @@ watch(
           type="button"
           class="flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition"
           :class="
-            draft.cli.tool === preset.tool
+            activeCli.tool === preset.tool
               ? 'border-accent/60 bg-accent/10 text-ui-100'
               : 'border-line bg-ui-950/60 text-ui-300 hover:border-line-strong'
           "
@@ -187,8 +216,8 @@ watch(
       </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-2">
-      <label class="block">
+    <div :class="showName && draft ? 'grid grid-cols-2 gap-2' : ''">
+      <label v-if="showName && draft" class="block">
         <span class="label-cap mb-1 block">显示名称</span>
         <input
           v-model="draft.name"
@@ -202,7 +231,7 @@ watch(
       <label class="block">
         <span class="label-cap mb-1 block">执行命令 / 路径</span>
         <input
-          v-model="draft.cli.command"
+          v-model="activeCli.command"
           class="field mono h-7 w-full text-[10.5px]"
           placeholder="agy / codex / dsh"
           spellcheck="false"
@@ -217,7 +246,7 @@ watch(
       <div class="flex items-center justify-between">
         <span class="label-cap">选择模型</span>
         <button
-          v-if="draft.cli.tool !== 'custom'"
+          v-if="activeCli.tool !== 'custom'"
           type="button"
           class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100"
           @click="loadModels"
@@ -229,7 +258,7 @@ watch(
 
       <select
         v-if="cliModels.length > 0"
-        v-model="draft.cli.model"
+        v-model="activeCli.model"
         class="field h-7 w-full text-[10.5px]"
       >
         <option value="">使用 CLI 默认模型</option>
@@ -248,12 +277,12 @@ watch(
       </select>
 
       <input
-        v-model="draft.cli.model"
+        v-model="activeCli.model"
         class="field mono h-7 w-full text-[10px]"
         :placeholder="
           loadingModels
             ? '正在获取 CLI 模型列表…'
-            : draft.cli.tool === 'custom'
+            : activeCli.tool === 'custom'
               ? '模型 ID（可在附加参数中用 {model} 引用）'
               : '留空使用 CLI 默认模型，或手动输入模型 ID'
         "
@@ -270,18 +299,18 @@ watch(
           type="button"
           class="h-6 rounded-md text-[10.5px] transition"
           :class="
-            draft.cli.sessionMode === m.id
+            activeCli.sessionMode === m.id
               ? 'bg-ui-750 text-ui-100'
               : 'text-ui-400 hover:text-ui-200'
           "
-          @click="draft.cli.sessionMode = m.id"
+          @click="activeCli.sessionMode = m.id"
         >
           {{ m.label }}
         </button>
       </div>
     </div>
 
-    <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
+    <div v-if="activeCli.sessionMode === 'specific'" class="space-y-1.5">
       <div class="flex items-center justify-between">
         <span class="label-cap">选择会话</span>
         <button
@@ -296,7 +325,7 @@ watch(
 
       <select
         v-if="sessions.length > 0"
-        v-model="draft.cli.sessionId"
+        v-model="activeCli.sessionId"
         class="field h-7 w-full text-[10.5px]"
       >
         <option v-for="s in sessions" :key="s.id" :value="s.id">
@@ -305,7 +334,7 @@ watch(
       </select>
 
       <input
-        v-model="draft.cli.sessionId"
+        v-model="activeCli.sessionId"
         class="field mono h-7 w-full text-[10px]"
         placeholder="或手动输入会话 ID（UUID）"
         spellcheck="false"
@@ -316,7 +345,7 @@ watch(
       <label class="block">
         <span class="label-cap mb-1 block">附加参数（可选）</span>
         <input
-          v-model="draft.cli.extraArgs"
+          v-model="activeCli.extraArgs"
           class="field mono h-7 w-full text-[10px]"
           placeholder="如 --model ..."
           spellcheck="false"
@@ -326,7 +355,7 @@ watch(
       <label class="block">
         <span class="label-cap mb-1 block">工作目录（可选）</span>
         <input
-          v-model="draft.cli.cwd"
+          v-model="activeCli.cwd"
           class="field mono h-7 w-full text-[10px]"
           placeholder="留空则使用当前项目目录"
           spellcheck="false"
@@ -334,7 +363,7 @@ watch(
       </label>
     </div>
 
-    <p class="text-[10px] leading-relaxed text-ui-500">
+    <p v-if="showHint && draft" class="text-[10px] leading-relaxed text-ui-500">
       保存后会以文本模型「{{ draft.models[0]?.name || draft.name || 'CLI' }}」出现在节点的模型下拉框中，执行时直接调用本地 CLI 并把输出流式返回给下游节点。
     </p>
   </div>

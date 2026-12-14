@@ -469,30 +469,13 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
 
       if (src.data.kind === 'cli-client') {
-        const rawCfg = String(src.data.widgets?.cliConfigJson ?? '').trim()
-        const modeRaw = String(src.data.widgets?.sessionMode ?? 'inherit')
-        const sessionId = String(src.data.widgets?.sessionId ?? '').trim()
-        let finalCfgJson = rawCfg
-        if (rawCfg && modeRaw !== 'inherit') {
-          const sessionMode = modeRaw === 'continue' || modeRaw === 'specific' ? modeRaw : 'new'
-          try {
-            const parsed = JSON.parse(rawCfg) as Record<string, unknown>
-            finalCfgJson = JSON.stringify({
-              ...parsed,
-              sessionMode,
-              sessionId: sessionMode === 'specific' ? sessionId : '',
-            })
-          } catch {
-            /* keep raw */
-          }
-        }
         entries.push({
           toolKind: 'cli-client',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          cliConfigJson: finalCfgJson,
+          cliConfigJson: String(src.data.widgets?.cliConfigJson ?? '').trim(),
           messagesJson: String(src.data.widgets?.messagesJson ?? '[]'),
           forwardedInputs: {},
         })
