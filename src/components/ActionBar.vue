@@ -33,7 +33,7 @@ const toast = useToastStore()
 
 const serverOpen = ref(false)
 
-const running = computed(() => task.anyRunning || task.hasActiveGoalSupervisor)
+const running = computed(() => task.anyRunning)
 const canRun = computed(() => Boolean(projects.active) || running.value)
 
 function runTask() {

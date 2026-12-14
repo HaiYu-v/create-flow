@@ -322,7 +322,9 @@ function triggerPatrolCheck(manual = false) {
   const nodes = currentTreeNodes.value
   const isReloadResume = !manual && resumedFromReload.value
   const hasRunningTreeTask = nodes.some(
-    (n) => n.status === 'running' || n.status === 'waiting_children',
+    (n) =>
+      n.toNodeId !== props.id &&
+      (n.status === 'running' || n.status === 'waiting_children'),
   )
   // 热重载恢复时若前端已无运行中节点，不再被任务树里残留的僵尸 running 状态锁死
   if (!manual && (task.anyRunning || (hasRunningTreeTask && !isReloadResume))) {
