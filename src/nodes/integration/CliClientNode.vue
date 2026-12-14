@@ -178,6 +178,11 @@ async function sendMessage() {
   messageInput.value = ''
   streamingText.value = ''
   sending.value = true
+  const selfNode = graph.nodes.find((n) => n.id === props.id)
+  if (selfNode) {
+    selfNode.data.state = 'running'
+    selfNode.data.error = undefined
+  }
   void scrollToBottom()
 
   abortCtrl = new AbortController()
@@ -220,6 +225,7 @@ async function sendMessage() {
         saveMessagesToWidget()
         syncResponseToOutput(partial)
       }
+      if (selfNode) selfNode.data.state = 'idle'
     } else {
       const errMsg = err instanceof Error ? err.message : String(err)
       messages.value.push({
@@ -229,9 +235,13 @@ async function sendMessage() {
         at: Date.now(),
       })
       saveMessagesToWidget()
+      if (selfNode) selfNode.data.state = 'error'
       toast.push('error', '发送失败', errMsg)
     }
   } finally {
+    if (selfNode && selfNode.data.state === 'running') {
+      selfNode.data.state = 'done'
+    }
     sending.value = false
     streamingText.value = ''
     abortCtrl = null

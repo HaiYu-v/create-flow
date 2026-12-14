@@ -271,14 +271,21 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
       execute: async ({ command, cwd, summary }) => {
         const label = summary?.trim() || command.trim().slice(0, 48)
         host.pushLog(`[命令行] ${label}…`)
-        const res = await runShellCommand({
-          command,
-          cwd: cwd?.trim() || defaultShell.cwd || undefined,
-          shell: defaultShell.shell,
-          timeoutMs: defaultShell.timeoutMs,
-        })
-        host.updateLastLog(`[命令行] ${label} (${res.ok ? '成功' : `失败 exit=${res.exitCode ?? 'err'}`})`)
-        return res
+        host.emitWidgetSync(defaultShell.nodeId, '__NODE_STATE__', 'running')
+        try {
+          const res = await runShellCommand({
+            command,
+            cwd: cwd?.trim() || defaultShell.cwd || undefined,
+            shell: defaultShell.shell,
+            timeoutMs: defaultShell.timeoutMs,
+          })
+          host.emitWidgetSync(defaultShell.nodeId, '__NODE_STATE__', res.ok ? 'done' : 'error')
+          host.updateLastLog(`[命令行] ${label} (${res.ok ? '成功' : `失败 exit=${res.exitCode ?? 'err'}`})`)
+          return res
+        } catch (err) {
+          host.emitWidgetSync(defaultShell.nodeId, '__NODE_STATE__', 'error')
+          throw err
+        }
       },
     })
   }
@@ -318,6 +325,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           at: Date.now(),
         })
         host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
+        host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
 
         try {
           const res = await runCliPrompt({ cli, prompt: message })
@@ -330,6 +338,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           })
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
           host.emitWidgetSync(target.nodeId, 'lastResponse', res.text)
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
           host.updateLastLog(`[Cli端 · ${target.name}] 收到 ${res.commandLabel} 返回（${res.text.length} 字）`)
           return {
             ok: true,
@@ -346,6 +355,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             at: Date.now(),
           })
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'error')
           host.updateLastLog(`[Cli端 · ${target.name}] 调用失败：${errMsg.slice(0, 80)}`)
           return {
             ok: false,
