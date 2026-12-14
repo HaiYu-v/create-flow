@@ -242,6 +242,11 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         res.write(`data: ${JSON.stringify(payload)}\n\n`)
       }
     }
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': ping\n\n')
+      }
+    }, 15_000)
     try {
       const result = await runChatAgentTurn(body, {
         onProgress: (logText) => sendEvent({ type: 'progress', logText }),
@@ -255,6 +260,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
       }
     } finally {
+      clearInterval(heartbeat)
       if (!res.writableEnded) res.end()
     }
     return true

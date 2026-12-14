@@ -892,9 +892,12 @@ export async function runCliPrompt(options: {
       } catch {
         /* ignore */
       }
-      const finalText = stdout.trim()
+      const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+      const cleanStdout = stripAnsi(stdout).trim()
+      const cleanStderr = stripAnsi(stderr).trim()
+      const finalText = cleanStdout || (code === 0 ? cleanStderr : '')
       if (code !== 0 && !finalText) {
-        const detail = stderr.trim().slice(0, 300) || `退出码 ${code}`
+        const detail = cleanStderr.slice(0, 300) || `退出码 ${code}`
         // If agy/dsh couldn't resume an IDE/standard-preset session in headless mode, retry cleanly in a fresh session.
         if (
           cli.sessionMode !== 'new' &&
@@ -906,6 +909,8 @@ export async function runCliPrompt(options: {
             prompt,
             onStreamText,
             timeoutMs,
+            abortSignal,
+            nodeId,
           })
             .then(resolve)
             .catch(reject)

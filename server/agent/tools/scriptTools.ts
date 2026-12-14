@@ -328,23 +328,44 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
 
         try {
-          const res = await runCliPrompt({ cli, prompt: message, nodeId: target.nodeId })
+          let lastProgressTs = 0
+          const res = await runCliPrompt({
+            cli,
+            prompt: message,
+            nodeId: target.nodeId,
+            abortSignal: host.ctx.abortSignal,
+            onStreamText: (fullText) => {
+              const now = Date.now()
+              if (now - lastProgressTs >= 1500) {
+                lastProgressTs = now
+                host.updateLastLog(`[Cli端 · ${target.name}] ${label} 正在输出（已收 ${fullText.length} 字）…`)
+              }
+            },
+          })
+          const fullReply = (res.text ?? '').trim()
           target.messages.push({
             id: `a-${Date.now()}`,
             role: 'assistant',
-            text: res.text,
+            text: fullReply,
             cliLabel: res.commandLabel,
             at: Date.now(),
           })
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
-          host.emitWidgetSync(target.nodeId, 'lastResponse', res.text)
+          host.emitWidgetSync(target.nodeId, 'lastResponse', fullReply)
           host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
-          host.updateLastLog(`[Cli端 · ${target.name}] 收到 ${res.commandLabel} 返回（${res.text.length} 字）`)
+          host.updateLastLog(`[Cli端 · ${target.name}] 收到 ${res.commandLabel} 返回（${fullReply.length} 字）`)
+          // 防止超长 CLI 日志撑爆智能体上下文窗口导致下一轮请求失败
+          const MAX_AGENT_REPLY_CHARS = 32_000
+          const replyForAgent =
+            fullReply.length > MAX_AGENT_REPLY_CHARS
+              ? `${fullReply.slice(0, 18_000)}\n\n...（中间省略 ${fullReply.length - 30_000} 字，完整原文已保存在 Cli端 节点）...\n\n${fullReply.slice(-12_000)}`
+              : fullReply
           return {
             ok: true,
             nodeName: target.name,
             cli: res.commandLabel,
-            reply: res.text,
+            reply: replyForAgent,
+            totalLength: fullReply.length,
           }
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err)
