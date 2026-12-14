@@ -663,6 +663,17 @@ function isBranchHit(branchKey: string): boolean {
   return false
 }
 
+function buildQualityJudgeExtraPayload() {
+  return {
+    qualityJudgeMode: {
+      passThreshold: passThreshold.value,
+      criteria: localCriteria.value,
+      lastResult: lastResult.value ?? undefined,
+      pendingReviewCount: pendingReview.value?.items?.length ?? 0,
+    },
+  }
+}
+
 async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
   const payload = pendingReview.value
   const runId = payload?.runId || task.taskId
@@ -738,6 +749,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           :node-title="data.title"
           :data="data"
           :model="model"
+          :extra-payload="buildQualityJudgeExtraPayload"
           placeholder="直接向质量判断智能体对话、提问或测试评判…"
         />
 

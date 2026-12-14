@@ -22,6 +22,7 @@ import {
   parseCliConfig,
   resolveImageForVisionHelper,
 } from '../../engine/llmClient'
+import type { ChatAgentOptions } from '../ChatAgentRunner'
 import {
   ChatAgentRunner,
   compactChatHistory,
@@ -110,6 +111,7 @@ export interface ChatAgentTurnRequest {
       detail?: string
     }>
   }
+  qualityJudgeMode?: ChatAgentOptions['qualityJudgeMode']
   modelConfig: {
     model: string
     modelProvider?: string
@@ -775,6 +777,7 @@ async function executeChatAgentTurnInner(
         directorTimeline: req.directorTimeline,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
+        qualityJudgeMode: req.qualityJudgeMode,
       },
     )
 
@@ -946,6 +949,7 @@ async function executeChatAgentTurnInner(
         directorTimeline: req.directorTimeline,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
+        qualityJudgeMode: req.qualityJudgeMode,
       },
     )
     const res = await runner.execute()
@@ -1008,6 +1012,7 @@ export async function previewAgentSystemPrompt(req: {
   requireJsonOutput?: boolean
   tunerMode?: ChatAgentTurnRequest['tunerMode']
   goalMode?: ChatAgentTurnRequest['goalMode']
+  qualityJudgeMode?: ChatAgentTurnRequest['qualityJudgeMode']
 }): Promise<{ systemPrompt: string }> {
   const kind = (req.targetKind ?? 'chat-agent').trim() || 'chat-agent'
   const syntheticStep: PlanStep = {
@@ -1040,6 +1045,7 @@ export async function previewAgentSystemPrompt(req: {
   const isChatRunnerKind =
     kind === 'chat-agent' ||
     kind === 'goal-agent' ||
+    kind === 'quality-judge' ||
     kind === 'prompt-tuner' ||
     kind === 'canvas-storyboard' ||
     kind === 'card-list' ||
@@ -1053,6 +1059,9 @@ export async function previewAgentSystemPrompt(req: {
           : {}),
         ...(kind === 'goal-agent'
           ? { goalMode: req.goalMode ?? { goalText: '', canvasNodes: [] } }
+          : {}),
+        ...(kind === 'quality-judge' && req.qualityJudgeMode
+          ? { qualityJudgeMode: req.qualityJudgeMode }
           : {}),
         ...(kind === 'canvas-storyboard'
           ? { canvasStoryboard: { items: [], width: 1920, height: 1080, fps: 30 } }
@@ -1111,6 +1120,7 @@ export interface CompactChatRequest {
       detail?: string
     }>
   }
+  qualityJudgeMode?: ChatAgentOptions['qualityJudgeMode']
   modelConfig: {
     model: string
     modelProvider?: string

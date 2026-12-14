@@ -136,6 +136,42 @@ export interface ChatAgentOptions {
     cardPanMap?: Record<string, { panX: number; panY: number }>
     script?: string
   }
+  /** 「质量判断」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
+  qualityJudgeMode?: {
+    passThreshold: number
+    criteria: Array<{
+      id: string
+      label: string
+      evaluator: string
+      judgeType?: string
+      instructions?: string
+      maxScore?: number
+      minScore?: number
+      levels?: string[]
+      options?: Array<{ key: string; description: string }>
+      passOptions?: string[]
+      pythonCode?: string
+      jevModel?: string
+      aiPreReview?: boolean
+      weight?: number
+      required?: boolean
+      children?: Array<{
+        id: string
+        label: string
+        judgeType?: string
+        instructions?: string
+        maxScore?: number
+        minScore?: number
+        levels?: string[]
+        options?: Array<{ key: string; description: string }>
+        passOptions?: string[]
+        weight?: number
+        required?: boolean
+      }>
+    }>
+    lastResult?: unknown
+    pendingReviewCount?: number
+  }
   /** 「提示词调优」模式上下文：所连子智能体及其当前内置记忆 */
   tunerMode?: {
     versions?: Record<string, Array<{ id: string; desc: string; prompt: string; at: number }>>
@@ -2553,11 +2589,65 @@ export default makeScene2D(function* (view) {
             .join('\n\n')}\n</director_timeline_workbench>`
         : ''
 
+    const qjm = this.chatOpts.qualityJudgeMode
+    const qualityJudgeBlock = qjm
+      ? `<quality_judge>\n${[
+          '你当前是「质量判断」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
+          `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
+          qjm.pendingReviewCount && qjm.pendingReviewCount > 0
+            ? `- **当前状态**：有 ${qjm.pendingReviewCount} 条数据正在组件内等待人工评分`
+            : '',
+          '### 评分标准与脚本（两层结构：第一层决定谁来判，第二层为具体评分项）',
+          ...(qjm.criteria ?? []).map((g, gIdx) => {
+            const evMap: Record<string, string> = {
+              agent: 'AI（当前智能体）',
+              jev: `Jev 模型${g.jevModel ? `(${g.jevModel})` : ''}`,
+              python: 'Python 脚本',
+              human: `人工判断${g.aiPreReview !== false ? '（含 AI 预审）' : ''}`,
+            }
+            const lines: string[] = [
+              `${gIdx + 1}. **${g.label}**（判断方式：${evMap[g.evaluator] ?? g.evaluator}，权重：${g.weight ?? 1}，${g.required !== false ? '必过' : '加权'}）`,
+            ]
+            if (g.instructions) lines.push(`   - 分组说明：${g.instructions}`)
+            if (g.children && g.children.length > 0) {
+              for (const c of g.children) {
+                const ruleStr =
+                  c.judgeType === 'choice'
+                    ? `选项：[${(c.options ?? []).map((o) => `${o.key}${c.passOptions?.includes(o.key) ? '(通过)' : ''}`).join(' / ')}]`
+                    : `打分：满分 ${c.maxScore ?? 5}，及格线 ${c.minScore ?? 3.5}`
+                lines.push(
+                  `   - 子项「${c.label}」（${ruleStr}，权重 ${c.weight ?? 1}，${c.required !== false ? '必过' : '加权'}）${c.instructions ? `：${c.instructions}` : ''}`,
+                )
+              }
+            } else {
+              const ruleStr =
+                g.judgeType === 'choice'
+                  ? `选项：[${(g.options ?? []).map((o) => `${o.key}${g.passOptions?.includes(o.key) ? '(通过)' : ''}`).join(' / ')}]`
+                  : `打分：满分 ${g.maxScore ?? 5}，及格线 ${g.minScore ?? 3.5}`
+              lines.push(`   - 评分规则：${ruleStr}`)
+            }
+            if (g.evaluator === 'python') {
+              lines.push(
+                g.pythonCode?.trim()
+                  ? `   - Python 判断脚本：\n\`\`\`python\n${g.pythonCode.trim()}\n\`\`\``
+                  : '   - Python 判断脚本：当前为空（首次运行时将由当前智能体自动编写并保存复用）',
+              )
+            }
+            return lines.join('\n')
+          }),
+          qjm.lastResult
+            ? `### 最近一次评分结果\n\`\`\`json\n${JSON.stringify(qjm.lastResult, null, 2).slice(0, 2400)}\n\`\`\``
+            : '### 最近一次评分结果\n暂无运行评分记录。',
+        ]
+          .filter(Boolean)
+          .join('\n\n')}\n</quality_judge>`
+      : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -2571,7 +2661,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {
