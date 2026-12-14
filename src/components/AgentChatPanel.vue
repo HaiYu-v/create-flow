@@ -212,7 +212,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
 
     <!-- 顶部：会话管理栏（切换 / 重命名 / 新建 / 压缩 / 清空 / 删除） -->
     <div class="flex shrink-0 items-center gap-1">
-      <div class="relative min-w-0 flex-1">
+      <div class="relative min-w-0 flex-1 max-w-[var(--node-select-max,100%)]">
         <input
           v-if="renamingSession"
           v-model="renameDraft"
@@ -237,7 +237,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
 
       <button
         type="button"
-        class="nodrag nopan flex size-[24px] shrink-0 items-center justify-center rounded bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
+        class="nodrag nopan ml-auto flex size-[24px] shrink-0 items-center justify-center rounded bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
         title="重命名当前会话"
         :disabled="sending || compacting"
         @mousedown.stop
@@ -296,10 +296,10 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
     </div>
 
     <!-- 中部：对话消息流 + 回到底部悬浮按钮 -->
-    <!-- 聊天记录区（自适应占满剩余高度，消息增多时内部滚动不撑高外层） -->
+    <!-- 聊天记录区（有最小高度兜底，节点未手动拉高时不会被 flex 压成 0；消息增多时内部滚动） -->
     <div
-      class="relative min-h-0 flex-1"
-      :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'h-[260px]'"
+      class="relative flex-1"
+      :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'min-h-[200px]'"
     >
       <div
         :ref="(el) => { chatBodyRef = el as HTMLElement | null }"
@@ -935,4 +935,3 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
     </div>
   </div>
 </template>
-

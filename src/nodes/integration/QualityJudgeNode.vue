@@ -1277,7 +1277,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                       :options="jevModelOptions"
                       size="small"
                       :popup-match-select-width="false"
-                      class="min-w-0 flex-1"
+                      class="min-w-0 flex-1 max-w-[var(--node-select-max,100%)]"
                       @update:value="(v: string) => patchCriterion(row.item.id, { jevModel: v }, true)"
                     />
                   </div>
@@ -1356,7 +1356,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                 :max="100"
                 :step="5"
                 :controls="false"
-                :style="{ width: '48px' }"
+                :style="{ width: '52px' }"
                 class="text-center"
               />
               <span class="text-ui-400">%</span>
@@ -1425,3 +1425,71 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     </template>
   </AgentNodeShell>
 </template>
+
+<style>
+/*
+ * 质量判断节点内统一用「底色」区分控件：去掉下拉、输入框、文本域、数字输入和虚线按钮的多层 1px 边框，
+ * 只保留节点自身外框，避免卡片与分割线层层嵌套。
+ */
+.vue-flow__node-quality-judge {
+  --node-select-max: 240px;
+}
+
+.vue-flow__node-quality-judge .ant-select:not(.ant-select-customize-input) .ant-select-selector {
+  border-color: transparent;
+  background-color: var(--overlay-soft);
+}
+
+.vue-flow__node-quality-judge
+  .ant-select:not(.ant-select-customize-input):hover
+  .ant-select-selector,
+.vue-flow__node-quality-judge
+  .ant-select-focused:not(.ant-select-customize-input)
+  .ant-select-selector {
+  border-color: transparent;
+  background-color: var(--overlay-hover);
+}
+
+.vue-flow__node-quality-judge .ant-input,
+.vue-flow__node-quality-judge .ant-input-number {
+  border-color: transparent;
+  background-color: var(--overlay-soft);
+}
+
+.vue-flow__node-quality-judge .ant-input:hover,
+.vue-flow__node-quality-judge .ant-input:focus,
+.vue-flow__node-quality-judge .ant-input-number:hover,
+.vue-flow__node-quality-judge .ant-input-number-focused {
+  border-color: transparent;
+  background-color: var(--overlay-hover);
+}
+
+/* 聊天输入框（field）同样用底色承接，不再单独描边 */
+.vue-flow__node-quality-judge textarea.field {
+  border-color: transparent;
+  background-color: var(--overlay-soft);
+}
+
+.vue-flow__node-quality-judge textarea.field:hover:not(:disabled) {
+  border-color: transparent;
+  background-color: var(--overlay-hover);
+}
+
+.vue-flow__node-quality-judge textarea.field:focus {
+  border-color: transparent;
+  background-color: var(--overlay-hover);
+  box-shadow: 0 0 0 1px rgb(86 134 254 / 0.45);
+}
+
+/* 虚线按钮改为同色块轻按钮，减少边框线条 */
+.vue-flow__node-quality-judge .ant-btn-dashed {
+  border-color: transparent;
+  background-color: var(--overlay-soft);
+}
+
+.vue-flow__node-quality-judge .ant-btn-dashed:hover {
+  border-color: transparent;
+  background-color: var(--overlay-hover);
+  color: var(--color-ui-100);
+}
+</style>

@@ -166,7 +166,7 @@ async function copyExecutionLog() {
               option-filter-prop="label"
               :popup-match-select-width="false"
               placeholder="未配置模型"
-              class="min-w-0 flex-1"
+              class="min-w-0 flex-1 max-w-[var(--node-select-max,100%)]"
               @update:value="(v: unknown) => (model = String(v ?? ''))"
             />
             <slot
@@ -176,7 +176,7 @@ async function copyExecutionLog() {
             />
             <label
               v-if="showParallelToggle"
-              class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
+              class="ml-auto flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
               title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
             >
               <span>并发</span>
