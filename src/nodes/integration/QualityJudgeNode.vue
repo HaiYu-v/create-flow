@@ -726,40 +726,42 @@ function quickAdoptPreReview() {
                 @update:value="(v: string) => patchCriterion(item.id, { label: v })"
               />
 
-              <!-- 基础区：谁来判 -->
-              <div class="flex items-center gap-2">
-                <span class="w-[38px] shrink-0 text-[10px] text-ui-400">谁来判</span>
-                <a-segmented
-                  :value="item.evaluator"
-                  :options="EVALUATOR_SEGMENTS"
-                  size="small"
-                  block
-                  class="flex-1"
-                  @update:value="(v: CriterionEvaluator) => selectEvaluator(item, v)"
-                />
-              </div>
-
-              <!-- 基础区：怎么判 + 人工 AI 预审 -->
-              <div class="flex items-center gap-2">
-                <span class="w-[38px] shrink-0 text-[10px] text-ui-400">怎么判</span>
-                <a-segmented
-                  :value="item.judgeType"
-                  :options="JUDGE_TYPE_OPTIONS"
-                  size="small"
-                  class="shrink-0"
-                  @update:value="(v: 'score' | 'choice') => patchCriterion(item.id, { judgeType: v }, true)"
-                />
-                <label
-                  v-if="item.evaluator === 'human'"
-                  class="ml-auto flex cursor-pointer items-center gap-1 text-[10px] text-amber-300"
-                >
-                  <span>AI 预审</span>
-                  <a-switch
-                    :checked="item.aiPreReview !== false"
+              <!-- 基础区：谁来判 + 怎么判（同一行；窄节点自动换行，不挤压） -->
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <!-- 谁来判：4 档评分引擎 -->
+                <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span class="shrink-0 text-[10px] whitespace-nowrap text-ui-400">谁来判</span>
+                  <a-segmented
+                    :value="item.evaluator"
+                    :options="EVALUATOR_SEGMENTS"
                     size="small"
-                    @update:checked="(v: boolean) => patchCriterion(item.id, { aiPreReview: Boolean(v) }, true)"
+                    block
+                    class="min-w-0 flex-1"
+                    @update:value="(v: CriterionEvaluator) => selectEvaluator(item, v)"
                   />
-                </label>
+                </div>
+                <!-- 怎么判：打分/选项 + 人工预审开关 -->
+                <div class="flex min-w-0 shrink-0 items-center gap-1.5">
+                  <span class="shrink-0 text-[10px] whitespace-nowrap text-ui-400">怎么判</span>
+                  <a-segmented
+                    :value="item.judgeType"
+                    :options="JUDGE_TYPE_OPTIONS"
+                    size="small"
+                    class="shrink-0"
+                    @update:value="(v: 'score' | 'choice') => patchCriterion(item.id, { judgeType: v }, true)"
+                  />
+                  <label
+                    v-if="item.evaluator === 'human'"
+                    class="flex cursor-pointer items-center gap-1 text-[10px] whitespace-nowrap text-amber-300"
+                  >
+                    <span>AI 预审</span>
+                    <a-switch
+                      :checked="item.aiPreReview !== false"
+                      size="small"
+                      @update:checked="(v: boolean) => patchCriterion(item.id, { aiPreReview: Boolean(v) }, true)"
+                    />
+                  </label>
+                </div>
               </div>
 
               <!-- 基础区：评判标准说明 -->
@@ -793,7 +795,8 @@ function quickAdoptPreReview() {
                   size="small"
                   :min="2"
                   :max="1000"
-                  class="w-[52px]"
+                  :controls="false"
+                  :style="{ width: '56px' }"
                   @update:value="(v: number | null) => patchCriterion(item.id, { maxScore: Math.max(2, Math.round(Number(v) || 5)) }, true)"
                 />
                 <span class="text-ui-400">及格</span>
@@ -803,7 +806,8 @@ function quickAdoptPreReview() {
                   :min="0"
                   :max="item.maxScore"
                   :step="0.5"
-                  class="w-[52px]"
+                  :controls="false"
+                  :style="{ width: '56px' }"
                   @update:value="(v: number | null) => patchCriterion(item.id, { minScore: Number(v) || 0 }, true)"
                 />
                 <button
@@ -879,7 +883,8 @@ function quickAdoptPreReview() {
                     :value="opt.key"
                     size="small"
                     placeholder="选项"
-                    class="w-[64px] shrink-0"
+                    :style="{ width: '56px' }"
+                    class="shrink-0"
                     @update:value="(v: string) => updateOption(item, oIdx, 'key', v)"
                   />
                   <a-input
@@ -917,29 +922,34 @@ function quickAdoptPreReview() {
 
                 <div
                   v-if="advancedExpandedId === item.id"
-                  class="flex flex-wrap items-center gap-2 px-0.5 py-1 text-[10.5px]"
+                  class="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 py-1 text-[10.5px]"
                 >
-                  <div class="flex items-center gap-2">
-                    <span class="text-ui-400">权重</span>
-                    <a-input-number
-                      :value="item.weight"
+                  <span class="shrink-0 text-ui-400">权重</span>
+                  <a-input-number
+                    :value="item.weight"
+                    size="small"
+                    :min="1"
+                    :max="10"
+                    :controls="false"
+                    :style="{ width: '56px' }"
+                    @update:value="(v: number | null) => patchCriterion(item.id, { weight: Number(v) || 1 }, true)"
+                  />
+                  <label
+                    class="flex cursor-pointer items-center gap-1 whitespace-nowrap text-ui-300"
+                    title="一票否决：该评分项不通过则整体不通过"
+                  >
+                    <span>必过</span>
+                    <a-switch
+                      :checked="item.required"
                       size="small"
-                      :min="1"
-                      :max="10"
-                      class="w-[52px]"
-                      @update:value="(v: number | null) => patchCriterion(item.id, { weight: Number(v) || 1 }, true)"
+                      @update:checked="(v: boolean) => patchCriterion(item.id, { required: Boolean(v) }, true)"
                     />
-                    <label class="flex cursor-pointer items-center gap-1.5 text-ui-300">
-                      <span>一票否决（必过）</span>
-                      <a-switch
-                        :checked="item.required"
-                        size="small"
-                        @update:checked="(v: boolean) => patchCriterion(item.id, { required: Boolean(v) }, true)"
-                      />
-                    </label>
-                  </div>
+                  </label>
 
-                  <div v-if="item.evaluator === 'jev'" class="flex w-full items-center gap-2">
+                  <div
+                    v-if="item.evaluator === 'jev'"
+                    class="flex min-w-[160px] flex-1 items-center gap-1.5"
+                  >
                     <span class="shrink-0 text-ui-400">Jev 模型</span>
                     <a-select
                       :value="item.jevModel || ''"
@@ -979,7 +989,8 @@ function quickAdoptPreReview() {
               :min="0"
               :max="100"
               :step="5"
-              class="w-[52px]"
+              :controls="false"
+              :style="{ width: '56px' }"
             />
             <span>%</span>
           </div>
