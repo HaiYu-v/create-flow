@@ -170,6 +170,7 @@ interface PaletteDragItem {
   actionType: DirectorMotionActionType
   targetCellId: string
   label: string
+  shortLabel?: string
   targetTrackKind: 'camera' | 'effect'
   durationMs: number
   animKey?: string
@@ -260,8 +261,18 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
       actionType: 'camera',
       targetCellId: card.id,
       label: `居中 · ${shortTitle}`,
+      shortLabel: '居中',
       targetTrackKind: 'camera',
       durationMs: frameToMs(fps, fps),
+    },
+    {
+      actionType: 'camera',
+      targetCellId: card.id,
+      label: `焦点 · ${shortTitle}`,
+      shortLabel: '焦点',
+      targetTrackKind: 'camera',
+      durationMs: frameToMs(fps, fps),
+      presetUserScale: 2.0,
     },
   ]
   if (card.kind === 'web') {
@@ -270,6 +281,7 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
         actionType: 'stand',
         targetCellId: card.id,
         label: `立起 · ${shortTitle}`,
+        shortLabel: '立起',
         targetTrackKind: 'effect',
         durationMs: frameToMs(fps * 3, fps),
       },
@@ -277,6 +289,7 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
         actionType: 'enter-2d',
         targetCellId: card.id,
         label: `进2D · ${shortTitle}`,
+        shortLabel: '2D',
         targetTrackKind: 'effect',
         durationMs: frameToMs(fps, fps),
       },
@@ -2208,7 +2221,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       </span>
                     </button>
 
-                    <!-- 三级：居中 / 立起 / 2D / 动效（默认收起，点击卡片展开） -->
+                    <!-- 三级：居中 / 焦点 / 立起 / 2D / 动效（默认收起，点击卡片展开） -->
                     <div
                       v-if="expandedCardKeys.has(card.id)"
                       class="flex flex-col gap-0.5"
@@ -2216,13 +2229,13 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       <div class="flex flex-wrap items-center gap-1 py-0.5 pl-7 pr-1">
                         <div
                           v-for="act in getCardLevel3Actions(card).moveAndModeActions"
-                          :key="`lv3-${card.id}-${act.actionType}`"
+                          :key="`lv3-${card.id}-${act.actionType}-${act.shortLabel || act.label}`"
                           class="flex cursor-grab items-center justify-center rounded px-1.5 py-0.5 text-[9.5px] font-medium text-white transition active:cursor-grabbing"
                           :class="ACTION_META[act.actionType].bg"
-                          :title="`拖到${act.targetTrackKind === 'camera' ? '镜头轨' : '动效轨'}：${ACTION_META[act.actionType].label}`"
+                          :title="`拖到${act.targetTrackKind === 'camera' ? '镜头轨' : '动效轨'}：${act.shortLabel === '焦点' ? '移到居中并放大至 200%' : ACTION_META[act.actionType].label}`"
                           @pointerdown="(e) => startPaletteDrag(e, act)"
                         >
-                          {{ act.actionType === 'camera' ? '居中' : act.actionType === 'stand' ? '立起' : '2D' }}
+                          {{ act.shortLabel || (act.actionType === 'camera' ? '居中' : act.actionType === 'stand' ? '立起' : '2D') }}
                         </div>
 
                         <div
