@@ -27,6 +27,7 @@ import {
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard from '@/components/AgentQuestionCard.vue'
+import { resolveToolDisplay } from '@/data/agentToolCatalog'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   useAgentChat,
@@ -144,6 +145,50 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
   const ms = endedAt - startedAt
   if (ms < 1000) return `${ms}ms`
   return `${(ms / 1000).toFixed(1)}s`
+}
+
+const TOOL_ARG_SUMMARY_KEYS = [
+  'summary',
+  'message',
+  'command',
+  'query',
+  'path',
+  'file_path',
+  'pattern',
+  'url',
+  'prompt',
+  'title',
+  'scriptName',
+  'content',
+  'code',
+]
+
+function summarizeToolCall(tc: { toolName: string; args?: string }): string {
+  const raw = (tc.args ?? '').trim()
+  if (!raw) return ''
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>
+      for (const k of TOOL_ARG_SUMMARY_KEYS) {
+        const val = obj[k]
+        if (typeof val === 'string' && val.trim()) {
+          const clean = val.trim().replace(/\s+/g, ' ')
+          return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
+        }
+      }
+      for (const val of Object.values(obj)) {
+        if (typeof val === 'string' && val.trim()) {
+          const clean = val.trim().replace(/\s+/g, ' ')
+          return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
+        }
+      }
+    }
+  } catch {
+    const clean = raw.replace(/\s+/g, ' ')
+    return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
+  }
+  return ''
 }
 </script>
 
@@ -332,11 +377,11 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
               data-step-scroll
               class="mt-1.5 flex max-h-[260px] flex-col gap-1 overflow-y-auto"
             >
-              <!-- 工具调用明细列表（点击展开入参与结果） -->
+              <!-- 统一工具调用列表：工具 · 具体工具 · 简短描述（点击展开详情） -->
               <div
                 v-for="(tc, tIdx) in msg.toolCalls ?? []"
                 :key="`${msg.id}-tc-${tc.id}-${tIdx}`"
-                class="rounded-md bg-ui-950/70 px-1.5 py-1"
+                class="rounded-lg bg-ui-950/70 px-2 py-1"
               >
                 <button
                   type="button"
@@ -356,14 +401,32 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
                     />
                     <CheckCircle2 v-else :size="10" class="text-emerald-400" />
                   </span>
-                  <span class="mono truncate font-medium text-ui-200">{{ tc.toolName }}</span>
+                  <span
+                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
+                    :class="resolveToolDisplay(tc.toolName).tone"
+                  >
+                    {{ resolveToolDisplay(tc.toolName).category }}
+                  </span>
+                  <span class="shrink-0 font-medium text-ui-200">
+                    {{ resolveToolDisplay(tc.toolName).label }}
+                  </span>
+                  <span
+                    v-if="summarizeToolCall(tc)"
+                    class="min-w-0 flex-1 truncate text-ui-400"
+                    :title="summarizeToolCall(tc)"
+                  >
+                    {{ summarizeToolCall(tc) }}
+                  </span>
                   <span
                     v-if="formatToolDuration(tc.startedAt, tc.endedAt)"
-                    class="mono shrink-0 text-[8.5px] text-ui-500"
+                    class="mono ml-auto shrink-0 text-[8.5px] text-ui-500"
                   >
                     {{ formatToolDuration(tc.startedAt, tc.endedAt) }}
                   </span>
-                  <span class="ml-auto flex shrink-0 items-center justify-center text-ui-500">
+                  <span
+                    class="flex shrink-0 items-center justify-center text-ui-500"
+                    :class="!formatToolDuration(tc.startedAt, tc.endedAt) ? 'ml-auto' : ''"
+                  >
                     <ChevronDown
                       v-if="expandedToolCalls[`${msg.id}:${tc.id}:${tIdx}`]"
                       :size="10"
@@ -427,20 +490,22 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
                 </div>
               </div>
 
-              <!-- 状态步骤日志 -->
-              <div
-                v-for="(sLine, sIdx) in msg.steps ?? []"
-                :key="sIdx"
-                class="flex items-start gap-1.5 text-[9px] leading-snug"
-              >
-                <span
-                  class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                  :class="parseStepLine(sLine).tone"
+              <!-- 无工具调用时回退展示步骤日志 -->
+              <template v-if="!(msg.toolCalls && msg.toolCalls.length > 0)">
+                <div
+                  v-for="(sLine, sIdx) in msg.steps ?? []"
+                  :key="sIdx"
+                  class="flex items-start gap-1.5 text-[9px] leading-snug"
                 >
-                  {{ parseStepLine(sLine).tag }}
-                </span>
-                <span class="break-all text-ui-300">{{ parseStepLine(sLine).text }}</span>
-              </div>
+                  <span
+                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
+                    :class="parseStepLine(sLine).tone"
+                  >
+                    {{ parseStepLine(sLine).tag }}
+                  </span>
+                  <span class="break-all text-ui-300">{{ parseStepLine(sLine).text }}</span>
+                </div>
+              </template>
             </div>
           </div>
 
@@ -635,16 +700,16 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
               </span>
             </div>
 
-            <!-- 实时工具调用明细 -->
+            <!-- 实时统一工具调用列表 -->
             <div
               v-if="liveToolCalls.length > 0"
               data-step-scroll
-              class="mb-1.5 flex max-h-[180px] flex-col gap-1 overflow-y-auto"
+              class="flex max-h-[200px] flex-col gap-1 overflow-y-auto"
             >
               <div
                 v-for="(tc, tIdx) in liveToolCalls"
                 :key="`live-tc-${tc.id}-${tIdx}`"
-                class="rounded-md bg-ui-950/70 px-1.5 py-1 text-[9px]"
+                class="rounded-lg bg-ui-950/70 px-2 py-1 text-[9px]"
               >
                 <button
                   type="button"
@@ -664,14 +729,32 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
                     />
                     <CheckCircle2 v-else :size="10" class="text-emerald-400" />
                   </span>
-                  <span class="mono truncate font-medium text-ui-200">{{ tc.toolName }}</span>
+                  <span
+                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
+                    :class="resolveToolDisplay(tc.toolName).tone"
+                  >
+                    {{ resolveToolDisplay(tc.toolName).category }}
+                  </span>
+                  <span class="shrink-0 font-medium text-ui-200">
+                    {{ resolveToolDisplay(tc.toolName).label }}
+                  </span>
+                  <span
+                    v-if="summarizeToolCall(tc)"
+                    class="min-w-0 flex-1 truncate text-ui-400"
+                    :title="summarizeToolCall(tc)"
+                  >
+                    {{ summarizeToolCall(tc) }}
+                  </span>
                   <span
                     v-if="formatToolDuration(tc.startedAt, tc.endedAt)"
-                    class="mono shrink-0 text-[8.5px] text-ui-500"
+                    class="mono ml-auto shrink-0 text-[8.5px] text-ui-500"
                   >
                     {{ formatToolDuration(tc.startedAt, tc.endedAt) }}
                   </span>
-                  <span class="ml-auto flex shrink-0 items-center justify-center text-ui-500">
+                  <span
+                    class="flex shrink-0 items-center justify-center text-ui-500"
+                    :class="!formatToolDuration(tc.startedAt, tc.endedAt) ? 'ml-auto' : ''"
+                  >
                     <ChevronDown v-if="expandedToolCalls[`live:${tc.id}:${tIdx}`]" :size="10" />
                     <ChevronRight v-else :size="10" />
                   </span>
@@ -693,7 +776,8 @@ function formatToolDuration(startedAt: number, endedAt?: number): string {
               </div>
             </div>
 
-            <div data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
+            <!-- 尚无工具调用时回退展示步骤日志 -->
+            <div v-else-if="liveStepRows.length > 0" data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
               <div
                 v-for="(row, rIdx) in liveStepRows"
                 :key="rIdx"

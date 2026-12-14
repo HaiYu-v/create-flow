@@ -165,6 +165,69 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
   },
 }
 
+export interface ToolDisplayMeta {
+  category: string
+  label: string
+  tone: string
+}
+
+const TOOL_TONE_BY_KIND: Record<string, string> = {
+  'agent-memory': 'bg-violet-500/15 text-violet-300',
+  'vector-kb': 'bg-indigo-500/15 text-indigo-300',
+  'task-list': 'bg-sky-500/15 text-sky-300',
+  'text-tree': 'bg-teal-500/15 text-teal-300',
+  'skill-ref': 'bg-violet-500/15 text-violet-300',
+  'python-scripts': 'bg-amber-500/15 text-amber-300',
+  'shell-cli': 'bg-emerald-500/15 text-emerald-300',
+  'cli-client': 'bg-emerald-500/15 text-emerald-300',
+  'project-read': 'bg-cyan-500/15 text-cyan-300',
+  'web-search': 'bg-sky-500/15 text-sky-300',
+  'ego-skill': 'bg-cyan-500/15 text-cyan-300',
+  'douyin-cli': 'bg-pink-500/15 text-pink-300',
+  'material-list': 'bg-orange-500/15 text-orange-300',
+  'video-read': 'bg-fuchsia-500/15 text-fuchsia-300',
+  'media-capture': 'bg-cyan-500/15 text-cyan-300',
+  'ffmpeg-skill': 'bg-amber-500/15 text-amber-300',
+  'sfx-skill': 'bg-amber-500/15 text-amber-300',
+  'subtitle-asr': 'bg-amber-500/15 text-amber-300',
+  'jev-judge': 'bg-purple-500/15 text-purple-300',
+  'json-preview': 'bg-teal-500/15 text-teal-300',
+  'api-request': 'bg-emerald-500/15 text-emerald-300',
+}
+
+const TOOL_DISPLAY_MAP: Record<string, ToolDisplayMeta> = (() => {
+  const map: Record<string, ToolDisplayMeta> = {
+    ask_user_options: { category: '交互', label: '询问用户', tone: 'bg-accent/15 text-accent-hi' },
+    run_subtasks: { category: '协作', label: '并发子任务', tone: 'bg-accent/15 text-accent-hi' },
+    run_tool_background: { category: '协作', label: '后台运行', tone: 'bg-accent/15 text-accent-hi' },
+    check_background_tools: { category: '协作', label: '查后台任务', tone: 'bg-accent/15 text-accent-hi' },
+    generate_image: { category: '生图', label: '生成图片', tone: 'bg-fuchsia-500/15 text-fuchsia-300' },
+    generate_audio: { category: '语音', label: '生成语音', tone: 'bg-amber-500/15 text-amber-300' },
+    send_message_to_agent: { category: '智能体', label: '发送消息', tone: 'bg-sky-500/15 text-sky-300' },
+    delegate_to_child_agent: { category: '子智能体', label: '委派任务', tone: 'bg-violet-500/15 text-violet-300' },
+    call_tool: { category: '节点工具', label: '调用节点', tone: 'bg-emerald-500/15 text-emerald-300' },
+  }
+  for (const [kind, entry] of Object.entries(TOOL_CATALOG_BY_KIND)) {
+    const tone = TOOL_TONE_BY_KIND[kind] || 'bg-ui-800 text-ui-300'
+    for (const t of entry.tools) {
+      if (!map[t.name]) {
+        map[t.name] = { category: entry.label, label: t.label, tone }
+      }
+    }
+  }
+  return map
+})()
+
+export function resolveToolDisplay(toolName: string): ToolDisplayMeta {
+  const hit = TOOL_DISPLAY_MAP[toolName]
+  if (hit) return hit
+  return {
+    category: '工具',
+    label: toolName,
+    tone: 'bg-ui-800 text-ui-300',
+  }
+}
+
 /**
  * 根据目标智能体节点及画布连线，计算两层工具树（第一层：工具分类，第二层：具体 tool）。
  */
