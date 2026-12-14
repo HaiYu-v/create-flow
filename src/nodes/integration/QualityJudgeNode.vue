@@ -535,14 +535,36 @@ const allTemplates = computed<QualityJudgePresetTemplate[]>(() => [
 ])
 
 function applyPresetTemplate(tpl: QualityJudgePresetTemplate) {
-  if (localCriteria.value.length > 0) {
-    pushUndoSnapshot(`已套用模板「${tpl.name}」`, localCriteria.value)
+  const prev = localCriteria.value
+  pushUndoSnapshot(`已追加模板「${tpl.name}」`, prev)
+  const usedIds = new Set<string>()
+  for (const item of prev) {
+    if (item.id) usedIds.add(item.id)
+    for (const child of item.children || []) {
+      if (child.id) usedIds.add(child.id)
+    }
   }
-  const cloned = JSON.parse(JSON.stringify(tpl.criteria)) as QualityCriterionItem[]
-  passThreshold.value = tpl.passThreshold
-  commitCriteria(cloned, true)
-  expandedId.value = null
-  toast.push('success', `已套用质检模板「${tpl.name}」`)
+  const allocUniqueId = (baseId: string) => {
+    let candidate = baseId || `c-${Date.now().toString(36)}`
+    while (usedIds.has(candidate)) {
+      candidate = `${baseId || 'c'}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
+    }
+    usedIds.add(candidate)
+    return candidate
+  }
+  const cloned = (JSON.parse(JSON.stringify(tpl.criteria)) as QualityCriterionItem[]).map((item) => ({
+    ...item,
+    id: allocUniqueId(item.id),
+    children: item.children?.map((child) => ({
+      ...child,
+      id: allocUniqueId(child.id),
+    })),
+  }))
+  if (prev.length === 0) {
+    passThreshold.value = tpl.passThreshold
+  }
+  commitCriteria([...prev, ...cloned], true)
+  toast.push('success', `已追加模板「${tpl.name}」`)
 }
 
 function handleSaveAsTemplate() {
@@ -790,7 +812,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
         <button
           type="button"
           class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-          title="套用现成质检模板（含 UI 控件宽度像素检测）"
+          title="追加质检模板到当前评分表"
           @click.stop
         >
           <Layers :size="12" />
