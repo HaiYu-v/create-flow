@@ -1,10 +1,10 @@
 allowBuilds:
-  '@google/genai': set this to true or false
-  core-js: set this to true or false
+  '@google/genai': false
+  core-js: false
   esbuild: true
-  koffi: set this to true or false
+  koffi: false
   msedge-tts: false
-  protobufjs: set this to true or false
+  protobufjs: false
   vue-demi: true
 onlyBuiltDependencies:
   - vue-demi
