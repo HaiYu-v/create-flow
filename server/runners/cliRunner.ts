@@ -646,15 +646,62 @@ async function buildDshMaterialMcpPatch(): Promise<string> {
   }
 }
 
+/** 按节点 ID 追踪当前正在运行的 CLI 进程控制器，支持前端一键打断 */
+const activeCliControllers = new Map<string, Set<AbortController>>()
+
+export function abortCliForNode(nodeId: string): number {
+  const id = String(nodeId ?? '').trim()
+  if (!id) return 0
+  const set = activeCliControllers.get(id)
+  if (!set || set.size === 0) return 0
+  let count = 0
+  for (const ctrl of [...set]) {
+    try {
+      ctrl.abort()
+      count += 1
+    } catch {
+      /* ignore */
+    }
+  }
+  activeCliControllers.delete(id)
+  return count
+}
+
 export async function runCliPrompt(options: {
   cli: CliConfig
   prompt: string
   onStreamText?: (fullText: string) => void
   timeoutMs?: number
   abortSignal?: AbortSignal
+  nodeId?: string
 }): Promise<{ text: string; commandLabel: string }> {
-  const { cli, prompt, onStreamText, timeoutMs = 300_000, abortSignal } = options
+  const { cli, prompt, onStreamText, timeoutMs = 300_000, nodeId } = options
+  const nodeKey = String(nodeId ?? '').trim()
+  const localCtrl = nodeKey ? new AbortController() : null
+  const onExternalAbort = () => localCtrl?.abort()
+  if (localCtrl) {
+    let set = activeCliControllers.get(nodeKey)
+    if (!set) {
+      set = new Set()
+      activeCliControllers.set(nodeKey, set)
+    }
+    set.add(localCtrl)
+    if (options.abortSignal) {
+      if (options.abortSignal.aborted) localCtrl.abort()
+      else options.abortSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+  const abortSignal = localCtrl ? localCtrl.signal : options.abortSignal
+  const releaseNodeCtrl = () => {
+    if (localCtrl) {
+      options.abortSignal?.removeEventListener('abort', onExternalAbort)
+      const set = activeCliControllers.get(nodeKey)
+      set?.delete(localCtrl)
+      if (set && set.size === 0) activeCliControllers.delete(nodeKey)
+    }
+  }
   if (abortSignal?.aborted) {
+    releaseNodeCtrl()
     throw new Error('已取消执行')
   }
   const command = cli.command.trim() || cli.tool
@@ -812,6 +859,7 @@ export async function runCliPrompt(options: {
       if (abortSignal && onAbort) {
         abortSignal.removeEventListener('abort', onAbort)
       }
+      releaseNodeCtrl()
       cleanupTempPatch()
     }
 

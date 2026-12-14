@@ -249,8 +249,24 @@ async function sendMessage() {
   }
 }
 
-function stopSending() {
+const isRunning = computed(() => sending.value || props.data.state === 'running')
+
+async function stopSending() {
   abortCtrl?.abort()
+  const selfNode = graph.nodes.find((n) => n.id === props.id)
+  if (selfNode && selfNode.data.state === 'running') {
+    selfNode.data.state = 'idle'
+  }
+  try {
+    await fetch(`${settings.normalizedUrl.replace(/\/+$/, '')}/api/cli/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId: props.id }),
+    })
+  } catch {
+    /* ignore */
+  }
+  toast.push('info', '已打断 CLI 执行')
 }
 
 function clearHistory() {
@@ -476,7 +492,7 @@ onBeforeUnmount(() => {
             @wheel.stop
           />
           <a-button
-            v-if="sending"
+            v-if="isRunning"
             size="small"
             danger
             class="flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2"
@@ -485,7 +501,7 @@ onBeforeUnmount(() => {
             <span class="flex items-center justify-center">
               <Square :size="11" />
             </span>
-            <span class="text-[11px]">停止</span>
+            <span class="text-[11px]">打断</span>
           </a-button>
           <a-button
             v-else

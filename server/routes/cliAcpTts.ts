@@ -1,6 +1,7 @@
 import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
-import { detectInstalledClis, listCliModels, listCliSessions, runCliPrompt } from '../runners/cliRunner'
+import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, runCliPrompt } from '../runners/cliRunner'
+import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
 import { readJsonBody, sendJson, setCors, type RouteContext } from './router'
@@ -27,6 +28,17 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     const command = url.searchParams.get('command') || undefined
     const models = await listCliModels(tool, command)
     sendJson(res, 200, { models })
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/cli/cancel') {
+    const body = (await readJsonBody(req).catch(() => ({}))) as { nodeId?: string } | null
+    const nodeId = String(body?.nodeId ?? '').trim()
+    const aborted = nodeId ? abortCliForNode(nodeId) : 0
+    if (nodeId) {
+      broadcastLivePatches([{ nodeId, key: '__NODE_STATE__', value: 'idle' }])
+    }
+    sendJson(res, 200, { ok: true, aborted })
     return true
   }
 

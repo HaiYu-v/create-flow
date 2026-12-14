@@ -328,7 +328,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'running')
 
         try {
-          const res = await runCliPrompt({ cli, prompt: message })
+          const res = await runCliPrompt({ cli, prompt: message, nodeId: target.nodeId })
           target.messages.push({
             id: `a-${Date.now()}`,
             role: 'assistant',
@@ -348,20 +348,26 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           }
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err)
+          const isAborted = errMsg.includes('已取消执行')
           target.messages.push({
             id: `e-${Date.now()}`,
-            role: 'error',
-            text: errMsg,
+            role: isAborted ? 'assistant' : 'error',
+            text: isAborted ? '（已手动打断本次 CLI 执行）' : errMsg,
             at: Date.now(),
           })
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
-          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'error')
-          host.updateLastLog(`[Cli端 · ${target.name}] 调用失败：${errMsg.slice(0, 80)}`)
+          host.emitWidgetSync(target.nodeId, '__NODE_STATE__', isAborted ? 'idle' : 'error')
+          host.updateLastLog(
+            isAborted
+              ? `[Cli端 · ${target.name}] 已手动打断执行`
+              : `[Cli端 · ${target.name}] 调用失败：${errMsg.slice(0, 80)}`,
+          )
           return {
             ok: false,
+            ...(isAborted ? { aborted: true } : {}),
             nodeName: target.name,
             cli: label,
-            error: errMsg,
+            error: isAborted ? '用户已手动打断本次 CLI 执行' : errMsg,
           }
         }
       },
