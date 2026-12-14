@@ -24,6 +24,7 @@ import {
   submitQualityJudgeReview,
   type QualityJudgeHumanDecision,
 } from '@/services/workflowApi'
+import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
@@ -98,6 +99,7 @@ const graph = useGraphStore()
 const settings = useSettingsStore()
 const task = useTaskStore()
 const toast = useToastStore()
+const confirm = useConfirmStore()
 const { updateNodeInternals } = useVueFlow()
 
 const aiOpen = ref(false)
@@ -251,17 +253,23 @@ function addCriterionInline() {
   expandedId.value = newItem.id
 }
 
-function removeCriterion(item: QualityCriterionItem) {
+async function removeCriterion(item: QualityCriterionItem) {
   if (localCriteria.value.length <= 1) {
     toast.push('warning', '至少需要保留一个评分项')
     return
   }
-  pushUndoSnapshot(`已删除「${item.label}」`, localCriteria.value)
+  const ok = await confirm.ask({
+    title: `删除评分项「${item.label || '未命名'}」？`,
+    message: '该评分项的说明、脚本、分档与权重会一并删除，且不可恢复。',
+    confirmLabel: '删除',
+  })
+  if (!ok) return
   if (expandedId.value === item.id) expandedId.value = null
   commitCriteria(
     localCriteria.value.filter((c) => c.id !== item.id),
     true,
   )
+  toast.push('success', `已删除「${item.label || '评分项'}」`)
 }
 
 function toggleExpand(id: string) {
@@ -279,8 +287,14 @@ function addLevel(item: QualityCriterionItem) {
   patchCriterion(item.id, { levels: next }, true)
 }
 
-function removeLevel(item: QualityCriterionItem, idx: number) {
+async function removeLevel(item: QualityCriterionItem, idx: number) {
   if ((item.levels?.length ?? 0) <= 2) return
+  const ok = await confirm.ask({
+    title: '删除该分档？',
+    message: '该分档说明会移除。',
+    confirmLabel: '删除',
+  })
+  if (!ok) return
   const next = item.levels.filter((_, i) => i !== idx)
   patchCriterion(item.id, { levels: next }, true)
 }
@@ -300,8 +314,14 @@ function addOption(item: QualityCriterionItem) {
   patchCriterion(item.id, { options: next }, true)
 }
 
-function removeOption(item: QualityCriterionItem, idx: number) {
+async function removeOption(item: QualityCriterionItem, idx: number) {
   if ((item.options?.length ?? 0) <= 2) return
+  const ok = await confirm.ask({
+    title: '删除该选项？',
+    message: '该选项的说明与「通过」勾选会一并移除。',
+    confirmLabel: '删除',
+  })
+  if (!ok) return
   const removed = item.options[idx]
   const next = item.options.filter((_, i) => i !== idx)
   const nextPass = (item.passOptions ?? []).filter((k) => k !== removed?.key)
@@ -342,6 +362,15 @@ async function handleAiGenerateCriteria(modelConfig: AiConfigModelPayload) {
   if (!modelConfig?.model) {
     toast.push('warning', '请先选择一个可用模型')
     return
+  }
+  if (localCriteria.value.length > 0) {
+    const ok = await confirm.ask({
+      title: 'AI 重新生成评分项？',
+      message: `现有 ${localCriteria.value.length} 个评分项会被全部清空替换，生成后可用撤销条恢复。`,
+      confirmLabel: '清空并生成',
+      danger: true,
+    })
+    if (!ok) return
   }
   aiGenerating.value = true
   try {
@@ -419,18 +448,16 @@ const isSingleChoiceMode = computed(
 
 const branchPorts = computed<BranchPort[]>(() => {
   if (isSingleChoiceMode.value) {
-    const opts = (localCriteria.value[0].options ?? []).map((o) => ({
+    return (localCriteria.value[0].options ?? []).map((o) => ({
       id: `qj-branch-${o.key}`,
       label: o.key,
       key: o.key,
       color: '#5686fe',
     }))
-    return [...opts, { id: 'RESULT', label: '详情', key: '__result', color: '#8b95a5' }]
   }
   return [
     { id: 'qj-branch-pass', label: '通过', key: 'pass', color: '#4ed17e' },
     { id: 'qj-branch-fail', label: '未通过', key: 'fail', color: '#f25a5a' },
-    { id: 'RESULT', label: '详情', key: '__result', color: '#8b95a5' },
   ]
 })
 
@@ -555,7 +582,7 @@ function quickAdoptPreReview() {
         class="relative flex h-[15px] items-center"
       >
         <span
-          class="max-w-[110px] truncate text-[10px] leading-none transition-colors"
+          class="max-w-[76px] truncate text-[10px] leading-none transition-colors"
           :class="isBranchHit(port.key) ? 'font-medium text-success' : 'text-ui-400'"
           :title="port.label"
         >
@@ -593,7 +620,7 @@ function quickAdoptPreReview() {
             class="flex shrink-0 items-center gap-1 rounded-md bg-accent/25 px-2 py-0.5 font-medium text-accent-hi transition hover:bg-accent/40"
             @click="applyUndo"
           >
-            <span class="flex items-center justify-center"><RotateCcw :size="10.5" /></span>
+            <span class="grid shrink-0 place-items-center"><RotateCcw :size="10.5" /></span>
             <span>撤销</span>
           </button>
         </div>
@@ -607,7 +634,7 @@ function quickAdoptPreReview() {
           >
             <!-- 评分项摘要行（点击原地展开编辑） -->
             <div
-              class="flex cursor-pointer items-center gap-1.5 px-2 py-1.5 transition hover:bg-[var(--overlay-hover)]"
+              class="flex cursor-pointer items-center gap-1.5 px-2 py-1 transition hover:bg-[var(--overlay-hover)]"
               @click="toggleExpand(item.id)"
             >
               <!-- 谁来判徽章：点击弹出 4 选项下拉直选，不再盲目循环切换 -->
@@ -667,11 +694,11 @@ function quickAdoptPreReview() {
                 {{ ruleShortTag(item) }}
               </span>
 
-              <!-- 删除按钮：放大至 24px 常驻半透明，删除后支持撤销 -->
+              <!-- 删除按钮：24px 命中区，删除前二次确认 -->
               <button
                 type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 opacity-60 transition hover:bg-danger/15 hover:text-danger hover:opacity-100 focus-visible:opacity-100"
-                title="删除评分项（支持撤销）"
+                class="grid size-6 shrink-0 place-items-center rounded-md text-ui-400 opacity-60 transition hover:bg-danger/15 hover:text-danger hover:opacity-100 focus-visible:opacity-100"
+                title="删除评分项"
                 @click.stop="removeCriterion(item)"
               >
                 <Trash2 :size="12" />
@@ -679,7 +706,7 @@ function quickAdoptPreReview() {
 
               <!-- 展开箭头 -->
               <span
-                class="flex size-4 shrink-0 items-center justify-center text-ui-500 transition-transform"
+                class="grid size-4 shrink-0 place-items-center text-ui-500 transition-transform"
                 :class="expandedId === item.id ? 'rotate-180' : ''"
               >
                 <ChevronDown :size="12" />
@@ -689,7 +716,7 @@ function quickAdoptPreReview() {
             <!-- 原地展开配置区（分基础层与高级设置折叠层） -->
             <div
               v-if="expandedId === item.id"
-              class="flex flex-col gap-2 bg-black/15 px-2.5 pb-2.5 pt-2"
+              class="flex flex-col gap-1.5 px-2 pb-2 pt-1.5"
             >
               <!-- 基础区：名称 -->
               <a-input
@@ -755,39 +782,87 @@ function quickAdoptPreReview() {
                 @update:value="(v: string) => patchCriterion(item.id, { pythonCode: v })"
               />
 
-              <!-- 基础区：打分核心数字（保留步进器 + 加宽命中区） -->
+              <!-- 基础区：打分核心数字 + 分档入口（同一行，少一层嵌套） -->
               <div
                 v-if="item.judgeType === 'score'"
-                class="flex items-center justify-between gap-2 text-[10.5px] text-ui-300"
+                class="flex items-center gap-1.5 text-[10.5px] text-ui-300"
               >
-                <div class="flex items-center gap-1.5">
-                  <span class="text-ui-400">满分</span>
-                  <a-input-number
-                    :value="item.maxScore"
-                    size="small"
-                    :min="2"
-                    :max="1000"
-                    class="w-[58px]"
-                    @update:value="(v: number | null) => patchCriterion(item.id, { maxScore: Math.max(2, Math.round(Number(v) || 5)) }, true)"
-                  />
-                  <span class="text-ui-400">及格</span>
-                  <a-input-number
-                    :value="item.minScore"
-                    size="small"
-                    :min="0"
-                    :max="item.maxScore"
-                    :step="0.5"
-                    class="w-[58px]"
-                    @update:value="(v: number | null) => patchCriterion(item.id, { minScore: Number(v) || 0 }, true)"
-                  />
-                </div>
+                <span class="text-ui-400">满分</span>
+                <a-input-number
+                  :value="item.maxScore"
+                  size="small"
+                  :min="2"
+                  :max="1000"
+                  class="w-[52px]"
+                  @update:value="(v: number | null) => patchCriterion(item.id, { maxScore: Math.max(2, Math.round(Number(v) || 5)) }, true)"
+                />
+                <span class="text-ui-400">及格</span>
+                <a-input-number
+                  :value="item.minScore"
+                  size="small"
+                  :min="0"
+                  :max="item.maxScore"
+                  :step="0.5"
+                  class="w-[52px]"
+                  @update:value="(v: number | null) => patchCriterion(item.id, { minScore: Number(v) || 0 }, true)"
+                />
+                <button
+                  type="button"
+                  class="ml-auto shrink-0 text-[10px] text-accent-hi hover:underline"
+                  @click="levelsExpandedId = levelsExpandedId === item.id ? null : item.id"
+                >
+                  {{ levelsExpandedId === item.id ? '收起分档' : `分档 ${item.levels?.length ?? 0}` }}
+                </button>
               </div>
 
-              <!-- 基础区：选项列表（明确标注“通过”复选框含义） -->
-              <div v-else class="flex flex-col gap-1">
-                <div class="flex items-center justify-between text-[10px] text-ui-400">
-                  <span>选项与说明</span>
-                  <span>勾选 = 算通过</span>
+              <!-- 分档编辑：紧跟满分/及格行，不再藏在高级设置里 -->
+              <div
+                v-if="item.judgeType === 'score' && levelsExpandedId === item.id"
+                class="flex flex-col gap-1"
+              >
+                <div
+                  v-for="(lv, lIdx) in item.levels"
+                  :key="lIdx"
+                  class="flex items-center gap-1"
+                >
+                  <a-input
+                    :value="lv"
+                    size="small"
+                    class="min-w-0 flex-1"
+                    @update:value="(v: string) => updateLevel(item, lIdx, v)"
+                  />
+                  <button
+                    type="button"
+                    class="grid size-6 shrink-0 place-items-center rounded-md text-ui-400 opacity-70 transition hover:bg-danger/15 hover:text-danger hover:opacity-100"
+                    :disabled="item.levels.length <= 2"
+                    title="删除该分档"
+                    @click="removeLevel(item, lIdx)"
+                  >
+                    <Trash2 :size="11.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click="addLevel(item)"
+                >
+                  <span class="grid size-3.5 shrink-0 place-items-center"><Plus :size="11" /></span>
+                  <span>添加分档</span>
+                </button>
+              </div>
+
+              <!-- 基础区：选项列表（一行紧凑标题 + 右侧添加按钮） -->
+              <div v-if="item.judgeType === 'choice'" class="flex flex-col gap-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[10px] text-ui-400">选项（勾选 = 算通过）</span>
+                  <button
+                    type="button"
+                    class="flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    @click="addOption(item)"
+                  >
+                    <span class="grid size-3.5 shrink-0 place-items-center"><Plus :size="11" /></span>
+                    <span>添加选项</span>
+                  </button>
                 </div>
                 <div
                   v-for="(opt, oIdx) in item.options"
@@ -804,7 +879,7 @@ function quickAdoptPreReview() {
                     :value="opt.key"
                     size="small"
                     placeholder="选项"
-                    class="w-[68px] shrink-0"
+                    class="w-[64px] shrink-0"
                     @update:value="(v: string) => updateOption(item, oIdx, 'key', v)"
                   />
                   <a-input
@@ -816,17 +891,17 @@ function quickAdoptPreReview() {
                   />
                   <button
                     type="button"
-                    class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 opacity-70 hover:bg-danger/15 hover:text-danger hover:opacity-100"
+                    class="grid size-6 shrink-0 place-items-center rounded-md text-ui-400 opacity-70 transition hover:bg-danger/15 hover:text-danger hover:opacity-100"
                     :disabled="item.options.length <= 2"
+                    title="删除该选项"
                     @click="removeOption(item, oIdx)"
                   >
                     <Trash2 :size="11.5" />
                   </button>
                 </div>
-                <a-button size="small" type="dashed" block @click="addOption(item)">+ 添加选项</a-button>
               </div>
 
-              <!-- 高级设置折叠层（权重 / 必过 / Jev 模型 / 分档说明） -->
+              <!-- 高级设置折叠层（权重 / 必过 / Jev 模型） -->
               <div class="flex flex-col gap-1.5 pt-0.5">
                 <button
                   type="button"
@@ -834,7 +909,7 @@ function quickAdoptPreReview() {
                   @click="advancedExpandedId = advancedExpandedId === item.id ? null : item.id"
                 >
                   <span class="flex items-center gap-1">
-                    <span class="flex items-center justify-center"><SlidersHorizontal :size="10.5" /></span>
+                    <span class="grid shrink-0 place-items-center"><SlidersHorizontal :size="10.5" /></span>
                     <span>高级设置（权重 {{ item.weight }} · {{ item.required ? '必过' : '加权' }}）</span>
                   </span>
                   <span>{{ advancedExpandedId === item.id ? '收起' : '展开' }}</span>
@@ -842,20 +917,18 @@ function quickAdoptPreReview() {
 
                 <div
                   v-if="advancedExpandedId === item.id"
-                  class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-soft)] p-2"
+                  class="flex flex-wrap items-center gap-2 px-0.5 py-1 text-[10.5px]"
                 >
-                  <div class="flex items-center justify-between gap-2 text-[10.5px]">
-                    <div class="flex items-center gap-1.5">
-                      <span class="text-ui-400">权重</span>
-                      <a-input-number
-                        :value="item.weight"
-                        size="small"
-                        :min="1"
-                        :max="10"
-                        class="w-[56px]"
-                        @update:value="(v: number | null) => patchCriterion(item.id, { weight: Number(v) || 1 }, true)"
-                      />
-                    </div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-ui-400">权重</span>
+                    <a-input-number
+                      :value="item.weight"
+                      size="small"
+                      :min="1"
+                      :max="10"
+                      class="w-[52px]"
+                      @update:value="(v: number | null) => patchCriterion(item.id, { weight: Number(v) || 1 }, true)"
+                    />
                     <label class="flex cursor-pointer items-center gap-1.5 text-ui-300">
                       <span>一票否决（必过）</span>
                       <a-switch
@@ -866,7 +939,7 @@ function quickAdoptPreReview() {
                     </label>
                   </div>
 
-                  <div v-if="item.evaluator === 'jev'" class="flex items-center gap-2 text-[10.5px]">
+                  <div v-if="item.evaluator === 'jev'" class="flex w-full items-center gap-2">
                     <span class="shrink-0 text-ui-400">Jev 模型</span>
                     <a-select
                       :value="item.jevModel || ''"
@@ -877,39 +950,6 @@ function quickAdoptPreReview() {
                       @update:value="(v: string) => patchCriterion(item.id, { jevModel: v }, true)"
                     />
                   </div>
-
-                  <div v-if="item.judgeType === 'score'" class="flex flex-col gap-1">
-                    <button
-                      type="button"
-                      class="text-left text-[10px] text-accent-hi hover:underline"
-                      @click="levelsExpandedId = levelsExpandedId === item.id ? null : item.id"
-                    >
-                      {{ levelsExpandedId === item.id ? '收起分档说明' : `编辑分档说明 (${item.levels?.length ?? 0} 档)` }}
-                    </button>
-                    <div v-if="levelsExpandedId === item.id" class="flex flex-col gap-1">
-                      <div
-                        v-for="(lv, lIdx) in item.levels"
-                        :key="lIdx"
-                        class="flex items-center gap-1"
-                      >
-                        <a-input
-                          :value="lv"
-                          size="small"
-                          class="flex-1"
-                          @update:value="(v: string) => updateLevel(item, lIdx, v)"
-                        />
-                        <button
-                          type="button"
-                          class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 opacity-70 hover:bg-danger/15 hover:text-danger hover:opacity-100"
-                          :disabled="item.levels.length <= 2"
-                          @click="removeLevel(item, lIdx)"
-                        >
-                          <Trash2 :size="11.5" />
-                        </button>
-                      </div>
-                      <a-button size="small" type="dashed" block @click="addLevel(item)">+ 添加分档</a-button>
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
@@ -918,28 +958,30 @@ function quickAdoptPreReview() {
 
         <!-- 底部操作行：原地添加评分项 + 综合判定规则 -->
         <div class="flex shrink-0 items-center justify-between gap-2 pt-0.5">
-          <a-button size="small" type="dashed" class="flex-1" @click="addCriterionInline">
-            <template #icon>
-              <span class="inline-flex items-center justify-center"><Plus :size="11" /></span>
-            </template>
-            添加评分项
-          </a-button>
+          <button
+            type="button"
+            class="flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            @click="addCriterionInline"
+          >
+            <span class="grid size-3.5 shrink-0 place-items-center"><Plus :size="11" /></span>
+            <span>添加评分项</span>
+          </button>
 
           <div
             v-if="!isSingleChoiceMode"
-            class="flex shrink-0 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300"
+            class="flex shrink-0 items-center gap-1 px-0 text-[10px] text-ui-400"
             title="判定顺序：先满足全部必过项，再要求加权综合分达到此及格线"
           >
-            <span class="text-ui-400">必过 + ≥</span>
+            <span>必过 + ≥</span>
             <a-input-number
               v-model:value="passThreshold"
               size="small"
               :min="0"
               :max="100"
               :step="5"
-              class="w-[56px]"
+              class="w-[52px]"
             />
-            <span class="text-ui-400">%</span>
+            <span>%</span>
           </div>
         </div>
 
@@ -951,27 +993,20 @@ function quickAdoptPreReview() {
           {{ data.previewText }}
         </div>
 
-        <!-- 人工等待审核提示条 -->
+        <!-- 人工等待审核提示条（单行：文案 + 采纳预审 / 审阅） -->
         <div
           v-else-if="pendingReview"
-          class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-amber-500/15 p-2"
+          class="flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-500/15 px-2 py-1"
         >
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-1 text-[11px] font-medium text-amber-300">
-              <span class="flex items-center justify-center"><UserCheck :size="12" /></span>
-              <span>待人工审核（{{ pendingReview.items.length }} 条）</span>
-            </span>
-            <a-button size="small" type="primary" @click="reviewModalOpen = true">
-              开始审阅
-            </a-button>
-          </div>
-          <a-button
-            size="small"
-            block
-            :loading="reviewSubmitting"
-            @click="quickAdoptPreReview"
-          >
-            一键采纳 AI 预审并继续
+          <span class="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-amber-300">
+            <span class="grid shrink-0 place-items-center"><UserCheck :size="12" /></span>
+            <span class="truncate">待人工审核（{{ pendingReview.items.length }} 条）</span>
+          </span>
+          <a-button size="small" :loading="reviewSubmitting" @click="quickAdoptPreReview">
+            采纳预审
+          </a-button>
+          <a-button size="small" type="primary" @click="reviewModalOpen = true">
+            审阅
           </a-button>
         </div>
 

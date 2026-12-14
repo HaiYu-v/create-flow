@@ -361,7 +361,7 @@ export const INTEGRATION_NODE_DEFS = {
     icon: ShieldCheck,
     description:
       '基于智能体的多评分项复合质量判断：每个评分项可独立指定 AI 模型、Jev 模型、Python 脚本或人工判断（支持 AI 预审），自动汇总并分流。',
-    width: 344,
+    width: 380,
     defaultParallelTools: true,
     inputs: [
       { id: 'input', label: '待评判内容', type: 'MEDIA', optional: true, multiple: true },
