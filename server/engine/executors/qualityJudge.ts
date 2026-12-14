@@ -1041,7 +1041,68 @@ function findNodeInTree(nodes: QualityCriterion[], id: string): QualityCriterion
   return null
 }
 
-/** 树形复合质量判断主执行器：同组 Jev 一次 multi 请求、AI 一次批量评完、Py 支持分组脚本，最终自底向上聚合 */
+/** 使用当前智能体根据评分项定义自动编写可复用的 Python 质检脚本 */
+async function generatePythonScriptWithCurrentAgent(
+  ctx: ExecutorContext,
+  groupLabel: string,
+  groupInstructions: string,
+  leaves: ResolvedLeaf[],
+  sampleItems: unknown[],
+): Promise<string> {
+  const isGroup = leaves.length > 1
+  const criteriaSpec = leaves.map((l) => ({
+    criterionId: l.criterion.id,
+    label: l.criterion.label,
+    judgeType: l.criterion.judgeType,
+    instructions: [groupInstructions, l.criterion.instructions].filter(Boolean).join('；'),
+    ...(l.criterion.judgeType === 'score'
+      ? { maxScore: l.criterion.maxScore, minScore: l.criterion.minScore }
+      : { options: l.criterion.options, passOptions: l.criterion.passOptions }),
+  }))
+
+  const outputFormat = isGroup
+    ? `{"results":[{"index":0,"criteria":[{"criterionId":"评分项id","passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}]}`
+    : `{"results":[{"index":0,"passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}`
+
+  const prompt = [
+    `请为质量判断分组「${groupLabel}」编写一段可直接执行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖可直接运行）。`,
+    '',
+    '### 评分项要求',
+    '```json',
+    JSON.stringify(criteriaSpec, null, 2),
+    '```',
+    '',
+    sampleItems.length > 0
+      ? `### 输入数据样本（供参考字段结构）\n\`\`\`json\n${JSON.stringify(sampleItems.slice(0, 2), null, 2).slice(0, 1200)}\n\`\`\``
+      : '',
+    '',
+    '### 脚本输入输出协议（必须严格遵守）',
+    '1. 从 `sys.stdin.read()` 读取 UTF-8 JSON：`payload = json.loads(sys.stdin.read() or "{}")`，其中 `items = payload.get("items", [])`。',
+    '2. 对 `items` 中每一条（带索引 `idx`）按评分项要求执行确定性检查。',
+    `3. 最后仅通过 \`print(json.dumps(..., ensure_ascii=False))\` 输出严格合法 JSON，格式为：`,
+    outputFormat,
+    '4. 只输出一个 ```python 代码块，不要输出多余解释。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const turn = await runSmartAgentPipelineTurn(ctx, {
+    singleTurn: true,
+    prompt,
+    userImages: [],
+    userVideos: [],
+    boundTools: [],
+  })
+  const raw = (turn.outputs?.TEXT ?? turn.previewText ?? '').trim()
+  const pyMatch = /```(?:python|py)?\s*([\s\S]*?)```/i.exec(raw)
+  const code = (pyMatch?.[1] ?? raw).trim()
+  if (!code) {
+    throw new Error(`智能体未能为「${groupLabel}」生成有效的 Python 质检脚本`)
+  }
+  return code
+}
+
+/** 树形复合质量判断主执行器：同组 Jev 一次 multi 请求、AI 一次批量评完、Py 由智能体写好并复用，人工在组件内完成 */
 export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId } = ctx
   const criteriaTree = parseCriteriaItems(step)
@@ -1079,45 +1140,42 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
   }))
 
   const verdictStore = new Map<string, CriterionVerdict>()
+  let criteriaTreeMutated = false
 
-  // 1. 执行 Python 评分项（优先按有脚本的父组一次执行，其余按叶子执行）
-  const pythonLeaves = leaves.filter((l) => l.effectiveEvaluator === 'python')
-  const handledPyLeafIds = new Set<string>()
-  const pyByParent = new Map<string, ResolvedLeaf[]>()
-  for (const l of pythonLeaves) {
-    if (l.parentId) {
-      const parentNode = findNodeInTree(criteriaTree, l.parentId)
-      if (parentNode && parentNode.pythonCode?.trim() && !l.criterion.pythonCode?.trim()) {
-        const arr = pyByParent.get(l.parentId) ?? []
-        arr.push(l)
-        pyByParent.set(l.parentId, arr)
-      }
+  // 1. 执行 Python 评分项（按顶层 Python 分组/单项执行；若脚本为空则先由当前智能体编写并写回节点复用）
+  for (const top of criteriaTree) {
+    if (top.evaluator !== 'python') continue
+    const groupLeaves = leaves.filter(
+      (l) => l.parentId === top.id || (l.parentId === null && l.criterion.id === top.id),
+    )
+    if (groupLeaves.length === 0) continue
+
+    let scriptCode = (top.pythonCode ?? '').trim()
+    if (!scriptCode) {
+      ctx.onStreamText?.(`智能体正在为「${top.label}」编写 Python 判断脚本…`)
+      scriptCode = await generatePythonScriptWithCurrentAgent(
+        ctx,
+        top.label,
+        top.instructions,
+        groupLeaves,
+        items,
+      )
+      top.pythonCode = scriptCode
+      criteriaTreeMutated = true
     }
-  }
-  for (const [pid, groupLeaves] of pyByParent.entries()) {
-    const parentNode = findNodeInTree(criteriaTree, pid)!
-    ctx.onStreamText?.(`正在执行 Python 分组「${parentNode.label}」（一次评 ${groupLeaves.length} 项）…`)
+
+    ctx.onStreamText?.(
+      groupLeaves.length > 1
+        ? `正在运行 Python 脚本「${top.label}」（一次评 ${groupLeaves.length} 项）…`
+        : `正在运行 Python 脚本「${top.label}」…`,
+    )
     const pyMap = await runPythonLeavesBatch(
-      parentNode.pythonCode!,
-      parentNode.label,
+      scriptCode,
+      top.label,
       groupLeaves,
       items,
       timeoutSec,
-      `${step.id}_${pid}`,
-    )
-    for (const [k, v] of pyMap.entries()) verdictStore.set(k, v)
-    groupLeaves.forEach((l) => handledPyLeafIds.add(l.criterion.id))
-  }
-  for (const l of pythonLeaves) {
-    if (handledPyLeafIds.has(l.criterion.id)) continue
-    ctx.onStreamText?.(`正在执行 Python 评分项：${l.pathLabel}…`)
-    const pyMap = await runPythonLeavesBatch(
-      l.criterion.pythonCode || '',
-      l.pathLabel,
-      [l],
-      items,
-      timeoutSec,
-      `${step.id}_${l.criterion.id}`,
+      `${step.id}_${top.id}`,
     )
     for (const [k, v] of pyMap.entries()) verdictStore.set(k, v)
   }
@@ -1169,6 +1227,14 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     })
   }
 
+  const syncWidgetsOutput = criteriaTreeMutated
+    ? {
+        __SYNC_WIDGETS__: JSON.stringify([
+          { nodeId: step.id, key: 'criteriaItemsJson', value: JSON.stringify(criteriaTree) },
+        ]),
+      }
+    : {}
+
   const humanLeaves = leaves.filter((l) => l.effectiveEvaluator === 'human')
   if (humanLeaves.length > 0) {
     const aggregatedPreview = records.map((r) => aggregateTreeRecord(r, criteriaTree, passThreshold))
@@ -1187,6 +1253,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
       handled: true,
       waitForHuman: true,
       outputs: {
+        ...syncWidgetsOutput,
         __HUMAN_REVIEW__: JSON.stringify(reviewPayload),
       },
       previewText: `等待人工审核（${records.length} 条 · ${humanLeaves.length} 个待审项）`,
@@ -1197,7 +1264,10 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
   const final = finalizeQualityJudgeOutputs(batch, criteriaTree, records, passThreshold, topK)
   return {
     handled: true,
-    outputs: final.outputs,
+    outputs: {
+      ...syncWidgetsOutput,
+      ...final.outputs,
+    },
     inactivePorts: final.inactivePorts,
     previewText: final.previewText,
     logMessage: final.logMessage,

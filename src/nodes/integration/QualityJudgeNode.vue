@@ -18,15 +18,16 @@ import {
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
-import QualityJudgeReviewModal, {
-  type ReviewPayloadData,
-} from '@/components/modals/QualityJudgeReviewModal.vue'
-import { aiGenerateJevRule } from '@/services/agentApi'
+import QualityJudgeInlineReview, {
+  type InlineReviewPayload,
+} from '@/components/common/QualityJudgeInlineReview.vue'
+import { aiGenerateJevRule, aiGenerateQualityJudgeScript } from '@/services/agentApi'
 import {
   submitQualityJudgeReview,
   type QualityJudgeHumanDecision,
 } from '@/services/workflowApi'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -106,6 +107,7 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const models = useModelStore()
 const settings = useSettingsStore()
 const task = useTaskStore()
 const toast = useToastStore()
@@ -114,11 +116,11 @@ const { updateNodeInternals } = useVueFlow()
 const aiOpen = ref(false)
 const aiPrompt = ref('')
 const aiGenerating = ref(false)
+const generatingScriptId = ref<string | null>(null)
 const expandedId = ref<string | null>(null)
 const advancedExpandedId = ref<string | null>(null)
 const levelsExpandedId = ref<string | null>(null)
 const collapsedGroupIds = ref<Set<string>>(new Set())
-const reviewModalOpen = ref(false)
 const reviewSubmitting = ref(false)
 
 /* ---------- 撤销快照（防误删 / 防 AI 覆盖） ---------- */
@@ -242,10 +244,69 @@ function selectEvaluator(row: FlatCriterionRow, next: CriterionEvaluator | 'inhe
     {
       evaluator: next,
       inheritEvaluator: false,
-      ...(next === 'python' && !row.item.pythonCode ? { pythonCode: DEFAULT_PY_CODE } : {}),
     },
     true,
   )
+}
+
+/** 解析当前智能体节点所选模型的完整配置（兼容在线 API / 本地 CLI / ACP） */
+function buildCurrentAgentModelConfig(modelId: string) {
+  const chosen = (modelId || String(props.data.widgets?.model ?? '')).trim()
+  if (!chosen) return null
+  const owner = models.providers.find((p) => p.models.some((m) => m.id === chosen))
+  return {
+    model: chosen,
+    ...(owner
+      ? {
+          modelProvider: owner.id,
+          modelProtocol: owner.protocol,
+          apiBaseUrl: owner.baseURL,
+          apiKeyEnv: owner.apiKeyEnv,
+          ...(owner.protocol === 'local-cli' && owner.cli
+            ? { cliConfig: JSON.stringify(owner.cli) }
+            : {}),
+          ...(owner.protocol === 'acp' && owner.acp
+            ? { acpConfig: JSON.stringify(owner.acp) }
+            : {}),
+        }
+      : {}),
+  }
+}
+
+/** 由当前智能体为指定 Python 分组/项一键编写可复用的判断脚本 */
+async function generateScriptForGroup(row: FlatCriterionRow, currentModel: string) {
+  if (generatingScriptId.value) return
+  const mc = buildCurrentAgentModelConfig(currentModel)
+  if (!mc) {
+    toast.push('warning', '请先在节点顶部选择一个智能体模型')
+    return
+  }
+  const targetCriteria =
+    row.isGroup && row.item.children?.length ? row.item.children : [row.item]
+  generatingScriptId.value = row.item.id
+  try {
+    const res = await aiGenerateQualityJudgeScript(settings.normalizedUrl, {
+      groupLabel: row.item.label,
+      groupInstructions: row.item.instructions,
+      criteria: targetCriteria.map((c) => ({
+        id: c.id,
+        label: c.label,
+        judgeType: c.judgeType,
+        instructions: c.instructions,
+        maxScore: c.maxScore,
+        minScore: c.minScore,
+        options: c.options,
+        passOptions: c.passOptions,
+      })),
+      modelConfig: mc,
+    })
+    patchCriterion(row.item.id, { pythonCode: res.pythonCode }, true)
+    toast.push('success', `已为「${row.item.label}」生成判断脚本，后续运行将直接复用`)
+  } catch (err) {
+    toast.push('error', '生成判断脚本失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    generatingScriptId.value = null
+  }
 }
 
 function createNewCriterion(label: string, evaluator: CriterionEvaluator, isChild = false): QualityCriterionItem {
@@ -508,12 +569,12 @@ watch(
 )
 
 /* ---------- 人工待审 & 运行结果 ---------- */
-const pendingReview = computed<ReviewPayloadData | null>(() => {
+const pendingReview = computed<InlineReviewPayload | null>(() => {
   if (props.data.state !== 'waiting') return null
   const raw = props.data.outputs?.__HUMAN_REVIEW__
   if (!raw) return null
   try {
-    return JSON.parse(raw) as ReviewPayloadData
+    return JSON.parse(raw) as InlineReviewPayload
   } catch {
     return null
   }
@@ -571,24 +632,6 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
   } finally {
     reviewSubmitting.value = false
   }
-}
-
-function quickAdoptPreReview() {
-  const payload = pendingReview.value
-  if (!payload) return
-  const decisions: QualityJudgeHumanDecision[] = payload.items.map((item) => ({
-    index: item.index,
-    criteriaDecisions: item.verdicts
-      .filter((v) => v.evaluator === 'human')
-      .map((v) => ({
-        criterionId: v.criterionId,
-        passed: v.passed,
-        score: v.score,
-        winner: v.winner,
-        reason: v.reason,
-      })),
-  }))
-  void handleSubmitReview(decisions)
 }
 </script>
 
@@ -855,20 +898,35 @@ function quickAdoptPreReview() {
                 @update:value="(v: string) => patchCriterion(row.item.id, { instructions: v })"
               />
 
-              <!-- Python 脚本框（仅第一层选 Py 时编辑） -->
-              <a-textarea
-                v-if="row.depth === 0 && row.effectiveEvaluator === 'python'"
-                :value="row.item.pythonCode || ''"
-                :rows="4"
-                size="small"
-                class="mono text-[10px]"
-                :placeholder="
-                  row.isGroup
-                    ? '分组统一 Python 脚本：stdin 读 {items, criteria}，一次输出本组所有子项结果'
-                    : 'stdin 读 JSON {items, criterion}，stdout 输出 {results: [...]}'
-                "
-                @update:value="(v: string) => patchCriterion(row.item.id, { pythonCode: v })"
-              />
+              <!-- Python 脚本区（仅第一层选 Py 时显示：支持由当前智能体一键编写并持久复用） -->
+              <div v-if="row.depth === 0 && row.effectiveEvaluator === 'python'" class="flex flex-col gap-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-[10px] text-sky-300">
+                    {{ row.item.pythonCode?.trim() ? '已配置判断脚本（直接复用）' : '留空则首次运行时由智能体自动编写' }}
+                  </span>
+                  <a-button
+                    size="small"
+                    type="primary"
+                    ghost
+                    :loading="generatingScriptId === row.item.id"
+                    @click="generateScriptForGroup(row, model)"
+                  >
+                    {{ row.item.pythonCode?.trim() ? '重写脚本' : '智能体写脚本' }}
+                  </a-button>
+                </div>
+                <a-textarea
+                  :value="row.item.pythonCode || ''"
+                  :rows="4"
+                  size="small"
+                  class="mono text-[10px]"
+                  :placeholder="
+                    row.isGroup
+                      ? '可点击上方按钮让当前智能体自动编写，或直接手写分组 Python 脚本'
+                      : '可点击上方按钮让当前智能体自动编写，或直接手写 Python 脚本'
+                  "
+                  @update:value="(v: string) => patchCriterion(row.item.id, { pythonCode: v })"
+                />
+              </div>
 
               <!-- 叶子：打分核心数字 -->
               <div
@@ -1064,29 +1122,14 @@ function quickAdoptPreReview() {
           {{ data.previewText }}
         </div>
 
-        <!-- 人工等待审核提示条 -->
-        <div
+        <!-- 组件内嵌人工评分面板（零弹窗，直接在组件上完成评分） -->
+        <QualityJudgeInlineReview
           v-else-if="pendingReview"
-          class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-amber-500/15 p-2"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-1 text-[11px] font-medium text-amber-300">
-              <span class="flex items-center justify-center"><UserCheck :size="12" /></span>
-              <span>待人工审核（{{ pendingReview.items.length }} 条）</span>
-            </span>
-            <a-button size="small" type="primary" @click="reviewModalOpen = true">
-              开始审阅
-            </a-button>
-          </div>
-          <a-button
-            size="small"
-            block
-            :loading="reviewSubmitting"
-            @click="quickAdoptPreReview"
-          >
-            一键采纳 AI 预审并继续
-          </a-button>
-        </div>
+          :payload="pendingReview"
+          :submitting="reviewSubmitting"
+          :base-url="settings.normalizedUrl"
+          @submit="handleSubmitReview"
+        />
 
         <!-- 最终结果摘要条 -->
         <div
@@ -1107,13 +1150,4 @@ function quickAdoptPreReview() {
       </div>
     </template>
   </AgentNodeShell>
-
-  <!-- 人工逐条审阅弹窗（仅运行挂起等待人工审核时打开） -->
-  <QualityJudgeReviewModal
-    v-model:open="reviewModalOpen"
-    :payload="pendingReview"
-    :submitting="reviewSubmitting"
-    :base-url="settings.normalizedUrl"
-    @submit="handleSubmitReview"
-  />
 </template>

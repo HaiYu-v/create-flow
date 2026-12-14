@@ -1,5 +1,9 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import {
+  generateQualityJudgeScript,
+  type QualityJudgeScriptRequest,
+} from '../agent/helpers/configHelpers'
+import {
   cancelAgentTurnsForNode,
   cancelAllAgentTurns,
   generateApiRequestConfig,
@@ -90,6 +94,18 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const config = await generateDataFilterConfig(input)
       sendJson(res, 200, { config })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- AI Quality Judge Python Script ---
+  if (req.method === 'POST' && pathname === '/api/ai/quality-judge-script') {
+    const input = (await readJsonBody(req)) as QualityJudgeScriptRequest
+    try {
+      const result = await generateQualityJudgeScript(input)
+      sendJson(res, 200, result)
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }

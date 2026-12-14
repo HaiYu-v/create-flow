@@ -1062,3 +1062,92 @@ JSON 格式：
   }
 }
 
+export interface QualityJudgeScriptRequest {
+  groupLabel: string
+  groupInstructions?: string
+  criteria: Array<{
+    id: string
+    label: string
+    judgeType: 'score' | 'choice'
+    instructions?: string
+    maxScore?: number
+    minScore?: number
+    options?: Array<{ key: string; description: string }>
+    passOptions?: string[]
+  }>
+  modelConfig: {
+    model: string
+    modelProvider?: string
+    modelProtocol?: string
+    apiBaseUrl?: string
+    apiKeyEnv?: string
+    cliConfig?: string
+    acpConfig?: string
+  }
+}
+
+/** 根据质量判断分组下的评分项定义，由当前智能体模型编写可复用的 Python 质检脚本 */
+export async function generateQualityJudgeScript(
+  req: QualityJudgeScriptRequest,
+): Promise<{ pythonCode: string }> {
+  const mc = req.modelConfig
+  if (!mc?.model) {
+    throw new Error('请先在当前质量判断节点选择一个可用模型')
+  }
+  const list = Array.isArray(req.criteria) ? req.criteria : []
+  const isGroup = list.length > 1
+  const outputFormat = isGroup
+    ? `{"results":[{"index":0,"criteria":[{"criterionId":"评分项id","passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}]}`
+    : `{"results":[{"index":0,"passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}`
+
+  const prompt = [
+    `请为质量判断分组「${req.groupLabel || '脚本判断'}」编写一段可直接运行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖）。`,
+    req.groupInstructions ? `分组总体说明：${req.groupInstructions}` : '',
+    '',
+    '### 评分项要求',
+    '```json',
+    JSON.stringify(list, null, 2),
+    '```',
+    '',
+    '### 输入输出协议（必须严格遵守）',
+    '1. 从 `sys.stdin.read()` 读取 UTF-8 JSON：`payload = json.loads(sys.stdin.read() or "{}")`，其中 `items = payload.get("items", [])`。',
+    '2. 逐条检查 `items` 中每条数据（兼容字符串或 JSON 对象）。',
+    `3. 仅通过 \`print(json.dumps(..., ensure_ascii=False))\` 输出严格合法 JSON，格式：${outputFormat}`,
+    '4. 只输出一个 ```python 代码块，不要输出多余说明。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const syntheticStep: PlanStep = {
+    id: 'quality-judge-script-ai',
+    type: 'text-to-text',
+    title: '智能体编写质检脚本',
+    executor: 'auto',
+    inputs: {},
+    params: {
+      model: mc.model,
+      length: 3000,
+      temperature: 0.2,
+      ...(mc.modelProvider ? { modelProvider: mc.modelProvider } : {}),
+      ...(mc.modelProtocol ? { modelProtocol: mc.modelProtocol } : {}),
+      ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
+      ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
+      ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
+    },
+  }
+
+  const res = await callAiText(prompt, undefined, syntheticStep, `qj-script-${Date.now()}`)
+  if (!res.handled) {
+    throw new Error(res.reason || '当前模型无法调用，请检查模型配置')
+  }
+  const raw = (res.outputs?.TEXT ?? res.previewText ?? '').trim()
+  const match = /```(?:python|py)?\s*([\s\S]*?)```/i.exec(raw)
+  const pythonCode = (match?.[1] ?? raw).trim()
+  if (!pythonCode) {
+    throw new Error('智能体未返回有效的 Python 代码，请重试')
+  }
+  return { pythonCode }
+}
+
+

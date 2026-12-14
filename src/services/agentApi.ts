@@ -147,6 +147,47 @@ export async function aiGenerateDataFilterConfig(
   return data.config
 }
 
+export async function aiGenerateQualityJudgeScript(
+  baseUrl: string,
+  payload: {
+    groupLabel: string
+    groupInstructions?: string
+    criteria: Array<{
+      id: string
+      label: string
+      judgeType: 'score' | 'choice'
+      instructions?: string
+      maxScore?: number
+      minScore?: number
+      options?: Array<{ key: string; description: string }>
+      passOptions?: string[]
+    }>
+    modelConfig: {
+      model: string
+      modelProvider?: string
+      modelProtocol?: string
+      apiBaseUrl?: string
+      apiKeyEnv?: string
+      cliConfig?: string
+      acpConfig?: string
+    }
+  },
+): Promise<{ pythonCode: string }> {
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/ai/quality-judge-script`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const data = (await resp.json().catch(() => ({}))) as {
+    pythonCode?: string
+    error?: string
+  }
+  if (!resp.ok || !data.pythonCode) {
+    throw new Error(data.error || `智能体编写脚本失败 (${resp.status})`)
+  }
+  return { pythonCode: data.pythonCode }
+}
+
 export async function compactAgentSession(
   baseUrl: string,
   payload: Record<string, unknown>,
