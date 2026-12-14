@@ -66,19 +66,95 @@ const maxStagnantChecks = computed(() => {
   return Number.isFinite(n) && n >= 1 ? Math.round(n) : 3
 })
 
+const maxPatrolRounds = computed<number>({
+  get: () => {
+    const n = Number(props.data.widgets?.maxPatrolRounds)
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 20
+  },
+  set: (v: number) => {
+    const n = Number(v)
+    graph.updateWidget(props.id, 'maxPatrolRounds', Number.isFinite(n) && n >= 0 ? Math.round(n) : 20)
+  },
+})
+
 const INTERVAL_OPTIONS = [
   { label: '30秒', value: 30 },
   { label: '1分钟', value: 60 },
   { label: '3分钟', value: 180 },
 ]
 
+const MAX_ROUNDS_OPTIONS = [
+  { label: '限10轮', value: 10 },
+  { label: '限20轮', value: 20 },
+  { label: '限50轮', value: 50 },
+  { label: '不限轮', value: 0 },
+]
+
+const RELOAD_RESUME_DELAY_SEC = 6
+
+interface PersistedMonitorState {
+  active: boolean
+  stagnantCount: number
+  lastSignature: string
+  patrolRounds: number
+  updatedAt: number
+}
+
+function monitorStorageKey(): string {
+  return `createflow.goalMonitor.v1:${props.id}`
+}
+
+function readPersistedMonitor(): PersistedMonitorState | null {
+  try {
+    const raw = localStorage.getItem(monitorStorageKey())
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<PersistedMonitorState>
+    if (typeof parsed.active !== 'boolean') return null
+    return {
+      active: parsed.active,
+      stagnantCount: Number.isFinite(Number(parsed.stagnantCount)) ? Math.max(0, Number(parsed.stagnantCount)) : 0,
+      lastSignature: typeof parsed.lastSignature === 'string' ? parsed.lastSignature : '',
+      patrolRounds: Number.isFinite(Number(parsed.patrolRounds)) ? Math.max(0, Number(parsed.patrolRounds)) : 0,
+      updatedAt: Number(parsed.updatedAt) || Date.now(),
+    }
+  } catch {
+    return null
+  }
+}
+
+function savePersistedMonitor() {
+  try {
+    const payload: PersistedMonitorState = {
+      active: goalActive.value,
+      stagnantCount,
+      lastSignature,
+      patrolRounds: patrolRounds.value,
+      updatedAt: Date.now(),
+    }
+    localStorage.setItem(monitorStorageKey(), JSON.stringify(payload))
+  } catch {
+    /* ignore storage quota */
+  }
+  graph.updateWidget(props.id, 'stagnantCount', stagnantCount)
+  graph.updateWidget(props.id, 'lastSignature', lastSignature)
+  graph.updateWidget(props.id, 'patrolRounds', patrolRounds.value)
+}
+
 const treeOpen = ref(true)
 const expandedTreeNodeIds = ref<Record<string, boolean>>({})
 const countdownSec = ref(checkIntervalSec.value)
 const lastCheckNote = ref('')
+const patrolRounds = ref(
+  Number.isFinite(Number(props.data.widgets?.patrolRounds))
+    ? Math.max(0, Math.round(Number(props.data.widgets?.patrolRounds)))
+    : 0,
+)
+const resumedFromReload = ref(false)
 let tickTimer: ReturnType<typeof setInterval> | null = null
-let stagnantCount = 0
-let lastSignature = ''
+let stagnantCount = Number.isFinite(Number(props.data.widgets?.stagnantCount))
+  ? Math.max(0, Math.round(Number(props.data.widgets?.stagnantCount)))
+  : 0
+let lastSignature = String(props.data.widgets?.lastSignature ?? '')
 
 const activeSessionId = computed(() => String(props.data.widgets?.activeSessionId ?? '').trim())
 const currentTreeNodes = computed(() => goalTree.nodesForSession(activeSessionId.value))
@@ -244,23 +320,39 @@ function buildGoalExtraPayload() {
 
 function triggerPatrolCheck(manual = false) {
   const nodes = currentTreeNodes.value
+  const isReloadResume = !manual && resumedFromReload.value
   const hasRunningTreeTask = nodes.some(
     (n) => n.status === 'running' || n.status === 'waiting_children',
   )
-  if (!manual && (task.anyRunning || hasRunningTreeTask)) {
+  // 热重载恢复时若前端已无运行中节点，不再被任务树里残留的僵尸 running 状态锁死
+  if (!manual && (task.anyRunning || (hasRunningTreeTask && !isReloadResume))) {
     lastCheckNote.value = hasRunningTreeTask
       ? '计划表中有任务进行中，跳过本轮巡检'
       : '有节点运行中，跳过本轮巡检'
     return
   }
+
   if (!manual) {
+    // 防死循环保险丝 1：最大巡检轮次上限
+    if (maxPatrolRounds.value > 0 && patrolRounds.value >= maxPatrolRounds.value) {
+      goalActive.value = false
+      goalStatus.value = 'paused'
+      resumedFromReload.value = false
+      lastCheckNote.value = `已达到最大循环上限（${maxPatrolRounds.value} 轮），自动暂停`
+      savePersistedMonitor()
+      toast.push('warning', '目标监工已自动暂停', `已达到最大巡检上限（${maxPatrolRounds.value} 轮）`)
+      return
+    }
+
+    // 防死循环保险丝 2：连续无新进展次数（持久化跨热重载累计）
     const curSig = currentTreeSignature.value
-    if (curSig === lastSignature && nodes.length > 0) {
+    if (curSig === lastSignature && nodes.length > 0 && !isReloadResume) {
       stagnantCount += 1
       if (stagnantCount >= maxStagnantChecks.value) {
         goalActive.value = false
         goalStatus.value = 'paused'
         lastCheckNote.value = `连续 ${stagnantCount} 次巡检无新进展，已自动暂停`
+        savePersistedMonitor()
         toast.push('warning', '目标监工已自动暂停', `连续 ${stagnantCount} 次巡检无新进展，请人工检查`)
         return
       }
@@ -268,18 +360,27 @@ function triggerPatrolCheck(manual = false) {
       stagnantCount = 0
       lastSignature = curSig
     }
+    patrolRounds.value += 1
+    savePersistedMonitor()
   } else {
     stagnantCount = 0
     lastSignature = currentTreeSignature.value
+    savePersistedMonitor()
   }
 
   const g = goalText.value.trim()
   let patrolMsg: string
+  const reloadNotice = isReloadResume
+    ? '【热重载断点续跑】页面刚刚因代码更新热重载恢复，上一轮运行中的任务可能已被打断。请核查最新状态与未完成项并继续推进。\n\n'
+    : ''
+  if (isReloadResume) {
+    resumedFromReload.value = false
+  }
 
   if (nodes.length === 0) {
     // 首次派发：只发计划原文，一字不改
     patrolMsg = [
-      manual ? '[首次启动]' : '[首次巡检]',
+      `${reloadNotice}${manual ? '[首次启动]' : '[首次巡检]'}`,
       '当前计划表为空，尚未开始执行。请将以下计划原文**一字不改**地转发给对应子智能体（调用 call_node_tool 时必须在 inputs 中传入完整计划原文，严禁空传）：',
       g ? g : '（请以当前会话里用户给出的计划原文为准）',
     ].join('\n\n')
@@ -289,6 +390,7 @@ function triggerPatrolCheck(manual = false) {
       (n) =>
         n.status === 'error' ||
         n.status === 'cancelled' ||
+        (isReloadResume && (n.status === 'running' || n.status === 'waiting_children')) ||
         (n.status === 'done' && !n.reply?.trim()),
     )
     const planLines = nodes.map(
@@ -301,21 +403,25 @@ function triggerPatrolCheck(manual = false) {
           `- [${statusMeta(n.status).label}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}，${n.reply ? n.reply.slice(0, 80) : '无回复'}）`,
       )
       patrolMsg = [
-        manual ? '[手动巡检]' : '[定时巡检]',
+        `${reloadNotice}${manual ? '[手动巡检]' : '[定时巡检]'}`,
         '当前计划表如下：\n' + planLines.join('\n'),
         '以下任务未正常完成，需要重新触发：\n' + abnormalLines.join('\n'),
         '请将上述未正常完成的计划表情况发给对应子智能体要求重新触发,只告知哪个任务失败,在哪条链路上失败, 不再多进行描述；不要修改原计划，也不要重派已正常完成的任务。',
       ].join('\n\n')
     } else {
       patrolMsg = [
-        manual ? '[手动巡检]' : '[定时巡检]',
+        `${reloadNotice}${manual ? '[手动巡检]' : '[定时巡检]'}`,
         '当前计划表所有任务均已正常完成且有回复：\n' + planLines.join('\n'),
         '请直接根据已有结果判断目标是否达成：如果任务没有完成, 请告知子智能体(只告知哪个任务失败,在哪条链路上失败, 不再多进行描述);已达成请立即调用 finish_goal 结束监工；若持续阻塞需人工介入请调用 pause_goal。',
       ].join('\n\n')
     }
   }
 
-  lastCheckNote.value = manual ? '已发起手动巡检' : '已发起定时巡检'
+  lastCheckNote.value = isReloadResume
+    ? `热重载后已自动续跑（第 ${patrolRounds.value} 轮）`
+    : manual
+      ? '已发起手动巡检'
+      : `已发起第 ${patrolRounds.value} 轮定时巡检`
   triggerFrontendAgentMessage(props.id, patrolMsg)
 }
 
@@ -323,8 +429,10 @@ function toggleGoalActive() {
   if (locked.value) return
   if (goalActive.value) {
     goalActive.value = false
+    resumedFromReload.value = false
     if (goalStatus.value === 'supervising') goalStatus.value = 'paused'
     lastCheckNote.value = '已暂停监工'
+    savePersistedMonitor()
     return
   }
   if (!goalText.value.trim()) {
@@ -333,9 +441,12 @@ function toggleGoalActive() {
   }
   goalActive.value = true
   goalStatus.value = 'supervising'
+  resumedFromReload.value = false
   stagnantCount = 0
+  patrolRounds.value = 0
   lastSignature = ''
   countdownSec.value = checkIntervalSec.value
+  savePersistedMonitor()
   // 启动监工时若画布空闲，立即发起首轮检查推进
   if (!task.anyRunning) {
     triggerPatrolCheck(true)
@@ -347,13 +458,18 @@ function toggleGoalActive() {
 async function handleClearTree() {
   await goalTree.clearSession(settings.normalizedUrl, activeSessionId.value)
   stagnantCount = 0
+  patrolRounds.value = 0
   lastSignature = ''
+  savePersistedMonitor()
   toast.push('info', '已清空当前会话任务树')
 }
 
-function startTimer() {
+function startTimer(initialDelaySec?: number) {
   if (tickTimer) clearInterval(tickTimer)
-  countdownSec.value = checkIntervalSec.value
+  countdownSec.value =
+    typeof initialDelaySec === 'number' && initialDelaySec > 0
+      ? initialDelaySec
+      : checkIntervalSec.value
   tickTimer = setInterval(() => {
     if (!goalActive.value) return
     if (countdownSec.value > 1) {
@@ -373,9 +489,12 @@ function stopTimer() {
 }
 
 watch(goalActive, (active) => {
-  if (active) startTimer()
-  else {
+  savePersistedMonitor()
+  if (active) {
+    if (!tickTimer) startTimer()
+  } else {
     stopTimer()
+    resumedFromReload.value = false
     if (goalStatus.value === 'paused' && !lastCheckNote.value.includes('暂停')) {
       lastCheckNote.value = '已停止监工'
     }
@@ -384,17 +503,34 @@ watch(goalActive, (active) => {
 
 watch(activeSessionId, () => {
   stagnantCount = 0
+  patrolRounds.value = 0
   lastSignature = currentTreeSignature.value
   expandedTreeNodeIds.value = {}
+  savePersistedMonitor()
 })
 
 watch(checkIntervalSec, (sec) => {
   if (countdownSec.value > sec) countdownSec.value = sec
 })
 
-onMounted(() => {
-  void goalTree.fetchFromServer(settings.normalizedUrl)
-  if (goalActive.value) startTimer()
+onMounted(async () => {
+  await goalTree.fetchFromServer(settings.normalizedUrl)
+  const stored = readPersistedMonitor()
+  if (stored) {
+    stagnantCount = stored.stagnantCount
+    lastSignature = stored.lastSignature || lastSignature
+    patrolRounds.value = stored.patrolRounds
+    if (stored.active && !goalActive.value && goalStatus.value !== 'completed') {
+      goalActive.value = true
+      goalStatus.value = 'supervising'
+    }
+  }
+  if (goalActive.value) {
+    // 页面热重载/刷新恢复：给 6 秒短缓冲，方便人工暂停或自动快速续跑
+    resumedFromReload.value = true
+    lastCheckNote.value = `热重载已恢复监工，${RELOAD_RESUME_DELAY_SEC}s 后自动续跑`
+    startTimer(Math.min(RELOAD_RESUME_DELAY_SEC, checkIntervalSec.value))
+  }
 })
 
 onBeforeUnmount(() => {
@@ -433,9 +569,13 @@ onBeforeUnmount(() => {
           </span>
           <span
             v-else-if="goalActive"
-            class="mono text-[9.5px] text-ui-400"
+            class="mono text-[9.5px]"
+            :class="resumedFromReload ? 'text-amber-300' : 'text-ui-400'"
           >
-            {{ countdownSec }}s 后巡检
+            {{ resumedFromReload ? `续跑 ${countdownSec}s` : `${countdownSec}s 后巡检` }}
+            <template v-if="maxPatrolRounds > 0">
+              · {{ patrolRounds }}/{{ maxPatrolRounds }}轮
+            </template>
           </span>
           <span
             v-else-if="goalStatus === 'paused'"
@@ -450,9 +590,17 @@ onBeforeUnmount(() => {
           <a-select
             v-model:value="checkIntervalSec"
             size="small"
-            class="w-[68px]"
+            class="w-[64px]"
             :options="INTERVAL_OPTIONS"
             :disabled="locked"
+          />
+          <a-select
+            v-model:value="maxPatrolRounds"
+            size="small"
+            class="w-[68px]"
+            :options="MAX_ROUNDS_OPTIONS"
+            :disabled="locked"
+            title="最大自动巡检轮数（防死循环保护）"
           />
           <button
             type="button"
