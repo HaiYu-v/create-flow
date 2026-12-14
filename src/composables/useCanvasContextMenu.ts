@@ -325,7 +325,7 @@ export function useCanvasContextMenu(opts: {
       const inputKinds: NodeKind[] = ['text-input', 'image-input']
       const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
       // 智能体：三级菜单（智能体 → 分类 → 组件）
-      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent', 'data-filter', 'prompt-tuner']
+      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent', 'quality-judge', 'data-filter', 'prompt-tuner']
       const agentMemoryKinds: NodeKind[] = ['system-prompt', 'agent-memory', 'vector-kb', 'text-tree', 'skill-ref']
       const agentMediaKinds: NodeKind[] = ['video-read', 'media-capture', 'ffmpeg-skill', 'sfx-skill', 'subtitle-asr']
       const agentToolKinds: NodeKind[] = [

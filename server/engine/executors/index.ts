@@ -5,6 +5,7 @@ import { apiExecutors } from './api'
 import { basicExecutors } from './basic'
 import { dataFilterExecutors } from './dataFilter'
 import { jevExecutors } from './jev'
+import { qualityJudgeExecutors } from './qualityJudge'
 import { llmExecutors } from './llm'
 import { mediaExecutors } from './media'
 import { executeFallbackNode } from './publish'
@@ -18,6 +19,7 @@ const EXECUTOR_REGISTRY = new Map<string, NodeExecutor>(
     ...apiExecutors,
     ...dataFilterExecutors,
     ...jevExecutors,
+    ...qualityJudgeExecutors,
     ...agentExecutors,
     ...storyboardExecutors,
     ...mediaExecutors,

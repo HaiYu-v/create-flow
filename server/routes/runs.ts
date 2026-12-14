@@ -1,5 +1,10 @@
 import type { ExecutionPlan } from '../../src/types/plan'
 import {
+  buildOutputsFromHumanDecisions,
+  type HumanItemDecision,
+  type HumanReviewPayload,
+} from '../engine/executors/qualityJudge'
+import {
   clearTaskTable,
   createTask,
   createTasksBatch,
@@ -207,6 +212,51 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
     }
     const result = engine.submit(plan)
     sendJson(res, 201, result)
+    return true
+  }
+
+  const qualityJudgeMatch = pathname.match(/^\/api\/runs\/([^/]+)\/steps\/([^/]+)\/quality-judge$/)
+  if (qualityJudgeMatch && req.method === 'POST') {
+    const runId = decodeURIComponent(qualityJudgeMatch[1])
+    const stepId = decodeURIComponent(qualityJudgeMatch[2])
+    const body = (await readJsonBody(req)) as {
+      decisions?: HumanItemDecision[]
+      reviewPayload?: HumanReviewPayload
+    } | undefined
+
+    try {
+      const run = engine.getRun(runId)
+      if (!run) {
+        sendJson(res, 404, { error: `找不到运行记录 ${runId}` })
+        return true
+      }
+      const targetStep = Array.isArray(run.steps)
+        ? run.steps.find((s) => s.id === stepId)
+        : undefined
+      let reviewPayload: HumanReviewPayload | null = null
+      const rawStored = targetStep?.outputs?.__HUMAN_REVIEW__
+      if (typeof rawStored === 'string' && rawStored.trim()) {
+        reviewPayload = JSON.parse(rawStored) as HumanReviewPayload
+      } else if (body?.reviewPayload) {
+        reviewPayload = body.reviewPayload
+      }
+      if (!reviewPayload) {
+        sendJson(res, 400, { error: '该节点当前没有待审核的质量判断数据' })
+        return true
+      }
+      const decisions = Array.isArray(body?.decisions) ? body.decisions : []
+      const finalized = buildOutputsFromHumanDecisions(reviewPayload, decisions)
+      const completed = engine.completeStep(
+        runId,
+        stepId,
+        finalized.outputs,
+        finalized.logMessage,
+        finalized.inactivePorts,
+      )
+      sendJson(res, 200, { ok: true, ...completed })
+    } catch (err) {
+      sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) })
+    }
     return true
   }
 

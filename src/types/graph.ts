@@ -65,6 +65,7 @@ export type BuiltinNodeKind =
   | 'api-request'
   | 'api-filter'
   | 'jev-judge'
+  | 'quality-judge'
   | 'data-filter'
   | 'wechat-ilink'
   | 'ego-skill'

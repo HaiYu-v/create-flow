@@ -265,6 +265,7 @@ export class WorkflowEngine {
     stepId: string,
     outputs: Record<string, string>,
     message?: string,
+    inactivePorts?: string[],
   ) {
     const { run, runtime } = this.requireStep(runId, stepId)
     if (runtime.state !== 'running' && runtime.state !== 'waiting') {
@@ -273,6 +274,7 @@ export class WorkflowEngine {
 
     const normalized = this.normalizeOutputs(runtime.step, outputs)
     runtime.outputs = normalized
+    runtime.inactivePorts = inactivePorts?.length ? new Set(inactivePorts) : undefined
     runtime.previewUrl = normalized.IMAGE
     runtime.previewText = normalized.TEXT
     runtime.state = 'done'
@@ -548,6 +550,21 @@ export class WorkflowEngine {
       )
       if ((run.status as string) === 'cancelled') return
 
+      if (result.waitForHuman) {
+        runtime.outputs = result.outputs ?? {}
+        runtime.previewText = result.previewText
+        this.markWaiting(
+          run,
+          runtime,
+          result.reason ?? `节点「${runtime.step.title}」正在等待人工审核`,
+          runtime.outputs,
+          result.previewText,
+        )
+        this.checkCompletion(run)
+        this.persistRun(run)
+        return
+      }
+
       if (!result.handled) {
         this.markWaiting(run, runtime, result.reason ?? `节点「${runtime.step.title}」等待外部 Agent 认领`)
         this.checkCompletion(run)
@@ -588,7 +605,13 @@ export class WorkflowEngine {
     }
   }
 
-  private markWaiting(run: RunRecord, runtime: StepRuntime, message: string) {
+  private markWaiting(
+    run: RunRecord,
+    runtime: StepRuntime,
+    message: string,
+    outputs?: Record<string, string>,
+    previewText?: string,
+  ) {
     runtime.state = 'waiting'
     runtime.progress = 0
     this.emit(run, {
@@ -598,6 +621,8 @@ export class WorkflowEngine {
       state: 'waiting',
       progress: 0,
       overallProgress: this.computeProgress(run),
+      outputs,
+      previewText,
       level: 'warn',
       message,
     })

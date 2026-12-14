@@ -212,3 +212,48 @@ export async function saveStoredSettings(baseUrl: string, settings: unknown): Pr
 
 /* ── 凭据（只写） ─────────────────────────────────────── */
 
+export interface QualityJudgeHumanDecision {
+  index: number
+  passed: boolean
+  score?: number
+  winner?: string
+  reason?: string
+  dimensions?: Array<{
+    key: string
+    label: string
+    type: 'noul' | 'choice' | 'score'
+    weight: number
+    required: boolean
+    passed: boolean
+    winner: string
+    score100: number
+  }>
+}
+
+/** 提交人工质量判断结果，恢复挂起的工作流节点 */
+export async function submitQualityJudgeReview(
+  baseUrl: string,
+  runId: string,
+  stepId: string,
+  payload: {
+    decisions: QualityJudgeHumanDecision[]
+    reviewPayload?: unknown
+  },
+): Promise<{ ok: boolean; error?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(
+    `${root}/api/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/quality-judge`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  const data = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string }
+  if (!response.ok) {
+    throw new Error(data.error || `提交人工审核失败 (${response.status})`)
+  }
+  return { ok: true }
+}
+
+

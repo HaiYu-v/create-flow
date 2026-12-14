@@ -144,6 +144,11 @@ async function copyExecutionLog() {
       </ReactToolList>
     </template>
 
+    <!-- 右侧自定义分支端口透传（仅当子组件提供时覆盖 BaseNode 默认输出端口） -->
+    <template v-if="$slots['ports-right']" #ports-right>
+      <slot name="ports-right" />
+    </template>
+
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-1.5">
         <!-- 执行模型选择 + 并发开关 / 子类扩展控制 -->

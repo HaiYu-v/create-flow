@@ -36,6 +36,8 @@ export type NodeExecutor = (ctx: ExecutorContext) => Promise<AutoExecuteResult>
 export interface AutoExecuteResult {
   handled: boolean
   reason?: string
+  /** 为 true 时节点进入 waiting 挂起态（如人工审核），同时保留 outputs 下发给前端审阅界面。 */
+  waitForHuman?: boolean
   outputs?: Record<string, string>
   /** 条件路由节点未命中的输出端口 ID 列表，仅连入这些端口的下游分支将被自动跳过。 */
   inactivePorts?: string[]

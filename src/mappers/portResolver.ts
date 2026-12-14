@@ -48,6 +48,9 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
     return 'MEDIA'
   }
+  if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
+    return 'MEDIA'
+  }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'TEXT'
   if (handleId) {
@@ -65,6 +68,9 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
     return handleId
   }
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
+    return handleId
+  }
+  if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
     return handleId
   }
   const def = NODE_DEFS[node.data.kind]

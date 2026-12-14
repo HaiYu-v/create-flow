@@ -4,6 +4,7 @@ import {
   GitFork,
   Globe,
   Music2,
+  ShieldCheck,
   Terminal,
   Webhook,
 } from '@lucide/vue'
@@ -307,6 +308,127 @@ export const INTEGRATION_NODE_DEFS = {
         placeholder: '例如：先用 Python 脚本筛掉宽度小于 1080px 或重复的图片，再用 Jev 判断按无水印和清晰度打分，保留最高分的前 3 条。',
       },
       { key: 'maxKeep', label: '最多保留', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
+    ],
+  }),
+  'quality-judge': defineAgentNode({
+    kind: 'quality-judge',
+    title: '质量判断',
+    typeName: 'QualityJudge',
+    category: 'transform',
+    icon: ShieldCheck,
+    description:
+      '基于智能体的复合质量判断节点：可自由组合 Python 脚本初筛、AI 模型 / Jev 模型评估与人工逐条终审（含 AI 预审），支持打分、选项与多维质检并按结果分流。',
+    width: 368,
+    defaultParallelTools: true,
+    inputs: [
+      { id: 'input', label: '待评判内容', type: 'MEDIA', optional: true, multiple: true },
+    ],
+    outputs: [
+      { id: 'RESULT', label: '详情', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'enablePython', label: 'Python 脚本', kind: 'toggle', default: false },
+      { key: 'enableAi', label: 'AI 评估', kind: 'toggle', default: true },
+      { key: 'aiEngine', label: 'AI 引擎', kind: 'text', default: 'agent' },
+      { key: 'jevModel', label: 'Jev 模型', kind: 'text', default: '' },
+      { key: 'enableHuman', label: '人工审核', kind: 'toggle', default: false },
+      { key: 'humanAiPreReview', label: '人工 AI 预审', kind: 'toggle', default: true },
+      { key: 'shortCircuit', label: '漏斗短路', kind: 'toggle', default: true },
+      {
+        key: 'pythonCode',
+        label: 'Python 质检脚本',
+        kind: 'textarea',
+        rows: 5,
+        default: `import json, sys
+
+payload = json.loads(sys.stdin.read() or "{}")
+items = payload.get("items", [])
+results = []
+for idx, item in enumerate(items):
+    text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+    ok = len(text.strip()) > 0
+    results.append({
+        "index": idx,
+        "passed": ok,
+        "score": 5 if ok else 1,
+        "reason": "基础内容完整" if ok else "内容为空"
+    })
+print(json.dumps({"results": results}, ensure_ascii=False))`,
+      },
+      { key: 'templateId', label: '评判模板', kind: 'text', default: '' },
+      { key: 'mode', label: '判断方式', kind: 'text', default: 'score' },
+      { key: 'instructions', label: '评判标准', kind: 'textarea', rows: 2, default: '' },
+      { key: 'maxScore', label: '满分', kind: 'number', default: 5, min: 2, max: 1000, step: 1 },
+      { key: 'minScore', label: '及格线', kind: 'number', default: 3.5, min: 0, max: 1000, step: 0.5 },
+      { key: 'threshold', label: '通过阈值', kind: 'number', default: 0.7, min: 0, max: 1, step: 0.05 },
+      { key: 'topK', label: 'Top-K', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
+      {
+        key: 'criteriaJson',
+        label: '选项列表',
+        kind: 'textarea',
+        rows: 3,
+        default: JSON.stringify([
+          { key: 'pass', description: '合格，可直接用于后续环节' },
+          { key: 'revise', description: '需修改，存在可修复的小问题' },
+          { key: 'reject', description: '不合格，淘汰' },
+        ]),
+      },
+      {
+        key: 'levelsJson',
+        label: '打分刻度',
+        kind: 'textarea',
+        rows: 3,
+        default: JSON.stringify([
+          '1分：不合格，无法使用',
+          '2分：明显瑕疵，不建议使用',
+          '3分：基本可用，略有不足',
+          '4分：质量优秀，符合预期',
+          '5分：精品级别，强烈推荐',
+        ]),
+      },
+      {
+        key: 'questionsJson',
+        label: '多维质检项',
+        kind: 'textarea',
+        rows: 4,
+        default: JSON.stringify([
+          {
+            key: 'completeness',
+            label: '完整性',
+            type: 'score',
+            instructions: '内容结构是否完整、无关键信息缺失？',
+            levels: [
+              '1分：严重残缺',
+              '2分：缺少关键部分',
+              '3分：基本完整',
+              '4分：完整清晰',
+              '5分：非常完整详实',
+            ],
+            minScore: 3.5,
+            weight: 2,
+            required: true,
+          },
+          {
+            key: 'quality',
+            label: '综合质量',
+            type: 'score',
+            instructions: '从表达流畅度、准确度或视觉观感综合打分。',
+            levels: [
+              '1分：质量极差',
+              '2分：质量偏低',
+              '3分：达到及格线',
+              '4分：表现优秀',
+              '5分：专业精品水准',
+            ],
+            minScore: 3.5,
+            weight: 3,
+            required: true,
+          },
+        ]),
+      },
+      { key: 'mediaField', label: '媒体字段', kind: 'text', default: '', placeholder: '留空自动识别 image/video/path 等字段' },
+      { key: 'concurrency', label: '批量并发', kind: 'number', default: 3, min: 1, max: 8, step: 1 },
+      { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 5, max: 300, step: 5 },
     ],
   }),
 } satisfies Record<string, NodeDefinition>

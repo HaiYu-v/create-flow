@@ -16,6 +16,7 @@ import GitRepoNode from '@/nodes/integration/GitRepoNode.vue'
 import GroupNode from '@/nodes/core/GroupNode.vue'
 import ImageInputNode from '@/nodes/core/ImageInputNode.vue'
 import JevJudgeNode from '@/nodes/integration/JevJudgeNode.vue'
+import QualityJudgeNode from '@/nodes/integration/QualityJudgeNode.vue'
 import JsonPreviewNode from '@/nodes/publish/JsonPreviewNode.vue'
 import MaterialAiNode from '@/nodes/media/MaterialAiNode.vue'
 import MaterialListNode from '@/nodes/media/MaterialListNode.vue'
@@ -94,6 +95,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'api-request': markRaw(ApiRequestNode),
   'api-filter': markRaw(ApiFilterNode),
   'jev-judge': markRaw(JevJudgeNode),
+  'quality-judge': markRaw(QualityJudgeNode),
   'data-filter': markRaw(DataFilterNode),
   'ego-skill': markRaw(EgoSkillNode),
   agent: markRaw(AgentNode),
