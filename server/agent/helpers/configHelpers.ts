@@ -30,6 +30,7 @@ export interface JsonVisualConfigRequest {
     apiBaseUrl?: string
     apiKeyEnv?: string
     cliConfig?: string
+    acpConfig?: string
   }
 }
 
@@ -128,6 +129,7 @@ export async function generateJsonVisualConfig(
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
       ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
       ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
     },
   }
 
@@ -211,6 +213,7 @@ export interface ApiRequestConfigAiRequest {
     apiBaseUrl?: string
     apiKeyEnv?: string
     cliConfig?: string
+    acpConfig?: string
   }
 }
 
@@ -309,6 +312,7 @@ export async function generateApiRequestConfig(
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
       ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
       ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
     },
   }
 
@@ -397,6 +401,7 @@ export interface ApiNodeAgentRequest {
     apiBaseUrl?: string
     apiKeyEnv?: string
     cliConfig?: string
+    acpConfig?: string
   }
 }
 
@@ -530,6 +535,7 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
       ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
       ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
     },
   }
 
@@ -785,6 +791,7 @@ export interface JevRuleAiRequest {
     apiBaseUrl?: string
     apiKeyEnv?: string
     cliConfig?: string
+    acpConfig?: string
   }
 }
 
@@ -888,6 +895,7 @@ ${modeHint}
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
       ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
       ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
     },
   }
 
@@ -937,6 +945,7 @@ export interface DataFilterAiRequest {
     apiBaseUrl?: string
     apiKeyEnv?: string
     cliConfig?: string
+    acpConfig?: string
   }
 }
 
@@ -1018,6 +1027,7 @@ JSON 格式：
       ...(mc.apiBaseUrl ? { apiBaseUrl: mc.apiBaseUrl } : {}),
       ...(mc.apiKeyEnv ? { apiKeyEnv: mc.apiKeyEnv } : {}),
       ...(mc.cliConfig ? { cliConfig: mc.cliConfig } : {}),
+      ...(mc.acpConfig ? { acpConfig: mc.acpConfig } : {}),
     },
   }
 

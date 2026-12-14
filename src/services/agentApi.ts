@@ -91,6 +91,7 @@ export async function aiGenerateJevRule(
       apiBaseUrl?: string
       apiKeyEnv?: string
       cliConfig?: string
+      acpConfig?: string
     }
   },
 ): Promise<JevRuleAiConfig> {
@@ -127,6 +128,7 @@ export async function aiGenerateDataFilterConfig(
       apiBaseUrl?: string
       apiKeyEnv?: string
       cliConfig?: string
+      acpConfig?: string
     }
   },
 ): Promise<DataFilterAiConfig> {
