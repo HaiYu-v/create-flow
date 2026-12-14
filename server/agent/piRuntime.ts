@@ -16,6 +16,7 @@ import {
 } from '../storage/piSessionStore'
 import {
   completeSimple,
+  getModels,
   streamSimple,
   type Api,
   type AssistantMessage,
@@ -191,6 +192,30 @@ function mapProtocolToPiApi(protocol: string, providerId: string): Api {
   return 'openai-completions'
 }
 
+const REASONING_MODEL_RE =
+  /(deepseek[-_./]?(?:v4|r1|reasoner)|glm[-_.]?5|kimi[-_.]?k2|minimax[-_.]?m2|mimo[-_.]?v2|qwen3|o[134](?:[-_.]|$)|gpt[-_.]?5|claude[-_.]?(?:3[-_.]?7|sonnet[-_.]?4|opus[-_.]?4)|gemini[-_.]?(?:2\.5|3))/i
+
+function lookupOpenCodeCatalogModel(modelId: string, baseUrl: string): Model<Api> | undefined {
+  const lowerUrl = baseUrl.toLowerCase()
+  const rawId = modelId.trim()
+  if (!rawId) return undefined
+  const bareId = rawId.includes('/') ? rawId.slice(rawId.lastIndexOf('/') + 1) : rawId
+  const candidates = [rawId.toLowerCase(), bareId.toLowerCase()]
+  const pools: Array<'opencode-go' | 'opencode'> = lowerUrl.includes('/go')
+    ? ['opencode-go', 'opencode']
+    : ['opencode', 'opencode-go']
+  for (const pool of pools) {
+    try {
+      const list = getModels(pool) as unknown as Model<Api>[]
+      const hit = list.find((m) => candidates.includes(m.id.toLowerCase()))
+      if (hit) return hit
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined
+}
+
 export function buildPiModel(
   cfg: { baseUrl: string; apiKey: string; protocol: string },
   modelId: string,
@@ -209,6 +234,12 @@ export function buildPiModel(
     baseUrl = resolvedV1BaseUrls.get(baseUrl)!
   }
   const isOpenCode = baseUrl.toLowerCase().includes('opencode.ai')
+  const catalogHit = isOpenCode ? lookupOpenCodeCatalogModel(modelId, baseUrl) : undefined
+  const lowerModel = modelId.toLowerCase()
+  const isDeepSeekReasoning = /deepseek[-_./]?(?:v4|r1|reasoner)/i.test(lowerModel)
+  const isQwenReasoning = /qwen3/i.test(lowerModel)
+  const isReasoningModel = Boolean(catalogHit?.reasoning) || REASONING_MODEL_RE.test(lowerModel)
+
   const headers: Record<string, string> | undefined = isOpenCode
     ? {
         'x-opencode-session': runId || `cf-${Date.now().toString(36)}`,
@@ -216,19 +247,39 @@ export function buildPiModel(
       }
     : undefined
 
+  // 为 OpenCode / DeepSeek / Qwen 等思考模型补齐 compat，确保多轮工具调用携带 reasoning_content
+  const compat: Record<string, unknown> = {
+    ...(((catalogHit as unknown as { compat?: Record<string, unknown> } | undefined)?.compat) ?? {}),
+  }
+  if (api === 'openai-completions') {
+    if (isDeepSeekReasoning) {
+      compat.requiresReasoningContentOnAssistantMessages = true
+      if (!compat.thinkingFormat) compat.thinkingFormat = 'deepseek'
+    } else if (isQwenReasoning && !compat.thinkingFormat) {
+      compat.thinkingFormat = 'qwen'
+    }
+  }
+
+  const resolvedMaxTokens = catalogHit?.maxTokens
+    ? Math.min(catalogHit.maxTokens, 32_768)
+    : isReasoningModel
+      ? 32_768
+      : 16_384
+
   const model: Model<Api> = {
     id: modelId,
     name: modelId,
     api,
     provider: providerId || 'custom',
     baseUrl,
-    reasoning: false,
+    reasoning: isReasoningModel,
     input: ['text', 'image'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 128_000,
-    maxTokens: 8192,
+    contextWindow: catalogHit?.contextWindow ?? 128_000,
+    maxTokens: resolvedMaxTokens,
     ...(headers ? { headers } : {}),
-  }
+    ...(Object.keys(compat).length > 0 ? { compat } : {}),
+  } as Model<Api>
 
   return { model, apiKey: cfg.apiKey }
 }

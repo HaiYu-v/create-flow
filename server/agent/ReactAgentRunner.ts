@@ -1041,7 +1041,7 @@ export class ReactAgentRunner {
                   tools: childTools,
                   maxSteps: stepLimit,
                   temperature: this.temperature,
-                  maxTokens: 4096,
+                  maxTokens: Math.max(8192, Math.min(this.ctx.model.model.maxTokens || 16384, 32768)),
                   signal: this.ctx.abortSignal,
                 })
                 succeeded += 1
@@ -2217,7 +2217,7 @@ export class ReactAgentRunner {
       maxSteps: this.ctx.maxSteps ?? 200,
       parallelTools: this.ctx.parallelTools === true,
       temperature: this.temperature,
-      maxTokens: 4096,
+      maxTokens: Math.max(8192, Math.min(this.ctx.model.model.maxTokens || 16384, 32768)),
       signal: this.ctx.abortSignal,
       shouldStop: () => this.isFinished,
       nodeId: this.ctx.step.id,

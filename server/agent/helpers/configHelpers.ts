@@ -767,7 +767,7 @@ export async function runApiNodeReactAgent(req: ApiNodeAgentRequest): Promise<Ap
     prompt: userPrompt,
     tools,
     temperature: 0.2,
-    maxTokens: 4096,
+    maxTokens: Math.max(8192, Math.min(model.model.maxTokens || 16384, 32768)),
     maxSteps: 12,
     stopOnToolNames: ['finish'],
   })
