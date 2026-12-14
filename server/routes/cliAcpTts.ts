@@ -1,6 +1,6 @@
-import type { AcpConfig } from '../../src/types/model'
+import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
-import { detectInstalledClis, listCliModels, listCliSessions } from '../runners/cliRunner'
+import { detectInstalledClis, listCliModels, listCliSessions, runCliPrompt } from '../runners/cliRunner'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
 import { readJsonBody, sendJson, setCors, type RouteContext } from './router'
@@ -26,6 +26,55 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
     const models = await listCliModels(tool)
     sendJson(res, 200, { models })
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/cli/send') {
+    const body = (await readJsonBody(req)) as {
+      cli?: CliConfig
+      prompt?: string
+      timeoutMs?: number
+    } | null
+    const prompt = String(body?.prompt ?? '').trim()
+    if (!body?.cli) {
+      sendJson(res, 400, { error: '请先选择 CLI' })
+      return true
+    }
+    if (!prompt) {
+      sendJson(res, 400, { error: '请输入要发送的消息' })
+      return true
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+    })
+    const abortController = new AbortController()
+    req.on('close', () => {
+      if (!res.writableEnded) abortController.abort()
+    })
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`)
+      }
+    }
+    try {
+      const result = await runCliPrompt({
+        cli: body.cli,
+        prompt,
+        timeoutMs: body.timeoutMs ?? 300_000,
+        abortSignal: abortController.signal,
+        onStreamText: (fullText) => sendEvent({ type: 'delta', text: fullText }),
+      })
+      sendEvent({ type: 'done', text: result.text, commandLabel: result.commandLabel })
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })
+      }
+    } finally {
+      if (!res.writableEnded) res.end()
+    }
     return true
   }
 

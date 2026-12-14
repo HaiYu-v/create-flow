@@ -1,5 +1,7 @@
+import type { CliConfig } from '../../../src/types/model'
 import { resolveCredential } from '../../storage/credentials'
 import { cacheGeneratedMedia } from '../../storage/mediaCache'
+import { runCliPrompt } from '../../runners/cliRunner'
 import { synthesizeEdgeTts, synthesizeOpenAiTts } from '../../runners/ttsRunner'
 import {
   callAiImage,
@@ -110,9 +112,60 @@ async function execTextToImage(ctx: ExecutorContext): Promise<AutoExecuteResult>
       return callAiImage(finalPrompt, step, runId, refImages)
 }
 
+async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step, resolvedInputs, onStreamText } = ctx
+  const message = (resolvedInputs.message ?? Object.values(resolvedInputs)[0] ?? paramStr(step, 'message')).trim()
+  if (!message) {
+    throw new Error(`节点「${step.title}」缺少要发送的消息`)
+  }
+  let cli: CliConfig | null = null
+  const rawCliJson = paramStr(step, 'cliConfigJson') || paramStr(step, 'cliConfig')
+  if (rawCliJson) {
+    try {
+      const parsed = JSON.parse(rawCliJson) as Partial<CliConfig>
+      if (parsed && typeof parsed === 'object' && parsed.tool) {
+        cli = {
+          tool: parsed.tool,
+          command: parsed.command || (parsed.tool === 'custom' ? '' : parsed.tool),
+          model: parsed.model ?? '',
+          sessionMode: parsed.sessionMode || 'new',
+          sessionId: parsed.sessionId ?? '',
+          extraArgs: parsed.extraArgs ?? '',
+          cwd: parsed.cwd ?? '',
+        }
+      }
+    } catch {
+      /* ignore invalid json */
+    }
+  }
+  if (!cli) {
+    const tool = (paramStr(step, 'cliTool', 'agy') || 'agy') as CliConfig['tool']
+    cli = {
+      tool,
+      command: paramStr(step, 'cliCommand') || (tool === 'custom' ? '' : tool),
+      model: paramStr(step, 'cliModel'),
+      sessionMode: (paramStr(step, 'sessionMode', 'new') || 'new') as CliConfig['sessionMode'],
+      sessionId: paramStr(step, 'sessionId'),
+      extraArgs: paramStr(step, 'extraArgs'),
+      cwd: paramStr(step, 'cwd'),
+    }
+  }
+  if (!cli.command.trim()) {
+    throw new Error(`节点「${step.title}」未配置 CLI 命令`)
+  }
+  const res = await runCliPrompt({ cli, prompt: message, onStreamText })
+  return {
+    handled: true,
+    outputs: { TEXT: res.text },
+    previewText: res.text,
+    logMessage: `CLI（${res.commandLabel}）返回 ${res.text.length} 字`,
+  }
+}
+
 export const llmExecutors: Record<string, NodeExecutor> = {
   'text-to-text': execTextToText,
   'text-to-audio': execTextToAudio,
   'image-to-text': execImageToText,
   'text-to-image': execTextToImage,
+  'cli-client': execCliClient,
 }

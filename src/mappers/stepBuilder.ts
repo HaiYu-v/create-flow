@@ -95,6 +95,12 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       out.OUT = content
     }
   }
+  if (node.data.kind === 'cli-client') {
+    const resp = String(node.data.widgets?.lastResponse ?? '').trim()
+    if (resp && !out.TEXT) {
+      out.TEXT = resp
+    }
+  }
   if (node.data.kind === 'image-input') {
     const file = String(node.data.widgets?.file ?? '').trim()
     if (file) out.IMAGE = file

@@ -86,6 +86,80 @@ export async function fetchCliModels(
   return data.models ?? []
 }
 
+export async function sendCliMessageStream(
+  baseUrl: string,
+  payload: {
+    cli: {
+      tool: 'agy' | 'codex' | 'dsh' | 'custom'
+      command: string
+      model?: string
+      sessionMode: 'new' | 'continue' | 'specific'
+      sessionId: string
+      extraArgs?: string
+      cwd?: string
+    }
+    prompt: string
+    timeoutMs?: number
+  },
+  options?: {
+    onDelta?: (fullText: string) => void
+    signal?: AbortSignal
+  },
+): Promise<{ text: string; commandLabel: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/cli/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  })
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as { error?: string }
+    throw new Error(errBody.error || `请求失败 (${response.status})`)
+  }
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error('响应流不可用')
+  }
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let finalText = ''
+  let commandLabel = payload.cli.command || payload.cli.tool
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const chunks = buffer.split('\n\n')
+    buffer = chunks.pop() ?? ''
+    for (const chunk of chunks) {
+      const line = chunk
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('data:'))
+      if (!line) continue
+      const raw = line.slice(5).trim()
+      if (!raw) continue
+      const evt = JSON.parse(raw) as {
+        type?: 'delta' | 'done' | 'error'
+        text?: string
+        commandLabel?: string
+        error?: string
+      }
+      if (evt.type === 'delta' && typeof evt.text === 'string') {
+        finalText = evt.text
+        options?.onDelta?.(evt.text)
+      } else if (evt.type === 'done') {
+        finalText = evt.text ?? finalText
+        if (evt.commandLabel) commandLabel = evt.commandLabel
+      } else if (evt.type === 'error') {
+        throw new Error(evt.error || 'CLI 执行失败')
+      }
+    }
+  }
+
+  return { text: finalText, commandLabel }
+}
+
 /* ── ACP (Agent Client Protocol) 检测与测试 ────────────── */
 
 export interface DetectedAcpAgent {

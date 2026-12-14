@@ -81,6 +81,7 @@ export type BuiltinNodeKind =
   | 'project-read'
   | 'douyin-cli'
   | 'shell-cli'
+  | 'cli-client'
   | 'web-search'
   | 'vector-kb'
   | 'prompt-template'

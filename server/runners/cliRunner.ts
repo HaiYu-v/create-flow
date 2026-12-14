@@ -635,8 +635,12 @@ export async function runCliPrompt(options: {
   prompt: string
   onStreamText?: (fullText: string) => void
   timeoutMs?: number
+  abortSignal?: AbortSignal
 }): Promise<{ text: string; commandLabel: string }> {
-  const { cli, prompt, onStreamText, timeoutMs = 300_000 } = options
+  const { cli, prompt, onStreamText, timeoutMs = 300_000, abortSignal } = options
+  if (abortSignal?.aborted) {
+    throw new Error('已取消执行')
+  }
   const command = cli.command.trim() || cli.tool
   const extra = splitArgs(cli.extraArgs)
 
@@ -789,7 +793,29 @@ export async function runCliPrompt(options: {
         clearTimeout(exitGraceTimer)
         exitGraceTimer = null
       }
+      if (abortSignal && onAbort) {
+        abortSignal.removeEventListener('abort', onAbort)
+      }
       cleanupTempPatch()
+    }
+
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      clearTimer()
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+      reject(new Error('已取消执行'))
+    }
+    if (abortSignal) {
+      if (abortSignal.aborted) {
+        onAbort()
+        return
+      }
+      abortSignal.addEventListener('abort', onAbort, { once: true })
     }
 
     const finalize = (code: number | null) => {

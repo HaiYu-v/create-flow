@@ -180,6 +180,28 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：给智能体的命令使用说明或约束…' },
     ],
   },
+  'cli-client': {
+    kind: 'cli-client',
+    title: 'Cli端',
+    typeName: 'CliClient',
+    category: 'transform',
+    icon: Terminal,
+    description: '选择本地 CLI，发送消息并接收返回值。',
+    width: 360,
+    inputs: [
+      { id: 'message', label: '消息', type: 'TEXT', optional: true },
+    ],
+    outputs: [
+      { id: 'TEXT', label: '返回值', type: 'TEXT' },
+    ],
+    widgets: [
+      { key: 'cliId', label: 'CLI', kind: 'text', default: '' },
+      { key: 'cliConfigJson', label: 'CLI 配置', kind: 'textarea', rows: 2, default: '' },
+      { key: 'message', label: '发送消息', kind: 'textarea', rows: 2, default: '' },
+      { key: 'messagesJson', label: '消息记录', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'lastResponse', label: '最新返回值', kind: 'textarea', rows: 2, default: '' },
+    ],
+  },
   'web-search': {
     kind: 'web-search',
     title: '联网搜索',

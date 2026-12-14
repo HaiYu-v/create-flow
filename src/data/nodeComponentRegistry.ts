@@ -9,6 +9,7 @@ import CanvasStoryboardNode from '@/nodes/media/CanvasStoryboardNode.vue'
 import CardListNode from '@/nodes/media/CardListNode.vue'
 import DirectorTimelineNode from '@/nodes/media/DirectorTimelineNode.vue'
 import DataFilterNode from '@/nodes/integration/DataFilterNode.vue'
+import CliClientNode from '@/nodes/integration/CliClientNode.vue'
 import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
 import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
 import FfmpegSkillNode from '@/nodes/media/FfmpegSkillNode.vue'
@@ -109,6 +110,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'project-read': markRaw(ProjectReadNode),
   'douyin-cli': markRaw(DouyinCliNode),
   'shell-cli': markRaw(ShellCliNode),
+  'cli-client': markRaw(CliClientNode),
   'web-search': markRaw(WebSearchNode),
   'vector-kb': markRaw(VectorKbNode),
   group: markRaw(GroupNode),
