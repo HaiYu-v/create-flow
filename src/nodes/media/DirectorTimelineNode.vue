@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Camera,
   ChevronDown,
@@ -164,6 +164,21 @@ const ctxMenu = ref<
   | { kind: 'lane'; x: number; y: number; track: DirectorTrackDef; clickMs: number }
   | null
 >(null)
+const ctxMenuEl = ref<HTMLElement | null>(null)
+
+// 右键菜单渲染后按视口收敛坐标，避免贴右/下边缘时被截断
+watch(ctxMenu, async (menu) => {
+  if (!menu) return
+  await nextTick()
+  const el = ctxMenuEl.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const maxX = Math.max(8, window.innerWidth - rect.width - 8)
+  const maxY = Math.max(8, window.innerHeight - rect.height - 8)
+  const x = Math.min(Math.max(8, menu.x), maxX)
+  const y = Math.min(Math.max(8, menu.y), maxY)
+  if (x !== menu.x || y !== menu.y) ctxMenu.value = { ...menu, x, y }
+})
 
 // 从右侧「动效素材树」直接拖拽放到时间轴轨道的状态
 interface PaletteDragItem {
@@ -656,6 +671,31 @@ function persistTimeline(next: DirectorTimelineData, recordHistory = true) {
   syncNodeOutputs(next)
 }
 
+const hasAnyClips = computed(
+  () =>
+    timeline.value.cameraClips.length > 0 ||
+    timeline.value.subtitleClips.length > 0 ||
+    timeline.value.audioClips.length > 0,
+)
+
+function handleClearTimeline() {
+  if (!hasAnyClips.value) return
+  stopPlayback()
+  selectedClip.value = null
+  currentTimeMs.value = 0
+  persistTimeline(
+    {
+      ...timeline.value,
+      cameraClips: [],
+      subtitleClips: [],
+      audioClips: [],
+    },
+    true,
+  )
+  applyFrameToIframe(0)
+  toast.push('info', '已清空编排（可按 Ctrl+Z 撤销）')
+}
+
 function handleUndo() {
   if (undoStack.value.length === 0) return
   const prev = undoStack.value.pop()!
@@ -823,6 +863,20 @@ function removeTrack(track: DirectorTrackDef) {
     toast.push('info', '至少保留一条轨道')
     return
   }
+  const clipCount =
+    timeline.value.cameraClips.filter((c) => c.trackId === track.id).length +
+    timeline.value.subtitleClips.filter((c) => c.trackId === track.id).length +
+    timeline.value.audioClips.filter((c) => c.trackId === track.id).length
+  requestConfirm(
+    `删除「${track.name}」轨道`,
+    clipCount > 0
+      ? `该轨道上的 ${clipCount} 个片段会一并删除，删除后可按 Ctrl+Z 撤销。`
+      : '该轨道暂无片段，删除后可按 Ctrl+Z 撤销。',
+    () => doRemoveTrack(track),
+  )
+}
+
+function doRemoveTrack(track: DirectorTrackDef) {
   persistTimeline({
     ...timeline.value,
     tracks: timeline.value.tracks.filter((t) => t.id !== track.id),
@@ -1075,7 +1129,48 @@ function duplicateSelectedClip() {
   pasteClipAt(src.trackId, src.startMs + src.durationMs)
 }
 
-function deleteClipBy(kind: SelectionKind, id: string) {
+// ---------- 不可恢复操作的二次确认（删除片段 / 删除轨道） ----------
+const pendingConfirm = ref<{ title: string; desc: string; action: () => void } | null>(null)
+
+function requestConfirm(title: string, desc: string, action: () => void) {
+  pendingConfirm.value = { title, desc, action }
+}
+
+function cancelConfirm() {
+  pendingConfirm.value = null
+}
+
+function confirmPending() {
+  const pending = pendingConfirm.value
+  pendingConfirm.value = null
+  pending?.action()
+}
+
+/** 片段可读名称：用于二次确认弹窗与提示文案 */
+function clipLabelOf(kind: SelectionKind, id: string): string {
+  if (kind === 'camera') {
+    return timeline.value.cameraClips.find((x) => x.id === id)?.label?.trim() || '运镜片段'
+  }
+  if (kind === 'subtitle') {
+    const text = timeline.value.subtitleClips.find((x) => x.id === id)?.text?.trim()
+    return text ? `字幕「${text.slice(0, 10)}」` : '字幕片段'
+  }
+  const label = timeline.value.audioClips.find((x) => x.id === id)?.label?.trim()
+  return label ? `音频「${label}」` : '音频片段'
+}
+
+/** 片段块像素宽度：低于 30px 时按最小可点击宽度渲染，避免块被压成 0 宽 */
+function clipBlockPx(durationMs: number, minPx = 30): number {
+  return Math.max(minPx, (durationMs / 1000) * pxPerSec.value)
+}
+
+function deleteClipBy(kind: SelectionKind, id: string, skipConfirm = false) {
+  if (!skipConfirm) {
+    requestConfirm('删除片段', `即将删除${clipLabelOf(kind, id)}，删除后可按 Ctrl+Z 撤销。`, () =>
+      deleteClipBy(kind, id, true),
+    )
+    return
+  }
   if (kind === 'camera') {
     const c = timeline.value.cameraClips.find((x) => x.id === id)
     if (c && isTrackLocked(c.trackId)) {
@@ -1967,6 +2062,37 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           @change="handleAudioFileSelected"
         />
 
+        <Teleport to="body">
+          <!-- 不可恢复操作的二次确认弹窗（删除片段 / 删除轨道） -->
+          <div
+            v-if="pendingConfirm"
+            class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
+            @mousedown.stop
+            @click.self="cancelConfirm"
+          >
+            <div class="w-[286px] rounded-xl border border-line bg-ui-850 p-3 shadow-2xl">
+              <div class="text-[12px] font-semibold text-ui-100">{{ pendingConfirm.title }}</div>
+              <div class="mt-1 text-[11px] leading-relaxed text-ui-400">{{ pendingConfirm.desc }}</div>
+              <div class="mt-3 flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  class="flex h-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] px-2.5 text-[11px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click="cancelConfirm"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  class="flex h-6 items-center justify-center rounded-md bg-rose-500 px-2.5 text-[11px] font-medium text-white transition hover:bg-rose-400"
+                  @click="confirmPending"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          </div>
+        </Teleport>
+
         <!-- 顶部区域：左侧设置项（204px）+ 右侧 AI 智能体对话框，与其它分镜组件保持一致 -->
         <div
           v-if="!isFullscreen"
@@ -2041,7 +2167,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </div>
 
             <!-- 显示网格开关 -->
-            <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1">
+            <div class="flex items-center justify-between gap-2 px-1 py-1">
               <span class="text-[9.5px] text-ui-300">显示地面网格</span>
               <a-switch
                 :checked="timeline.showGrid"
@@ -2087,6 +2213,24 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             <a-button size="small" type="text" :disabled="redoStack.length === 0" title="重做 (Ctrl+Y)" @click="handleRedo">
               <Redo2 :size="12" />
             </a-button>
+            <!-- 清空当前时间轴的全部编排片段 -->
+            <a-popconfirm
+              title="清空全部镜头、动效、字幕与音频片段？"
+              ok-text="清空"
+              cancel-text="取消"
+              @confirm="handleClearTimeline"
+            >
+              <a-button
+                size="small"
+                type="text"
+                danger
+                :disabled="!hasAnyClips"
+                title="清空编排（可按 Ctrl+Z 撤销）"
+              >
+                <Trash2 :size="12" />
+                <span>清空编排</span>
+              </a-button>
+            </a-popconfirm>
             <a-button size="small" type="primary" :loading="exporting" @click="handleExportVideo">
               <Download v-if="!exporting" :size="12" />
               <span>{{ exporting ? '导出中' : '导出 MP4' }}</span>
@@ -2280,24 +2424,32 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         </div>
 
         <!-- 下半区：5 种轨道类型多轨时间轴 -->
-        <div class="flex shrink-0 flex-col gap-1.5 rounded-xl bg-[var(--overlay-faint)] p-2">
+        <div class="flex shrink-0 flex-col gap-1.5">
           <!-- 新增轨道工具栏 + 刻度缩放 -->
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1">
-              <a-button
-                v-for="opt in ADD_TRACK_OPTIONS"
-                :key="opt.kind"
-                size="small"
-                type="text"
-                @click="addTrack(opt.kind)"
-              >
-                <Plus :size="11" />
-                <span>{{ opt.label }}</span>
-              </a-button>
+            <div class="flex items-center gap-1.5">
+              <a-dropdown :trigger="['click']" placement="bottomLeft">
+                <a-button size="small" type="text" title="添加镜头 / 动效 / 字幕 / 音效 / BGM 轨道">
+                  <Plus :size="11" />
+                  <span>加轨道</span>
+                </a-button>
+                <template #overlay>
+                  <a-menu>
+                    <a-menu-item
+                      v-for="opt in ADD_TRACK_OPTIONS"
+                      :key="opt.kind"
+                      @click="addTrack(opt.kind)"
+                    >
+                      {{ opt.label }}
+                    </a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
+              <span class="text-[10.5px] text-ui-500">共 {{ timeline.tracks.length }} 轨</span>
             </div>
 
             <div class="flex items-center gap-1.5 text-[10.5px] text-ui-400">
-              <span>{{ timeline.tracks.length }} 轨</span>
+              <span>刻度</span>
               <input
                 v-model.number="pxPerSec"
                 type="range"
@@ -2313,13 +2465,13 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           <!-- 多轨滚动区（支持整行拖拽排序、双击重命名、锁定、静音、左右裁剪） -->
           <div
             class="overflow-y-auto rounded-lg bg-[var(--overlay-soft)]"
-            :class="isFullscreen ? 'max-h-[38vh]' : 'max-h-[220px]'"
+            :class="isFullscreen ? 'max-h-[38vh]' : 'max-h-[248px]'"
             @wheel="handleTimelineWheel"
           >
             <div class="grid grid-cols-[148px_minmax(0,1fr)]">
               <!-- 左侧轨头列 -->
               <div class="flex flex-col text-[10.5px] font-medium text-ui-400 select-none">
-                <div class="sticky top-0 z-10 flex h-6 items-center justify-center bg-[#181b24]/95 text-[10px]">
+                <div class="sticky top-0 z-10 flex h-6 items-center justify-center bg-ui-850/95 text-[10px]">
                   轨道（{{ timeline.tracks.length }}）
                 </div>
                 <div
@@ -2432,7 +2584,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                   <!-- 时间标尺 -->
                   <div
                     ref="rulerElRef"
-                    class="sticky top-0 z-10 h-6 cursor-ew-resize bg-[#181b24]/95"
+                    class="sticky top-0 z-10 h-6 cursor-ew-resize bg-ui-850/95"
                     @pointerdown="handleRulerPointerDown"
                   >
                     <div
@@ -2469,7 +2621,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       :class="ACTION_META[paletteDrag.item.actionType].bg"
                       :style="{
                         left: `${(paletteDrag.hoverStartMs / 1000) * pxPerSec}px`,
-                        width: `${Math.max(32, (paletteDrag.item.durationMs / 1000) * pxPerSec)}px`,
+                        width: `${clipBlockPx(paletteDrag.item.durationMs)}px`,
                       }"
                     >
                       <span class="truncate">{{ paletteDrag.item.shortLabel || ACTION_META[paletteDrag.item.actionType].short }} · {{ paletteDrag.item.label.replace(/^(?:居中|焦点|立起|进2D|完整动效)\s*·\s*/, '') }}</span>
@@ -2479,7 +2631,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                       <div
                         v-for="clip in getCameraClipsForTrack(trk.id)"
                         :key="clip.id"
-                        class="group absolute top-1 flex h-6 cursor-grab items-center gap-1 overflow-hidden rounded-md px-2 text-[10px] font-medium text-white shadow-sm transition-colors"
+                        class="group absolute top-1 flex h-6 cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[10px] font-medium text-white shadow-sm transition-colors"
                         :class="
                           selectedClip?.kind === 'camera' && selectedClip.id === clip.id
                             ? ACTION_META[getClipActionType(clip)].activeBg
@@ -2487,8 +2639,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         "
                         :style="{
                           left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                          width: `${Math.max(32, (clip.durationMs / 1000) * pxPerSec)}px`,
+                          width: `${clipBlockPx(clip.durationMs)}px`,
                         }"
+                        :title="getCameraClipTitle(clip)"
                         @pointerdown="(e) => startClipDrag(e, 'camera', trk.kind, clip.id, 'move')"
                         @contextmenu="(e) => openClipContextMenu(e, 'camera', clip.id, trk.id)"
                       >
@@ -2497,11 +2650,17 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                           class="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/30 opacity-0 transition group-hover:opacity-100"
                           @pointerdown="(e) => startClipDrag(e, 'camera', trk.kind, clip.id, 'resize-left')"
                         />
-                        <span class="shrink-0 rounded bg-black/25 px-1 text-[9px]">
+                        <span
+                          v-if="clipBlockPx(clip.durationMs) >= 96"
+                          class="shrink-0 rounded bg-black/25 px-1 text-[9px]"
+                        >
                           {{ getCameraClipBadge(clip) }}
                         </span>
-                        <span class="truncate">{{ getCameraClipTitle(clip) }}</span>
-                        <span class="ml-auto shrink-0 font-mono text-[9px] opacity-80">
+                        <span class="min-w-0 flex-1 truncate">{{ getCameraClipTitle(clip) }}</span>
+                        <span
+                          v-if="clipBlockPx(clip.durationMs) >= 68"
+                          class="shrink-0 font-mono text-[9px] opacity-80"
+                        >
                           {{ msToFrame(clip.durationMs, timeline.fps) }}f
                         </span>
                         <!-- 右边缘裁剪手柄 -->
@@ -2525,8 +2684,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         "
                         :style="{
                           left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                          width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
+                          width: `${clipBlockPx(clip.durationMs, 26)}px`,
                         }"
+                        :title="clip.text"
                         @pointerdown="(e) => startClipDrag(e, 'subtitle', 'subtitle', clip.id, 'move')"
                         @contextmenu="(e) => openClipContextMenu(e, 'subtitle', clip.id, trk.id)"
                       >
@@ -2555,8 +2715,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         "
                         :style="{
                           left: `${(clip.startMs / 1000) * pxPerSec}px`,
-                          width: `${Math.max(24, (clip.durationMs / 1000) * pxPerSec)}px`,
+                          width: `${clipBlockPx(clip.durationMs, 26)}px`,
                         }"
+                        :title="clip.label + (clip.ducking ? ' · 闪避' : '')"
                         @pointerdown="(e) => startClipDrag(e, 'audio', trk.kind, clip.id, 'move')"
                         @contextmenu="(e) => openClipContextMenu(e, 'audio', clip.id, trk.id)"
                       >
@@ -2620,7 +2781,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           >
             <select
               :value="getClipActionType(selectedCameraClip)"
-              class="field h-[24px] px-1.5 text-[11px]"
+              class="field h-[24px] w-[92px] shrink-0 px-1.5 text-[11px]"
               title="动效类型"
               @change="(e) => updateSelectedCamera({ actionType: (e.target as HTMLSelectElement).value as DirectorMotionActionType })"
             >
@@ -2706,7 +2867,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
               <select
                 :value="selectedCameraClip.easing"
-                class="field h-[24px] px-1.5 text-[11px]"
+                class="field h-[24px] w-[104px] shrink-0 px-1.5 text-[11px]"
                 title="过渡缓动"
                 @change="(e) => updateSelectedCamera({ easing: (e.target as HTMLSelectElement).value as DirectorEasing })"
               >
@@ -2854,7 +3015,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
         <div
           v-if="ctxMenu"
-          class="fixed z-[9999] min-w-[140px] rounded-xl bg-[#1b1f2a] p-1 text-[11.5px] text-ui-100 shadow-2xl ring-1 ring-white/10"
+          ref="ctxMenuEl"
+          class="fixed z-[9999] min-w-[140px] rounded-xl bg-ui-850 p-1 text-[11.5px] text-ui-100 shadow-2xl ring-1 ring-white/10"
           :style="{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }"
           @click.stop
         >
