@@ -22,6 +22,20 @@ export interface LiveWidgetPatch {
 /** 当前正处于后台子任务运行中的节点 ID 集合（父节点结束本轮对话时不得重置其 running 状态） */
 export const bgRunningNodeIds = new Set<string>()
 
+/** 已消费的 __TRIGGER_AGENT_MESSAGE__ 派发 ID 集合（防止父节点对话流 + 全局 live-events 双通道重复触发） */
+const processedTriggerDispatchIds = new Set<string>()
+
+function markTriggerDispatchOnce(dispatchId: string): boolean {
+  if (!dispatchId) return true
+  if (processedTriggerDispatchIds.has(dispatchId)) return false
+  processedTriggerDispatchIds.add(dispatchId)
+  if (processedTriggerDispatchIds.size > 500) {
+    const first = processedTriggerDispatchIds.values().next().value
+    if (first) processedTriggerDispatchIds.delete(first)
+  }
+  return true
+}
+
 /** 应用一组来自后端的节点状态 / 日志 / 聊天记录 / 组件配置补丁 */
 export function applyNodeWidgetPatches(
   graph: ReturnType<typeof useGraphStore>,
@@ -99,6 +113,7 @@ export function applyNodeWidgetPatches(
     if (p.key === '__TRIGGER_AGENT_MESSAGE__') {
       try {
         const payload = JSON.parse(p.value) as {
+          dispatchId?: string
           content?: string
           sessionId?: string
           createIfMissing?: boolean
@@ -111,6 +126,13 @@ export function applyNodeWidgetPatches(
             childName: string
             relation?: 'child' | 'peer'
           }
+        }
+        const dispatchKey =
+          (typeof payload?.dispatchId === 'string' && payload.dispatchId.trim()) ||
+          (typeof payload?.goalTreeNodeId === 'string' && payload.goalTreeNodeId.trim()) ||
+          ''
+        if (dispatchKey && !markTriggerDispatchOnce(dispatchKey)) {
+          continue
         }
         const content = typeof payload?.content === 'string' ? payload.content.trim() : ''
         const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : undefined
@@ -478,8 +500,18 @@ export function useLivePatchEvents(): void {
   const graph = useGraphStore()
   const settings = useSettingsStore()
   let es: EventSource | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let disposed = false
+
+  const clearReconnect = () => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
 
   const close = () => {
+    clearReconnect()
     if (es) {
       es.close()
       es = null
@@ -488,10 +520,12 @@ export function useLivePatchEvents(): void {
 
   const connect = (baseUrl: string) => {
     close()
+    if (disposed) return
     try {
       const root = baseUrl.replace(/\/+$/, '')
-      es = new EventSource(`${root}/api/agent/live-events`)
-      es.onmessage = (ev) => {
+      const source = new EventSource(`${root}/api/agent/live-events`)
+      es = source
+      source.onmessage = (ev) => {
         if (!ev.data) return
         try {
           const parsed = JSON.parse(ev.data) as {
@@ -505,8 +539,20 @@ export function useLivePatchEvents(): void {
           /* ignore malformed event */
         }
       }
+      source.onerror = () => {
+        if (disposed || es !== source) return
+        if (source.readyState === EventSource.CLOSED) {
+          clearReconnect()
+          reconnectTimer = setTimeout(() => {
+            if (!disposed) connect(settings.normalizedUrl)
+          }, 2500)
+        }
+      }
     } catch {
-      /* ignore */
+      clearReconnect()
+      reconnectTimer = setTimeout(() => {
+        if (!disposed) connect(settings.normalizedUrl)
+      }, 2500)
     }
   }
 
@@ -516,5 +562,8 @@ export function useLivePatchEvents(): void {
     { immediate: true },
   )
 
-  onBeforeUnmount(close)
+  onBeforeUnmount(() => {
+    disposed = true
+    close()
+  })
 }

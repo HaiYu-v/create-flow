@@ -77,6 +77,11 @@ const agentIncomingMessageHandlers = new Map<
   string,
   (content: string, opts?: IncomingAgentMessageOptions) => void
 >()
+/** 目标节点尚未挂载完成（或热更新重挂中）时暂存的外部消息，待挂载注册后立即补发 */
+const pendingIncomingMessages = new Map<
+  string,
+  Array<{ content: string; opts?: IncomingAgentMessageOptions }>
+>()
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
 export function stopAllFrontendAgentChats(): void {
@@ -95,10 +100,15 @@ export function triggerFrontendAgentMessage(
   content: string,
   optsOrSessionId?: string | IncomingAgentMessageOptions,
 ): boolean {
-  const handler = agentIncomingMessageHandlers.get(nodeId)
-  if (!handler) return false
   const opts: IncomingAgentMessageOptions | undefined =
     typeof optsOrSessionId === 'string' ? { sessionId: optsOrSessionId } : optsOrSessionId
+  const handler = agentIncomingMessageHandlers.get(nodeId)
+  if (!handler) {
+    const queue = pendingIncomingMessages.get(nodeId) ?? []
+    queue.push({ content, opts })
+    pendingIncomingMessages.set(nodeId, queue)
+    return false
+  }
   handler(content, opts)
   return true
 }
@@ -824,6 +834,13 @@ export function useAgentChat(props: UseAgentChatProps) {
 
   activeAgentStopFns.add(stopGeneration)
   agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
+  const buffered = pendingIncomingMessages.get(props.nodeId)
+  if (buffered && buffered.length > 0) {
+    pendingIncomingMessages.delete(props.nodeId)
+    for (const item of buffered) {
+      enqueueIncomingMessage(item.content, item.opts)
+    }
+  }
 
   onBeforeUnmount(() => {
     activeAgentStopFns.delete(stopGeneration)
@@ -1232,7 +1249,14 @@ export function useAgentChat(props: UseAgentChatProps) {
         : [...draftAttachments.value]
     if (!text && atts.length === 0) return
     if (!props.model.trim()) {
-      toast.push('warning', '请先选择执行模型')
+      toast.push('warning', `节点「${props.nodeTitle}」请先选择执行模型`)
+      if (incomingOpts?.goalTreeNodeId) {
+        void useGoalTaskTreeStore().reportNodeUpdate(settings.normalizedUrl, {
+          id: incomingOpts.goalTreeNodeId,
+          status: 'error',
+          reply: `子智能体「${props.nodeTitle}」未选择执行模型，无法执行任务`,
+        })
+      }
       return
     }
     const cur = activeSession.value

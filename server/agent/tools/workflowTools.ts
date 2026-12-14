@@ -716,40 +716,38 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           target.nodeKind === 'quality-judge' ||
           target.nodeKind === 'prompt-tuner' ||
           target.nodeKind === 'storyboard' ||
-          target.nodeKind === 'canvas-storyboard'
+          target.nodeKind === 'canvas-storyboard' ||
+          target.nodeKind === 'card-list' ||
+          target.nodeKind === 'director-timeline'
 
-        // 对带聊天输入框的互联智能体（且前端画布在线），统一走与用户发消息完全相同的 sendMessage 队列：
+        // 对带聊天输入框的互联智能体（且前端画布在线或当前对话流在线），统一走与用户发消息完全相同的 sendMessage 队列：
         // 1. 双方聊天记录完整可见，输入框显示「停止」按钮随时可打断
-        // 2. 对方保留完整互联工具链，可继续相互通信；被打断时绝不自动回复
-        if (isChatUiPeer && hasLiveEventClients()) {
+        // 2. 通过 emitWidgetSync 同时经由当前对话流 + 全局 live-events 双通道下发（前端按 dispatchId 去重），避免 SSE 断开或双窗口导致漏收
+        if (isChatUiPeer && (hasLiveEventClients() || Boolean(host.ctx.onStepOutputs))) {
           const peerMsg = `[来自互联智能体「${senderName}」的消息]\n\n${cleanMsg}`
-          broadcastLivePatches([
-            {
-              nodeId: target.nodeId,
-              key: '__TRIGGER_AGENT_MESSAGE__',
-              value: JSON.stringify({
-                content: peerMsg,
-                goalTreeNodeId: treeNode.id,
-                subAgentParams: {
-                  __subAgentDepth: currentDepth + 1,
-                  __peerSenderName: senderName,
-                  ...(goalSid ? { __goalSessionId: goalSid } : {}),
-                  ...(wfName ? { __workflowName: wfName } : {}),
-                },
-                ...(senderNodeId && senderNodeId !== 'default'
-                  ? {
-                      reportBackTo: {
-                        parentNodeId: senderNodeId,
-                        ...(senderSid ? { parentSessionId: senderSid } : {}),
-                        ...(goalSid ? { goalSessionId: goalSid } : {}),
-                        childName: target.name,
-                        relation: 'peer',
-                      },
-                    }
-                  : {}),
-              }),
+          const triggerPayload = JSON.stringify({
+            dispatchId: treeNode.id,
+            content: peerMsg,
+            goalTreeNodeId: treeNode.id,
+            subAgentParams: {
+              __subAgentDepth: currentDepth + 1,
+              __peerSenderName: senderName,
+              ...(goalSid ? { __goalSessionId: goalSid } : {}),
+              ...(wfName ? { __workflowName: wfName } : {}),
             },
-          ])
+            ...(senderNodeId && senderNodeId !== 'default'
+              ? {
+                  reportBackTo: {
+                    parentNodeId: senderNodeId,
+                    ...(senderSid ? { parentSessionId: senderSid } : {}),
+                    ...(goalSid ? { goalSessionId: goalSid } : {}),
+                    childName: target.name,
+                    relation: 'peer',
+                  },
+                }
+              : {}),
+          })
+          host.emitWidgetSync(target.nodeId, '__TRIGGER_AGENT_MESSAGE__', triggerPayload)
           return {
             ok: true,
             to: target.name,
@@ -1138,43 +1136,41 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             target.nodeKind === 'quality-judge' ||
             target.nodeKind === 'prompt-tuner' ||
             target.nodeKind === 'storyboard' ||
-            target.nodeKind === 'canvas-storyboard'
+            target.nodeKind === 'canvas-storyboard' ||
+            target.nodeKind === 'card-list' ||
+            target.nodeKind === 'director-timeline'
 
-          // 对带聊天输入框的子智能体（且前端画布在线），直接通过与用户发消息完全相同的 sendMessage 触发，
-          // 这样子智能体输入框立刻显示「停止」按钮，随时可打断，且被打断后绝不向父节点汇报
-          if (isChatUiSubAgent && hasLiveEventClients()) {
+          // 对带聊天输入框的子智能体（且前端画布在线或当前对话流在线），直接通过与用户发消息完全相同的 sendMessage 触发：
+          // 通过 emitWidgetSync 同时经由父节点自身对话流 + 全局 live-events 双通道下发（前端按 dispatchId 去重），确保子智能体必达
+          if (isChatUiSubAgent && (hasLiveEventClients() || Boolean(host.ctx.onStepOutputs))) {
             const dispatchedMsg = `[父节点「${parentName}」委派任务]\n\n${dispatchedSummary}`
-            broadcastLivePatches([
-              {
-                nodeId: target.nodeId,
-                key: '__TRIGGER_AGENT_MESSAGE__',
-                value: JSON.stringify({
-                  content: dispatchedMsg,
-                  ...(parentSid ? { sessionId: `sub-${target.nodeId}-${parentSid}` } : {}),
-                  createIfMissing: true,
-                  goalTreeNodeId: treeNode.id,
-                  subAgentParams: {
-                    __subAgentDepth: currentDepth + 1,
-                    __subAgentRole: 'child',
-                    __parentAgentName: parentName,
-                    ...(ownerId && ownerId !== 'default' ? { __parentNodeId: ownerId } : {}),
-                    ...(parentSid ? { __parentSessionId: parentSid } : {}),
-                    ...(goalSid ? { __goalSessionId: goalSid } : {}),
-                    ...(wfName ? { __workflowName: wfName } : {}),
-                  },
-                  ...(ownerId && ownerId !== 'default'
-                    ? {
-                        reportBackTo: {
-                          parentNodeId: ownerId,
-                          ...(parentSid ? { parentSessionId: parentSid } : {}),
-                          ...(goalSid ? { goalSessionId: goalSid } : {}),
-                          childName: target.name,
-                        },
-                      }
-                    : {}),
-                }),
+            const triggerPayload = JSON.stringify({
+              dispatchId: treeNode.id,
+              content: dispatchedMsg,
+              ...(parentSid ? { sessionId: `sub-${target.nodeId}-${parentSid}` } : {}),
+              createIfMissing: true,
+              goalTreeNodeId: treeNode.id,
+              subAgentParams: {
+                __subAgentDepth: currentDepth + 1,
+                __subAgentRole: 'child',
+                __parentAgentName: parentName,
+                ...(ownerId && ownerId !== 'default' ? { __parentNodeId: ownerId } : {}),
+                ...(parentSid ? { __parentSessionId: parentSid } : {}),
+                ...(goalSid ? { __goalSessionId: goalSid } : {}),
+                ...(wfName ? { __workflowName: wfName } : {}),
               },
-            ])
+              ...(ownerId && ownerId !== 'default'
+                ? {
+                    reportBackTo: {
+                      parentNodeId: ownerId,
+                      ...(parentSid ? { parentSessionId: parentSid } : {}),
+                      ...(goalSid ? { goalSessionId: goalSid } : {}),
+                      childName: target.name,
+                    },
+                  }
+                : {}),
+            })
+            host.emitWidgetSync(target.nodeId, '__TRIGGER_AGENT_MESSAGE__', triggerPayload)
             return {
               ok: true,
               toolName: target.name,

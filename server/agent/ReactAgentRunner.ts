@@ -650,7 +650,11 @@ export class ReactAgentRunner {
 
   protected emitWidgetSync(nodeId: string, key: string, value: string) {
     const patch = { nodeId, key, value }
-    this.pendingWidgetPatches.set(`${nodeId}:${key}`, patch)
+    const mapKey =
+      key === '__TRIGGER_AGENT_MESSAGE__'
+        ? `${nodeId}:${key}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        : `${nodeId}:${key}`
+    this.pendingWidgetPatches.set(mapKey, patch)
     // 同步通过常驻 SSE 通道广播，确保后台子智能体写入 JSON 预览/记忆/任务表/分镜时前端实时生效
     broadcastLivePatches([patch])
     try {
