@@ -73,8 +73,64 @@ const workspace = ref<CardListWorkspaceData>(parseCardListData(props.data.widget
 const activeChapterId = ref<string>(workspace.value.chapters[0]?.id || 'ch-1')
 const compilingId = ref('')
 const compilingAll = ref(false)
-/** 仅在鼠标悬停到具体卡片时挂载其动画 iframe / Three.js WebGL 实例，避免大量卡片同时渲染导致画布卡顿 */
+/** 当前鼠标悬停的卡片 ID：未悬停时所有卡片定格在静态帧，仅移入的卡片恢复动画播放 */
 const hoveredCardId = ref<string | null>(null)
+const webIframeMap = new Map<string, HTMLIFrameElement>()
+
+function setWebIframeRef(cardId: string, el: unknown) {
+  if (el instanceof HTMLIFrameElement) {
+    webIframeMap.set(cardId, el)
+  } else {
+    webIframeMap.delete(cardId)
+  }
+}
+
+function pauseWebCardAtStaticFrame(cardId: string) {
+  const win = webIframeMap.get(cardId)?.contentWindow
+  if (!win) return
+  try {
+    win.postMessage({ type: 'cf:mc-seek', progress: 0.45 }, '*')
+  } catch {
+    /* ignore */
+  }
+}
+
+function resumeWebCardPlayback(cardId: string) {
+  const win = webIframeMap.get(cardId)?.contentWindow
+  if (!win) return
+  try {
+    win.postMessage({ type: 'cf:mc-resume' }, '*')
+  } catch {
+    /* ignore */
+  }
+}
+
+function onWebCardIframeLoad(cardId: string) {
+  if (hoveredCardId.value === cardId) return
+  pauseWebCardAtStaticFrame(cardId)
+  // Motion Canvas 播放器异步初始化完成后再定格一次，确保停在非空白的静态画面帧
+  window.setTimeout(() => {
+    if (hoveredCardId.value !== cardId) {
+      pauseWebCardAtStaticFrame(cardId)
+    }
+  }, 260)
+}
+
+function onCardMouseEnter(card: CardListItem) {
+  hoveredCardId.value = card.id
+  if (card.kind === 'web' && card.htmlUrl) {
+    resumeWebCardPlayback(card.id)
+  }
+}
+
+function onCardMouseLeave(card: CardListItem) {
+  if (hoveredCardId.value === card.id) {
+    hoveredCardId.value = null
+  }
+  if (card.kind === 'web' && card.htmlUrl) {
+    pauseWebCardAtStaticFrame(card.id)
+  }
+}
 
 /* ---------- 卡片代码只读预览（弹窗内不可编辑，避免界面冗余） ---------- */
 const codePreviewOpen = ref(false)
@@ -561,13 +617,13 @@ async function compileAllWebCards() {
                 暂无卡片
               </div>
 
-              <!-- 列表直接渲染完整卡片（上区 + 中区 + 下区）；仅鼠标移入单张卡片时才加载动画/3D 预览 -->
+              <!-- 列表直接渲染完整卡片（默认显示静态画面，鼠标移入单张卡片时恢复动画播放） -->
               <div
                 v-for="card in box.cards"
                 :key="card.id"
                 class="flex flex-col gap-1"
-                @mouseenter="hoveredCardId = card.id"
-                @mouseleave="hoveredCardId === card.id && (hoveredCardId = null)"
+                @mouseenter="onCardMouseEnter(card)"
+                @mouseleave="onCardMouseLeave(card)"
               >
                 <!-- 4:3 完整卡片预览 -->
                 <div class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-lg bg-white p-2.5 text-slate-900">
@@ -579,35 +635,20 @@ async function compileAllWebCards() {
                     </div>
                   </div>
 
-                  <!-- 中区：仅鼠标移入当前卡片时挂载网页动效 / Three.js 3D，移出立即卸载释放性能 -->
+                  <!-- 中区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
                   <div class="relative h-full w-full overflow-hidden rounded-lg bg-slate-100">
                     <iframe
-                      v-if="card.kind === 'web' && card.htmlUrl && hoveredCardId === card.id"
+                      v-if="card.kind === 'web' && card.htmlUrl"
+                      :ref="(el) => setWebIframeRef(card.id, el)"
                       :src="resolveMediaFullUrl(card.htmlUrl)"
                       class="pointer-events-none h-full w-full border-0"
+                      @load="onWebCardIframeLoad(card.id)"
                     />
-                    <div
-                      v-else-if="card.kind === 'web' && card.htmlUrl"
-                      class="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400"
-                    >
-                      <span class="flex items-center justify-center">
-                        <Film :size="18" />
-                      </span>
-                      <span class="text-[10px]">移入播放动效</span>
-                    </div>
                     <ThreeCardThumb
-                      v-else-if="card.kind === '3d' && hoveredCardId === card.id"
-                      :code="card.threeCode || DEFAULT_THREE_CARD_CODE"
-                    />
-                    <div
                       v-else-if="card.kind === '3d'"
-                      class="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-400"
-                    >
-                      <span class="flex items-center justify-center">
-                        <Box :size="18" />
-                      </span>
-                      <span class="text-[10px]">移入预览 3D</span>
-                    </div>
+                      :code="card.threeCode || DEFAULT_THREE_CARD_CODE"
+                      :active="hoveredCardId === card.id"
+                    />
                     <button
                       v-else
                       type="button"

@@ -2,9 +2,14 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 
-const props = defineProps<{
-  code?: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    code?: string
+    /** 为 false 时仅渲染首帧静态画面，不启动 requestAnimationFrame 动画循环 */
+    active?: boolean
+  }>(),
+  { active: false },
+)
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const errorMsg = ref('')
@@ -86,8 +91,24 @@ function renderFrame(dt: number) {
   ctx.drawImage(renderer.domElement, 0, 0, w, h)
 }
 
+function startLoop() {
+  if (!scene || !updateFn || rafId) return
+  lastTime = 0
+  rafId = requestAnimationFrame(tick)
+}
+
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+}
+
 function tick(now: number) {
-  if (!scene) return
+  if (!scene || !props.active) {
+    rafId = 0
+    return
+  }
   if (!lastTime) lastTime = now
   const dtMs = now - lastTime
   if (dtMs >= 50) {
@@ -139,13 +160,23 @@ function mount() {
   elapsed = 0
   lastTime = 0
   renderFrame(0)
-  if (updateFn) {
-    rafId = requestAnimationFrame(tick)
+  if (props.active && updateFn) {
+    startLoop()
   }
 }
 
 onMounted(mount)
 watch(() => props.code, mount)
+watch(
+  () => props.active,
+  (isActive) => {
+    if (isActive) {
+      startLoop()
+    } else {
+      stopLoop()
+    }
+  },
+)
 onBeforeUnmount(cleanup)
 </script>
 

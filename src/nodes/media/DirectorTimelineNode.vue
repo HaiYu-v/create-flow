@@ -109,33 +109,19 @@ const sampleSubtitleText = computed(
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
-/** 仅在鼠标移入组件（或播放/全屏期间）才挂载 3D 舞台 iframe，移出后卸载以彻底释放 GPU/动画占用 */
-const stageActive = ref(false)
-let stageUnloadTimer: ReturnType<typeof setTimeout> | null = null
-
-function clearStageUnloadTimer() {
-  if (stageUnloadTimer) {
-    clearTimeout(stageUnloadTimer)
-    stageUnloadTimer = null
-  }
-}
+/** 鼠标是否在编排组件内：未移入且未播放时以 deterministic 静态帧模式定格 3D 舞台内卡片动效，移入后恢复动画 */
+const workspaceHovered = ref(false)
 
 function onWorkspaceMouseEnter() {
-  clearStageUnloadTimer()
-  if (!stageActive.value) {
-    stageActive.value = true
-  }
+  workspaceHovered.value = true
+  applyFrameToIframe(currentTimeMs.value, false)
 }
 
 function onWorkspaceMouseLeave() {
-  if (isPlaying.value || isFullscreen.value || subtitleModalOpen.value || pendingConfirm.value) return
-  clearStageUnloadTimer()
-  stageUnloadTimer = setTimeout(() => {
-    stageUnloadTimer = null
-    if (isPlaying.value || isFullscreen.value || subtitleModalOpen.value || pendingConfirm.value) return
-    stageActive.value = false
-    iframeReady.value = false
-  }, 600)
+  workspaceHovered.value = false
+  if (!isPlaying.value && !isFullscreen.value) {
+    applyFrameToIframe(currentTimeMs.value, true)
+  }
 }
 const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
@@ -1332,10 +1318,14 @@ async function refreshCardPanMap() {
   applyFrameToIframe(currentTimeMs.value)
 }
 
-function applyFrameToIframe(timeMs: number, deterministic = false) {
+function applyFrameToIframe(timeMs: number, deterministic?: boolean) {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return
-  const frame = evaluateDirectorFrameAt(timeline.value, timeMs, cardPanMap.value, deterministic)
+  const effectiveDeterministic =
+    deterministic !== undefined
+      ? deterministic
+      : !workspaceHovered.value && !isPlaying.value && !isFullscreen.value
+  const frame = evaluateDirectorFrameAt(timeline.value, timeMs, cardPanMap.value, effectiveDeterministic)
   try {
     win.postMessage({ type: 'cf:director-apply', state: frame }, '*')
   } catch {
@@ -2053,14 +2043,14 @@ watch(
   () => [isPlaying.value, isFullscreen.value] as const,
   ([playing, full]) => {
     if (playing || full) {
-      clearStageUnloadTimer()
-      stageActive.value = true
+      applyFrameToIframe(currentTimeMs.value, false)
+    } else if (!workspaceHovered.value) {
+      applyFrameToIframe(currentTimeMs.value, true)
     }
   },
 )
 
 onBeforeUnmount(() => {
-  clearStageUnloadTimer()
   stopPlayback()
   stopExportPolling()
   window.removeEventListener('message', handleWindowMessage)
@@ -2299,29 +2289,16 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
         <!-- 中间区：左侧 3D 舞台实时预览 + 右侧常驻动效树 -->
         <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
-          <!-- 左侧：3D 舞台实时预览窗（按需加载，鼠标移入后挂载 iframe，移出释放资源） -->
+          <!-- 左侧：3D 舞台预览窗（默认静态帧，鼠标移入或播放时恢复动态动画） -->
           <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
             <iframe
-              v-if="stageActive"
               ref="iframeRef"
               :src="workbenchUrl"
               class="h-full w-full border-0"
               allow="fullscreen"
             />
             <div
-              v-if="!stageActive"
-              class="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-900/85 text-ui-300"
-            >
-              <span class="flex items-center justify-center text-ui-400">
-                <Camera :size="22" />
-              </span>
-              <span class="text-[12px] font-medium text-ui-200">移入加载 3D 舞台预览</span>
-              <span class="text-[10px] text-ui-400">
-                {{ schemaCards.length }} 张卡片 · {{ timeline.cameraClips.length }} 个镜头
-              </span>
-            </div>
-            <div
-              v-else-if="!iframeReady"
+              v-if="!iframeReady"
               class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-[12px] text-white"
             >
               正在加载 3D 舞台预览...
