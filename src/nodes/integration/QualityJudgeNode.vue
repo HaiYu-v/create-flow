@@ -28,6 +28,7 @@ import {
 } from '@/services/workflowApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
+import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -108,6 +109,7 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 const models = useModelStore()
+const projects = useProjectStore()
 const settings = useSettingsStore()
 const task = useTaskStore()
 const toast = useToastStore()
@@ -150,10 +152,37 @@ function applyUndo() {
   toast.push('success', '已恢复原评分项树')
 }
 
-/* ---------- 本地缓存 + 防抖写回 ---------- */
+/* ---------- 本地缓存 + localStorage 同步持久化 + 防抖写回 DB ---------- */
 const localCriteria = ref<QualityCriterionItem[]>([])
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 let lastSyncedJson = ''
+
+function criteriaStorageKey(): string {
+  const pid = projects.activeId || 'default'
+  return `createflow.qualityJudgeCriteria.v1:${pid}:${props.id}`
+}
+
+function readCriteriaBackup(): QualityCriterionItem[] {
+  try {
+    const raw = localStorage.getItem(criteriaStorageKey())
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed as QualityCriterionItem[]
+  } catch {
+    /* ignore */
+  }
+  return []
+}
+
+function writeCriteriaBackup(list: QualityCriterionItem[]) {
+  try {
+    if (list.length > 0) {
+      localStorage.setItem(criteriaStorageKey(), JSON.stringify(list))
+    }
+  } catch {
+    /* ignore storage quota */
+  }
+}
 
 function parseCriteriaJson(raw: unknown): QualityCriterionItem[] {
   try {
@@ -166,30 +195,51 @@ function parseCriteriaJson(raw: unknown): QualityCriterionItem[] {
 }
 
 watch(
-  () => String(props.data.widgets?.criteriaItemsJson ?? '[]'),
+  () => String(props.data.widgets?.criteriaItemsJson ?? ''),
   (raw) => {
-    if (raw === lastSyncedJson) return
+    if (raw && raw === lastSyncedJson) return
+    const parsed = parseCriteriaJson(raw)
+    if (parsed.length > 0) {
+      lastSyncedJson = raw
+      localCriteria.value = parsed
+      writeCriteriaBackup(parsed)
+      return
+    }
+    // 若重启/刷新后节点内评分表为空，自动从 localStorage 备份恢复并写回项目
+    const backup = readCriteriaBackup()
+    if (backup.length > 0) {
+      const serialized = JSON.stringify(backup)
+      lastSyncedJson = serialized
+      localCriteria.value = backup
+      graph.updateWidget(props.id, 'criteriaItemsJson', serialized)
+      return
+    }
     lastSyncedJson = raw
-    localCriteria.value = parseCriteriaJson(raw)
+    localCriteria.value = []
   },
   { immediate: true },
 )
 
 function commitCriteria(nextList: QualityCriterionItem[], immediate = false) {
   localCriteria.value = nextList
-  const flush = () => {
+  // 0ms 同步写入 localStorage，防止 Vite 热重载或重启导致防抖未落盘丢失
+  writeCriteriaBackup(nextList)
+  const flush = (flushProject: boolean) => {
     const serialized = JSON.stringify(localCriteria.value)
     lastSyncedJson = serialized
     graph.updateWidget(props.id, 'criteriaItemsJson', serialized)
+    if (flushProject) {
+      projects.flush(true)
+    }
   }
   if (syncTimer) clearTimeout(syncTimer)
   if (immediate) {
     syncTimer = null
-    flush()
+    flush(true)
   } else {
     syncTimer = setTimeout(() => {
       syncTimer = null
-      flush()
+      flush(false)
     }, 220)
   }
 }
@@ -200,6 +250,7 @@ onBeforeUnmount(() => {
     const serialized = JSON.stringify(localCriteria.value)
     if (serialized !== lastSyncedJson) {
       graph.updateWidget(props.id, 'criteriaItemsJson', serialized)
+      projects.flush(true)
     }
   }
   if (undoTimer) clearTimeout(undoTimer)

@@ -133,9 +133,11 @@ export const useGraphStore = defineStore('graph', () => {
           ...node.data,
           widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
           state:
-            !isGroup && (node.data.outputs || node.data.preview || node.data.previewText)
-              ? 'done'
-              : 'idle',
+            !isGroup && node.data.outputs?.__HUMAN_REVIEW__ && !node.data.outputs?.RESULT
+              ? 'waiting'
+              : !isGroup && (node.data.outputs || node.data.preview || node.data.previewText)
+                ? 'done'
+                : 'idle',
           progress:
             !isGroup && (node.data.outputs || node.data.preview || node.data.previewText)
               ? 100
