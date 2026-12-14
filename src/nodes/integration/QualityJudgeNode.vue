@@ -11,11 +11,13 @@ import {
   Eye,
   FolderPlus,
   Layers,
+  Lock,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   UserCheck,
 } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
@@ -764,10 +766,25 @@ function isBranchHit(branchKey: string): boolean {
   return false
 }
 
+const criteriaLocked = computed({
+  get: () => props.data.widgets?.criteriaLocked === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'criteriaLocked', v),
+})
+
+function toggleCriteriaLocked() {
+  const next = !criteriaLocked.value
+  criteriaLocked.value = next
+  toast.push(
+    'info',
+    next ? '已锁定评分项（智能体不可修改）' : '已解锁评分项（允许智能体修改）',
+  )
+}
+
 function buildQualityJudgeExtraPayload() {
   return {
     qualityJudgeMode: {
       passThreshold: passThreshold.value,
+      criteriaLocked: criteriaLocked.value,
       criteria: localCriteria.value,
       lastResult: lastResult.value ?? undefined,
       pendingReviewCount: pendingReview.value?.items?.length ?? 0,
@@ -806,8 +823,28 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     :selected="selected"
     model-label="AI 评判与对话模型"
   >
-    <!-- 头部扩展：现成质检模板 + AI 一键生成评分项树 -->
+    <!-- 头部扩展：锁定评分项 + 现成质检模板 + AI 一键生成评分项树 -->
     <template #header-actions-extra>
+      <!-- 锁定后不再向智能体提供修改评分项的工具 -->
+      <button
+        type="button"
+        class="flex size-5 items-center justify-center rounded-md transition"
+        :class="
+          criteriaLocked
+            ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
+            : 'text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+        "
+        :title="
+          criteriaLocked
+            ? '评分项已锁定（智能体不可修改，点击解锁）'
+            : '锁定评分项（锁定后智能体无法修改评分项）'
+        "
+        @click.stop="toggleCriteriaLocked"
+      >
+        <Lock v-if="criteriaLocked" :size="11.5" />
+        <Unlock v-else :size="11.5" />
+      </button>
+
       <a-dropdown :trigger="['click']">
         <button
           type="button"

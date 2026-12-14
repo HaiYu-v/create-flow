@@ -139,6 +139,8 @@ export interface ChatAgentOptions {
   /** 「质量判断」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
   qualityJudgeMode?: {
     passThreshold: number
+    /** 为 true 时锁定评分项，不向智能体暴露修改/删除评分项与及格线的工具 */
+    criteriaLocked?: boolean
     criteria: Array<{
       id: string
       label: string
@@ -2507,6 +2509,208 @@ export default makeScene2D(function* (view) {
       })
     }
 
+    // 「质量判断」节点评分项编辑工具：仅在未锁定评分项（criteriaLocked !== true）时提供给智能体
+    if (this.chatOpts.qualityJudgeMode && !this.chatOpts.qualityJudgeMode.criteriaLocked) {
+      type QjCriterion = NonNullable<ChatAgentOptions['qualityJudgeMode']>['criteria'][number]
+      type QjChild = NonNullable<QjCriterion['children']>[number]
+      let workingCriteria: QjCriterion[] = JSON.parse(
+        JSON.stringify(this.chatOpts.qualityJudgeMode.criteria ?? []),
+      ) as QjCriterion[]
+      let workingThreshold = Number(this.chatOpts.qualityJudgeMode.passThreshold ?? 70)
+
+      const syncCriteria = () => {
+        this.emitWidgetSync(this.ctx.step.id, 'criteriaItemsJson', JSON.stringify(workingCriteria))
+      }
+
+      const optionItemSchema = z.object({
+        key: z.string().describe('选项名称'),
+        description: z.string().optional().default('').describe('选项说明'),
+      })
+
+      tools.upsert_quality_criterion = tool({
+        description:
+          '新增或修改「质量判断」节点的评分项/分组（两层结构：第一层决定判断方式 evaluator，第二层通过 parentId 挂在某第一层分组下，继承其判断方式）。传已有 id 则局部更新，不传 id 或 id 不存在则新增。',
+        inputSchema: z.object({
+          id: z.string().optional().describe('要修改的评分项/分组 ID；新增时可省略自动生成'),
+          parentId: z
+            .string()
+            .optional()
+            .describe('可选：若要新增/修改某第一层分组下的二级子项，传该第一层分组的 ID'),
+          label: z.string().optional().describe('评分项或分组名称（新增时必填）'),
+          evaluator: z
+            .enum(['agent', 'jev', 'python', 'human'])
+            .optional()
+            .describe('仅第一层有效：判断方式（agent=AI智能体 / jev=Jev模型 / python=Python脚本 / human=人工）'),
+          judgeType: z.enum(['score', 'choice']).optional().describe('评判形式：score=打分 / choice=选项'),
+          instructions: z.string().optional().describe('评分标准或分组说明'),
+          maxScore: z.number().optional().describe('满分（默认 5）'),
+          minScore: z.number().optional().describe('及格分（默认 3.5）'),
+          levels: z.array(z.string()).optional().describe('分档说明列表，如 ["1分：...", "5分：..."]'),
+          options: z.array(optionItemSchema).optional().describe('选项型（choice）的可选列表'),
+          passOptions: z.array(z.string()).optional().describe('选项型（choice）中视为通过的选项 key 列表'),
+          pythonCode: z.string().optional().describe('仅第一层 evaluator=python 时有效：Python 判断脚本代码'),
+          jevModel: z.string().optional().describe('仅第一层 evaluator=jev 时有效：Jev 模型 ID'),
+          aiPreReview: z.boolean().optional().describe('仅第一层 evaluator=human 时有效：是否启用 AI 预审'),
+          weight: z.number().optional().describe('权重（默认 1）'),
+          required: z.boolean().optional().describe('是否必过项（默认 true）'),
+        }),
+        execute: async (input) => {
+          const targetId = input.id?.trim() || ''
+          const parentId = input.parentId?.trim() || ''
+
+          const buildPatch = (prev?: Partial<QjCriterion | QjChild>) => ({
+            ...(input.label !== undefined ? { label: input.label.trim() || prev?.label || '未命名评分项' } : {}),
+            ...(input.judgeType !== undefined ? { judgeType: input.judgeType } : {}),
+            ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+            ...(input.maxScore !== undefined ? { maxScore: input.maxScore } : {}),
+            ...(input.minScore !== undefined ? { minScore: input.minScore } : {}),
+            ...(input.levels !== undefined ? { levels: input.levels } : {}),
+            ...(input.options !== undefined
+              ? { options: input.options.map((o) => ({ key: o.key, description: o.description ?? '' })) }
+              : {}),
+            ...(input.passOptions !== undefined ? { passOptions: input.passOptions } : {}),
+            ...(input.weight !== undefined ? { weight: Math.max(0.1, input.weight) } : {}),
+            ...(input.required !== undefined ? { required: input.required } : {}),
+          })
+
+          // 1) 若指定了 parentId，操作该分组下的二级子项
+          if (parentId) {
+            const group = workingCriteria.find((g) => g.id === parentId)
+            if (!group) {
+              return { ok: false, error: `未找到第一层分组「${parentId}」` }
+            }
+            if (!Array.isArray(group.children)) group.children = []
+            const existIdx = targetId ? group.children.findIndex((c) => c.id === targetId) : -1
+            if (existIdx >= 0) {
+              group.children[existIdx] = {
+                ...group.children[existIdx],
+                ...buildPatch(group.children[existIdx]),
+              }
+              syncCriteria()
+              this.pushLog(`[评分项] 更新子项「${group.children[existIdx].label}」`)
+              return { ok: true, action: 'updated_child', parentId, item: group.children[existIdx] }
+            }
+            const newId = targetId || `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
+            const created: QjChild = {
+              id: newId,
+              label: input.label?.trim() || `子项 ${group.children.length + 1}`,
+              judgeType: input.judgeType ?? 'score',
+              instructions: input.instructions ?? '',
+              maxScore: input.maxScore ?? 5,
+              minScore: input.minScore ?? 3.5,
+              levels: input.levels ?? [],
+              options: (input.options ?? []).map((o) => ({ key: o.key, description: o.description ?? '' })),
+              passOptions: input.passOptions ?? [],
+              weight: Math.max(0.1, input.weight ?? 1),
+              required: input.required ?? true,
+            }
+            group.children.push(created)
+            syncCriteria()
+            this.pushLog(`[评分项] 新增子项「${created.label}」（所属分组：${group.label}）`)
+            return { ok: true, action: 'created_child', parentId, item: created }
+          }
+
+          // 2) 未指定 parentId，先按 id 在第一层或任意二级子项中查找更新
+          if (targetId) {
+            const topIdx = workingCriteria.findIndex((g) => g.id === targetId)
+            if (topIdx >= 0) {
+              const prev = workingCriteria[topIdx]
+              workingCriteria[topIdx] = {
+                ...prev,
+                ...buildPatch(prev),
+                ...(input.evaluator !== undefined ? { evaluator: input.evaluator } : {}),
+                ...(input.pythonCode !== undefined ? { pythonCode: input.pythonCode } : {}),
+                ...(input.jevModel !== undefined ? { jevModel: input.jevModel } : {}),
+                ...(input.aiPreReview !== undefined ? { aiPreReview: input.aiPreReview } : {}),
+              }
+              syncCriteria()
+              this.pushLog(`[评分项] 更新「${workingCriteria[topIdx].label}」`)
+              return { ok: true, action: 'updated', item: workingCriteria[topIdx] }
+            }
+            for (const g of workingCriteria) {
+              if (!Array.isArray(g.children)) continue
+              const cIdx = g.children.findIndex((c) => c.id === targetId)
+              if (cIdx >= 0) {
+                g.children[cIdx] = {
+                  ...g.children[cIdx],
+                  ...buildPatch(g.children[cIdx]),
+                }
+                syncCriteria()
+                this.pushLog(`[评分项] 更新子项「${g.children[cIdx].label}」`)
+                return { ok: true, action: 'updated_child', parentId: g.id, item: g.children[cIdx] }
+              }
+            }
+          }
+
+          // 3) 新增第一层评分项
+          const newId = targetId || `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
+          const created: QjCriterion = {
+            id: newId,
+            label: input.label?.trim() || `评分项 ${workingCriteria.length + 1}`,
+            evaluator: input.evaluator ?? 'agent',
+            judgeType: input.judgeType ?? 'score',
+            instructions: input.instructions ?? '',
+            maxScore: input.maxScore ?? 5,
+            minScore: input.minScore ?? 3.5,
+            levels: input.levels ?? [],
+            options: (input.options ?? []).map((o) => ({ key: o.key, description: o.description ?? '' })),
+            passOptions: input.passOptions ?? [],
+            ...(input.pythonCode !== undefined ? { pythonCode: input.pythonCode } : {}),
+            ...(input.jevModel !== undefined ? { jevModel: input.jevModel } : {}),
+            ...(input.aiPreReview !== undefined ? { aiPreReview: input.aiPreReview } : {}),
+            weight: Math.max(0.1, input.weight ?? 1),
+            required: input.required ?? true,
+          }
+          workingCriteria.push(created)
+          syncCriteria()
+          this.pushLog(`[评分项] 新增「${created.label}」`)
+          return { ok: true, action: 'created', item: created }
+        },
+      })
+
+      tools.delete_quality_criterion = tool({
+        description: '按 ID 删除「质量判断」节点中的一个评分项或分组（若删除第一层分组，其下子项会一并删除）。',
+        inputSchema: z.object({
+          id: z.string().describe('要删除的评分项或分组 ID'),
+        }),
+        execute: async ({ id }) => {
+          const targetId = id.trim()
+          const topIdx = workingCriteria.findIndex((g) => g.id === targetId)
+          if (topIdx >= 0) {
+            const [removed] = workingCriteria.splice(topIdx, 1)
+            syncCriteria()
+            this.pushLog(`[评分项] 删除「${removed.label}」`)
+            return { ok: true, deletedId: targetId, label: removed.label }
+          }
+          for (const g of workingCriteria) {
+            if (!Array.isArray(g.children)) continue
+            const cIdx = g.children.findIndex((c) => c.id === targetId)
+            if (cIdx >= 0) {
+              const [removed] = g.children.splice(cIdx, 1)
+              syncCriteria()
+              this.pushLog(`[评分项] 删除子项「${removed.label}」`)
+              return { ok: true, deletedId: targetId, parentId: g.id, label: removed.label }
+            }
+          }
+          return { ok: false, error: `未找到 ID 为「${targetId}」的评分项` }
+        },
+      })
+
+      tools.set_quality_pass_threshold = tool({
+        description: '修改「质量判断」节点的综合加权及格线百分比（0~100）。',
+        inputSchema: z.object({
+          passThreshold: z.number().min(0).max(100).describe('综合及格线百分比（0~100）'),
+        }),
+        execute: async ({ passThreshold }) => {
+          const clamped = Math.max(0, Math.min(100, Math.round(passThreshold)))
+          workingThreshold = clamped
+          this.emitWidgetSync(this.ctx.step.id, 'passThreshold', String(workingThreshold))
+          this.pushLog(`[评分项] 综合及格线更新为 ${workingThreshold}%`)
+          return { ok: true, passThreshold: workingThreshold }
+        },
+      })
+    }
+
     return this.filterDisabledTools(tools)
   }
 
@@ -2604,6 +2808,9 @@ export default makeScene2D(function* (view) {
       ? `<quality_judge>\n${[
           '你当前是「质量判断」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
           `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
+          qjm.criteriaLocked
+            ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线）'
+            : '- **评分项编辑权限**：已解锁（可调用 `upsert_quality_criterion` / `delete_quality_criterion` / `set_quality_pass_threshold` 新增、修改或删除评分项、脚本与及格线）',
           qjm.pendingReviewCount && qjm.pendingReviewCount > 0
             ? `- **当前状态**：有 ${qjm.pendingReviewCount} 条数据正在组件内等待人工评分`
             : '',
@@ -2616,7 +2823,7 @@ export default makeScene2D(function* (view) {
               human: `人工判断${g.aiPreReview !== false ? '（含 AI 预审）' : ''}`,
             }
             const lines: string[] = [
-              `${gIdx + 1}. **${g.label}**（判断方式：${evMap[g.evaluator] ?? g.evaluator}，权重：${g.weight ?? 1}，${g.required !== false ? '必过' : '加权'}）`,
+              `${gIdx + 1}. **${g.label}** \`[id: ${g.id}]\`（判断方式：${evMap[g.evaluator] ?? g.evaluator}，权重：${g.weight ?? 1}，${g.required !== false ? '必过' : '加权'}）`,
             ]
             if (g.instructions) lines.push(`   - 分组说明：${g.instructions}`)
             if (g.children && g.children.length > 0) {
@@ -2626,7 +2833,7 @@ export default makeScene2D(function* (view) {
                     ? `选项：[${(c.options ?? []).map((o) => `${o.key}${c.passOptions?.includes(o.key) ? '(通过)' : ''}`).join(' / ')}]`
                     : `打分：满分 ${c.maxScore ?? 5}，及格线 ${c.minScore ?? 3.5}`
                 lines.push(
-                  `   - 子项「${c.label}」（${ruleStr}，权重 ${c.weight ?? 1}，${c.required !== false ? '必过' : '加权'}）${c.instructions ? `：${c.instructions}` : ''}`,
+                  `   - 子项「${c.label}」\`[id: ${c.id}]\`（${ruleStr}，权重 ${c.weight ?? 1}，${c.required !== false ? '必过' : '加权'}）${c.instructions ? `：${c.instructions}` : ''}`,
                 )
               }
             } else {
