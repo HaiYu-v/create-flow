@@ -37,7 +37,7 @@ const KNOWN_CLIS: Array<{ tool: CliToolId; label: string; command: string }> = [
 
 const EXTRA_CLI_CANDIDATES: Partial<Record<string, string[]>> = {
   dsh: [
-    'D:\\deepseek\\resources\\runtime\\cli\\bin\\dsh.cmd',
+    'D:\\dsh\\resources\\runtime\\cli\\bin\\dsh.cmd',
     join(process.env.LOCALAPPDATA || '', 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'),
     join(process.env.LOCALAPPDATA || '', 'pnpm', 'bin', 'dsh.cmd'),
   ],
@@ -45,21 +45,75 @@ const EXTRA_CLI_CANDIDATES: Partial<Record<string, string[]>> = {
   codex: [join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')],
 }
 
+function queryWindowsRegPath(key: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile('reg', ['query', key, '/v', 'Path'], { windowsHide: true, timeout: 2000 }, (err, stdout) => {
+      if (err || !stdout) {
+        resolve([])
+        return
+      }
+      const match = stdout.match(/Path\s+REG_(?:EXPAND_)?SZ\s+(.+)/i)
+      if (!match?.[1]) {
+        resolve([])
+        return
+      }
+      const dirs = match[1]
+        .trim()
+        .split(';')
+        .map((d) =>
+          d
+            .trim()
+            .replace(/^"|"$/g, '')
+            .replace(/%([^%]+)%/g, (_, name: string) => process.env[name] ?? `%${name}%`),
+        )
+        .filter(Boolean)
+      resolve(dirs)
+    })
+  })
+}
+
+async function locateInWindowsRegistryPath(command: string): Promise<string> {
+  if (process.platform !== 'win32') return ''
+  const [userDirs, sysDirs] = await Promise.all([
+    queryWindowsRegPath('HKCU\\Environment'),
+    queryWindowsRegPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'),
+  ])
+  const hasExt = /\.[a-z0-9]+$/i.test(command)
+  const exts = hasExt ? [''] : ['.exe', '.cmd', '.bat', '']
+  for (const dir of [...userDirs, ...sysDirs]) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${command}${ext}`)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  return ''
+}
+
 function locateBinary(command: string): Promise<string> {
   return new Promise((resolve) => {
     const checker = process.platform === 'win32' ? 'where' : 'which'
-    execFile(checker, [command], { windowsHide: true, timeout: 3000 }, (err, stdout) => {
+    execFile(checker, [command], { windowsHide: true, timeout: 3000 }, async (err, stdout) => {
       if (!err && stdout) {
-        const firstLine = stdout
+        const lines = stdout
           .split(/\r?\n/)
           .map((s) => s.trim())
-          .find(Boolean)
-        if (firstLine) {
-          resolve(firstLine)
+          .filter(Boolean)
+        const preferred =
+          process.platform === 'win32'
+            ? lines.find((l) => /\.(exe|cmd|bat)$/i.test(l)) ?? lines[0]
+            : lines[0]
+        if (preferred) {
+          resolve(preferred)
           return
         }
       }
-      // Fallback: check known installation paths (handles newly added PATH entries before app restart)
+      // Fallback 1: check live Windows registry PATH (handles newly updated PATH before app restart)
+      const fromReg = await locateInWindowsRegistryPath(command)
+      if (fromReg) {
+        resolve(fromReg)
+        return
+      }
+      // Fallback 2: check known installation paths
       const extras = EXTRA_CLI_CANDIDATES[command.toLowerCase()] ?? []
       for (const candidate of extras) {
         if (candidate && existsSync(candidate)) {
