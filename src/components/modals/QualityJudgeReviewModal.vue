@@ -17,7 +17,7 @@ import type {
 import type {
   CriterionEvaluator,
   QualityCriterionItem,
-} from './QualityCriterionModal.vue'
+} from '@/types/qualityJudge'
 
 export interface ReviewCriterionVerdict {
   criterionId: string
