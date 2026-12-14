@@ -402,29 +402,45 @@ export async function listCliSessions(tool: CliToolId): Promise<CliSessionInfo[]
   return []
 }
 
-async function listAgyModels(): Promise<CliModelInfo[]> {
-  const bin = (await locateBinary('agy')) || 'agy'
-  return new Promise((resolve) => {
-    execFile(bin, ['models'], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
-      if (err || !stdout) {
-        resolve([])
-        return
-      }
-      const models: CliModelInfo[] = []
-      const seen = new Set<string>()
-      for (const rawLine of stdout.split(/\r?\n/)) {
-        const line = rawLine.trim()
-        if (!line || line.toLowerCase().startsWith('fetching')) continue
-        const parts = line.split('\t')
-        const id = parts[0]?.trim()
-        const name = parts[1]?.trim() || id
-        if (!id || seen.has(id)) continue
-        seen.add(id)
-        models.push({ id, name })
-      }
-      resolve(models)
+let inFlightAgyModels: Promise<CliModelInfo[]> | null = null
+
+async function listAgyModels(customCommand?: string): Promise<CliModelInfo[]> {
+  if (!customCommand && inFlightAgyModels) return inFlightAgyModels
+  const run = (async () => {
+    const rawCmd = customCommand?.trim()
+    const bin = rawCmd
+      ? (!rawCmd.includes('/') && !rawCmd.includes('\\') ? (await locateBinary(rawCmd)) || rawCmd : rawCmd)
+      : (await locateBinary('agy')) || 'agy'
+    const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin)
+    return new Promise<CliModelInfo[]>((resolve) => {
+      execFile(bin, ['models'], { timeout: 30_000, windowsHide: true, shell: useShell }, (err, stdout) => {
+        if (err || !stdout) {
+          resolve([])
+          return
+        }
+        const models: CliModelInfo[] = []
+        const seen = new Set<string>()
+        for (const rawLine of stdout.split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line || line.toLowerCase().startsWith('fetching')) continue
+          const parts = line.split('\t')
+          const id = parts[0]?.trim()
+          const name = parts[1]?.trim() || id
+          if (!id || seen.has(id)) continue
+          seen.add(id)
+          models.push({ id, name })
+        }
+        resolve(models)
+      })
     })
-  })
+  })()
+  if (!customCommand) {
+    inFlightAgyModels = run
+    run.finally(() => {
+      if (inFlightAgyModels === run) inFlightAgyModels = null
+    })
+  }
+  return run
 }
 
 async function listCodexModels(): Promise<CliModelInfo[]> {
@@ -593,8 +609,8 @@ async function listDshModels(): Promise<CliModelInfo[]> {
   return models
 }
 
-export async function listCliModels(tool: CliToolId): Promise<CliModelInfo[]> {
-  if (tool === 'agy') return listAgyModels()
+export async function listCliModels(tool: CliToolId, command?: string): Promise<CliModelInfo[]> {
+  if (tool === 'agy') return listAgyModels(command)
   if (tool === 'codex') return listCodexModels()
   if (tool === 'dsh') return listDshModels()
   return []

@@ -24,7 +24,8 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
 
   if (req.method === 'GET' && pathname === '/api/cli/models') {
     const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
-    const models = await listCliModels(tool)
+    const command = url.searchParams.get('command') || undefined
+    const models = await listCliModels(tool, command)
     sendJson(res, 200, { models })
     return true
   }

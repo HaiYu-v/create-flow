@@ -10,6 +10,7 @@ import {
   type DetectedCli,
 } from '@/services/cloudApi'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { useToastStore } from '@/stores/useToastStore'
 import type { CliConfig, CliSessionMode, CliToolId, ModelProvider } from '@/types/model'
 
 const props = withDefaults(
@@ -30,12 +31,14 @@ const props = withDefaults(
 const activeCli = computed<CliConfig | null>(() => props.cli ?? props.draft?.cli ?? null)
 
 const settings = useSettingsStore()
+const toast = useToastStore()
 
 const detected = ref<DetectedCli[]>([])
 const sessions = ref<CliSessionInfo[]>([])
 const cliModels = ref<CliModelInfo[]>([])
 const loadingSessions = ref(false)
 const loadingModels = ref(false)
+let modelReqSeq = 0
 
 const hasGroupedModels = computed(() => cliModels.value.some((m) => Boolean(m.group)))
 const groupedModels = computed(() => {
@@ -107,23 +110,36 @@ function selectTool(tool: CliToolId) {
   }
   cli.model = ''
   cli.sessionId = ''
-  void loadModels()
-  if (cli.sessionMode === 'specific') {
-    void loadSessions()
-  }
 }
 
-async function loadModels() {
+async function loadModels(showToast = false) {
   const cli = ensureCli()
   if (cli.tool === 'custom') {
     cliModels.value = []
     return
   }
+  const reqId = ++modelReqSeq
   loadingModels.value = true
   try {
-    cliModels.value = await fetchCliModels(settings.normalizedUrl, cli.tool)
+    const list = await fetchCliModels(settings.normalizedUrl, cli.tool, cli.command)
+    if (reqId !== modelReqSeq) return
+    cliModels.value = list
+    if (showToast) {
+      if (list.length > 0) {
+        toast.push('success', `已刷新 ${list.length} 个模型`)
+      } else {
+        toast.push('info', '未获取到可用模型，请确认该 CLI 已安装并登录')
+      }
+    }
+  } catch (err) {
+    if (reqId !== modelReqSeq) return
+    if (showToast) {
+      toast.push('error', '刷新模型失败', err instanceof Error ? err.message : String(err))
+    }
   } finally {
-    loadingModels.value = false
+    if (reqId === modelReqSeq) {
+      loadingModels.value = false
+    }
   }
 }
 
@@ -248,11 +264,12 @@ watch(
         <button
           v-if="activeCli.tool !== 'custom'"
           type="button"
-          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100"
-          @click="loadModels"
+          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100 disabled:opacity-50"
+          :disabled="loadingModels"
+          @click="loadModels(true)"
         >
           <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
-          刷新模型列表
+          {{ loadingModels ? '刷新中…' : '刷新模型列表' }}
         </button>
       </div>
 

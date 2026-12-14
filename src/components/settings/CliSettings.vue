@@ -158,10 +158,22 @@ async function loadMetaForTool(tool: CliToolId, needSessions: boolean) {
 }
 
 async function refreshModels() {
-  if (!draft.value?.cli) return
+  if (!draft.value?.cli || loadingModels.value) return
   loadingModels.value = true
   try {
-    cliModels.value = await fetchCliModels(settings.normalizedUrl, draft.value.cli.tool)
+    const list = await fetchCliModels(
+      settings.normalizedUrl,
+      draft.value.cli.tool,
+      draft.value.cli.command,
+    )
+    cliModels.value = list
+    if (list.length > 0) {
+      toast.push('success', `已刷新 ${list.length} 个模型`)
+    } else {
+      toast.push('info', '未获取到可用模型，请确认该 CLI 已安装并登录')
+    }
+  } catch (err) {
+    toast.push('error', '刷新模型失败', err instanceof Error ? err.message : String(err))
   } finally {
     loadingModels.value = false
   }

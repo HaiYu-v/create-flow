@@ -75,13 +75,18 @@ export async function fetchCliSessions(
 export async function fetchCliModels(
   baseUrl: string,
   tool: 'agy' | 'codex' | 'dsh' | 'custom',
+  command?: string,
 ): Promise<CliModelInfo[]> {
   const root = cleanBaseUrl(baseUrl)
+  const params = new URLSearchParams({ tool })
+  if (command?.trim()) params.set('command', command.trim())
   const response = await fetch(
-    `${root}/api/cli/models?tool=${encodeURIComponent(tool)}`,
-    { signal: AbortSignal.timeout(16000) },
+    `${root}/api/cli/models?${params.toString()}`,
+    { cache: 'no-store', signal: AbortSignal.timeout(35_000) },
   )
-  if (!response.ok) return []
+  if (!response.ok) {
+    throw new Error(`获取 CLI 模型列表失败 (HTTP ${response.status})`)
+  }
   const data = (await response.json()) as { models?: CliModelInfo[] }
   return data.models ?? []
 }
