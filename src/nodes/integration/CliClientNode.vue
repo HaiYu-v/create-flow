@@ -323,7 +323,7 @@ onBeforeUnmount(() => {
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <div class="nodrag nopan mt-2 flex h-full min-h-[250px] flex-col gap-2" @mousedown.stop>
+      <div class="nodrag nopan mt-2 flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
         <!-- 顶部：CLI 配置摘要与复用配置弹窗 -->
         <div class="flex items-center gap-1.5">
           <a-popover
@@ -390,10 +390,14 @@ onBeforeUnmount(() => {
 
         <!-- 中部：消息与返回值列表 -->
         <div
-          ref="listRef"
-          class="flex min-h-[130px] flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2"
-          @wheel.stop
+          class="relative min-h-0 flex-1"
+          :class="data.height ? 'min-h-[130px]' : 'h-[220px]'"
         >
+          <div
+            ref="listRef"
+            class="absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2"
+            @wheel.stop
+          >
           <div
             v-if="messages.length === 0 && !sending"
             class="flex flex-1 items-center justify-center text-[11px] text-ui-500"
@@ -445,6 +449,7 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="streamingText">{{ streamingText }}</div>
             </div>
+          </div>
           </div>
         </div>
 
