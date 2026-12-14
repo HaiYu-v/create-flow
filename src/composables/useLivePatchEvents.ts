@@ -127,10 +127,11 @@ export function applyNodeWidgetPatches(
             relation?: 'child' | 'peer'
           }
         }
+        // 仅按单次派发的唯一 dispatchId 去重（绝不能用 goalTreeNodeId，因为重试同一子智能体会复用同一个树节点 ID）
         const dispatchKey =
-          (typeof payload?.dispatchId === 'string' && payload.dispatchId.trim()) ||
-          (typeof payload?.goalTreeNodeId === 'string' && payload.goalTreeNodeId.trim()) ||
-          ''
+          typeof payload?.dispatchId === 'string' && payload.dispatchId.trim()
+            ? payload.dispatchId.trim()
+            : ''
         if (dispatchKey && !markTriggerDispatchOnce(dispatchKey)) {
           continue
         }

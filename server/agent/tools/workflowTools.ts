@@ -725,8 +725,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         // 2. 通过 emitWidgetSync 同时经由当前对话流 + 全局 live-events 双通道下发（前端按 dispatchId 去重），避免 SSE 断开或双窗口导致漏收
         if (isChatUiPeer && (hasLiveEventClients() || Boolean(host.ctx.onStepOutputs))) {
           const peerMsg = `[来自互联智能体「${senderName}」的消息]\n\n${cleanMsg}`
+          const dispatchId = `disp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
           const triggerPayload = JSON.stringify({
-            dispatchId: treeNode.id,
+            dispatchId,
             content: peerMsg,
             goalTreeNodeId: treeNode.id,
             subAgentParams: {
@@ -1144,8 +1145,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           // 通过 emitWidgetSync 同时经由父节点自身对话流 + 全局 live-events 双通道下发（前端按 dispatchId 去重），确保子智能体必达
           if (isChatUiSubAgent && (hasLiveEventClients() || Boolean(host.ctx.onStepOutputs))) {
             const dispatchedMsg = `[父节点「${parentName}」委派任务]\n\n${dispatchedSummary}`
+            const dispatchId = `disp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
             const triggerPayload = JSON.stringify({
-              dispatchId: treeNode.id,
+              dispatchId,
               content: dispatchedMsg,
               ...(parentSid ? { sessionId: `sub-${target.nodeId}-${parentSid}` } : {}),
               createIfMissing: true,
