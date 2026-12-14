@@ -448,6 +448,74 @@ export interface MemoryItemRecord {
 
 export type AiSdkModel = PiModelBundle
 
+export interface ChatToolCallRecord {
+  id: string
+  toolName: string
+  args?: string
+  result?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
+
+export function formatToolPayloadText(raw: unknown, maxChars = 4000): string {
+  if (raw === undefined || raw === null) return ''
+  let text = ''
+  if (typeof raw === 'string') {
+    text = raw
+  } else {
+    try {
+      text = JSON.stringify(raw, null, 2)
+    } catch {
+      text = String(raw)
+    }
+  }
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  if (trimmed.length <= maxChars) return trimmed
+  return `${trimmed.slice(0, maxChars)}\n...（共 ${trimmed.length} 字符，已截断显示）`
+}
+
+export function extractPiToolResultText(raw: unknown, maxChars = 8000): string {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw === 'string') {
+    return formatToolPayloadText(raw, maxChars)
+  }
+  if (typeof raw === 'object') {
+    const rec = raw as { content?: unknown; details?: unknown; message?: unknown }
+    if (Array.isArray(rec.content)) {
+      const parts = rec.content
+        .map((block) => {
+          if (!block || typeof block !== 'object') return ''
+          const b = block as { type?: string; text?: string }
+          if (b.type === 'text' && typeof b.text === 'string') return b.text
+          if (b.type === 'image') return '[图片]'
+          return ''
+        })
+        .filter(Boolean)
+      if (parts.length > 0) {
+        const joined = parts.join('\n').trim()
+        // 若是紧凑 JSON 字符串则美化缩进，便于界面阅读
+        if ((joined.startsWith('{') && joined.endsWith('}')) || (joined.startsWith('[') && joined.endsWith(']'))) {
+          try {
+            return formatToolPayloadText(JSON.parse(joined), maxChars)
+          } catch {
+            /* keep raw */
+          }
+        }
+        return formatToolPayloadText(joined, maxChars)
+      }
+    }
+    if (rec.details !== undefined) {
+      return formatToolPayloadText(rec.details, maxChars)
+    }
+    if (typeof rec.message === 'string' && rec.message.trim()) {
+      return formatToolPayloadText(rec.message, maxChars)
+    }
+  }
+  return formatToolPayloadText(raw, maxChars)
+}
+
 export interface ReactAgentContext {
   step: PlanStep
   resolvedInputs: Record<string, string>
@@ -468,6 +536,7 @@ export interface ReactAgentContext {
     onStreamText?: (fullText: string) => void,
   ) => Promise<ReactSubStepResult>
   onStreamText?: (fullText: string) => void
+  onToolCallsUpdate?: (toolCalls: ChatToolCallRecord[]) => void
   onStepOutputs?: (outputs: Record<string, string>) => void
   abortSignal?: AbortSignal
 }

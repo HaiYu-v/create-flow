@@ -4,6 +4,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { Agent, type AgentMessage } from '@mariozechner/pi-agent-core'
 import type { AssistantMessage, Usage } from '@mariozechner/pi-ai'
 import { dataLocalDir } from './db'
+import {
+  extractPiToolResultText,
+  formatToolPayloadText,
+  type ChatToolCallRecord,
+} from '../agent/types'
 
 export interface PiSessionRecord {
   sessionId: string
@@ -168,6 +173,116 @@ export function resetPiSession(sessionId: string): void {
     agent.reset()
   }
   savePiSession(id, { summary: '', messages: [] })
+}
+
+/**
+ * 按用户消息轮次截断 Pi 会话（保留前 `keepUserTurns` 轮的完整上下文，含所有 toolCall / toolResult）。
+ * 用于「编辑并重发」和「重新生成」，避免覆盖丢失更早轮次的工具执行记录。
+ * 返回 false 表示会话中历史不足或不存在，调用方应回退到前端纯文本历史。
+ */
+export function truncatePiSessionToUserTurns(sessionId: string, keepUserTurns: number): boolean {
+  const id = sessionId.trim()
+  if (!id || keepUserTurns < 0) return false
+  const agent = getOrCreatePiAgent(id)
+  const msgs = agent.state.messages
+  if (keepUserTurns === 0) {
+    agent.state.messages = []
+    savePiSession(id, { messages: [] })
+    return true
+  }
+  let seenUsers = 0
+  let cutIndex = -1
+  for (let i = 0; i < msgs.length; i += 1) {
+    if (msgs[i]?.role === 'user') {
+      seenUsers += 1
+      if (seenUsers === keepUserTurns + 1) {
+        cutIndex = i
+        break
+      }
+    }
+  }
+  if (seenUsers < keepUserTurns) {
+    return false
+  }
+  const kept = cutIndex >= 0 ? msgs.slice(0, cutIndex) : [...msgs]
+  agent.state.messages = kept
+  savePiSession(id, { messages: kept })
+  return true
+}
+
+/**
+ * 从 Pi 会话的完整 `AgentMessage[]` 中，按「用户消息 -> 助手回复」轮次提取每轮的工具调用与返回结果，
+ * 供前端回填老会话中已保存但此前未展示的工具执行记录。
+ */
+export function extractToolCallsByAssistantTurn(messages: AgentMessage[]): ChatToolCallRecord[][] {
+  const turns: ChatToolCallRecord[][] = []
+  let currentTurn: ChatToolCallRecord[] | null = null
+  const byId = new Map<string, ChatToolCallRecord>()
+
+  for (const m of messages) {
+    const role = (m as { role?: string }).role
+    const ts = typeof (m as { timestamp?: number }).timestamp === 'number' ? (m as { timestamp: number }).timestamp : Date.now()
+    if (role === 'user') {
+      if (currentTurn) {
+        turns.push(currentTurn)
+      }
+      currentTurn = []
+      continue
+    }
+    if (role === 'assistant') {
+      if (!currentTurn) currentTurn = []
+      const content = (m as { content?: unknown }).content
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== 'object') continue
+          const b = block as { type?: string; id?: string; name?: string; arguments?: unknown }
+          if (b.type === 'toolCall' && b.name) {
+            const id = String(b.id || `tc-${currentTurn.length + 1}`)
+            const rec: ChatToolCallRecord = {
+              id,
+              toolName: b.name,
+              args: formatToolPayloadText(b.arguments, 4000) || undefined,
+              status: 'done',
+              startedAt: ts,
+            }
+            currentTurn.push(rec)
+            byId.set(id, rec)
+          }
+        }
+      }
+    } else if (role === 'toolResult') {
+      const tr = m as {
+        toolCallId?: string
+        toolName?: string
+        content?: unknown
+        details?: unknown
+        isError?: boolean
+        timestamp?: number
+      }
+      const id = String(tr.toolCallId || '')
+      const resText = extractPiToolResultText({ content: tr.content, details: tr.details }, 8000)
+      const existing = id ? byId.get(id) : undefined
+      if (existing) {
+        existing.result = resText || undefined
+        existing.status = tr.isError ? 'error' : 'done'
+        existing.endedAt = typeof tr.timestamp === 'number' ? tr.timestamp : ts
+      } else {
+        if (!currentTurn) currentTurn = []
+        currentTurn.push({
+          id: id || `tr-${currentTurn.length + 1}`,
+          toolName: tr.toolName || 'tool',
+          result: resText || undefined,
+          status: tr.isError ? 'error' : 'done',
+          startedAt: ts,
+          endedAt: ts,
+        })
+      }
+    }
+  }
+  if (currentTurn) {
+    turns.push(currentTurn)
+  }
+  return turns
 }
 
 export function deletePiSession(sessionId: string): void {

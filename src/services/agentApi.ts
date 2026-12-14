@@ -7,9 +7,20 @@ export interface AgentWidgetPatch {
   value: string
 }
 
+export interface ChatToolCallRecord {
+  id: string
+  toolName: string
+  args?: string
+  result?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
+
 export interface AgentChatStreamEvent {
-  type: 'progress' | 'widget-sync' | 'done' | 'error'
+  type: 'progress' | 'tool-calls' | 'widget-sync' | 'done' | 'error'
   logText?: string
+  toolCalls?: ChatToolCallRecord[]
   patches?: AgentWidgetPatch[]
   reply?: string
   stepsLog?: string[]
@@ -17,6 +28,20 @@ export interface AgentChatStreamEvent {
   questionCard?: AgentQuestionCardData
   compactedState?: { summary: string; keptCount: number }
   error?: string
+}
+
+export async function fetchAgentSessionToolCalls(
+  baseUrl: string,
+  sessionId: string,
+): Promise<ChatToolCallRecord[][]> {
+  const resp = await fetch(
+    `${cleanBaseUrl(baseUrl)}/api/agent/sessions/${encodeURIComponent(sessionId)}`,
+  )
+  if (!resp.ok) return []
+  const data = (await resp.json().catch(() => ({}))) as {
+    toolCallsByTurn?: ChatToolCallRecord[][]
+  }
+  return Array.isArray(data.toolCallsByTurn) ? data.toolCallsByTurn : []
 }
 
 export async function deleteAgentSession(baseUrl: string, sessionId: string): Promise<void> {

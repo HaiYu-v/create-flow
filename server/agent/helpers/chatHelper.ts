@@ -30,6 +30,7 @@ import {
   type AgentToolRecord,
   type CanvasStoryboardShotRecord,
   type ChatAttachmentInput,
+  type ChatToolCallRecord,
   type ChatTurnMessage,
   type StoryboardShotRecord,
 } from '../index'
@@ -48,6 +49,7 @@ export interface ChatAgentTurnRequest {
   sessionId?: string
   sessionTitle?: string
   resetSessionHistory?: boolean
+  truncateToUserTurns?: number
   message: string
   history?: ChatTurnMessage[]
   summary?: string
@@ -122,6 +124,7 @@ export interface ChatAgentTurnRequest {
 export interface ChatAgentTurnResult {
   reply: string
   stepsLog: string[]
+  toolCalls?: ChatToolCallRecord[]
   widgetPatches: Array<{ nodeId: string; key: string; value: string }>
   questionCard?: AgentQuestionCard
   compactedState?: {
@@ -220,6 +223,7 @@ function recordCompletedTurnContext(req: ChatAgentTurnRequest, reply: string): v
   latestAgentTurnContext.set(req.nodeId, {
     ...req,
     resetSessionHistory: false,
+    truncateToUserTurns: undefined,
     history: nextHistory,
   })
 }
@@ -612,6 +616,7 @@ export async function runChatAgentTurn(
   req: ChatAgentTurnRequest,
   callbacks: {
     onProgress?: (logText: string) => void
+    onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -637,6 +642,7 @@ async function executeChatAgentTurn(
   req: ChatAgentTurnRequest,
   callbacks: {
     onProgress?: (logText: string) => void
+    onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -676,6 +682,7 @@ async function executeChatAgentTurnInner(
   req: ChatAgentTurnRequest,
   callbacks: {
     onProgress?: (logText: string) => void
+    onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -755,6 +762,7 @@ async function executeChatAgentTurnInner(
         runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
           runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
         onStreamText: callbacks.onProgress,
+        onToolCallsUpdate: callbacks.onToolCalls,
         onStepOutputs: forwardWidgetSync,
       },
       {
@@ -780,10 +788,12 @@ async function executeChatAgentTurnInner(
       callbacks.abortSignal,
     )
     const toolQuestionCard = runner.getQuestionCard()
+    const acpToolCalls = runner.getToolCalls()
     if (toolQuestionCard) {
       return {
         reply: rawReply,
         stepsLog: runner.getStepLog(),
+        ...(acpToolCalls.length > 0 ? { toolCalls: acpToolCalls } : {}),
         widgetPatches: runner.getWidgetPatches(),
         questionCard: toolQuestionCard,
       }
@@ -792,6 +802,7 @@ async function executeChatAgentTurnInner(
     return {
       reply: cleanReply,
       stepsLog: runner.getStepLog(),
+      ...(acpToolCalls.length > 0 ? { toolCalls: acpToolCalls } : {}),
       widgetPatches: runner.getWidgetPatches(),
       ...(questionCard ? { questionCard } : {}),
     }
@@ -839,10 +850,17 @@ async function executeChatAgentTurnInner(
   let effectiveHistory: ChatTurnMessage[] = Array.isArray(req.history) ? req.history : []
   let effectiveSummary: string | undefined = req.summary
   let effectiveResetHistory = Boolean(req.resetSessionHistory)
+  const effectiveTruncateTurns =
+    typeof req.truncateToUserTurns === 'number' && Number.isFinite(req.truncateToUserTurns) && req.truncateToUserTurns >= 0
+      ? Math.floor(req.truncateToUserTurns)
+      : undefined
   let compactedState: { summary: string; keptCount: number } | undefined
 
   // 使用 Pi 官方默认压缩判定：contextTokens > contextWindow - reserveTokens (16384)
-  const piSessionMsgs = sessionId && !effectiveResetHistory ? getOrCreatePiAgent(sessionId).state.messages : []
+  const piSessionMsgs =
+    sessionId && !effectiveResetHistory && effectiveTruncateTurns === undefined
+      ? getOrCreatePiAgent(sessionId).state.messages
+      : []
   const contextTokens =
     piSessionMsgs.length > 0
       ? estimatePiContextTokens(piSessionMsgs)
@@ -910,6 +928,7 @@ async function executeChatAgentTurnInner(
         runSubStep: (subStep, subInputs, subRunId, subOnStreamText) =>
           runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
         onStreamText: callbacks.onProgress,
+        onToolCallsUpdate: callbacks.onToolCalls,
         abortSignal: callbacks.abortSignal,
         onStepOutputs: forwardWidgetSync,
       },
@@ -917,6 +936,7 @@ async function executeChatAgentTurnInner(
         sessionId: sessionId || undefined,
         sessionTitle: req.sessionTitle,
         resetSessionHistory: resetHist,
+        ...(effectiveTruncateTurns !== undefined ? { truncateToUserTurns: effectiveTruncateTurns } : {}),
         history: hist,
         summary: sum,
         attachments: Array.isArray(req.attachments) ? req.attachments : undefined,
@@ -931,10 +951,12 @@ async function executeChatAgentTurnInner(
     const res = await runner.execute()
     const rawReply = res.outputs?.TEXT ?? res.outputs?.OUT ?? ''
     const toolQuestionCard = runner.getQuestionCard()
+    const piToolCalls = runner.getToolCalls()
     if (toolQuestionCard) {
       return {
         reply: rawReply,
         stepsLog: runner.getStepLog(),
+        ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
         widgetPatches: runner.getWidgetPatches(),
         questionCard: toolQuestionCard,
         ...(compactedState ? { compactedState } : {}),
@@ -944,6 +966,7 @@ async function executeChatAgentTurnInner(
     return {
       reply: cleanReply,
       stepsLog: runner.getStepLog(),
+      ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
       widgetPatches: runner.getWidgetPatches(),
       ...(questionCard ? { questionCard } : {}),
       ...(compactedState ? { compactedState } : {}),

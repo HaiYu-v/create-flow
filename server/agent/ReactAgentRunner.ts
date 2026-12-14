@@ -23,10 +23,13 @@ import { registerProjectReadTools, type ProjectReadToolConfig } from './tools/pr
 import { registerScriptTools } from './tools/scriptTools'
 import { registerWorkflowTools } from './tools/workflowTools'
 import {
+  extractPiToolResultText,
   extractStrictJson,
+  formatToolPayloadText,
   REQUIRE_JSON_SYSTEM_RULE,
   type AgentToolHost,
   type AgentToolRecord,
+  type ChatToolCallRecord,
   type MemoryItemRecord,
   type PendingParentReport,
   type PyScriptItem,
@@ -211,6 +214,7 @@ export class ReactAgentRunner {
   }> = []
   protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
   protected readonly stepLog: string[] = []
+  protected readonly toolCalls: ChatToolCallRecord[] = []
   protected readonly generatedImageUrls: string[] = []
   /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
   protected readonly pendingParentReports: PendingParentReport[] = []
@@ -2007,6 +2011,14 @@ export class ReactAgentRunner {
     return [...this.stepLog]
   }
 
+  public getToolCalls(): ChatToolCallRecord[] {
+    return this.toolCalls.map((t) => ({ ...t }))
+  }
+
+  protected emitToolCallsUpdate() {
+    this.ctx.onToolCallsUpdate?.(this.getToolCalls())
+  }
+
   public getWidgetPatches(): Array<{ nodeId: string; key: string; value: string }> {
     return Array.from(this.pendingWidgetPatches.values())
   }
@@ -2062,6 +2074,7 @@ export class ReactAgentRunner {
     sessionTitle?: string
     summary?: string
     resetHistory?: boolean
+    truncateToUserTurns?: number
   } {
     return {}
   }
@@ -2106,6 +2119,7 @@ export class ReactAgentRunner {
   public async execute(): Promise<ReactSubStepResult> {
     this.isFinished = false
     this.stepLog.length = 0
+    this.toolCalls.length = 0
     this.pendingParentReports.length = 0
     const tools = await this.buildTools()
     this.builtTools = tools
@@ -2127,6 +2141,39 @@ export class ReactAgentRunner {
       signal: this.ctx.abortSignal,
       shouldStop: () => this.isFinished,
       nodeId: this.ctx.step.id,
+      onEvent: (ev) => {
+        if (ev.type === 'tool_execution_start') {
+          const id = String(ev.toolCallId || `tc-${this.toolCalls.length + 1}`)
+          const argsText = formatToolPayloadText(ev.args, 4000)
+          this.toolCalls.push({
+            id,
+            toolName: ev.toolName,
+            ...(argsText ? { args: argsText } : {}),
+            status: 'running',
+            startedAt: Date.now(),
+          })
+          this.emitToolCallsUpdate()
+        } else if (ev.type === 'tool_execution_end') {
+          const id = String(ev.toolCallId || '')
+          const resultText = extractPiToolResultText(ev.result, 8000)
+          const target = this.toolCalls.find((t) => t.id === id)
+          if (target) {
+            target.result = resultText || undefined
+            target.status = ev.isError ? 'error' : 'done'
+            target.endedAt = Date.now()
+          } else {
+            this.toolCalls.push({
+              id: id || `tc-${this.toolCalls.length + 1}`,
+              toolName: ev.toolName,
+              ...(resultText ? { result: resultText } : {}),
+              status: ev.isError ? 'error' : 'done',
+              startedAt: Date.now(),
+              endedAt: Date.now(),
+            })
+          }
+          this.emitToolCallsUpdate()
+        }
+      },
       onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
         const shortErr = errMsg.replace(/\s+/g, ' ').slice(0, 80)
         this.pushLog(`[重试 ${attempt}/${maxAttempts}] 网络波动（${shortErr}），${Math.round(delayMs / 1000)}s 后继续…`)
@@ -2273,17 +2320,36 @@ export class ReactAgentRunner {
           roundResults.push(`工具 ${c.name} 执行失败：${errMsg}`)
           continue
         }
+        const acpCallId = `acp-${round}-${ci}`
+        const acpArgsText = formatToolPayloadText(c.arguments, 4000)
+        const acpRec: ChatToolCallRecord = {
+          id: acpCallId,
+          toolName: c.name,
+          ...(acpArgsText ? { args: acpArgsText } : {}),
+          status: 'running',
+          startedAt: Date.now(),
+        }
+        this.toolCalls.push(acpRec)
+        this.emitToolCallsUpdate()
         try {
           this.pushLog(`[ACP 工具] 调用 ${c.name}…`)
           const out = await targetTool.execute(c.arguments, {
-            toolCallId: `acp-${round}-${ci}`,
+            toolCallId: acpCallId,
             messages: [],
           })
           const outStr = typeof out === 'string' ? out : JSON.stringify(out)
+          acpRec.result = formatToolPayloadText(out, 8000) || undefined
+          acpRec.status = 'done'
+          acpRec.endedAt = Date.now()
+          this.emitToolCallsUpdate()
           this.pushLog(`[ACP 工具] ${c.name} 完成`)
           roundResults.push(`工具 ${c.name} 返回：\n${outStr}`)
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err)
+          acpRec.result = errMsg
+          acpRec.status = 'error'
+          acpRec.endedAt = Date.now()
+          this.emitToolCallsUpdate()
           this.pushLog(`[ACP 工具] ${c.name} 失败：${errMsg}`)
           roundResults.push(`工具 ${c.name} 执行出错：${errMsg}`)
         }

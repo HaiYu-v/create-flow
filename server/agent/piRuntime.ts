@@ -12,6 +12,7 @@ import {
 import {
   getOrCreatePiAgent,
   savePiSession,
+  truncatePiSessionToUserTurns,
 } from '../storage/piSessionStore'
 import {
   completeSimple,
@@ -653,6 +654,8 @@ export async function piRunAgent(opts: {
   summary?: string
   /** Replace Pi's stored history with `messages` before running (e.g. edit-and-resend / regenerate). */
   resetHistory?: boolean
+  /** Truncate Pi's stored session to the first N user turns (preserving earlier toolCall/toolResult). */
+  truncateToUserTurns?: number
   onText?: (fullText: string) => void
   onReasoning?: (fullReasoning: string) => void
   onEvent?: (ev: AgentEvent) => void
@@ -686,7 +689,12 @@ export async function piRunAgent(opts: {
   const sessionAgent = sessionId ? getOrCreatePiAgent(sessionId) : null
   let baseMessages: AgentMessage[] = history
   if (sessionAgent) {
-    if (opts.resetHistory) {
+    if (typeof opts.truncateToUserTurns === 'number' && opts.truncateToUserTurns >= 0) {
+      const truncated = truncatePiSessionToUserTurns(sessionId, opts.truncateToUserTurns)
+      if (!truncated && opts.resetHistory) {
+        sessionAgent.state.messages = [...history]
+      }
+    } else if (opts.resetHistory) {
       sessionAgent.state.messages = [...history]
     } else if (sessionAgent.state.messages.length === 0 && history.length > 0) {
       // Cold-start migration or initial memory/upstream seed messages

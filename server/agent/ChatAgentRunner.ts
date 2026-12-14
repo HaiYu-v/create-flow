@@ -103,6 +103,7 @@ export interface ChatAgentOptions {
   sessionId?: string
   sessionTitle?: string
   resetSessionHistory?: boolean
+  truncateToUserTurns?: number
   history: ChatTurnMessage[]
   summary?: string
   attachments?: ChatAttachmentInput[]
@@ -246,6 +247,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
       sessionTitle: this.chatOpts.sessionTitle,
       summary: this.chatOpts.summary,
       resetHistory: this.chatOpts.resetSessionHistory,
+      truncateToUserTurns: this.chatOpts.truncateToUserTurns,
     }
   }
 

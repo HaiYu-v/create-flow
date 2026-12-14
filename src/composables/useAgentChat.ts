@@ -9,8 +9,10 @@ import {
 import {
   compactAgentSession,
   deleteAgentSession,
+  fetchAgentSessionToolCalls,
   resetAgentSession,
   streamAgentChatTurn,
+  type ChatToolCallRecord,
 } from '@/services/agentApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGoalTaskTreeStore } from '@/stores/useGoalTaskTreeStore'
@@ -30,9 +32,12 @@ export interface ChatAttachmentItem {
   textContent?: string
 }
 
+export type { ChatToolCallRecord }
+
 export interface ChatMessageVersion {
   content: string
   steps?: string[]
+  toolCalls?: ChatToolCallRecord[]
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   createdAt: number
@@ -45,6 +50,7 @@ export interface ChatMessageItem {
   source?: 'upstream' | 'memory'
   upstreamSignature?: string
   steps?: string[]
+  toolCalls?: ChatToolCallRecord[]
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   versions?: ChatMessageVersion[]
@@ -451,12 +457,16 @@ export function useAgentChat(props: UseAgentChatProps) {
   const sending = ref(false)
   const compacting = ref(false)
   const liveLog = ref('')
+  const liveToolCalls = ref<ChatToolCallRecord[]>([])
   const summaryExpanded = ref(false)
   const expandedSteps = ref<Record<string, boolean>>({})
+  const expandedToolCalls = ref<Record<string, boolean>>({})
   const copiedMsgId = ref<string | null>(null)
+  const copiedToolKey = ref<string | null>(null)
   const chatBodyRef = ref<HTMLElement | null>(null)
   const isNearBottom = ref(true)
   let activeAbortController: AbortController | null = null
+  const hydratedToolSessions = new Set<string>()
 
   // 消息编辑状态
   const editingMsgId = ref<string | null>(null)
@@ -504,20 +514,94 @@ export function useAgentChat(props: UseAgentChatProps) {
   // 初次挂载、切换会话、收到新消息/后台派发消息或流式步骤更新时，自动滚到最底部
   onMounted(() => {
     scrollToBottom(true)
+    void hydrateSessionToolCalls(activeSessionId.value)
   })
   watch(
-    () => [activeSessionId.value, props.data.widgets.sessionsJson, liveLog.value, sending.value] as const,
+    () => activeSessionId.value,
+    (sid) => {
+      if (sid) void hydrateSessionToolCalls(sid)
+    },
+  )
+  watch(
+    () => [activeSessionId.value, props.data.widgets.sessionsJson, liveLog.value, liveToolCalls.value.length, sending.value] as const,
     () => {
       scrollToBottom(true)
     },
     { flush: 'post' },
   )
 
+  async function hydrateSessionToolCalls(sessionId: string) {
+    const sid = (sessionId || '').trim()
+    if (!sid || hydratedToolSessions.has(sid)) return
+    const cur = sessions.value.find((s) => s.id === sid)
+    if (!cur) return
+    const assistantIndices = cur.messages
+      .map((m, idx) => (m.role === 'assistant' ? idx : -1))
+      .filter((idx) => idx >= 0)
+    if (assistantIndices.length === 0) return
+    // 如果所有助手消息都已有 toolCalls，无需回填
+    const needsHydrate = assistantIndices.some((idx) => cur.messages[idx].toolCalls === undefined)
+    if (!needsHydrate) {
+      hydratedToolSessions.add(sid)
+      return
+    }
+    hydratedToolSessions.add(sid)
+    try {
+      const turns = await fetchAgentSessionToolCalls(settings.normalizedUrl, sid)
+      if (!turns.length || !turns.some((t) => t.length > 0)) return
+      const offset = assistantIndices.length - turns.length
+      let changed = false
+      const nextSessions = sessions.value.map((s) => {
+        if (s.id !== sid) return s
+        const nextMsgs = s.messages.map((m, mIdx) => {
+          if (m.role !== 'assistant' || (m.toolCalls && m.toolCalls.length > 0)) return m
+          const aPos = assistantIndices.indexOf(mIdx)
+          if (aPos < 0) return m
+          const turnIdx = aPos - offset
+          if (turnIdx < 0 || turnIdx >= turns.length) return m
+          const turnCalls = turns[turnIdx]
+          if (!turnCalls || turnCalls.length === 0) return m
+          changed = true
+          return {
+            ...m,
+            toolCalls: turnCalls,
+          }
+        })
+        return { ...s, messages: nextMsgs }
+      })
+      if (changed) {
+        graph.updateWidget(props.nodeId, 'sessionsJson', JSON.stringify(nextSessions))
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   function toggleStepTrace(msgId: string) {
     const currentlyExpanded = expandedSteps.value[msgId] !== false
     expandedSteps.value = {
       ...expandedSteps.value,
       [msgId]: !currentlyExpanded,
+    }
+  }
+
+  function toggleToolCallDetail(key: string) {
+    expandedToolCalls.value = {
+      ...expandedToolCalls.value,
+      [key]: !expandedToolCalls.value[key],
+    }
+  }
+
+  async function copyToolText(text: string, key: string) {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      copiedToolKey.value = key
+      setTimeout(() => {
+        if (copiedToolKey.value === key) copiedToolKey.value = null
+      }, 1200)
+    } catch {
+      /* ignore */
     }
   }
 
@@ -654,6 +738,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           activeVersion: nextIdx,
           content: chosen.content,
           steps: chosen.steps,
+          toolCalls: chosen.toolCalls,
           attachments: chosen.attachments,
         }
       }),
@@ -796,6 +881,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     attachments?: ChatAttachmentItem[]
     replaceAssistantId?: string
     resetSessionHistory?: boolean
+    truncateToUserTurns?: number
     goalTreeNodeId?: string
     subAgentParams?: Record<string, string | number | boolean>
     reportBackTo?: IncomingAgentMessageOptions['reportBackTo']
@@ -808,6 +894,7 @@ export function useAgentChat(props: UseAgentChatProps) {
 
     sending.value = true
     liveLog.value = '[启动] 智能体思考中…'
+    liveToolCalls.value = []
     setSelfNodeState('running')
     const controller = new AbortController()
     activeAbortController = controller
@@ -843,6 +930,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       const extra = props.extraPayload ? props.extraPayload() : {}
       let finalReply = ''
       let finalSteps: string[] = []
+      let finalToolCalls: ChatToolCallRecord[] = []
       let finalQuestionCard: AgentQuestionCardData | undefined
       let compactedState: { summary: string; keptCount: number } | undefined
       let streamError = ''
@@ -855,6 +943,9 @@ export function useAgentChat(props: UseAgentChatProps) {
           sessionId: activeSession.value?.id,
           sessionTitle: activeSession.value?.title,
           ...(opts.resetSessionHistory ? { resetSessionHistory: true } : {}),
+          ...(typeof opts.truncateToUserTurns === 'number'
+            ? { truncateToUserTurns: opts.truncateToUserTurns }
+            : {}),
           message: opts.message,
           history: opts.history,
           summary: opts.summary,
@@ -891,11 +982,15 @@ export function useAgentChat(props: UseAgentChatProps) {
             if (ev.type === 'progress' && typeof ev.logText === 'string') {
               liveLog.value = ev.logText
               scrollToBottom(true)
+            } else if (ev.type === 'tool-calls' && Array.isArray(ev.toolCalls)) {
+              liveToolCalls.value = ev.toolCalls
+              scrollToBottom(true)
             } else if (ev.type === 'widget-sync' && Array.isArray(ev.patches)) {
               applyLivePatches(ev.patches)
             } else if (ev.type === 'done') {
               finalReply = ev.reply ?? ''
               finalSteps = Array.isArray(ev.stepsLog) ? ev.stepsLog : []
+              finalToolCalls = Array.isArray(ev.toolCalls) ? ev.toolCalls : [...liveToolCalls.value]
               if (ev.questionCard && Array.isArray(ev.questionCard.questions) && ev.questionCard.questions.length > 0) {
                 finalQuestionCard = ev.questionCard
               }
@@ -917,6 +1012,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       const newVersion: ChatMessageVersion = {
         content: finalReply || '（已完成）',
         steps: finalSteps.length > 0 ? finalSteps : undefined,
+        toolCalls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
         questionCard: finalQuestionCard,
         createdAt: Date.now(),
       }
@@ -938,12 +1034,21 @@ export function useAgentChat(props: UseAgentChatProps) {
             const prevVersions: ChatMessageVersion[] =
               m.versions && m.versions.length > 0
                 ? [...m.versions]
-                : [{ content: m.content, steps: m.steps, questionCard: m.questionCard, createdAt: m.createdAt }]
+                : [
+                    {
+                      content: m.content,
+                      steps: m.steps,
+                      toolCalls: m.toolCalls,
+                      questionCard: m.questionCard,
+                      createdAt: m.createdAt,
+                    },
+                  ]
             prevVersions.push(newVersion)
             return {
               ...m,
               content: newVersion.content,
               steps: newVersion.steps,
+              toolCalls: newVersion.toolCalls,
               questionCard: newVersion.questionCard,
               versions: prevVersions,
               activeVersion: prevVersions.length - 1,
@@ -955,6 +1060,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             role: 'assistant',
             content: newVersion.content,
             steps: newVersion.steps,
+            toolCalls: newVersion.toolCalls,
             questionCard: newVersion.questionCard,
             versions: [newVersion],
             activeVersion: 0,
@@ -1008,6 +1114,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           .split('\n')
           .map((l) => l.trim())
           .filter(Boolean)
+        const partialToolCalls = liveToolCalls.value.length > 0 ? [...liveToolCalls.value] : undefined
         const stoppedContent = '（已停止生成）'
         const stopMsgId = `msg-${Date.now()}-stop`
         if (!opts.replaceAssistantId) {
@@ -1020,11 +1127,12 @@ export function useAgentChat(props: UseAgentChatProps) {
                 role: 'assistant',
                 content: stoppedContent,
                 steps: partialSteps.length > 0 ? partialSteps : undefined,
+                toolCalls: partialToolCalls,
                 createdAt: Date.now(),
               },
             ],
           }))
-          if (partialSteps.length > 0) {
+          if (partialSteps.length > 0 || partialToolCalls) {
             expandedSteps.value = { ...expandedSteps.value, [stopMsgId]: true }
           }
         }
@@ -1055,6 +1163,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       toast.push('error', '智能体对话失败', msg)
+      const partialErrToolCalls = liveToolCalls.value.length > 0 ? [...liveToolCalls.value] : undefined
       if (!opts.replaceAssistantId) {
         const errMsgId = `msg-${Date.now()}-err`
         updateActiveSession((s) => ({
@@ -1066,11 +1175,12 @@ export function useAgentChat(props: UseAgentChatProps) {
               role: 'assistant',
               content: `**执行出错**：${msg}`,
               steps: partialErrSteps.length > 0 ? partialErrSteps : undefined,
+              toolCalls: partialErrToolCalls,
               createdAt: Date.now(),
             },
           ],
         }))
-        if (partialErrSteps.length > 0) {
+        if (partialErrSteps.length > 0 || partialErrToolCalls) {
           expandedSteps.value = { ...expandedSteps.value, [errMsgId]: true }
         }
       }
@@ -1079,6 +1189,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (activeAbortController === controller) activeAbortController = null
       sending.value = false
       liveLog.value = ''
+      liveToolCalls.value = []
       if (queuedMessages.value.length > 0) {
         setTimeout(drainMessageQueue, 0)
       }
@@ -1235,9 +1346,11 @@ export function useAgentChat(props: UseAgentChatProps) {
     while (userIdx >= 0 && cur.messages[userIdx].role !== 'user') userIdx -= 1
     if (userIdx < 0) return
     const userMsg = cur.messages[userIdx]
-    const historyBeforeUser = cur.messages
-      .slice(0, userIdx)
-      .map((m) => ({ role: m.role, content: m.content }))
+    const sliceBeforeUser = cur.messages.slice(0, userIdx)
+    const historyBeforeUser = sliceBeforeUser.map((m) => ({ role: m.role, content: m.content }))
+    const keepUserTurns = sliceBeforeUser.filter(
+      (m) => m.role === 'user' && m.source !== 'memory',
+    ).length
 
     await runAgentStreamTurn({
       message: userMsg.content,
@@ -1245,6 +1358,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       summary: cur.summary,
       replaceAssistantId: targetMsg.id,
       resetSessionHistory: true,
+      truncateToUserTurns: keepUserTurns,
     })
   }
 
@@ -1268,9 +1382,11 @@ export function useAgentChat(props: UseAgentChatProps) {
     const targetMsg = cur.messages[msgIndex]
     if (!targetMsg || targetMsg.role !== 'user') return
 
-    const historyBefore = cur.messages
-      .slice(0, msgIndex)
-      .map((m) => ({ role: m.role, content: m.content }))
+    const sliceBefore = cur.messages.slice(0, msgIndex)
+    const historyBefore = sliceBefore.map((m) => ({ role: m.role, content: m.content }))
+    const keepUserTurns = sliceBefore.filter(
+      (m) => m.role === 'user' && m.source !== 'memory',
+    ).length
     const summarySnapshot = cur.summary
 
     const prevVersions: ChatMessageVersion[] =
@@ -1303,6 +1419,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       history: historyBefore,
       summary: summarySnapshot,
       resetSessionHistory: true,
+      truncateToUserTurns: keepUserTurns,
     })
   }
 
@@ -1326,9 +1443,12 @@ export function useAgentChat(props: UseAgentChatProps) {
     removeQueuedMessage,
     liveLog,
     liveStepRows,
+    liveToolCalls,
     summaryExpanded,
     expandedSteps,
+    expandedToolCalls,
     copiedMsgId,
+    copiedToolKey,
     chatBodyRef,
     isNearBottom,
     editingMsgId,
@@ -1344,6 +1464,8 @@ export function useAgentChat(props: UseAgentChatProps) {
     onChatScroll,
     scrollToBottom,
     toggleStepTrace,
+    toggleToolCallDetail,
+    copyToolText,
     parseStepLine,
     copyMessage,
     removeDraftAttachment,

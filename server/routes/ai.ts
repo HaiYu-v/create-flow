@@ -16,7 +16,12 @@ import {
   type JevRuleAiRequest,
   type JsonVisualConfigRequest,
 } from '../agent/aiHelpers'
-import { deletePiSession, getPiSessionRecord, resetPiSession } from '../storage/piSessionStore'
+import {
+  deletePiSession,
+  extractToolCallsByAssistantTurn,
+  getPiSessionRecord,
+  resetPiSession,
+} from '../storage/piSessionStore'
 import {
   clearGoalTaskTree,
   listGoalTreeNodes,
@@ -224,6 +229,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     try {
       const result = await runChatAgentTurn(body, {
         onProgress: (logText) => sendEvent({ type: 'progress', logText }),
+        onToolCalls: (toolCalls) => sendEvent({ type: 'tool-calls', toolCalls }),
         onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
         abortSignal: abortController.signal,
       })
@@ -280,6 +286,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         summary: rec?.summary ?? '',
         messagesCount: rec?.messages.length ?? 0,
         messages: rec?.messages ?? [],
+        toolCallsByTurn: rec ? extractToolCallsByAssistantTurn(rec.messages) : [],
       })
       return true
     }
