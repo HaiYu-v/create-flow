@@ -101,6 +101,11 @@ export interface ChatAgentTurnRequest {
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {
     goalText: string
+    runningNodes?: Array<{
+      id: string
+      title: string
+      kind: string
+    }>
     canvasNodes: Array<{
       id: string
       kind: string
@@ -1110,6 +1115,11 @@ export interface CompactChatRequest {
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {
     goalText: string
+    runningNodes?: Array<{
+      id: string
+      title: string
+      kind: string
+    }>
     canvasNodes: Array<{
       id: string
       kind: string

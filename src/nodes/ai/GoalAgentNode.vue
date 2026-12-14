@@ -310,9 +310,17 @@ function buildCanvasNodesSnapshot() {
 }
 
 function buildGoalExtraPayload() {
+  const runningNodes = graph.nodes
+    .filter((n) => n.data.kind !== 'goal-agent' && n.data.state === 'running')
+    .map((n) => ({
+      id: n.id,
+      title: n.data.title || n.id,
+      kind: n.data.kind,
+    }))
   return {
     goalMode: {
       goalText: goalText.value.trim(),
+      runningNodes,
       canvasNodes: buildCanvasNodesSnapshot(),
     },
   }
@@ -321,15 +329,25 @@ function buildGoalExtraPayload() {
 function triggerPatrolCheck(manual = false) {
   const nodes = currentTreeNodes.value
   const isReloadResume = !manual && resumedFromReload.value
-  const hasRunningTreeTask = nodes.some(
+  const liveRunningNodes = graph.nodes.filter(
+    (n) => n.data.kind !== 'goal-agent' && n.data.state === 'running',
+  )
+  const liveRunningIdSet = new Set(liveRunningNodes.map((n) => n.id))
+  const liveRunningLine =
+    liveRunningNodes.length > 0
+      ? `【当前正在运行的节点】：${liveRunningNodes.map((n) => `「${n.data.title || n.id}」(${n.data.kind})`).join('、')}`
+      : '【当前正在运行的节点】：无（所有业务节点均未在运行）'
+
+  // 仅当任务树里进行中的节点在画布上也确实正在运行时，才视为真正进行中（排除异常中断的僵尸状态）
+  const hasRealRunningTreeTask = nodes.some(
     (n) =>
       n.toNodeId !== props.id &&
-      (n.status === 'running' || n.status === 'waiting_children'),
+      (n.status === 'running' || n.status === 'waiting_children') &&
+      liveRunningIdSet.has(n.toNodeId),
   )
-  // 热重载恢复时若前端已无运行中节点，不再被任务树里残留的僵尸 running 状态锁死
-  if (!manual && (task.anyRunning || (hasRunningTreeTask && !isReloadResume))) {
-    lastCheckNote.value = hasRunningTreeTask
-      ? '计划表中有任务进行中，跳过本轮巡检'
+  if (!manual && (task.anyRunning || (hasRealRunningTreeTask && !isReloadResume))) {
+    lastCheckNote.value = hasRealRunningTreeTask
+      ? '计划表中有任务正在运行，跳过本轮巡检'
       : '有节点运行中，跳过本轮巡检'
     return
   }
@@ -382,37 +400,47 @@ function triggerPatrolCheck(manual = false) {
   if (nodes.length === 0) {
     // 首次派发：只发计划原文，一字不改
     patrolMsg = [
-      `${reloadNotice}${manual ? '[首次启动]' : '[首次巡检]'}`,
+      `${reloadNotice}${liveRunningLine}`,
+      manual ? '[首次启动]' : '[首次巡检]',
       '当前计划表为空，尚未开始执行。请将以下计划原文**一字不改**地转发给对应子智能体（调用 call_node_tool 时必须在 inputs 中传入完整计划原文，严禁空传）：',
       g ? g : '（请以当前会话里用户给出的计划原文为准）',
     ].join('\n\n')
   } else {
-    // 后续巡检：只发计划表与未正常完成项，不重发整段计划，不瞎催已完成任务
+    // 后续巡检：只发计划表与未正常完成项；计划表标为进行中但实际不在运行列表的，也视为异常中断项
     const abnormal = nodes.filter(
       (n) =>
         n.status === 'error' ||
         n.status === 'cancelled' ||
-        (isReloadResume && (n.status === 'running' || n.status === 'waiting_children')) ||
+        ((n.status === 'running' || n.status === 'waiting_children') &&
+          !liveRunningIdSet.has(n.toNodeId)) ||
         (n.status === 'done' && !n.reply?.trim()),
     )
-    const planLines = nodes.map(
-      (n) =>
-        `- [${statusMeta(n.status).label}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}）${n.reply ? '（已回复）' : '（无回复）'}`,
-    )
+    const planLines = nodes.map((n) => {
+      const stale =
+        (n.status === 'running' || n.status === 'waiting_children') &&
+        !liveRunningIdSet.has(n.toNodeId)
+      const stLabel = stale ? `${statusMeta(n.status).label}·实际已停止` : statusMeta(n.status).label
+      return `- [${stLabel}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}）${n.reply ? '（已回复）' : '（无回复）'}`
+    })
     if (abnormal.length > 0) {
-      const abnormalLines = abnormal.map(
-        (n) =>
-          `- [${statusMeta(n.status).label}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}，${n.reply ? n.reply.slice(0, 80) : '无回复'}）`,
-      )
+      const abnormalLines = abnormal.map((n) => {
+        const stale =
+          (n.status === 'running' || n.status === 'waiting_children') &&
+          !liveRunningIdSet.has(n.toNodeId)
+        const stLabel = stale ? '异常中断(实际未运行)' : statusMeta(n.status).label
+        return `- [${stLabel}] 节点「${n.nodeName || n.toName}」（${n.fromName} → ${n.nodeName || n.toName}，${n.reply ? n.reply.slice(0, 80) : '无回复'}）`
+      })
       patrolMsg = [
-        `${reloadNotice}${manual ? '[手动巡检]' : '[定时巡检]'}`,
+        `${reloadNotice}${liveRunningLine}`,
+        manual ? '[手动巡检]' : '[定时巡检]',
         '当前计划表如下：\n' + planLines.join('\n'),
-        '以下任务未正常完成，需要重新触发：\n' + abnormalLines.join('\n'),
+        '以下任务未正常完成（或实际已停止运行），需要重新触发：\n' + abnormalLines.join('\n'),
         '请将上述未正常完成的计划表情况发给对应子智能体要求重新触发,只告知哪个任务失败,在哪条链路上失败, 不再多进行描述；不要修改原计划，也不要重派已正常完成的任务。',
       ].join('\n\n')
     } else {
       patrolMsg = [
-        `${reloadNotice}${manual ? '[手动巡检]' : '[定时巡检]'}`,
+        `${reloadNotice}${liveRunningLine}`,
+        manual ? '[手动巡检]' : '[定时巡检]',
         '当前计划表所有任务均已正常完成且有回复：\n' + planLines.join('\n'),
         '请直接根据已有结果判断目标是否达成：如果任务没有完成, 请告知子智能体(只告知哪个任务失败,在哪条链路上失败, 不再多进行描述);已达成请立即调用 finish_goal 结束监工；若持续阻塞需人工介入请调用 pause_goal。',
       ].join('\n\n')
