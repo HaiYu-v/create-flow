@@ -16,14 +16,16 @@ import type {
   QualityJudgeCriterionDecision,
   QualityJudgeHumanDecision,
 } from '@/services/workflowApi'
-import type {
-  CriterionEvaluator,
-  QualityCriterionItem,
+import {
+  collectLeafCriteria,
+  type CriterionEvaluator,
+  type QualityCriterionItem,
 } from '@/types/qualityJudge'
 
 export interface ReviewCriterionVerdict {
   criterionId: string
   label: string
+  pathLabel?: string
   evaluator: CriterionEvaluator
   judgeType: 'score' | 'choice'
   weight: number
@@ -95,7 +97,9 @@ function draftKey(itemIndex: number, criterionId: string): string {
 
 const criteriaById = computed(() => {
   const m = new Map<string, QualityCriterionItem>()
-  for (const c of props.payload?.criteria ?? []) m.set(c.id, c)
+  for (const row of collectLeafCriteria(props.payload?.criteria ?? [])) {
+    m.set(row.item.id, row.item)
+  }
   return m
 })
 
@@ -126,11 +130,14 @@ function initDrafts(payload: ReviewPayloadData | null) {
     activeIdx.value = 0
     return
   }
+  const leafDefById = new Map(
+    collectLeafCriteria(payload.criteria).map((r) => [r.item.id, r.item]),
+  )
   const next: Record<string, QualityJudgeCriterionDecision> = {}
   for (const item of payload.items) {
     for (const v of item.verdicts) {
       if (v.evaluator !== 'human') continue
-      const cDef = payload.criteria.find((c) => c.id === v.criterionId)
+      const cDef = leafDefById.get(v.criterionId)
       const initScore =
         v.judgeType === 'score'
           ? v.score ?? (v.passed ? cDef?.minScore ?? 3.5 : 0)
@@ -189,31 +196,61 @@ function getDraft(itemIndex: number, criterionId: string): QualityJudgeCriterion
   return draftMap.value[draftKey(itemIndex, criterionId)] ?? null
 }
 
-/** 单一数据源判定：必过项全过 + 加权综合分 >= passThreshold */
+/** 树形自底向上单一数据源判定（与后端 aggregateTreeRecord 严格一致） */
 function isItemDraftPassed(item: ReviewItemRecord): boolean {
   const passThreshold = props.payload?.passThreshold ?? 70
-  let wSum = 0
-  let sSum = 0
-  for (const v of item.verdicts) {
-    const cDef = criteriaById.value.get(v.criterionId)
-    const d = v.evaluator === 'human' ? getDraft(item.index, v.criterionId) : null
-    const passed = d
-      ? computeSingleCriterionPassed(v.criterionId, d.score, d.winner, d.passed)
-      : v.passed
-    if (v.required && !passed) return false
-    const score100 =
-      d && v.judgeType === 'score' && typeof d.score === 'number' && (cDef?.maxScore ?? 5) > 0
-        ? (d.score / (cDef?.maxScore ?? 5)) * 100
-        : d
-          ? passed
-            ? 100
-            : 0
-          : v.score100
-    const w = v.weight > 0 ? v.weight : 1
-    wSum += w
-    sSum += score100 * w
+  const tree = props.payload?.criteria ?? []
+  const verdictById = new Map(item.verdicts.map((v) => [v.criterionId, v]))
+
+  const evalNode = (node: QualityCriterionItem): { passed: boolean; score100: number; weight: number; required: boolean } => {
+    if (!node.children || node.children.length === 0) {
+      const v = verdictById.get(node.id)
+      if (!v) return { passed: true, score100: 100, weight: node.weight, required: node.required }
+      const d = v.evaluator === 'human' ? getDraft(item.index, v.criterionId) : null
+      const passed = d
+        ? computeSingleCriterionPassed(v.criterionId, d.score, d.winner, d.passed)
+        : v.passed
+      const score100 =
+        d && v.judgeType === 'score' && typeof d.score === 'number' && node.maxScore > 0
+          ? (d.score / node.maxScore) * 100
+          : d
+            ? passed
+              ? 100
+              : 0
+            : v.score100
+      return { passed, score100, weight: node.weight, required: node.required }
+    }
+
+    let wSum = 0
+    let sSum = 0
+    let allReqOk = true
+    for (const child of node.children) {
+      const sub = evalNode(child)
+      const w = sub.weight > 0 ? sub.weight : 1
+      wSum += w
+      sSum += sub.score100 * w
+      if (sub.required && !sub.passed) allReqOk = false
+    }
+    const groupScore = wSum > 0 ? sSum / wSum : 100
+    return {
+      passed: allReqOk && groupScore >= passThreshold,
+      score100: groupScore,
+      weight: node.weight,
+      required: node.required,
+    }
   }
-  return wSum > 0 ? sSum / wSum >= passThreshold : true
+
+  let rootWSum = 0
+  let rootSSum = 0
+  let rootReqOk = true
+  for (const top of tree) {
+    const res = evalNode(top)
+    const w = res.weight > 0 ? res.weight : 1
+    rootWSum += w
+    rootSSum += res.score100 * w
+    if (res.required && !res.passed) rootReqOk = false
+  }
+  return rootWSum > 0 ? rootReqOk && rootSSum / rootWSum >= passThreshold : true
 }
 
 const passedItemCount = computed(() =>
@@ -451,7 +488,7 @@ function handleSubmit() {
                       <Sparkles v-else-if="v.evaluator === 'jev'" :size="11" />
                       <Bot v-else :size="11" />
                     </span>
-                    <span class="font-medium text-ui-100">{{ v.label }}</span>
+                    <span class="font-medium text-ui-100">{{ v.pathLabel || v.label }}</span>
                   </div>
                   <div v-if="v.reason" class="mt-0.5 text-[11px] text-ui-400">{{ v.reason }}</div>
                 </div>
@@ -475,7 +512,7 @@ function handleSubmit() {
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="text-[12.5px] font-medium text-ui-100">{{ v.label }}</span>
+                  <span class="text-[12.5px] font-medium text-ui-100">{{ v.pathLabel || v.label }}</span>
                   <span v-if="v.required" class="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] text-danger">
                     必过
                   </span>

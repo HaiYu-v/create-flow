@@ -13,6 +13,7 @@ import {
   runJevSingleEvaluation,
   type ChoiceOption,
   type JevEvalOptions,
+  type JevMultiQuestion,
   type JevSingleResult,
 } from './jev'
 
@@ -23,29 +24,35 @@ export interface QualityCriterion {
   id: string
   label: string
   evaluator: CriterionEvaluator
+  inheritEvaluator?: boolean
   judgeType: CriterionJudgeType
   instructions: string
-  /** 打分模式：满分与及格线、分档说明 */
   maxScore: number
   minScore: number
   levels: string[]
-  /** 选项模式：可选项与视为“通过”的选项 key 列表 */
   options: ChoiceOption[]
   passOptions: string[]
-  /** Python 脚本模式专属代码 */
   pythonCode?: string
-  /** Jev 模型模式专属模型覆盖 */
   jevModel?: string
-  /** 人工判断模式：是否先由 AI 生成预审建议 */
   aiPreReview?: boolean
-  /** 汇总权重与是否必过（一票否决） */
   weight: number
   required: boolean
+  children?: QualityCriterion[]
+}
+
+interface ResolvedLeaf {
+  criterion: QualityCriterion
+  effectiveEvaluator: CriterionEvaluator
+  effectiveJevModel: string
+  parentId: string | null
+  parentInstructions: string
+  pathLabel: string
 }
 
 export interface CriterionVerdict {
   criterionId: string
   label: string
+  pathLabel?: string
   evaluator: CriterionEvaluator
   judgeType: CriterionJudgeType
   weight: number
@@ -56,7 +63,7 @@ export interface CriterionVerdict {
   score100: number
   winner: string
   reason?: string
-  /** 人工项在挂起前由 AI 预审生成的参考建议 */
+  isGroup?: boolean
   preReview?: {
     passed: boolean
     score?: number
@@ -78,7 +85,10 @@ export interface QualityItemRecord {
   index: number
   raw: unknown
   preview: QualityItemPreview
+  /** 所有叶子评分项结果 */
   verdicts: CriterionVerdict[]
+  /** 所有父分组节点的自底向上聚合结果（按 groupId 索引展示） */
+  groupVerdicts?: CriterionVerdict[]
   passed: boolean
   score100: number
   winner: string
@@ -92,6 +102,7 @@ export interface HumanReviewPayload {
   batch: boolean
   passThreshold: number
   topK: number
+  /** 树形原始评分项定义 */
   criteria: QualityCriterion[]
   items: QualityItemRecord[]
   createdAt: number
@@ -107,7 +118,6 @@ export interface HumanCriterionDecision {
 
 export interface HumanItemDecision {
   index: number
-  /** 按评分项提交的人工判定 */
   criteriaDecisions: HumanCriterionDecision[]
 }
 
@@ -230,63 +240,81 @@ function parseInputItems(resolvedInputs: Record<string, string>): { batch: boole
   return { batch: false, items: [rawText] }
 }
 
+function normalizeCriteriaTree(rawArr: unknown[], prefix = 'c'): QualityCriterion[] {
+  return rawArr
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map((x, idx) => {
+      const evaluatorRaw = String(x.evaluator ?? 'agent')
+      const evaluator: CriterionEvaluator =
+        evaluatorRaw === 'jev' || evaluatorRaw === 'python' || evaluatorRaw === 'human'
+          ? evaluatorRaw
+          : 'agent'
+      const judgeType: CriterionJudgeType = String(x.judgeType ?? 'score') === 'choice' ? 'choice' : 'score'
+      const maxScore = Math.max(2, Math.min(1000, Math.round(Number(x.maxScore) || 5)))
+      const minScore = Math.max(
+        0,
+        Math.min(
+          maxScore,
+          Number.isFinite(Number(x.minScore))
+            ? Number(x.minScore)
+            : maxScore === 5
+              ? 3.5
+              : Math.round(maxScore * 0.7),
+        ),
+      )
+      const levels = Array.isArray(x.levels)
+        ? x.levels.map((l) => String(l ?? '').trim()).filter(Boolean)
+        : []
+      const options: ChoiceOption[] = Array.isArray(x.options)
+        ? x.options
+            .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+            .map((o) => ({
+              key: String(o.key ?? '').trim(),
+              description: String(o.description ?? '').trim(),
+            }))
+            .filter((o) => o.key)
+        : [
+            { key: '合格', description: '符合要求' },
+            { key: '不合格', description: '不符合要求' },
+          ]
+      const passOptions = Array.isArray(x.passOptions)
+        ? x.passOptions.map((p) => String(p ?? '').trim()).filter(Boolean)
+        : options[0]
+          ? [options[0].key]
+          : []
+      const id = String(x.id ?? `${prefix}-${idx + 1}`)
+      const children =
+        Array.isArray(x.children) && x.children.length > 0
+          ? normalizeCriteriaTree(x.children, id)
+          : undefined
+      return {
+        id,
+        label: String(x.label ?? `评分项 ${idx + 1}`).trim() || `评分项 ${idx + 1}`,
+        evaluator,
+        inheritEvaluator: x.inheritEvaluator === false ? false : true,
+        judgeType,
+        instructions: String(x.instructions ?? '').trim(),
+        maxScore,
+        minScore,
+        levels,
+        options,
+        passOptions,
+        pythonCode: typeof x.pythonCode === 'string' ? x.pythonCode : '',
+        jevModel: typeof x.jevModel === 'string' ? x.jevModel.trim() : '',
+        aiPreReview: x.aiPreReview !== false,
+        weight: Number.isFinite(Number(x.weight)) && Number(x.weight) > 0 ? Number(x.weight) : 1,
+        required: x.required !== false,
+        ...(children ? { children } : {}),
+      }
+    })
+}
+
 function parseCriteriaItems(step: ExecutorContext['step']): QualityCriterion[] {
   const raw = paramStr(step, 'criteriaItemsJson', '[]')
   try {
     const arr = JSON.parse(raw) as unknown
     if (Array.isArray(arr) && arr.length > 0) {
-      return arr
-        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-        .map((x, idx) => {
-          const evaluatorRaw = String(x.evaluator ?? 'agent')
-          const evaluator: CriterionEvaluator =
-            evaluatorRaw === 'jev' || evaluatorRaw === 'python' || evaluatorRaw === 'human'
-              ? evaluatorRaw
-              : 'agent'
-          const judgeType: CriterionJudgeType = String(x.judgeType ?? 'score') === 'choice' ? 'choice' : 'score'
-          const maxScore = Math.max(2, Math.min(1000, Math.round(Number(x.maxScore) || 5)))
-          const minScore = Math.max(
-            0,
-            Math.min(maxScore, Number.isFinite(Number(x.minScore)) ? Number(x.minScore) : maxScore === 5 ? 3.5 : Math.round(maxScore * 0.7)),
-          )
-          const levels = Array.isArray(x.levels)
-            ? x.levels.map((l) => String(l ?? '').trim()).filter(Boolean)
-            : []
-          const options: ChoiceOption[] = Array.isArray(x.options)
-            ? x.options
-                .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
-                .map((o) => ({
-                  key: String(o.key ?? '').trim(),
-                  description: String(o.description ?? '').trim(),
-                }))
-                .filter((o) => o.key)
-            : [
-                { key: '合格', description: '符合要求' },
-                { key: '不合格', description: '不符合要求' },
-              ]
-          const passOptions = Array.isArray(x.passOptions)
-            ? x.passOptions.map((p) => String(p ?? '').trim()).filter(Boolean)
-            : options[0]
-              ? [options[0].key]
-              : []
-          return {
-            id: String(x.id ?? `c-${idx + 1}`),
-            label: String(x.label ?? `评分项 ${idx + 1}`).trim() || `评分项 ${idx + 1}`,
-            evaluator,
-            judgeType,
-            instructions: String(x.instructions ?? '').trim(),
-            maxScore,
-            minScore,
-            levels,
-            options,
-            passOptions,
-            pythonCode: typeof x.pythonCode === 'string' ? x.pythonCode : '',
-            jevModel: typeof x.jevModel === 'string' ? x.jevModel.trim() : '',
-            aiPreReview: x.aiPreReview !== false,
-            weight: Number.isFinite(Number(x.weight)) && Number(x.weight) > 0 ? Number(x.weight) : 1,
-            required: x.required !== false,
-          }
-        })
+      return normalizeCriteriaTree(arr)
     }
   } catch {
     /* ignore */
@@ -294,8 +322,49 @@ function parseCriteriaItems(step: ExecutorContext['step']): QualityCriterion[] {
   return []
 }
 
+/** 递归收集所有叶子评分项（自动处理继承父节点判断方式、Jev 模型与完整路径名） */
+function collectResolvedLeaves(
+  nodes: QualityCriterion[],
+  parentEvaluator: CriterionEvaluator | null = null,
+  parentJevModel = '',
+  parentId: string | null = null,
+  parentInstructions = '',
+  parentPath: string[] = [],
+): ResolvedLeaf[] {
+  const out: ResolvedLeaf[] = []
+  for (const node of nodes) {
+    const effectiveEvaluator: CriterionEvaluator =
+      parentEvaluator && node.inheritEvaluator !== false ? parentEvaluator : node.evaluator
+    const effectiveJevModel = node.jevModel || parentJevModel
+    const nextPath = [...parentPath, node.label]
+    if (node.children && node.children.length > 0) {
+      const mergedInstr = [parentInstructions, node.instructions].filter(Boolean).join('；')
+      out.push(
+        ...collectResolvedLeaves(
+          node.children,
+          effectiveEvaluator,
+          effectiveJevModel,
+          node.id,
+          mergedInstr,
+          nextPath,
+        ),
+      )
+    } else {
+      out.push({
+        criterion: node,
+        effectiveEvaluator,
+        effectiveJevModel,
+        parentId,
+        parentInstructions,
+        pathLabel: nextPath.join(' / '),
+      })
+    }
+  }
+  return out
+}
+
 function normalizeCriterionVerdict(
-  c: QualityCriterion,
+  leaf: ResolvedLeaf,
   raw: {
     passed?: unknown
     score?: unknown
@@ -304,6 +373,7 @@ function normalizeCriterionVerdict(
   },
   overridePendingHuman = false,
 ): CriterionVerdict {
+  const c = leaf.criterion
   const reason = typeof raw.reason === 'string' ? raw.reason.trim() : undefined
   if (c.judgeType === 'choice') {
     const validKeys = c.options.map((o) => o.key)
@@ -314,7 +384,8 @@ function normalizeCriterionVerdict(
     return {
       criterionId: c.id,
       label: c.label,
-      evaluator: c.evaluator,
+      pathLabel: leaf.pathLabel,
+      evaluator: leaf.effectiveEvaluator,
       judgeType: c.judgeType,
       weight: c.weight,
       required: c.required,
@@ -345,7 +416,8 @@ function normalizeCriterionVerdict(
   return {
     criterionId: c.id,
     label: c.label,
-    evaluator: c.evaluator,
+    pathLabel: leaf.pathLabel,
+    evaluator: leaf.effectiveEvaluator,
     judgeType: c.judgeType,
     weight: c.weight,
     required: c.required,
@@ -359,50 +431,109 @@ function normalizeCriterionVerdict(
   }
 }
 
-/** 汇总单条数据的所有评分项结果 */
-function aggregateRecord(
+/** 树形自底向上聚合：先计算每个父分组的综合分与是否通过，再汇总顶层结果 */
+function aggregateTreeRecord(
   rec: QualityItemRecord,
-  criteria: QualityCriterion[],
+  criteriaTree: QualityCriterion[],
   passThreshold: number,
 ): QualityItemRecord {
-  const verdicts = rec.verdicts
-  if (verdicts.length === 0) {
-    return { ...rec, passed: true, score100: 100, winner: 'pass' }
-  }
-
-  // 仅单项且为选项模式时，winner 直接沿用该项的选中项
-  if (criteria.length === 1 && criteria[0].judgeType === 'choice') {
-    const v = verdicts[0]
-    return {
-      ...rec,
-      passed: v.passed,
-      score100: v.score100,
-      winner: v.winner,
-      reason: v.reason,
-    }
-  }
-
-  let weightSum = 0
-  let scoreSum = 0
-  let allRequiredPassed = true
+  const leafById = new Map(rec.verdicts.map((v) => [v.criterionId, v]))
+  const groupVerdicts: CriterionVerdict[] = []
   const failReasons: string[] = []
 
-  for (const v of verdicts) {
-    const w = v.weight > 0 ? v.weight : 1
-    weightSum += w
-    scoreSum += v.score100 * w
-    if (v.required && !v.passed) {
-      allRequiredPassed = false
-      failReasons.push(`${v.label}${v.reason ? `(${v.reason})` : '未通过'}`)
+  const evalNode = (
+    node: QualityCriterion,
+    parentEval: CriterionEvaluator | null,
+  ): { passed: boolean; score100: number; weight: number; required: boolean; winner: string } => {
+    const effEval: CriterionEvaluator =
+      parentEval && node.inheritEvaluator !== false ? parentEval : node.evaluator
+
+    if (!node.children || node.children.length === 0) {
+      const v = leafById.get(node.id)
+      if (!v) {
+        return { passed: true, score100: 100, weight: node.weight, required: node.required, winner: 'pass' }
+      }
+      if (v.required && !v.passed) {
+        failReasons.push(`${v.pathLabel || v.label}${v.reason ? `(${v.reason})` : '未通过'}`)
+      }
+      return {
+        passed: v.passed,
+        score100: v.score100,
+        weight: v.weight,
+        required: v.required,
+        winner: v.winner,
+      }
+    }
+
+    let wSum = 0
+    let sSum = 0
+    let allReqOk = true
+    for (const child of node.children) {
+      const sub = evalNode(child, effEval)
+      const w = sub.weight > 0 ? sub.weight : 1
+      wSum += w
+      sSum += sub.score100 * w
+      if (sub.required && !sub.passed) allReqOk = false
+    }
+    const groupScore100 = wSum > 0 ? round1(sSum / wSum) : 100
+    const groupPassed = allReqOk && groupScore100 >= passThreshold
+    groupVerdicts.push({
+      criterionId: node.id,
+      label: node.label,
+      evaluator: effEval,
+      judgeType: 'score',
+      weight: node.weight,
+      required: node.required,
+      passed: groupPassed,
+      score100: groupScore100,
+      winner: groupPassed ? 'pass' : 'fail',
+      isGroup: true,
+    })
+    return {
+      passed: groupPassed,
+      score100: groupScore100,
+      weight: node.weight,
+      required: node.required,
+      winner: groupPassed ? 'pass' : 'fail',
     }
   }
 
-  const score100 = weightSum > 0 ? round1(scoreSum / weightSum) : 0
-  const passed = allRequiredPassed && score100 >= passThreshold
+  // 仅单项叶子且为选项模式时，直接沿用该选项 winner
+  if (
+    criteriaTree.length === 1 &&
+    (!criteriaTree[0].children || criteriaTree[0].children.length === 0) &&
+    criteriaTree[0].judgeType === 'choice'
+  ) {
+    const v = leafById.get(criteriaTree[0].id)
+    if (v) {
+      return {
+        ...rec,
+        groupVerdicts: [],
+        passed: v.passed,
+        score100: v.score100,
+        winner: v.winner,
+        reason: v.reason,
+      }
+    }
+  }
+
+  let rootWSum = 0
+  let rootSSum = 0
+  let rootReqOk = true
+  for (const top of criteriaTree) {
+    const res = evalNode(top, null)
+    const w = res.weight > 0 ? res.weight : 1
+    rootWSum += w
+    rootSSum += res.score100 * w
+    if (res.required && !res.passed) rootReqOk = false
+  }
+
+  const score100 = rootWSum > 0 ? round1(rootSSum / rootWSum) : 100
+  const passed = rootReqOk && score100 >= passThreshold
   const summaryReason =
     failReasons.length > 0
       ? `未通过项：${failReasons.join('；')}`
-      : verdicts
+      : rec.verdicts
           .map((v) => v.reason)
           .filter(Boolean)
           .slice(0, 2)
@@ -410,6 +541,7 @@ function aggregateRecord(
 
   return {
     ...rec,
+    groupVerdicts,
     passed,
     score100,
     winner: passed ? 'pass' : 'fail',
@@ -417,43 +549,49 @@ function aggregateRecord(
   }
 }
 
-/** 执行单个 Python 评分项（一次性处理全部条目） */
-async function runPythonCriterion(
-  c: QualityCriterion,
+/** 执行单个或分组 Python 评分脚本 */
+async function runPythonLeavesBatch(
+  code: string,
+  batchLabel: string,
+  leaves: ResolvedLeaf[],
   items: unknown[],
   timeoutSec: number,
   nodeId: string,
-): Promise<Map<number, CriterionVerdict>> {
-  const resultMap = new Map<number, CriterionVerdict>()
-  const code = (c.pythonCode ?? '').trim()
-  if (!code) {
-    throw new Error(`评分项「${c.label}」选择了 Python 脚本，但脚本代码为空`)
+): Promise<Map<string, CriterionVerdict>> {
+  const resultMap = new Map<string, CriterionVerdict>()
+  const trimmed = code.trim()
+  if (!trimmed) {
+    throw new Error(`Python 评分项「${batchLabel}」脚本代码为空`)
   }
+  const leafById = new Map(leaves.map((l) => [l.criterion.id, l]))
   const stdinPayload = JSON.stringify({
     batch: items.length > 1,
     items,
-    criterion: {
-      id: c.id,
-      label: c.label,
-      judgeType: c.judgeType,
-      instructions: c.instructions,
-      maxScore: c.maxScore,
-      minScore: c.minScore,
-      options: c.options,
-      passOptions: c.passOptions,
-    },
+    criteria: leaves.map((l) => ({
+      id: l.criterion.id,
+      label: l.criterion.label,
+      pathLabel: l.pathLabel,
+      judgeType: l.criterion.judgeType,
+      instructions: l.criterion.instructions,
+      maxScore: l.criterion.maxScore,
+      minScore: l.criterion.minScore,
+      options: l.criterion.options,
+      passOptions: l.criterion.passOptions,
+    })),
+    // 兼容单项脚本读取 criterion 字段
+    criterion: leaves.length === 1 ? leaves[0].criterion : undefined,
   })
-  const res = await runPythonScript(code, {
+  const res = await runPythonScript(trimmed, {
     stdin: stdinPayload,
     timeoutMs: Math.max(5, Math.min(300, timeoutSec)) * 1000,
-    nodeId: `${nodeId}_${c.id}`,
+    nodeId,
   })
   if (!res.ok) {
-    throw new Error(`评分项「${c.label}」Python 脚本执行失败：${res.stderr || res.stdout || `exit=${res.exitCode}`}`)
+    throw new Error(`Python 评分项「${batchLabel}」执行失败：${res.stderr || res.stdout || `exit=${res.exitCode}`}`)
   }
   const extracted = extractStrictJson(res.stdout.trim())
   if (!extracted.ok) {
-    throw new Error(`评分项「${c.label}」Python 脚本输出不是合法 JSON：${res.stdout.slice(0, 240)}`)
+    throw new Error(`Python 评分项「${batchLabel}」输出不是合法 JSON：${res.stdout.slice(0, 240)}`)
   }
   const val = extracted.value as unknown
   const arr = Array.isArray(val)
@@ -461,35 +599,94 @@ async function runPythonCriterion(
     : val && typeof val === 'object' && Array.isArray((val as Record<string, unknown>).results)
       ? ((val as Record<string, unknown>).results as unknown[])
       : [val]
+
   arr.forEach((entry, pos) => {
-    if (entry && typeof entry === 'object') {
-      const obj = entry as Record<string, unknown>
-      const idx = typeof obj.index === 'number' ? obj.index : pos
-      resultMap.set(idx, normalizeCriterionVerdict(c, obj))
+    if (!entry || typeof entry !== 'object') return
+    const obj = entry as Record<string, unknown>
+    const idx = typeof obj.index === 'number' ? obj.index : pos
+    // 支持分组多子项格式：{ index: 0, criteria: [{ criterionId, passed, score, reason }] }
+    if (Array.isArray(obj.criteria)) {
+      for (const ce of obj.criteria) {
+        if (!ce || typeof ce !== 'object') continue
+        const cObj = ce as Record<string, unknown>
+        const cid = String(cObj.criterionId ?? cObj.id ?? '').trim()
+        const leaf = leafById.get(cid)
+        if (leaf) {
+          resultMap.set(`${idx}::${cid}`, normalizeCriterionVerdict(leaf, cObj))
+        }
+      }
+    } else if (leaves.length === 1) {
+      const leaf = leaves[0]
+      resultMap.set(`${idx}::${leaf.criterion.id}`, normalizeCriterionVerdict(leaf, obj))
+    } else {
+      const cid = String(obj.criterionId ?? obj.id ?? '').trim()
+      const leaf = leafById.get(cid)
+      if (leaf) {
+        resultMap.set(`${idx}::${cid}`, normalizeCriterionVerdict(leaf, obj))
+      }
     }
   })
   return resultMap
 }
 
-/** 执行单个 Jev 评分项（并发评估全部条目） */
-async function runJevCriterion(
+/** 一次 Jev multi 请求同时评完同模型下的多个评分项！ */
+async function runJevMultiLeavesBatch(
   step: ExecutorContext['step'],
-  c: QualityCriterion,
+  jevModel: string,
+  leaves: ResolvedLeaf[],
   records: QualityItemRecord[],
   concurrency: number,
-): Promise<Map<number, CriterionVerdict>> {
-  const resultMap = new Map<number, CriterionVerdict>()
+): Promise<Map<string, CriterionVerdict>> {
+  const resultMap = new Map<string, CriterionVerdict>()
+  if (leaves.length === 0 || records.length === 0) return resultMap
+
+  const isMulti = leaves.length > 1
+  const singleLeaf = leaves[0]
+
+  const multiQuestions: JevMultiQuestion[] = leaves.map((l) => {
+    const c = l.criterion
+    const fullInstr = [l.parentInstructions, c.instructions || c.label].filter(Boolean).join('；')
+    if (c.judgeType === 'choice') {
+      return {
+        key: c.id,
+        label: c.label,
+        type: 'choice',
+        instructions: fullInstr,
+        criteria: c.options,
+        passValues: c.passOptions.length > 0 ? c.passOptions : c.options.slice(0, 1).map((o) => o.key),
+        weight: c.weight,
+        required: c.required,
+      }
+    }
+    return {
+      key: c.id,
+      label: c.label,
+      type: 'score',
+      instructions: fullInstr,
+      maxScore: c.maxScore,
+      minScore: c.minScore,
+      levels: c.levels,
+      weight: c.weight,
+      required: c.required,
+    }
+  })
+
   const fakeStep: ExecutorContext['step'] = {
     ...step,
     params: {
       ...step.params,
-      model: c.jevModel || '',
-      mode: c.judgeType === 'choice' ? 'choice' : 'score',
-      instructions: c.instructions || c.label,
-      maxScore: c.maxScore,
-      minScore: c.minScore,
-      levelsJson: JSON.stringify(c.levels),
-      criteriaJson: JSON.stringify(c.options),
+      model: jevModel,
+      mode: isMulti ? 'multi' : singleLeaf.criterion.judgeType === 'choice' ? 'choice' : 'score',
+      instructions: isMulti
+        ? ''
+        : [singleLeaf.parentInstructions, singleLeaf.criterion.instructions || singleLeaf.criterion.label]
+            .filter(Boolean)
+            .join('；'),
+      maxScore: singleLeaf.criterion.maxScore,
+      minScore: singleLeaf.criterion.minScore,
+      levelsJson: JSON.stringify(singleLeaf.criterion.levels),
+      criteriaJson: JSON.stringify(singleLeaf.criterion.options),
+      questionsJson: JSON.stringify(multiQuestions),
     },
   }
   const jevOptions: JevEvalOptions = readJevOptionsFromStep(fakeStep)
@@ -503,45 +700,73 @@ async function runJevCriterion(
       const rawStr = typeof rec.raw === 'string' ? rec.raw : JSON.stringify(rec.raw)
       const extraMedia = rec.preview.mediaUrl ? [rec.preview.mediaUrl] : undefined
       const jevRes: JevSingleResult = await runJevSingleEvaluation(rawStr, jevOptions, extraMedia)
-      const verdict = normalizeCriterionVerdict(c, {
-        passed:
-          c.judgeType === 'choice'
-            ? (c.passOptions.length > 0 ? c.passOptions : c.options.slice(0, 1).map((o) => o.key)).includes(jevRes.winner)
-            : jevRes.passed,
-        score: jevRes.expectedScore ?? jevRes.score100,
-        winner: jevRes.winner,
-        reason: jevRes.label,
-      })
-      resultMap.set(rec.index, verdict)
+
+      if (isMulti && Array.isArray(jevRes.dimensions)) {
+        const dimByKey = new Map(jevRes.dimensions.map((d) => [d.key, d]))
+        for (const leaf of leaves) {
+          const d = dimByKey.get(leaf.criterion.id)
+          if (!d) continue
+          const c = leaf.criterion
+          const passSet = new Set(
+            c.passOptions.length > 0 ? c.passOptions : c.options.slice(0, 1).map((o) => o.key),
+          )
+          resultMap.set(
+            `${rec.index}::${c.id}`,
+            normalizeCriterionVerdict(leaf, {
+              passed: c.judgeType === 'choice' ? passSet.has(d.winner) : d.passed,
+              score: d.expectedScore ?? d.score100,
+              winner: d.winner,
+              reason: `${d.label}: ${d.expectedScore !== undefined ? `${d.expectedScore}/${d.maxScore ?? c.maxScore}` : d.winner}`,
+            }),
+          )
+        }
+      } else {
+        const c = singleLeaf.criterion
+        const passSet = new Set(
+          c.passOptions.length > 0 ? c.passOptions : c.options.slice(0, 1).map((o) => o.key),
+        )
+        resultMap.set(
+          `${rec.index}::${c.id}`,
+          normalizeCriterionVerdict(singleLeaf, {
+            passed: c.judgeType === 'choice' ? passSet.has(jevRes.winner) : jevRes.passed,
+            score: jevRes.expectedScore ?? jevRes.score100,
+            winner: jevRes.winner,
+            reason: jevRes.label,
+          }),
+        )
+      }
     }
   })
   await Promise.all(workers)
   return resultMap
 }
 
-/** 用智能体统一评估所有 `agent` 项 + 开启了 AI 预审的 `human` 项 */
+/** 用智能体一次批量评估全部 `agent` 叶子 + 开启 AI 预审的 `human` 叶子 */
 async function runAgentCriteriaBatch(
   ctx: ExecutorContext,
-  targetCriteria: QualityCriterion[],
+  targetLeaves: ResolvedLeaf[],
   records: QualityItemRecord[],
 ): Promise<Map<string, CriterionVerdict>> {
-  // key = `${itemIndex}::${criterionId}`
   const map = new Map<string, CriterionVerdict>()
-  if (targetCriteria.length === 0 || records.length === 0) return map
+  if (targetLeaves.length === 0 || records.length === 0) return map
 
   const boundTools = parseBoundAgentTools(ctx.step)
   const mm = collectStepMultimodalInputs(ctx.step, ctx.resolvedInputs, boundTools)
 
-  const criteriaSpec = targetCriteria.map((c) => ({
-    criterionId: c.id,
-    label: c.label,
-    isHumanPreReview: c.evaluator === 'human',
-    judgeType: c.judgeType,
-    instructions: c.instructions,
-    ...(c.judgeType === 'score'
-      ? { maxScore: c.maxScore, minScore: c.minScore, levels: c.levels }
-      : { options: c.options, passOptions: c.passOptions }),
-  }))
+  const criteriaSpec = targetLeaves.map((l) => {
+    const c = l.criterion
+    return {
+      criterionId: c.id,
+      path: l.pathLabel,
+      label: c.label,
+      isHumanPreReview: l.effectiveEvaluator === 'human',
+      judgeType: c.judgeType,
+      instructions: [l.parentInstructions, c.instructions].filter(Boolean).join('；'),
+      ...(c.judgeType === 'score'
+        ? { maxScore: c.maxScore, minScore: c.minScore, levels: c.levels }
+        : { options: c.options, passOptions: c.passOptions }),
+    }
+  })
 
   const itemsPayload = records.map((rec) => ({
     index: rec.index,
@@ -549,8 +774,8 @@ async function runAgentCriteriaBatch(
   }))
 
   const prompt = [
-    '请作为专业质量评判智能体，根据下方「评分项列表」逐项对每条内容进行评判。',
-    '注意：标记为 `isHumanPreReview: true` 的评分项是给人工审核提供的 AI 预审参考，同样需要客观给出分数/选项与简明理由。',
+    '请作为专业质量评判智能体，一次性对下方树形评分项中的全部子项逐一评判。',
+    '注意：标记为 `isHumanPreReview: true` 的项是给人工审核提供的 AI 预审参考，同样需要客观给出分数/选项与简明理由。',
     '',
     '### 评分项列表',
     '```json',
@@ -598,7 +823,7 @@ async function runAgentCriteriaBatch(
     throw new Error(`智能体质量判断未能输出合法 JSON，原始回复：${rawText.slice(0, 260)}`)
   }
 
-  const criterionById = new Map(targetCriteria.map((c) => [c.id, c]))
+  const leafById = new Map(targetLeaves.map((l) => [l.criterion.id, l]))
   const obj = parsed as Record<string, unknown>
   const rows = Array.isArray(parsed)
     ? parsed
@@ -615,10 +840,10 @@ async function runAgentCriteriaBatch(
       if (!cEntry || typeof cEntry !== 'object') continue
       const ce = cEntry as Record<string, unknown>
       const cid = String(ce.criterionId ?? ce.id ?? '').trim()
-      const cDef = criterionById.get(cid)
-      if (!cDef) continue
-      const verdict = normalizeCriterionVerdict(cDef, ce, cDef.evaluator === 'human')
-      if (cDef.evaluator === 'human') {
+      const leaf = leafById.get(cid)
+      if (!leaf) continue
+      const verdict = normalizeCriterionVerdict(leaf, ce, leaf.effectiveEvaluator === 'human')
+      if (leaf.effectiveEvaluator === 'human') {
         verdict.preReview = {
           passed: verdict.passed,
           score: verdict.score,
@@ -636,7 +861,7 @@ async function runAgentCriteriaBatch(
 /** 生成最终 outputs 与分支 inactivePorts */
 export function finalizeQualityJudgeOutputs(
   batch: boolean,
-  criteria: QualityCriterion[],
+  criteriaTree: QualityCriterion[],
   records: QualityItemRecord[],
   passThreshold: number,
   topK: number,
@@ -646,7 +871,7 @@ export function finalizeQualityJudgeOutputs(
   previewText: string
   logMessage: string
 } {
-  const aggregated = records.map((r) => aggregateRecord(r, criteria, passThreshold))
+  const aggregated = records.map((r) => aggregateTreeRecord(r, criteriaTree, passThreshold))
   let passedRecords = aggregated.filter((r) => r.passed)
   let failedRecords = aggregated.filter((r) => !r.passed)
 
@@ -657,8 +882,11 @@ export function finalizeQualityJudgeOutputs(
     failedRecords = [...failedRecords, ...overflow]
   }
 
-  const singleChoiceMode = criteria.length === 1 && criteria[0].judgeType === 'choice'
-  const choiceOptions = singleChoiceMode ? criteria[0].options : []
+  const singleChoiceMode =
+    criteriaTree.length === 1 &&
+    (!criteriaTree[0].children || criteriaTree[0].children.length === 0) &&
+    criteriaTree[0].judgeType === 'choice'
+  const choiceOptions = singleChoiceMode ? criteriaTree[0].options : []
   const outputs: Record<string, string> = {}
   const inactivePorts: string[] = []
 
@@ -681,6 +909,7 @@ export function finalizeQualityJudgeOutputs(
         winner: r.winner,
         reason: r.reason,
         verdicts: r.verdicts,
+        groupVerdicts: r.groupVerdicts,
       })),
     }
     outputs.RESULT = JSON.stringify(summaryPayload, null, 2)
@@ -724,6 +953,7 @@ export function finalizeQualityJudgeOutputs(
         ? `通过 (${rec.score100}分)`
         : `未通过 (${rec.score100}分)`,
     verdicts: rec.verdicts,
+    groupVerdicts: rec.groupVerdicts,
   }
   outputs.RESULT = JSON.stringify(singlePayload, null, 2)
   outputs.TEXT = outputs.RESULT
@@ -752,7 +982,7 @@ export function finalizeQualityJudgeOutputs(
   }
 }
 
-/** 合并人工按项审阅决定并输出最终结果 */
+/** 合并人工按项审阅决定并按树形自底向上汇总 */
 export function buildOutputsFromHumanDecisions(
   reviewPayload: HumanReviewPayload,
   decisions: HumanItemDecision[],
@@ -762,7 +992,8 @@ export function buildOutputsFromHumanDecisions(
   previewText: string
   logMessage: string
 } {
-  const criteriaById = new Map(reviewPayload.criteria.map((c) => [c.id, c]))
+  const leaves = collectResolvedLeaves(reviewPayload.criteria)
+  const leafById = new Map(leaves.map((l) => [l.criterion.id, l]))
   const decisionByItem = new Map<number, Map<string, HumanCriterionDecision>>()
   for (const d of decisions) {
     const subMap = new Map<string, HumanCriterionDecision>()
@@ -778,9 +1009,9 @@ export function buildOutputsFromHumanDecisions(
     const nextVerdicts = rec.verdicts.map((v) => {
       const dec = subMap.get(v.criterionId)
       if (!dec) return v
-      const cDef = criteriaById.get(v.criterionId)
-      if (!cDef) return v
-      const updated = normalizeCriterionVerdict(cDef, {
+      const leaf = leafById.get(v.criterionId)
+      if (!leaf) return v
+      const updated = normalizeCriterionVerdict(leaf, {
         passed: dec.passed,
         score: dec.score ?? v.score,
         winner: dec.winner ?? v.winner,
@@ -804,11 +1035,24 @@ export function buildOutputsFromHumanDecisions(
   )
 }
 
-/** 复合质量判断主执行器：按每个评分项指定的判断方式（Python / Jev / AI / 人工）独立调度并汇总 */
+/** 查找树中指定 id 的节点 */
+function findNodeInTree(nodes: QualityCriterion[], id: string): QualityCriterion | null {
+  for (const n of nodes) {
+    if (n.id === id) return n
+    if (n.children) {
+      const hit = findNodeInTree(n.children, id)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
+/** 树形复合质量判断主执行器：同组 Jev 一次 multi 请求、AI 一次批量评完、Py 支持分组脚本，最终自底向上聚合 */
 export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId } = ctx
-  const criteria = parseCriteriaItems(step)
-  if (criteria.length === 0) {
+  const criteriaTree = parseCriteriaItems(step)
+  const leaves = collectResolvedLeaves(criteriaTree)
+  if (leaves.length === 0) {
     throw new Error('请至少添加一个评分项')
   }
 
@@ -820,7 +1064,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   const { batch, items } = parseInputItems(resolvedInputs)
   if (items.length === 0) {
-    const emptyRes = finalizeQualityJudgeOutputs(true, criteria, [], passThreshold, topK)
+    const emptyRes = finalizeQualityJudgeOutputs(true, criteriaTree, [], passThreshold, topK)
     return {
       handled: true,
       outputs: emptyRes.outputs,
@@ -840,65 +1084,100 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     winner: 'pass',
   }))
 
-  // 存放每个 (itemIndex, criterionId) 的判定结果
   const verdictStore = new Map<string, CriterionVerdict>()
 
-  // 1. 执行所有 Python 评分项
-  const pythonCriteria = criteria.filter((c) => c.evaluator === 'python')
-  for (let i = 0; i < pythonCriteria.length; i += 1) {
-    const c = pythonCriteria[i]
-    ctx.onStreamText?.(`正在执行 Python 脚本项：${c.label} (${i + 1}/${pythonCriteria.length})…`)
-    const pyMap = await runPythonCriterion(c, items, timeoutSec, step.id)
-    for (const [idx, v] of pyMap.entries()) {
-      verdictStore.set(`${idx}::${c.id}`, v)
+  // 1. 执行 Python 评分项（优先按有脚本的父组一次执行，其余按叶子执行）
+  const pythonLeaves = leaves.filter((l) => l.effectiveEvaluator === 'python')
+  const handledPyLeafIds = new Set<string>()
+  const pyByParent = new Map<string, ResolvedLeaf[]>()
+  for (const l of pythonLeaves) {
+    if (l.parentId) {
+      const parentNode = findNodeInTree(criteriaTree, l.parentId)
+      if (parentNode && parentNode.pythonCode?.trim() && !l.criterion.pythonCode?.trim()) {
+        const arr = pyByParent.get(l.parentId) ?? []
+        arr.push(l)
+        pyByParent.set(l.parentId, arr)
+      }
     }
   }
-
-  // 2. 执行所有 Jev 评分项
-  const jevCriteria = criteria.filter((c) => c.evaluator === 'jev')
-  for (let i = 0; i < jevCriteria.length; i += 1) {
-    const c = jevCriteria[i]
-    ctx.onStreamText?.(`正在执行 Jev 模型项：${c.label} (${i + 1}/${jevCriteria.length})…`)
-    const jevMap = await runJevCriterion(step, c, records, concurrency)
-    for (const [idx, v] of jevMap.entries()) {
-      verdictStore.set(`${idx}::${c.id}`, v)
-    }
-  }
-
-  // 3. 统一通过智能体执行所有 `agent` 评分项 + 开启 AI 预审的 `human` 评分项
-  const agentAndPreReviewCriteria = criteria.filter(
-    (c) => c.evaluator === 'agent' || (c.evaluator === 'human' && c.aiPreReview !== false),
-  )
-  if (agentAndPreReviewCriteria.length > 0) {
-    ctx.onStreamText?.(
-      `正在由智能体评判 ${agentAndPreReviewCriteria.length} 个评分项（${agentAndPreReviewCriteria.map((c) => c.label).join('、')}）…`,
+  for (const [pid, groupLeaves] of pyByParent.entries()) {
+    const parentNode = findNodeInTree(criteriaTree, pid)!
+    ctx.onStreamText?.(`正在执行 Python 分组「${parentNode.label}」（一次评 ${groupLeaves.length} 项）…`)
+    const pyMap = await runPythonLeavesBatch(
+      parentNode.pythonCode!,
+      parentNode.label,
+      groupLeaves,
+      items,
+      timeoutSec,
+      `${step.id}_${pid}`,
     )
-    const aiMap = await runAgentCriteriaBatch(ctx, agentAndPreReviewCriteria, records)
-    for (const [k, v] of aiMap.entries()) {
-      verdictStore.set(k, v)
-    }
+    for (const [k, v] of pyMap.entries()) verdictStore.set(k, v)
+    groupLeaves.forEach((l) => handledPyLeafIds.add(l.criterion.id))
+  }
+  for (const l of pythonLeaves) {
+    if (handledPyLeafIds.has(l.criterion.id)) continue
+    ctx.onStreamText?.(`正在执行 Python 评分项：${l.pathLabel}…`)
+    const pyMap = await runPythonLeavesBatch(
+      l.criterion.pythonCode || '',
+      l.pathLabel,
+      [l],
+      items,
+      timeoutSec,
+      `${step.id}_${l.criterion.id}`,
+    )
+    for (const [k, v] of pyMap.entries()) verdictStore.set(k, v)
   }
 
-  // 组装每条数据的所有评分项结果（保持配置顺序）
+  // 2. 执行 Jev 评分项（同 Jev 模型的多个项合并为一次 Jev multi 请求！）
+  const jevLeaves = leaves.filter((l) => l.effectiveEvaluator === 'jev')
+  const jevByModel = new Map<string, ResolvedLeaf[]>()
+  for (const l of jevLeaves) {
+    const key = l.effectiveJevModel || ''
+    const arr = jevByModel.get(key) ?? []
+    arr.push(l)
+    jevByModel.set(key, arr)
+  }
+  for (const [jevModel, groupLeaves] of jevByModel.entries()) {
+    ctx.onStreamText?.(
+      `正在通过 Jev 一次评判 ${groupLeaves.length} 个评分项（${groupLeaves.map((l) => l.criterion.label).join('、')}）…`,
+    )
+    const jevMap = await runJevMultiLeavesBatch(step, jevModel, groupLeaves, records, concurrency)
+    for (const [k, v] of jevMap.entries()) verdictStore.set(k, v)
+  }
+
+  // 3. 统一通过智能体一次批量评完所有 `agent` 项 + 开启 AI 预审的 `human` 项
+  const agentAndPreReviewLeaves = leaves.filter(
+    (l) => l.effectiveEvaluator === 'agent' || (l.effectiveEvaluator === 'human' && l.criterion.aiPreReview !== false),
+  )
+  if (agentAndPreReviewLeaves.length > 0) {
+    ctx.onStreamText?.(
+      `正在通过 AI 一次评判 ${agentAndPreReviewLeaves.length} 个评分项（${agentAndPreReviewLeaves.map((l) => l.criterion.label).join('、')}）…`,
+    )
+    const aiMap = await runAgentCriteriaBatch(ctx, agentAndPreReviewLeaves, records)
+    for (const [k, v] of aiMap.entries()) verdictStore.set(k, v)
+  }
+
+  // 组装每条数据的所有叶子判定
   for (const rec of records) {
-    rec.verdicts = criteria.map((c) => {
-      const existing = verdictStore.get(`${rec.index}::${c.id}`)
+    rec.verdicts = leaves.map((leaf) => {
+      const existing = verdictStore.get(`${rec.index}::${leaf.criterion.id}`)
       if (existing) return existing
+      const c = leaf.criterion
       return normalizeCriterionVerdict(
-        c,
+        leaf,
         {
           passed: true,
           score: c.judgeType === 'score' ? c.minScore : undefined,
           winner: c.judgeType === 'choice' ? c.options[0]?.key : 'pass',
         },
-        c.evaluator === 'human',
+        leaf.effectiveEvaluator === 'human',
       )
     })
   }
 
-  const hasHumanCriteria = criteria.some((c) => c.evaluator === 'human')
-  if (hasHumanCriteria) {
-    const aggregatedPreview = records.map((r) => aggregateRecord(r, criteria, passThreshold))
+  const humanLeaves = leaves.filter((l) => l.effectiveEvaluator === 'human')
+  if (humanLeaves.length > 0) {
+    const aggregatedPreview = records.map((r) => aggregateTreeRecord(r, criteriaTree, passThreshold))
     const reviewPayload: HumanReviewPayload = {
       runId,
       stepId: step.id,
@@ -906,23 +1185,22 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
       batch,
       passThreshold,
       topK,
-      criteria,
+      criteria: criteriaTree,
       items: aggregatedPreview,
       createdAt: Date.now(),
     }
-    const humanCount = criteria.filter((c) => c.evaluator === 'human').length
     return {
       handled: true,
       waitForHuman: true,
       outputs: {
         __HUMAN_REVIEW__: JSON.stringify(reviewPayload),
       },
-      previewText: `等待人工审核（${records.length} 条 · ${humanCount} 个待审项）`,
-      reason: `节点「${step.title}」有 ${humanCount} 个评分项等待人工审核（共 ${records.length} 条）`,
+      previewText: `等待人工审核（${records.length} 条 · ${humanLeaves.length} 个待审项）`,
+      reason: `节点「${step.title}」有 ${humanLeaves.length} 个评分项等待人工审核（共 ${records.length} 条）`,
     }
   }
 
-  const final = finalizeQualityJudgeOutputs(batch, criteria, records, passThreshold, topK)
+  const final = finalizeQualityJudgeOutputs(batch, criteriaTree, records, passThreshold, topK)
   return {
     handled: true,
     outputs: final.outputs,
