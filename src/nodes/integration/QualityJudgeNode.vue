@@ -1437,7 +1437,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
 .vue-flow__node-quality-judge .ant-select:not(.ant-select-customize-input) .ant-select-selector {
   border-color: transparent;
-  background-color: var(--overlay-soft);
+  background-color: var(--color-ui-900);
 }
 
 .vue-flow__node-quality-judge
@@ -1447,13 +1447,13 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
   .ant-select-focused:not(.ant-select-customize-input)
   .ant-select-selector {
   border-color: transparent;
-  background-color: var(--overlay-hover);
+  background-color: var(--color-ui-800);
 }
 
 .vue-flow__node-quality-judge .ant-input,
 .vue-flow__node-quality-judge .ant-input-number {
   border-color: transparent;
-  background-color: var(--overlay-soft);
+  background-color: var(--color-ui-900);
 }
 
 .vue-flow__node-quality-judge .ant-input:hover,
@@ -1461,23 +1461,23 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 .vue-flow__node-quality-judge .ant-input-number:hover,
 .vue-flow__node-quality-judge .ant-input-number-focused {
   border-color: transparent;
-  background-color: var(--overlay-hover);
+  background-color: var(--color-ui-800);
 }
 
 /* 聊天输入框（field）同样用底色承接，不再单独描边 */
 .vue-flow__node-quality-judge textarea.field {
   border-color: transparent;
-  background-color: var(--overlay-soft);
+  background-color: var(--color-ui-900);
 }
 
 .vue-flow__node-quality-judge textarea.field:hover:not(:disabled) {
   border-color: transparent;
-  background-color: var(--overlay-hover);
+  background-color: var(--color-ui-800);
 }
 
 .vue-flow__node-quality-judge textarea.field:focus {
   border-color: transparent;
-  background-color: var(--overlay-hover);
+  background-color: var(--color-ui-800);
   box-shadow: 0 0 0 1px rgb(86 134 254 / 0.45);
 }
 
