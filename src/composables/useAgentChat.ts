@@ -1068,7 +1068,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       }
 
       const newVersion: ChatMessageVersion = {
-        content: finalReply || '（已完成）',
+        content: finalReply.trim(),
         steps: finalSteps.length > 0 ? finalSteps : undefined,
         toolCalls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
         reasoning: finalReasoning || undefined,
@@ -1076,62 +1076,72 @@ export function useAgentChat(props: UseAgentChatProps) {
         createdAt: Date.now(),
       }
 
-      updateActiveSession((s) => {
-        let nextMessages = [...s.messages]
-        let nextSummary = s.summary
-        if (compactedState) {
-          nextSummary = compactedState.summary
-          const keepTotal = compactedState.keptCount + 1 // 保留刚发送的用户消息
-          if (nextMessages.length > keepTotal) {
-            nextMessages = nextMessages.slice(-keepTotal)
-          }
-        }
+      const hasAssistantPayload = Boolean(
+        newVersion.content ||
+          newVersion.reasoning ||
+          (newVersion.toolCalls && newVersion.toolCalls.length > 0) ||
+          (newVersion.steps && newVersion.steps.length > 0) ||
+          newVersion.questionCard,
+      )
 
-        if (opts.replaceAssistantId) {
-          nextMessages = nextMessages.map((m) => {
-            if (m.id !== opts.replaceAssistantId) return m
-            const prevVersions: ChatMessageVersion[] =
-              m.versions && m.versions.length > 0
-                ? [...m.versions]
-                : [
-                    {
-                      content: m.content,
-                      steps: m.steps,
-                      toolCalls: m.toolCalls,
-                      reasoning: m.reasoning,
-                      questionCard: m.questionCard,
-                      createdAt: m.createdAt,
-                    },
-                  ]
-            prevVersions.push(newVersion)
-            return {
-              ...m,
+      if (hasAssistantPayload || opts.replaceAssistantId || compactedState) {
+        updateActiveSession((s) => {
+          let nextMessages = [...s.messages]
+          let nextSummary = s.summary
+          if (compactedState) {
+            nextSummary = compactedState.summary
+            const keepTotal = compactedState.keptCount + 1 // 保留刚发送的用户消息
+            if (nextMessages.length > keepTotal) {
+              nextMessages = nextMessages.slice(-keepTotal)
+            }
+          }
+
+          if (opts.replaceAssistantId) {
+            nextMessages = nextMessages.map((m) => {
+              if (m.id !== opts.replaceAssistantId) return m
+              const prevVersions: ChatMessageVersion[] =
+                m.versions && m.versions.length > 0
+                  ? [...m.versions]
+                  : [
+                      {
+                        content: m.content,
+                        steps: m.steps,
+                        toolCalls: m.toolCalls,
+                        reasoning: m.reasoning,
+                        questionCard: m.questionCard,
+                        createdAt: m.createdAt,
+                      },
+                    ]
+              prevVersions.push(newVersion)
+              return {
+                ...m,
+                content: newVersion.content,
+                steps: newVersion.steps,
+                toolCalls: newVersion.toolCalls,
+                reasoning: newVersion.reasoning,
+                questionCard: newVersion.questionCard,
+                versions: prevVersions,
+                activeVersion: prevVersions.length - 1,
+              }
+            })
+          } else if (hasAssistantPayload) {
+            const assistantMsg: ChatMessageItem = {
+              id: `msg-${Date.now()}-a`,
+              role: 'assistant',
               content: newVersion.content,
               steps: newVersion.steps,
               toolCalls: newVersion.toolCalls,
               reasoning: newVersion.reasoning,
               questionCard: newVersion.questionCard,
-              versions: prevVersions,
-              activeVersion: prevVersions.length - 1,
+              versions: [newVersion],
+              activeVersion: 0,
+              createdAt: newVersion.createdAt,
             }
-          })
-        } else {
-          const assistantMsg: ChatMessageItem = {
-            id: `msg-${Date.now()}-a`,
-            role: 'assistant',
-            content: newVersion.content,
-            steps: newVersion.steps,
-            toolCalls: newVersion.toolCalls,
-            reasoning: newVersion.reasoning,
-            questionCard: newVersion.questionCard,
-            versions: [newVersion],
-            activeVersion: 0,
-            createdAt: newVersion.createdAt,
+            nextMessages.push(assistantMsg)
           }
-          nextMessages.push(assistantMsg)
-        }
-        return { ...s, summary: nextSummary, messages: nextMessages }
-      })
+          return { ...s, summary: nextSummary, messages: nextMessages }
+        })
+      }
       finishRunningStates('done')
       scrollToBottom(true)
 

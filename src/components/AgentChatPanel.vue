@@ -578,9 +578,9 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
             </div>
           </div>
 
-          <!-- 气泡主体 -->
+          <!-- 气泡主体（无实际正文与附件时不渲染空气泡） -->
           <div
-            v-else
+            v-else-if="msg.role === 'user' || msg.content.trim() || (msg.attachments && msg.attachments.length > 0)"
             class="relative max-w-[92%] select-text rounded-xl px-2.5 py-1.5 text-[10.5px] leading-relaxed"
             :class="
               msg.source === 'memory'

@@ -2171,7 +2171,7 @@ export class ReactAgentRunner {
   }
 
   protected buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {
-    let finalOut = (this.finishedResult || fallbackText || '').trim() || '智能体已完成任务'
+    let finalOut = (this.finishedResult || fallbackText || '').trim()
     if (this.requireJsonOutput) {
       const parsed = extractStrictJson(finalOut)
       if (!parsed.ok) {
@@ -2512,7 +2512,7 @@ export class ReactAgentRunner {
 
       if (finishedReply !== null) {
         this.finishedResult = finishedReply
-        return { text: finishedReply || '（已完成）', rounds: executedRounds }
+        return { text: finishedReply, rounds: executedRounds }
       }
 
       if (onlyAskedOptions && opts?.stopOnQuestionCard?.()) {
