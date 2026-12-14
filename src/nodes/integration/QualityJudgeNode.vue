@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Eye,
   FolderPlus,
   Plus,
   RotateCcw,
@@ -17,6 +18,7 @@ import {
 } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
+import CodePreviewDialog from '@/components/CodePreviewDialog.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import QualityJudgeInlineReview, {
   type InlineReviewPayload,
@@ -124,6 +126,21 @@ const advancedExpandedId = ref<string | null>(null)
 const levelsExpandedId = ref<string | null>(null)
 const collapsedGroupIds = ref<Set<string>>(new Set())
 const reviewSubmitting = ref(false)
+
+/* ---------- 脚本只读预览（弹窗内不可编辑，避免界面冗余） ---------- */
+const codePreviewOpen = ref(false)
+const codePreviewTitle = ref('判断脚本预览')
+const codePreviewSubtitle = ref('')
+const codePreviewCode = ref('')
+
+function openCodePreview(row: FlatCriterionRow) {
+  const code = row.item.pythonCode?.trim()
+  if (!code) return
+  codePreviewTitle.value = `判断脚本预览 · ${row.item.label}`
+  codePreviewSubtitle.value = '脚本会持久保存在节点上，运行时直接复用；如需修改可点右侧「重写」让智能体重写。'
+  codePreviewCode.value = code
+  codePreviewOpen.value = true
+}
 
 /* ---------- 撤销快照（防误删 / 防 AI 覆盖） ---------- */
 const undoBanner = ref<{ message: string; snapshot: QualityCriterionItem[] } | null>(null)
@@ -881,21 +898,36 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                 <FolderPlus :size="12" />
               </button>
 
-              <!-- 删除按钮（24px 常驻半透明，支持撤销） -->
-              <button
-                type="button"
-                class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 opacity-60 transition hover:bg-danger/15 hover:text-danger hover:opacity-100 focus-visible:opacity-100"
-                title="删除（支持撤销）"
-                @click.stop="removeCriterion(row.item)"
+              <!-- 删除按钮（不可恢复操作，先二次确认；确认后 6 秒内仍可撤销） -->
+              <a-popconfirm
+                :title="`删除${row.isGroup ? '分组' : '评分项'}「${row.item.label || '未命名'}」？`"
+                :description="
+                  row.isGroup && (row.item.children?.length ?? 0) > 0
+                    ? `该分组下的 ${row.item.children?.length} 个子项会一并删除`
+                    : '确认后 6 秒内可在节点上方一键撤销'
+                "
+                ok-text="删除"
+                cancel-text="取消"
+                ok-type="danger"
+                placement="left"
+                @confirm="removeCriterion(row.item)"
               >
-                <Trash2 :size="12" />
-              </button>
+                <span class="shrink-0" @click.stop>
+                  <button
+                    type="button"
+                    class="flex size-6 items-center justify-center rounded-md text-ui-400 opacity-60 transition hover:bg-danger/15 hover:text-danger hover:opacity-100 focus-visible:opacity-100"
+                    title="删除（需确认，支持撤销）"
+                  >
+                    <Trash2 :size="12" />
+                  </button>
+                </span>
+              </a-popconfirm>
             </div>
 
             <!-- 原地展开配置区 -->
             <div
               v-if="expandedId === row.item.id"
-              class="flex flex-col gap-2 bg-black/15 px-2.5 pb-2.5 pt-2"
+              class="flex flex-col gap-2 px-2.5 pb-2.5 pt-1.5"
             >
               <!-- 名称 -->
               <a-input
@@ -907,7 +939,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
               <!-- 仅第一层可配置「谁来判」 -->
               <div v-if="row.depth === 0" class="flex items-center gap-2">
-                <span class="w-[38px] shrink-0 text-[10px] text-ui-400">谁来判</span>
+                <span class="w-[38px] shrink-0 whitespace-nowrap text-[10px] text-ui-400">谁来判</span>
                 <a-segmented
                   :value="row.effectiveEvaluator"
                   :options="EVALUATOR_SEGMENTS"
@@ -942,7 +974,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
               <!-- 叶子专属：怎么判（打分 / 选项） -->
               <div v-if="!row.isGroup" class="flex items-center gap-2">
-                <span class="w-[38px] shrink-0 text-[10px] text-ui-400">怎么判</span>
+                <span class="w-[38px] shrink-0 whitespace-nowrap text-[10px] text-ui-400">怎么判</span>
                 <a-segmented
                   :value="row.item.judgeType"
                   :options="JUDGE_TYPE_OPTIONS"
@@ -961,34 +993,33 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                 @update:value="(v: string) => patchCriterion(row.item.id, { instructions: v })"
               />
 
-              <!-- Python 脚本区（仅第一层选 Py 时显示：支持由当前智能体一键编写并持久复用） -->
-              <div v-if="row.depth === 0 && row.effectiveEvaluator === 'python'" class="flex flex-col gap-1">
-                <div class="flex items-center justify-between gap-1.5">
-                  <span class="text-[10px] text-sky-300">
-                    {{ row.item.pythonCode?.trim() ? '已配置判断脚本（直接复用）' : '留空则首次运行时由智能体自动编写' }}
+              <!-- Python 脚本：仅保留紧凑的只读预览入口，不再内联展示代码编辑器 -->
+              <div v-if="row.depth === 0 && row.effectiveEvaluator === 'python'" class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  class="flex min-w-0 flex-1 items-center gap-1.5 rounded-md bg-[var(--overlay-soft)] px-2 py-1 text-[10px] transition hover:bg-[var(--overlay-hover)]"
+                  :class="row.item.pythonCode?.trim() ? 'text-sky-300' : 'text-ui-400'"
+                  :title="row.item.pythonCode?.trim() ? '打开只读脚本预览' : '留空则首次运行时由智能体自动编写'"
+                  @click="openCodePreview(row)"
+                >
+                  <Code2 :size="10.5" class="shrink-0" />
+                  <span class="min-w-0 flex-1 truncate text-left">
+                    {{ row.item.pythonCode?.trim() ? '判断脚本已就绪' : '留空则首次运行时自动编写' }}
                   </span>
-                  <a-button
-                    size="small"
-                    type="primary"
-                    ghost
-                    :loading="generatingScriptId === row.item.id"
-                    @click="generateScriptForGroup(row, model)"
-                  >
-                    {{ row.item.pythonCode?.trim() ? '重写脚本' : '智能体写脚本' }}
-                  </a-button>
-                </div>
-                <a-textarea
-                  :value="row.item.pythonCode || ''"
-                  :rows="4"
+                  <template v-if="row.item.pythonCode?.trim()">
+                    <span class="shrink-0 text-ui-500">{{ row.item.pythonCode.split('\n').length }} 行</span>
+                    <Eye :size="10.5" class="shrink-0" />
+                  </template>
+                </button>
+                <a-button
                   size="small"
-                  class="mono text-[10px]"
-                  :placeholder="
-                    row.isGroup
-                      ? '可点击上方按钮让当前智能体自动编写，或直接手写分组 Python 脚本'
-                      : '可点击上方按钮让当前智能体自动编写，或直接手写 Python 脚本'
-                  "
-                  @update:value="(v: string) => patchCriterion(row.item.id, { pythonCode: v })"
-                />
+                  type="primary"
+                  ghost
+                  :loading="generatingScriptId === row.item.id"
+                  @click="generateScriptForGroup(row, model)"
+                >
+                  {{ row.item.pythonCode?.trim() ? '重写' : '写脚本' }}
+                </a-button>
               </div>
 
               <!-- 叶子：打分核心数字 -->
@@ -1002,7 +1033,9 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                   size="small"
                   :min="2"
                   :max="1000"
-                  class="w-[58px]"
+                  :controls="false"
+                  :style="{ width: '52px' }"
+                  class="text-center"
                   @update:value="(v: number | null) => patchCriterion(row.item.id, { maxScore: Math.max(2, Math.round(Number(v) || 5)) }, true)"
                 />
                 <span class="text-ui-400">及格</span>
@@ -1012,7 +1045,9 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                   :min="0"
                   :max="row.item.maxScore"
                   :step="0.5"
-                  class="w-[58px]"
+                  :controls="false"
+                  :style="{ width: '52px' }"
+                  class="text-center"
                   @update:value="(v: number | null) => patchCriterion(row.item.id, { minScore: Number(v) || 0 }, true)"
                 />
               </div>
@@ -1038,7 +1073,8 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                     :value="opt.key"
                     size="small"
                     placeholder="选项"
-                    class="w-[68px] shrink-0"
+                    class="shrink-0"
+                    :style="{ width: '72px' }"
                     @update:value="(v: string) => updateOption(row.item, oIdx, 'key', v)"
                   />
                   <a-input
@@ -1076,7 +1112,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
                 <div
                   v-if="advancedExpandedId === row.item.id"
-                  class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-soft)] p-2"
+                  class="flex flex-col gap-2 px-0.5 pb-0.5"
                 >
                   <div class="flex items-center justify-between gap-2 text-[10.5px]">
                     <div class="flex items-center gap-1.5">
@@ -1086,7 +1122,9 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                         size="small"
                         :min="1"
                         :max="10"
-                        class="w-[56px]"
+                        :controls="false"
+                        :style="{ width: '44px' }"
+                        class="text-center"
                         @update:value="(v: number | null) => patchCriterion(row.item.id, { weight: Number(v) || 1 }, true)"
                       />
                     </div>
@@ -1171,7 +1209,9 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
               :min="0"
               :max="100"
               :step="5"
-              class="w-[56px]"
+              :controls="false"
+              :style="{ width: '48px' }"
+              class="text-center"
             />
             <span class="text-ui-400">%</span>
           </div>
@@ -1211,6 +1251,14 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           </span>
         </div>
       </div>
+
+      <!-- 只读脚本预览弹窗（全局仅需一个实例） -->
+      <CodePreviewDialog
+        v-model:open="codePreviewOpen"
+        :title="codePreviewTitle"
+        :subtitle="codePreviewSubtitle"
+        :code="codePreviewCode"
+      />
     </template>
   </AgentNodeShell>
 </template>
