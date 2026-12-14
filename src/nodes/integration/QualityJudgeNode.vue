@@ -791,7 +791,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           <div
             v-for="row in flatRows"
             :key="row.item.id"
-            class="overflow-hidden rounded-lg transition"
+            class="shrink-0 overflow-hidden rounded-lg transition"
             :class="row.isGroup ? 'bg-[var(--overlay-hover)]' : 'bg-[var(--overlay-soft)]'"
             :style="{ marginLeft: `${row.depth * 14}px` }"
           >
@@ -929,13 +929,26 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
               v-if="expandedId === row.item.id"
               class="flex flex-col gap-2 px-2.5 pb-2.5 pt-1.5"
             >
-              <!-- 名称 -->
-              <a-input
-                :value="row.item.label"
-                size="small"
-                :placeholder="row.isGroup ? '分组名称' : '评分项名称'"
-                @update:value="(v: string) => patchCriterion(row.item.id, { label: v })"
-              />
+              <!-- 名称 + 怎么判：同行排布，避免输入框无谓拉满整行 -->
+              <div class="flex min-w-0 items-center gap-2">
+                <a-input
+                  :value="row.item.label"
+                  size="small"
+                  :placeholder="row.isGroup ? '分组名称' : '评分项名称'"
+                  class="min-w-0 flex-1"
+                  :style="{ maxWidth: '260px' }"
+                  @update:value="(v: string) => patchCriterion(row.item.id, { label: v })"
+                />
+                <div v-if="!row.isGroup" class="flex shrink-0 items-center gap-1.5">
+                  <span class="whitespace-nowrap text-[10px] text-ui-400">怎么判</span>
+                  <a-segmented
+                    :value="row.item.judgeType"
+                    :options="JUDGE_TYPE_OPTIONS"
+                    size="small"
+                    @update:value="(v: 'score' | 'choice') => patchCriterion(row.item.id, { judgeType: v }, true)"
+                  />
+                </div>
+              </div>
 
               <!-- 仅第一层可配置「谁来判」 -->
               <div v-if="row.depth === 0" class="flex items-center gap-2">
@@ -944,8 +957,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                   :value="row.effectiveEvaluator"
                   :options="EVALUATOR_SEGMENTS"
                   size="small"
-                  block
-                  class="flex-1"
+                  class="shrink-0"
                   @update:value="(v: CriterionEvaluator) => selectEvaluator(row, v)"
                 />
               </div>
@@ -970,18 +982,6 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
               >
                 本组下 {{ row.item.children?.length ?? 0 }} 个子项将由
                 <strong>{{ evaluatorMeta(row.effectiveEvaluator).label }}</strong> 一次批量评完
-              </div>
-
-              <!-- 叶子专属：怎么判（打分 / 选项） -->
-              <div v-if="!row.isGroup" class="flex items-center gap-2">
-                <span class="w-[38px] shrink-0 whitespace-nowrap text-[10px] text-ui-400">怎么判</span>
-                <a-segmented
-                  :value="row.item.judgeType"
-                  :options="JUDGE_TYPE_OPTIONS"
-                  size="small"
-                  class="shrink-0"
-                  @update:value="(v: 'score' | 'choice') => patchCriterion(row.item.id, { judgeType: v }, true)"
-                />
               </div>
 
               <!-- 评判标准说明 -->
@@ -1077,11 +1077,12 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                     :style="{ width: '72px' }"
                     @update:value="(v: string) => updateOption(row.item, oIdx, 'key', v)"
                   />
-                  <a-input
+                  <a-textarea
                     :value="opt.description"
+                    :auto-size="{ minRows: 1, maxRows: 3 }"
                     size="small"
                     placeholder="说明"
-                    class="min-w-0 flex-1"
+                    class="min-w-0 flex-1 resize-none"
                     @update:value="(v: string) => updateOption(row.item, oIdx, 'description', v)"
                   />
                   <button
@@ -1093,7 +1094,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                     <Trash2 :size="11.5" />
                   </button>
                 </div>
-                <a-button size="small" type="dashed" block @click="addOption(row.item)">+ 添加选项</a-button>
+                <a-button size="small" type="dashed" class="self-start" @click="addOption(row.item)">+ 添加选项</a-button>
               </div>
 
               <!-- 高级设置折叠层（权重 / 必过 / Jev 模型 / 分档说明） -->
@@ -1179,7 +1180,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                           <Trash2 :size="11.5" />
                         </button>
                       </div>
-                      <a-button size="small" type="dashed" block @click="addLevel(row.item)">+ 添加分档</a-button>
+                      <a-button size="small" type="dashed" class="self-start" @click="addLevel(row.item)">+ 添加分档</a-button>
                     </div>
                   </div>
                 </div>
@@ -1190,7 +1191,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
         <!-- 底部操作行：新增顶层评分项 + 综合判定规则 -->
         <div class="flex shrink-0 items-center justify-between gap-2 pt-0.5">
-          <a-button size="small" type="dashed" class="flex-1" @click="addTopCriterion">
+          <a-button size="small" type="dashed" class="shrink-0" @click="addTopCriterion">
             <template #icon>
               <span class="inline-flex items-center justify-center"><Plus :size="11" /></span>
             </template>
