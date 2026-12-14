@@ -109,6 +109,34 @@ const sampleSubtitleText = computed(
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
+/** 仅在鼠标移入组件（或播放/全屏期间）才挂载 3D 舞台 iframe，移出后卸载以彻底释放 GPU/动画占用 */
+const stageActive = ref(false)
+let stageUnloadTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearStageUnloadTimer() {
+  if (stageUnloadTimer) {
+    clearTimeout(stageUnloadTimer)
+    stageUnloadTimer = null
+  }
+}
+
+function onWorkspaceMouseEnter() {
+  clearStageUnloadTimer()
+  if (!stageActive.value) {
+    stageActive.value = true
+  }
+}
+
+function onWorkspaceMouseLeave() {
+  if (isPlaying.value || isFullscreen.value || subtitleModalOpen.value || pendingConfirm.value) return
+  clearStageUnloadTimer()
+  stageUnloadTimer = setTimeout(() => {
+    stageUnloadTimer = null
+    if (isPlaying.value || isFullscreen.value || subtitleModalOpen.value || pendingConfirm.value) return
+    stageActive.value = false
+    iframeReady.value = false
+  }, 600)
+}
 const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
 const playheadElRef = ref<HTMLElement | null>(null)
@@ -2021,7 +2049,18 @@ onMounted(() => {
   ensureWaveformsLoaded()
 })
 
+watch(
+  () => [isPlaying.value, isFullscreen.value] as const,
+  ([playing, full]) => {
+    if (playing || full) {
+      clearStageUnloadTimer()
+      stageActive.value = true
+    }
+  },
+)
+
 onBeforeUnmount(() => {
+  clearStageUnloadTimer()
   stopPlayback()
   stopExportPolling()
   window.removeEventListener('message', handleWindowMessage)
@@ -2044,7 +2083,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <!-- 编排主容器：支持键盘快捷键与单实例原生全屏剪辑 -->
+      <!-- 编排主容器：支持键盘快捷键与单实例原生全屏剪辑；鼠标移入时按需加载 3D 舞台 -->
       <div
         ref="workspaceRef"
         tabindex="0"
@@ -2052,6 +2091,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         :class="isFullscreen ? 'h-screen w-screen bg-[#0f1117] p-3' : 'min-h-[540px]'"
         @mousedown.stop
         @keydown="handleWorkspaceKeydown"
+        @mouseenter="onWorkspaceMouseEnter"
+        @mouseleave="onWorkspaceMouseLeave"
       >
         <!-- 隐藏本地音频上传输入框 -->
         <input
@@ -2258,16 +2299,29 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
         <!-- 中间区：左侧 3D 舞台实时预览 + 右侧常驻动效树 -->
         <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
-          <!-- 左侧：3D 舞台实时预览窗 -->
+          <!-- 左侧：3D 舞台实时预览窗（按需加载，鼠标移入后挂载 iframe，移出释放资源） -->
           <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
             <iframe
+              v-if="stageActive"
               ref="iframeRef"
               :src="workbenchUrl"
               class="h-full w-full border-0"
               allow="fullscreen"
             />
             <div
-              v-if="!iframeReady"
+              v-if="!stageActive"
+              class="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-900/85 text-ui-300"
+            >
+              <span class="flex items-center justify-center text-ui-400">
+                <Camera :size="22" />
+              </span>
+              <span class="text-[12px] font-medium text-ui-200">移入加载 3D 舞台预览</span>
+              <span class="text-[10px] text-ui-400">
+                {{ schemaCards.length }} 张卡片 · {{ timeline.cameraClips.length }} 个镜头
+              </span>
+            </div>
+            <div
+              v-else-if="!iframeReady"
               class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 text-[12px] text-white"
             >
               正在加载 3D 舞台预览...
