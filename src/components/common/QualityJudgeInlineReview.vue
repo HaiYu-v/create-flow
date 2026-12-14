@@ -447,7 +447,7 @@ function handleSubmit() {
         <div
           v-for="v in humanVerdicts"
           :key="v.criterionId"
-          class="flex flex-col gap-1.5 rounded-lg bg-black/20 p-2"
+          class="flex shrink-0 flex-col gap-1.5 rounded-lg bg-black/20 p-2"
         >
           <div class="flex items-center justify-between gap-1.5">
             <span class="truncate text-[11px] font-medium text-ui-100">{{ v.pathLabel || v.label }}</span>

@@ -48,6 +48,7 @@ const props = withDefaults(
     model: string
     maxSteps?: number
     compact?: boolean
+    flat?: boolean
     placeholder?: string
     emptyTitle?: string
     emptySub?: string
@@ -55,6 +56,7 @@ const props = withDefaults(
   }>(),
   {
     compact: false,
+    flat: false,
     placeholder: '输入消息，Enter 发送（Shift+Enter 换行，支持粘贴/拖入图片或文件）…',
     emptyTitle: '在下方输入消息开始对话',
     emptySub: '每次发送都会触发一次完整的 ReAct 工具循环',
@@ -301,7 +303,8 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
     >
       <div
         :ref="(el) => { chatBodyRef = el as HTMLElement | null }"
-        class="nodrag nopan absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-lg bg-ui-950/90 p-2"
+        class="nodrag nopan absolute inset-0 flex flex-col gap-2 overflow-y-auto"
+        :class="flat ? 'p-1' : 'rounded-lg bg-ui-950/90 p-2'"
         @mousedown.stop
         @wheel.stop
         @scroll="onChatScroll"

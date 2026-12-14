@@ -549,10 +549,12 @@ function removeDimChoice(dimIdx: number, optIdx: number) {
                   />
                 </div>
                 <div class="min-w-0 flex-1">
-                  <a-input
+                  <a-textarea
                     :value="opt.description"
+                    :auto-size="{ minRows: 1, maxRows: 3 }"
                     size="small"
                     placeholder="说明"
+                    class="resize-none"
                     @update:value="(v: string) => updateDimChoice(idx, optIdx, 'description', v)"
                   />
                 </div>
