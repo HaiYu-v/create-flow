@@ -212,22 +212,17 @@ export async function saveStoredSettings(baseUrl: string, settings: unknown): Pr
 
 /* ── 凭据（只写） ─────────────────────────────────────── */
 
-export interface QualityJudgeHumanDecision {
-  index: number
+export interface QualityJudgeCriterionDecision {
+  criterionId: string
   passed: boolean
   score?: number
   winner?: string
   reason?: string
-  dimensions?: Array<{
-    key: string
-    label: string
-    type: 'noul' | 'choice' | 'score'
-    weight: number
-    required: boolean
-    passed: boolean
-    winner: string
-    score100: number
-  }>
+}
+
+export interface QualityJudgeHumanDecision {
+  index: number
+  criteriaDecisions: QualityJudgeCriterionDecision[]
 }
 
 /** 提交人工质量判断结果，恢复挂起的工作流节点 */
