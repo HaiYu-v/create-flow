@@ -264,6 +264,7 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
       shortLabel: '居中',
       targetTrackKind: 'camera',
       durationMs: frameToMs(fps, fps),
+      presetUserScale: 1.0,
     },
     {
       actionType: 'camera',
@@ -350,7 +351,7 @@ function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desire
     targetCellId: resolvedTargetCellId,
     panX: resolvedPan.panX,
     panY: resolvedPan.panY,
-    userScale: item.presetUserScale ?? (resolvedTargetCellId === 'overview' ? 1.0 : 1.35),
+    userScale: item.presetUserScale ?? 1.0,
     tiltX: resolvedTiltX,
     tiltY: resolvedTiltY,
     animKey: item.animKey,
@@ -533,6 +534,17 @@ const ACTION_META: Record<
 }
 
 const ACTION_LIST: DirectorMotionActionType[] = ['camera', 'stand', 'enter-2d', 'exit-2d', 'card-anim']
+
+function getCameraClipBadge(clip: DirectorCameraClip): string {
+  const act = getClipActionType(clip)
+  if (act === 'camera' && clip.label?.startsWith('焦点')) return '焦点'
+  return ACTION_META[act].short
+}
+
+function getCameraClipTitle(clip: DirectorCameraClip): string {
+  const raw = clip.label || ''
+  return raw.replace(/^(?:居中|焦点|立起|进2D|完整动效)\s*·\s*/, '') || raw
+}
 const EFFECT_ACTION_LIST: DirectorMotionActionType[] = ['stand', 'enter-2d', 'exit-2d', 'card-anim']
 
 const EASING_OPTIONS: Array<{ value: DirectorEasing; label: string }> = [
@@ -2460,7 +2472,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                         width: `${Math.max(32, (paletteDrag.item.durationMs / 1000) * pxPerSec)}px`,
                       }"
                     >
-                      <span class="truncate">{{ ACTION_META[paletteDrag.item.actionType].short }} · {{ paletteDrag.item.label }}</span>
+                      <span class="truncate">{{ paletteDrag.item.shortLabel || ACTION_META[paletteDrag.item.actionType].short }} · {{ paletteDrag.item.label.replace(/^(?:居中|焦点|立起|进2D|完整动效)\s*·\s*/, '') }}</span>
                     </div>
                     <!-- 镜头轨 / 动效轨片段 -->
                     <template v-if="trk.kind === 'camera' || trk.kind === 'effect'">
@@ -2486,9 +2498,9 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                           @pointerdown="(e) => startClipDrag(e, 'camera', trk.kind, clip.id, 'resize-left')"
                         />
                         <span class="shrink-0 rounded bg-black/25 px-1 text-[9px]">
-                          {{ ACTION_META[getClipActionType(clip)].short }}
+                          {{ getCameraClipBadge(clip) }}
                         </span>
-                        <span class="truncate">{{ clip.label }}</span>
+                        <span class="truncate">{{ getCameraClipTitle(clip) }}</span>
                         <span class="ml-auto shrink-0 font-mono text-[9px] opacity-80">
                           {{ msToFrame(clip.durationMs, timeline.fps) }}f
                         </span>
@@ -2836,8 +2848,8 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           :class="ACTION_META[paletteDrag.item.actionType].activeBg"
           :style="{ left: `${paletteDrag.clientX + 10}px`, top: `${paletteDrag.clientY + 10}px` }"
         >
-          <span>{{ ACTION_META[paletteDrag.item.actionType].short }}</span>
-          <span class="opacity-85">· {{ paletteDrag.item.label }}</span>
+          <span>{{ paletteDrag.item.shortLabel || ACTION_META[paletteDrag.item.actionType].short }}</span>
+          <span class="opacity-85">· {{ paletteDrag.item.label.replace(/^(?:居中|焦点|立起|进2D|完整动效)\s*·\s*/, '') }}</span>
         </div>
 
         <div
