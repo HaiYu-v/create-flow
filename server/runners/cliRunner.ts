@@ -722,15 +722,130 @@ export function abortCliForNode(nodeId: string): number {
   return count
 }
 
+export interface CliToolCallTrace {
+  id: string
+  toolName: string
+  args?: string
+  result?: string
+  status: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
+
+export interface CliStreamTrace {
+  reasoning: string
+  toolCalls: CliToolCallTrace[]
+}
+
+const ANSI_STRIP_RE = /\x1b\[[0-9;]*[a-zA-Z]/g
+
+function parseCliTraceLine(
+  rawLine: string,
+  toolCalls: CliToolCallTrace[],
+  reasoningLines: string[],
+): boolean {
+  const line = rawLine.replace(ANSI_STRIP_RE, '').trim()
+  if (!line) return false
+  // 过滤纯 MCP 启动噪声
+  if (/^\[material-mcp\]\s*(启动|ready)/i.test(line)) return false
+
+  // 1) 尝试解析 JSONL 事件（如 codex --json / dsh json 事件）
+  if (line.startsWith('{') && line.endsWith('}')) {
+    try {
+      const ev = JSON.parse(line) as Record<string, unknown>
+      const evType = String(ev.type ?? '').toLowerCase()
+      const item = (ev.item && typeof ev.item === 'object' ? ev.item : ev) as Record<string, unknown>
+      const itemType = String(item.type ?? '').toLowerCase()
+      if (itemType.includes('reasoning') || evType.includes('thinking') || evType.includes('reasoning')) {
+        const txt = String(item.text ?? item.content ?? item.delta ?? '').trim()
+        if (txt) {
+          reasoningLines.push(txt)
+          return true
+        }
+      }
+      if (
+        itemType.includes('tool') ||
+        itemType.includes('command') ||
+        itemType.includes('function') ||
+        evType.includes('tool')
+      ) {
+        const name = String(item.name ?? item.toolName ?? item.tool ?? (itemType.includes('command') ? 'bash' : 'cli_tool'))
+        const args = String(item.command ?? item.arguments ?? item.input ?? '').trim().slice(0, 600)
+        const result = String(item.output ?? item.aggregated_output ?? item.result ?? '').trim().slice(0, 1200)
+        const id = String(item.id ?? `cli-tc-${toolCalls.length + 1}`)
+        const existing = toolCalls.find((t) => t.id === id)
+        const done = evType.includes('completed') || evType.includes('end') || Boolean(result)
+        if (existing) {
+          if (args) existing.args = args
+          if (result) existing.result = result
+          if (done) {
+            existing.status = ev.isError || item.exit_code ? 'error' : 'done'
+            existing.endedAt = Date.now()
+          }
+        } else {
+          for (const prev of toolCalls) {
+            if (prev.status === 'running') {
+              prev.status = 'done'
+              prev.endedAt = Date.now()
+            }
+          }
+          toolCalls.push({
+            id,
+            toolName: name,
+            ...(args ? { args } : {}),
+            ...(result ? { result } : {}),
+            status: done ? 'done' : 'running',
+            startedAt: Date.now(),
+            ...(done ? { endedAt: Date.now() } : {}),
+          })
+        }
+        return true
+      }
+    } catch {
+      /* not JSON */
+    }
+  }
+
+  // 2) 常见 CLI 工具调用文本行识别（exec / Bash(...) / Read(...) / Edit(...) / Grep(...) / [tool] ...）
+  const fnMatch =
+    /^(?:[•▸▶→-]\s*)?(?:tool[:\s]+|calling\s+|\[tool\]\s*)?(read|write|edit|grep|find|ls|bash|exec|shell|search|fetch|run_command|read_file|edit_file|write_file)\s*(?:\((.+)\)|[:\s]+(.+))$/i.exec(
+      line,
+    )
+  if (fnMatch) {
+    for (const prev of toolCalls) {
+      if (prev.status === 'running') {
+        prev.status = 'done'
+        prev.endedAt = Date.now()
+      }
+    }
+    toolCalls.push({
+      id: `cli-tc-${toolCalls.length + 1}`,
+      toolName: fnMatch[1],
+      args: (fnMatch[2] || fnMatch[3] || '').trim().slice(0, 600),
+      status: 'running',
+      startedAt: Date.now(),
+    })
+    return true
+  }
+
+  // 3) 其余 stderr 进度/思考行归入思考与执行过程
+  reasoningLines.push(line)
+  if (reasoningLines.length > 160) {
+    reasoningLines.splice(0, reasoningLines.length - 160)
+  }
+  return true
+}
+
 export async function runCliPrompt(options: {
   cli: CliConfig
   prompt: string
   onStreamText?: (fullText: string) => void
+  onTraceUpdate?: (trace: CliStreamTrace) => void
   timeoutMs?: number
   abortSignal?: AbortSignal
   nodeId?: string
-}): Promise<{ text: string; commandLabel: string }> {
-  const { cli, prompt, onStreamText, timeoutMs = 300_000, nodeId } = options
+}): Promise<{ text: string; commandLabel: string; reasoning?: string; toolCalls?: CliToolCallTrace[] }> {
+  const { cli, prompt, onStreamText, onTraceUpdate, timeoutMs = 300_000, nodeId } = options
   const nodeKey = String(nodeId ?? '').trim()
   const localCtrl = nodeKey ? new AbortController() : null
   const onExternalAbort = () => localCtrl?.abort()
@@ -893,8 +1008,25 @@ export async function runCliPrompt(options: {
 
     let stdout = ''
     let stderr = ''
+    let stderrLineBuf = ''
+    const traceToolCalls: CliToolCallTrace[] = []
+    const traceReasoningLines: string[] = []
     let lastEmit = 0
+    let lastTraceEmit = 0
     let settled = false
+
+    const buildTraceSnapshot = (): CliStreamTrace => ({
+      reasoning: traceReasoningLines.join('\n').slice(-12_000),
+      toolCalls: traceToolCalls.map((t) => ({ ...t })),
+    })
+
+    const emitTrace = (force = false) => {
+      if (!onTraceUpdate) return
+      const now = Date.now()
+      if (!force && now - lastTraceEmit < 120) return
+      lastTraceEmit = now
+      onTraceUpdate(buildTraceSnapshot())
+    }
     let exitGraceTimer: ReturnType<typeof setTimeout> | null = null
     let idleTimer: ReturnType<typeof setTimeout> | null = null
     let hardTimer: ReturnType<typeof setTimeout> | null = null
@@ -964,6 +1096,7 @@ export async function runCliPrompt(options: {
             cli: { ...cli, sessionMode: 'new', sessionId: '' },
             prompt,
             onStreamText,
+            onTraceUpdate,
             timeoutMs,
             abortSignal,
             nodeId,
@@ -979,8 +1112,25 @@ export async function runCliPrompt(options: {
         reject(new Error(`本地 CLI「${command}」未返回任何文本输出`))
         return
       }
+      if (stderrLineBuf.trim()) {
+        parseCliTraceLine(stderrLineBuf, traceToolCalls, traceReasoningLines)
+        stderrLineBuf = ''
+      }
+      for (const tc of traceToolCalls) {
+        if (tc.status === 'running') {
+          tc.status = 'done'
+          tc.endedAt = Date.now()
+        }
+      }
+      const finalTrace = buildTraceSnapshot()
+      emitTrace(true)
       onStreamText?.(finalText)
-      resolve({ text: finalText, commandLabel: command })
+      resolve({
+        text: finalText,
+        commandLabel: command,
+        ...(finalTrace.reasoning ? { reasoning: finalTrace.reasoning } : {}),
+        ...(finalTrace.toolCalls.length > 0 ? { toolCalls: finalTrace.toolCalls } : {}),
+      })
     }
 
     const onTimeout = (label: string) => {
@@ -1045,7 +1195,16 @@ export async function runCliPrompt(options: {
 
     child.stderr.on('data', (chunk: Buffer) => {
       armIdleTimer()
-      stderr += chunk.toString('utf-8')
+      const piece = chunk.toString('utf-8')
+      stderr += piece
+      stderrLineBuf += piece
+      const lines = stderrLineBuf.split(/\r?\n/)
+      stderrLineBuf = lines.pop() ?? ''
+      let changed = false
+      for (const l of lines) {
+        if (parseCliTraceLine(l, traceToolCalls, traceReasoningLines)) changed = true
+      }
+      if (changed) emitTrace()
     })
 
     child.on('error', (err) => {

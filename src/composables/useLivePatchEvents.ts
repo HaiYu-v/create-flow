@@ -10,6 +10,7 @@ import {
   parseVisualConfigUniqueKeys,
 } from '@/utils/jsonPreviewHelper'
 import {
+  syncExternalLiveReasoning,
   syncExternalLiveToolCalls,
   triggerFrontendAgentMessage,
   type ChatToolCallRecord,
@@ -115,6 +116,11 @@ export function applyNodeWidgetPatches(
       } catch {
         /* ignore malformed live tool calls patch */
       }
+      continue
+    }
+
+    if (p.key === '__LIVE_REASONING__') {
+      syncExternalLiveReasoning(target.id, p.value || '')
       continue
     }
 

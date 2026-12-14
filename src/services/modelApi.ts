@@ -108,9 +108,34 @@ export async function sendCliMessageStream(
   },
   options?: {
     onDelta?: (fullText: string) => void
+    onTrace?: (trace: {
+      reasoning: string
+      toolCalls: Array<{
+        id: string
+        toolName: string
+        args?: string
+        result?: string
+        status: 'running' | 'done' | 'error'
+        startedAt: number
+        endedAt?: number
+      }>
+    }) => void
     signal?: AbortSignal
   },
-): Promise<{ text: string; commandLabel: string }> {
+): Promise<{
+  text: string
+  commandLabel: string
+  reasoning?: string
+  toolCalls?: Array<{
+    id: string
+    toolName: string
+    args?: string
+    result?: string
+    status: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }>
+}> {
   const root = cleanBaseUrl(baseUrl)
   const response = await fetch(`${root}/api/cli/send`, {
     method: 'POST',
@@ -129,6 +154,16 @@ export async function sendCliMessageStream(
   const decoder = new TextDecoder()
   let buffer = ''
   let finalText = ''
+  let finalReasoning = ''
+  let finalToolCalls: Array<{
+    id: string
+    toolName: string
+    args?: string
+    result?: string
+    status: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }> = []
   let commandLabel = payload.cli.command || payload.cli.tool
 
   while (true) {
@@ -145,16 +180,24 @@ export async function sendCliMessageStream(
       const raw = line.slice(5).trim()
       if (!raw) continue
       const evt = JSON.parse(raw) as {
-        type?: 'delta' | 'done' | 'error'
+        type?: 'delta' | 'trace' | 'done' | 'error'
         text?: string
+        reasoning?: string
+        toolCalls?: typeof finalToolCalls
         commandLabel?: string
         error?: string
       }
       if (evt.type === 'delta' && typeof evt.text === 'string') {
         finalText = evt.text
         options?.onDelta?.(evt.text)
+      } else if (evt.type === 'trace') {
+        if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
+        if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
+        options?.onTrace?.({ reasoning: finalReasoning, toolCalls: finalToolCalls })
       } else if (evt.type === 'done') {
         finalText = evt.text ?? finalText
+        if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
+        if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
         if (evt.commandLabel) commandLabel = evt.commandLabel
       } else if (evt.type === 'error') {
         throw new Error(evt.error || 'CLI 执行失败')
@@ -162,7 +205,12 @@ export async function sendCliMessageStream(
     }
   }
 
-  return { text: finalText, commandLabel }
+  return {
+    text: finalText,
+    commandLabel,
+    ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+    ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
+  }
 }
 
 /* ── ACP (Agent Client Protocol) 检测与测试 ────────────── */

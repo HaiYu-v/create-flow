@@ -540,6 +540,7 @@ export interface ReactAgentContext {
   ) => Promise<ReactSubStepResult>
   onStreamText?: (fullText: string) => void
   onToolCallsUpdate?: (toolCalls: ChatToolCallRecord[]) => void
+  onReasoningUpdate?: (reasoning: string) => void
   onStepOutputs?: (outputs: Record<string, string>) => void
   abortSignal?: AbortSignal
 }

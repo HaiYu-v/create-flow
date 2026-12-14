@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { reactive, ref } from 'vue'
 import {
   AlertCircle,
   ArrowDown,
   Bot,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -101,6 +103,7 @@ const {
   removeQueuedMessage,
   liveStepRows,
   liveToolCalls,
+  liveReasoning,
   summaryExpanded,
   expandedSteps,
   expandedToolCalls,
@@ -141,6 +144,13 @@ const {
   submitEditMessage,
   onInputKeydown,
 } = useAgentChat(props)
+
+const expandedReasoning = reactive<Record<string, boolean>>({})
+const liveReasoningExpanded = ref(true)
+
+function toggleReasoning(msgId: string) {
+  expandedReasoning[msgId] = !expandedReasoning[msgId]
+}
 
 function formatToolDuration(startedAt: number, endedAt?: number): string {
   if (!endedAt || endedAt < startedAt) return ''
@@ -348,6 +358,32 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
           class="group/msg flex shrink-0 flex-col gap-1"
           :class="msg.role === 'user' ? 'items-end' : 'items-start'"
         >
+          <!-- 历史消息思考链（默认折叠，点击展开查看完整推理过程） -->
+          <div
+            v-if="msg.role === 'assistant' && msg.reasoning"
+            class="w-full max-w-[95%] rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
+          >
+            <button
+              type="button"
+              class="flex w-full items-center gap-1 transition hover:text-violet-100"
+              @click.stop="toggleReasoning(msg.id)"
+            >
+              <span class="flex items-center justify-center">
+                <ChevronDown v-if="expandedReasoning[msg.id]" :size="10" />
+                <ChevronRight v-else :size="10" />
+              </span>
+              <span class="flex items-center justify-center">
+                <Brain :size="9.5" class="text-violet-300" />
+              </span>
+              <span>思考过程（{{ msg.reasoning.length }} 字）</span>
+            </button>
+            <div
+              v-if="expandedReasoning[msg.id]"
+              data-step-scroll
+              class="mt-1.5 max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1.5 text-[9.5px] leading-relaxed text-ui-300 select-text"
+            >{{ msg.reasoning }}</div>
+          </div>
+
           <!-- 结构化可折叠的工具调用与 ReAct 执行步骤 -->
           <div
             v-if="
@@ -692,15 +728,47 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
         </div>
 
         <!-- 实时执行中的结构化 ReAct 过程与工具调用 -->
-        <div v-if="sending || liveToolCalls.length > 0" class="flex shrink-0 flex-col items-start gap-1">
+        <div v-if="sending || liveToolCalls.length > 0 || Boolean(liveReasoning)" class="flex shrink-0 flex-col items-start gap-1">
           <div class="w-full rounded-xl bg-ui-900/90 px-2.5 py-2">
             <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-accent-hi">
               <span class="flex items-center justify-center">
                 <LoaderCircle :size="10.5" class="animate-spin-slow" />
               </span>
               <span>
-                {{ liveToolCalls.length > 0 ? `执行中（已调用 ${liveToolCalls.length} 个工具）…` : 'ReAct 循环执行中…' }}
+                {{
+                  liveToolCalls.length > 0
+                    ? `执行中（已调用 ${liveToolCalls.length} 个工具）…`
+                    : liveReasoning
+                      ? '思考中…'
+                      : 'ReAct 循环执行中…'
+                }}
               </span>
+            </div>
+
+            <!-- 实时思考链流式展示 -->
+            <div
+              v-if="liveReasoning"
+              class="mb-1.5 rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
+            >
+              <button
+                type="button"
+                class="flex w-full items-center gap-1 transition hover:text-violet-100"
+                @click.stop="liveReasoningExpanded = !liveReasoningExpanded"
+              >
+                <span class="flex items-center justify-center">
+                  <ChevronDown v-if="liveReasoningExpanded" :size="10" />
+                  <ChevronRight v-else :size="10" />
+                </span>
+                <span class="flex items-center justify-center">
+                  <Brain :size="9.5" class="text-violet-300" />
+                </span>
+                <span>思考过程（{{ liveReasoning.length }} 字）</span>
+              </button>
+              <div
+                v-if="liveReasoningExpanded"
+                data-step-scroll
+                class="mt-1 max-h-[160px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1 text-[9.5px] leading-relaxed text-ui-300 select-text"
+              >{{ liveReasoning }}</div>
             </div>
 
             <!-- 实时统一工具调用列表 -->

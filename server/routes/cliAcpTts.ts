@@ -79,8 +79,16 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         timeoutMs: body.timeoutMs ?? 300_000,
         abortSignal: abortController.signal,
         onStreamText: (fullText) => sendEvent({ type: 'delta', text: fullText }),
+        onTraceUpdate: (trace) =>
+          sendEvent({ type: 'trace', reasoning: trace.reasoning, toolCalls: trace.toolCalls }),
       })
-      sendEvent({ type: 'done', text: result.text, commandLabel: result.commandLabel })
+      sendEvent({
+        type: 'done',
+        text: result.text,
+        commandLabel: result.commandLabel,
+        ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+        ...(result.toolCalls && result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
+      })
     } catch (err) {
       if (!abortController.signal.aborted) {
         sendEvent({ type: 'error', error: err instanceof Error ? err.message : String(err) })

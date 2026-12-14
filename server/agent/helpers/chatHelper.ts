@@ -132,6 +132,7 @@ export interface ChatAgentTurnResult {
   reply: string
   stepsLog: string[]
   toolCalls?: ChatToolCallRecord[]
+  reasoning?: string
   widgetPatches: Array<{ nodeId: string; key: string; value: string }>
   questionCard?: AgentQuestionCard
   compactedState?: {
@@ -624,6 +625,7 @@ export async function runChatAgentTurn(
   callbacks: {
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
+    onReasoning?: (reasoning: string) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -650,6 +652,7 @@ async function executeChatAgentTurn(
   callbacks: {
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
+    onReasoning?: (reasoning: string) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -690,6 +693,7 @@ async function executeChatAgentTurnInner(
   callbacks: {
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
+    onReasoning?: (reasoning: string) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -940,6 +944,7 @@ async function executeChatAgentTurnInner(
           runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, forwardWidgetSync),
         onStreamText: callbacks.onProgress,
         onToolCallsUpdate: callbacks.onToolCalls,
+        onReasoningUpdate: callbacks.onReasoning,
         abortSignal: callbacks.abortSignal,
         onStepOutputs: forwardWidgetSync,
       },
@@ -964,11 +969,13 @@ async function executeChatAgentTurnInner(
     const rawReply = res.outputs?.TEXT ?? res.outputs?.OUT ?? ''
     const toolQuestionCard = runner.getQuestionCard()
     const piToolCalls = runner.getToolCalls()
+    const piReasoning = runner.getReasoning()
     if (toolQuestionCard) {
       return {
         reply: rawReply,
         stepsLog: runner.getStepLog(),
         ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
+        ...(piReasoning ? { reasoning: piReasoning } : {}),
         widgetPatches: runner.getWidgetPatches(),
         questionCard: toolQuestionCard,
         ...(compactedState ? { compactedState } : {}),
@@ -979,6 +986,7 @@ async function executeChatAgentTurnInner(
       reply: cleanReply,
       stepsLog: runner.getStepLog(),
       ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
+      ...(piReasoning ? { reasoning: piReasoning } : {}),
       widgetPatches: runner.getWidgetPatches(),
       ...(questionCard ? { questionCard } : {}),
       ...(compactedState ? { compactedState } : {}),

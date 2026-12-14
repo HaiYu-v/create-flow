@@ -329,17 +329,39 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
 
         try {
           let lastProgressTs = 0
+          let latestStreamText = ''
+          let latestReasoning = ''
+          let latestToolCalls: unknown[] = []
+          const emitCliLiveStream = () => {
+            host.emitWidgetSync(
+              target.nodeId,
+              '__CLI_LIVE_STREAM__',
+              JSON.stringify({
+                running: true,
+                text: latestStreamText,
+                reasoning: latestReasoning,
+                toolCalls: latestToolCalls,
+              }),
+            )
+          }
           const res = await runCliPrompt({
             cli,
             prompt: message,
             nodeId: target.nodeId,
             abortSignal: host.ctx.abortSignal,
             onStreamText: (fullText) => {
+              latestStreamText = fullText
+              emitCliLiveStream()
               const now = Date.now()
               if (now - lastProgressTs >= 1500) {
                 lastProgressTs = now
                 host.updateLastLog(`[Cli端 · ${target.name}] ${label} 正在输出（已收 ${fullText.length} 字）…`)
               }
+            },
+            onTraceUpdate: (trace) => {
+              latestReasoning = trace.reasoning
+              latestToolCalls = trace.toolCalls
+              emitCliLiveStream()
             },
           })
           const fullReply = (res.text ?? '').trim()
@@ -348,8 +370,11 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             role: 'assistant',
             text: fullReply,
             cliLabel: res.commandLabel,
+            ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+            ...(res.toolCalls && res.toolCalls.length > 0 ? { toolCalls: res.toolCalls } : {}),
             at: Date.now(),
           })
+          host.emitWidgetSync(target.nodeId, '__CLI_LIVE_STREAM__', '')
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
           host.emitWidgetSync(target.nodeId, 'lastResponse', fullReply)
           host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
@@ -376,6 +401,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             text: isAborted ? '（已手动打断本次 CLI 执行）' : errMsg,
             at: Date.now(),
           })
+          host.emitWidgetSync(target.nodeId, '__CLI_LIVE_STREAM__', '')
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
           host.emitWidgetSync(target.nodeId, '__NODE_STATE__', isAborted ? 'idle' : 'error')
           host.updateLastLog(

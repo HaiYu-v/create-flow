@@ -251,6 +251,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       const result = await runChatAgentTurn(body, {
         onProgress: (logText) => sendEvent({ type: 'progress', logText }),
         onToolCalls: (toolCalls) => sendEvent({ type: 'tool-calls', toolCalls }),
+        onReasoning: (reasoning) => sendEvent({ type: 'reasoning', reasoning }),
         onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
         abortSignal: abortController.signal,
       })

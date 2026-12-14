@@ -38,6 +38,7 @@ export interface ChatMessageVersion {
   content: string
   steps?: string[]
   toolCalls?: ChatToolCallRecord[]
+  reasoning?: string
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   createdAt: number
@@ -51,6 +52,7 @@ export interface ChatMessageItem {
   upstreamSignature?: string
   steps?: string[]
   toolCalls?: ChatToolCallRecord[]
+  reasoning?: string
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   versions?: ChatMessageVersion[]
@@ -78,6 +80,7 @@ const agentIncomingMessageHandlers = new Map<
   (content: string, opts?: IncomingAgentMessageOptions) => void
 >()
 const agentLiveToolCallsHandlers = new Map<string, (calls: ChatToolCallRecord[]) => void>()
+const agentLiveReasoningHandlers = new Map<string, (reasoning: string) => void>()
 /** 目标节点尚未挂载完成（或热更新重挂中）时暂存的外部消息，待挂载注册后立即补发 */
 const pendingIncomingMessages = new Map<
   string,
@@ -88,6 +91,12 @@ const pendingIncomingMessages = new Map<
 export function syncExternalLiveToolCalls(nodeId: string, calls: ChatToolCallRecord[]): void {
   const handler = agentLiveToolCallsHandlers.get(nodeId)
   if (handler) handler(calls)
+}
+
+/** 供全局 live-events 实时同步节点当前正在输出的思考链 */
+export function syncExternalLiveReasoning(nodeId: string, reasoning: string): void {
+  const handler = agentLiveReasoningHandlers.get(nodeId)
+  if (handler) handler(reasoning)
 }
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
@@ -475,6 +484,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   const compacting = ref(false)
   const liveLog = ref('')
   const liveToolCalls = ref<ChatToolCallRecord[]>([])
+  const liveReasoning = ref('')
   const summaryExpanded = ref(false)
   const expandedSteps = ref<Record<string, boolean>>({})
   const expandedToolCalls = ref<Record<string, boolean>>({})
@@ -844,9 +854,15 @@ export function useAgentChat(props: UseAgentChatProps) {
     if (calls.length > 0) scrollToBottom(true)
   }
 
+  const applyExternalLiveReasoning = (reasoning: string) => {
+    liveReasoning.value = reasoning
+    if (reasoning) scrollToBottom(true)
+  }
+
   activeAgentStopFns.add(stopGeneration)
   agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
   agentLiveToolCallsHandlers.set(props.nodeId, applyExternalLiveToolCalls)
+  agentLiveReasoningHandlers.set(props.nodeId, applyExternalLiveReasoning)
   const buffered = pendingIncomingMessages.get(props.nodeId)
   if (buffered && buffered.length > 0) {
     pendingIncomingMessages.delete(props.nodeId)
@@ -862,6 +878,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
     if (agentLiveToolCallsHandlers.get(props.nodeId) === applyExternalLiveToolCalls) {
       agentLiveToolCallsHandlers.delete(props.nodeId)
+    }
+    if (agentLiveReasoningHandlers.get(props.nodeId) === applyExternalLiveReasoning) {
+      agentLiveReasoningHandlers.delete(props.nodeId)
     }
     stopGeneration()
   })
@@ -928,6 +947,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     sending.value = true
     liveLog.value = '[启动] 智能体思考中…'
     liveToolCalls.value = []
+    liveReasoning.value = ''
     setSelfNodeState('running')
     const controller = new AbortController()
     activeAbortController = controller
@@ -964,6 +984,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       let finalReply = ''
       let finalSteps: string[] = []
       let finalToolCalls: ChatToolCallRecord[] = []
+      let finalReasoning = ''
       let finalQuestionCard: AgentQuestionCardData | undefined
       let compactedState: { summary: string; keptCount: number } | undefined
       let streamError = ''
@@ -1018,12 +1039,16 @@ export function useAgentChat(props: UseAgentChatProps) {
             } else if (ev.type === 'tool-calls' && Array.isArray(ev.toolCalls)) {
               liveToolCalls.value = ev.toolCalls
               scrollToBottom(true)
+            } else if (ev.type === 'reasoning' && typeof ev.reasoning === 'string') {
+              liveReasoning.value = ev.reasoning
+              scrollToBottom(true)
             } else if (ev.type === 'widget-sync' && Array.isArray(ev.patches)) {
               applyLivePatches(ev.patches)
             } else if (ev.type === 'done') {
               finalReply = ev.reply ?? ''
               finalSteps = Array.isArray(ev.stepsLog) ? ev.stepsLog : []
               finalToolCalls = Array.isArray(ev.toolCalls) ? ev.toolCalls : [...liveToolCalls.value]
+              finalReasoning = (typeof ev.reasoning === 'string' ? ev.reasoning : liveReasoning.value).trim()
               if (ev.questionCard && Array.isArray(ev.questionCard.questions) && ev.questionCard.questions.length > 0) {
                 finalQuestionCard = ev.questionCard
               }
@@ -1046,6 +1071,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         content: finalReply || '（已完成）',
         steps: finalSteps.length > 0 ? finalSteps : undefined,
         toolCalls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
+        reasoning: finalReasoning || undefined,
         questionCard: finalQuestionCard,
         createdAt: Date.now(),
       }
@@ -1072,6 +1098,7 @@ export function useAgentChat(props: UseAgentChatProps) {
                       content: m.content,
                       steps: m.steps,
                       toolCalls: m.toolCalls,
+                      reasoning: m.reasoning,
                       questionCard: m.questionCard,
                       createdAt: m.createdAt,
                     },
@@ -1082,6 +1109,7 @@ export function useAgentChat(props: UseAgentChatProps) {
               content: newVersion.content,
               steps: newVersion.steps,
               toolCalls: newVersion.toolCalls,
+              reasoning: newVersion.reasoning,
               questionCard: newVersion.questionCard,
               versions: prevVersions,
               activeVersion: prevVersions.length - 1,
@@ -1094,6 +1122,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             content: newVersion.content,
             steps: newVersion.steps,
             toolCalls: newVersion.toolCalls,
+            reasoning: newVersion.reasoning,
             questionCard: newVersion.questionCard,
             versions: [newVersion],
             activeVersion: 0,
@@ -1223,6 +1252,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       sending.value = false
       liveLog.value = ''
       liveToolCalls.value = []
+      liveReasoning.value = ''
       if (queuedMessages.value.length > 0) {
         setTimeout(drainMessageQueue, 0)
       }
@@ -1484,6 +1514,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     liveLog,
     liveStepRows,
     liveToolCalls,
+    liveReasoning,
     summaryExpanded,
     expandedSteps,
     expandedToolCalls,

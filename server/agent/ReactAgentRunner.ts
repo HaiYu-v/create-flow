@@ -223,6 +223,8 @@ export class ReactAgentRunner {
   protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
   protected readonly stepLog: string[] = []
   protected readonly toolCalls: ChatToolCallRecord[] = []
+  protected readonly reasoningSegments: string[] = []
+  protected currentTurnReasoning = ''
   protected readonly generatedImageUrls: string[] = []
   /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
   protected readonly pendingParentReports: PendingParentReport[] = []
@@ -2095,6 +2097,41 @@ export class ReactAgentRunner {
     return this.toolCalls.map((t) => ({ ...t }))
   }
 
+  public getReasoning(): string {
+    const parts = [...this.reasoningSegments]
+    if (this.currentTurnReasoning.trim()) {
+      parts.push(this.currentTurnReasoning.trim())
+    }
+    return parts.join('\n\n---\n\n').slice(-16_000)
+  }
+
+  protected emitReasoningUpdate(turnReasoning: string) {
+    this.currentTurnReasoning = turnReasoning
+    const combined = this.getReasoning()
+    this.ctx.onReasoningUpdate?.(combined)
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_REASONING__',
+          value: combined,
+        },
+      ])
+    }
+  }
+
+  protected clearLiveReasoningBroadcast() {
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_REASONING__',
+          value: '',
+        },
+      ])
+    }
+  }
+
   protected emitToolCallsUpdate() {
     const calls = this.getToolCalls()
     this.ctx.onToolCallsUpdate?.(calls)
@@ -2222,6 +2259,8 @@ export class ReactAgentRunner {
     this.isFinished = false
     this.stepLog.length = 0
     this.toolCalls.length = 0
+    this.reasoningSegments.length = 0
+    this.currentTurnReasoning = ''
     this.pendingParentReports.length = 0
     const tools = await this.buildTools()
     this.builtTools = tools
@@ -2245,8 +2284,16 @@ export class ReactAgentRunner {
         signal: this.ctx.abortSignal,
         shouldStop: () => this.isFinished,
         nodeId: this.ctx.step.id,
+        onReasoning: (turnReasoning) => {
+          this.emitReasoningUpdate(turnReasoning)
+        },
         onEvent: (ev) => {
-          if (ev.type === 'tool_execution_start') {
+          if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+            if (this.currentTurnReasoning.trim()) {
+              this.reasoningSegments.push(this.currentTurnReasoning.trim())
+              this.currentTurnReasoning = ''
+            }
+          } else if (ev.type === 'tool_execution_start') {
             const id = String(ev.toolCallId || `tc-${this.toolCalls.length + 1}`)
             const argsText = formatToolPayloadText(ev.args, 4000)
             this.toolCalls.push({
@@ -2286,6 +2333,7 @@ export class ReactAgentRunner {
       })
     } finally {
       this.clearLiveToolCallsBroadcast()
+      this.clearLiveReasoningBroadcast()
     }
 
     this.flushPendingParentReports()

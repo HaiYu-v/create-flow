@@ -18,9 +18,10 @@ export interface ChatToolCallRecord {
 }
 
 export interface AgentChatStreamEvent {
-  type: 'progress' | 'tool-calls' | 'widget-sync' | 'done' | 'error'
+  type: 'progress' | 'tool-calls' | 'reasoning' | 'widget-sync' | 'done' | 'error'
   logText?: string
   toolCalls?: ChatToolCallRecord[]
+  reasoning?: string
   patches?: AgentWidgetPatch[]
   reply?: string
   stepsLog?: string[]
