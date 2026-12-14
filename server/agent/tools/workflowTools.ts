@@ -617,6 +617,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     'agent',
     'chat-agent',
     'goal-agent',
+    'quality-judge',
     'data-filter',
     'prompt-tuner',
     'api-filter',
@@ -712,6 +713,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const isChatUiPeer =
           target.nodeKind === 'chat-agent' ||
           target.nodeKind === 'goal-agent' ||
+          target.nodeKind === 'quality-judge' ||
           target.nodeKind === 'prompt-tuner' ||
           target.nodeKind === 'storyboard' ||
           target.nodeKind === 'canvas-storyboard'
@@ -1133,7 +1135,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           const isChatUiSubAgent =
             target.nodeKind === 'chat-agent' ||
             target.nodeKind === 'goal-agent' ||
-          target.nodeKind === 'prompt-tuner' ||
+            target.nodeKind === 'quality-judge' ||
+            target.nodeKind === 'prompt-tuner' ||
             target.nodeKind === 'storyboard' ||
             target.nodeKind === 'canvas-storyboard'
 
