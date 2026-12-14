@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { dataLocalDir } from '../storage/db'
 import { broadcastLivePatches } from './livePatchBus'
 
 export type GoalTreeNodeStatus = 'running' | 'waiting_children' | 'done' | 'error' | 'cancelled'
@@ -32,6 +35,61 @@ const treesBySession = new Map<string, GoalTreeNode[]>()
 /** 任务树节点 ID -> 所属会话 ID 的反查索引 */
 const nodeSessionIndex = new Map<string, string>()
 let treeSeq = 0
+
+function resolveGoalTreePath(): string {
+  const custom = process.env.CREATEFLOW_GOAL_TREE_PATH?.trim()
+  if (custom) return custom
+  return join(dataLocalDir(), 'CreateFlow', 'goal_task_tree.json')
+}
+
+function loadPersistedTrees(): void {
+  try {
+    const filePath = resolveGoalTreePath()
+    if (!existsSync(filePath)) return
+    const raw = readFileSync(filePath, 'utf-8').trim()
+    if (!raw) return
+    const parsed = JSON.parse(raw) as {
+      seq?: number
+      treesBySession?: Record<string, GoalTreeNode[]>
+    }
+    if (typeof parsed.seq === 'number' && Number.isFinite(parsed.seq)) {
+      treeSeq = Math.max(0, Math.round(parsed.seq))
+    }
+    if (parsed.treesBySession && typeof parsed.treesBySession === 'object') {
+      for (const [sid, list] of Object.entries(parsed.treesBySession)) {
+        if (!Array.isArray(list) || list.length === 0) continue
+        const key = normalizeSessionKey(sid)
+        treesBySession.set(key, list)
+        for (const n of list) {
+          if (n?.id) nodeSessionIndex.set(n.id, key)
+        }
+      }
+    }
+  } catch {
+    /* ignore corrupted file */
+  }
+}
+
+function persistTreesToDisk(): void {
+  try {
+    const filePath = resolveGoalTreePath()
+    mkdirSync(dirname(filePath), { recursive: true })
+    const serialized = JSON.stringify(
+      {
+        seq: treeSeq,
+        treesBySession: listGoalTreesBySession(),
+        updatedAt: Date.now(),
+      },
+      null,
+      2,
+    )
+    writeFileSync(filePath, serialized, 'utf-8')
+  } catch {
+    /* ignore write error */
+  }
+}
+
+loadPersistedTrees()
 
 function normalizeSessionKey(sessionId?: string | null): string {
   const s = typeof sessionId === 'string' ? sessionId.trim() : ''
@@ -115,6 +173,7 @@ export function listGoalTreesBySession(): Record<string, GoalTreeNode[]> {
 }
 
 function syncTreeToFrontend(): void {
+  persistTreesToDisk()
   broadcastLivePatches([
     {
       nodeId: '__ALL__',

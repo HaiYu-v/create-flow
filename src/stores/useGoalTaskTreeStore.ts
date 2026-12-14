@@ -22,6 +22,29 @@ export interface GoalTreeNode {
 }
 
 const DEFAULT_SESSION_KEY = '__default__'
+const STORAGE_KEY = 'createflow.goalTaskTree.v1'
+
+function loadCachedTrees(): Record<string, GoalTreeNode[]> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, GoalTreeNode[]>
+    }
+  } catch {
+    /* ignore */
+  }
+  return {}
+}
+
+function saveCachedTrees(map: Record<string, GoalTreeNode[]>) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    /* ignore */
+  }
+}
 
 function normalizeSid(sessionId?: string | null): string {
   const s = typeof sessionId === 'string' ? sessionId.trim() : ''
@@ -29,8 +52,8 @@ function normalizeSid(sessionId?: string | null): string {
 }
 
 export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
-  /** 按会话 ID 组织的计划树：一个会话对应一棵独立计划树 */
-  const treesBySession = ref<Record<string, GoalTreeNode[]>>({})
+  /** 按会话 ID 组织的计划树：一个会话对应一棵独立计划树（初始化先读本地缓存，防刷新闪空） */
+  const treesBySession = ref<Record<string, GoalTreeNode[]>>(loadCachedTrees())
 
   /** 全部会话节点平铺（兼容旧引用） */
   const nodes = computed<GoalTreeNode[]>(() => Object.values(treesBySession.value).flat())
@@ -62,6 +85,7 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
       }
     }
     treesBySession.value = next
+    saveCachedTrees(next)
   }
 
   function replaceAll(payload: Record<string, GoalTreeNode[]> | GoalTreeNode[]) {
@@ -74,6 +98,7 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
         grouped[sid] = arr
       }
       treesBySession.value = grouped
+      saveCachedTrees(grouped)
       return
     }
     replaceAllBySession(payload)
@@ -102,6 +127,7 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
     const next = { ...treesBySession.value }
     delete next[sid]
     treesBySession.value = next
+    saveCachedTrees(next)
     try {
       await fetch(`${baseUrl.replace(/\/+$/, '')}/api/goal/task-tree/clear`, {
         method: 'POST',
@@ -115,6 +141,7 @@ export const useGoalTaskTreeStore = defineStore('goalTaskTree', () => {
 
   async function clearAll(baseUrl: string) {
     treesBySession.value = {}
+    saveCachedTrees({})
     try {
       await fetch(`${baseUrl.replace(/\/+$/, '')}/api/goal/task-tree/clear`, { method: 'POST' })
     } catch {
