@@ -113,6 +113,14 @@ const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
 const playheadElRef = ref<HTMLElement | null>(null)
 const timecodeElRef = ref<HTMLElement | null>(null)
+const rulerElRef = ref<HTMLElement | null>(null)
+
+function getElScaleX(el: HTMLElement | null): number {
+  if (!el || el.offsetWidth <= 0) return 1
+  const rect = el.getBoundingClientRect()
+  const scale = rect.width / el.offsetWidth
+  return Number.isFinite(scale) && scale > 0.05 ? scale : 1
+}
 
 const timeline = ref<DirectorTimelineData>(parseDirectorTimeline(props.data.widgets?.timelineJson))
 const currentTimeMs = ref(0)
@@ -394,7 +402,8 @@ function startPaletteDrag(e: PointerEvent, item: PaletteDragItem) {
         if (!isTrackLocked(laneEl.dataset.trackId)) {
           hoverTrackId = laneEl.dataset.trackId
           const rect = laneEl.getBoundingClientRect()
-          const rawMs = Math.max(0, ((ev.clientX - rect.left) / pxPerSec.value) * 1000)
+          const scaleX = getElScaleX(laneEl)
+          const rawMs = Math.max(0, (((ev.clientX - rect.left) / scaleX) / pxPerSec.value) * 1000)
           hoverStartMs = findNextFreeStart(
             getCameraClipsForTrack(hoverTrackId),
             snapMsToFrame(rawMs, timeline.value.fps),
@@ -1113,7 +1122,8 @@ function openLaneContextMenu(e: MouseEvent, track: DirectorTrackDef) {
   e.stopPropagation()
   const el = e.currentTarget as HTMLElement
   const rect = el.getBoundingClientRect()
-  const clickMs = snapMsToFrame(Math.max(0, ((e.clientX - rect.left) / pxPerSec.value) * 1000), timeline.value.fps)
+  const scaleX = getElScaleX(el)
+  const clickMs = snapMsToFrame(Math.max(0, (((e.clientX - rect.left) / scaleX) / pxPerSec.value) * 1000), timeline.value.fps)
   ctxMenu.value = { kind: 'lane', x: e.clientX, y: e.clientY, track, clickMs }
 }
 
@@ -1404,11 +1414,15 @@ function handleTimelineWheel(e: WheelEvent) {
   pxPerSec.value = Math.max(20, Math.min(200, Math.round(pxPerSec.value * factor)))
 }
 
-function handleRulerPointerDown(e: PointerEvent) {
-  const el = e.currentTarget as HTMLElement
-  const rect = el.getBoundingClientRect()
+function startRulerScrub(e: PointerEvent, rulerEl: HTMLElement | null) {
+  if (e.button !== 0 || !rulerEl) return
+  e.preventDefault()
+  e.stopPropagation()
   const updateFromClientX = (clientX: number) => {
-    const x = Math.max(0, clientX - rect.left)
+    const rect = rulerEl.getBoundingClientRect()
+    const scaleX = rulerEl.offsetWidth > 0 ? rect.width / rulerEl.offsetWidth : 1
+    const safeScale = Number.isFinite(scaleX) && scaleX > 0.05 ? scaleX : 1
+    const x = Math.max(0, (clientX - rect.left) / safeScale)
     seekTo(snapMsToFrame((x / pxPerSec.value) * 1000, timeline.value.fps))
   }
   updateFromClientX(e.clientX)
@@ -1416,9 +1430,19 @@ function handleRulerPointerDown(e: PointerEvent) {
   const onUp = () => {
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
   }
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+
+function handleRulerPointerDown(e: PointerEvent) {
+  startRulerScrub(e, (e.currentTarget as HTMLElement) || rulerElRef.value)
+}
+
+function handlePlayheadPointerDown(e: PointerEvent) {
+  startRulerScrub(e, rulerElRef.value)
 }
 
 function startClipDrag(
@@ -1481,7 +1505,8 @@ function startClipDrag(
   }
 
   const onMove = (ev: PointerEvent) => {
-    const deltaMs = ((ev.clientX - startClientX) / pxPerSec.value) * 1000
+    const scaleX = getElScaleX(rulerElRef.value || timelineScrollRef.value)
+    const deltaMs = (((ev.clientX - startClientX) / scaleX) / pxPerSec.value) * 1000
     const currentList =
       kind === 'camera'
         ? timeline.value.cameraClips
@@ -2420,6 +2445,7 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 <div class="relative select-none" :style="{ width: `${trackWidthPx}px` }">
                   <!-- 时间标尺 -->
                   <div
+                    ref="rulerElRef"
                     class="sticky top-0 z-10 h-6 cursor-ew-resize bg-[#181b24]/95"
                     @pointerdown="handleRulerPointerDown"
                   >
@@ -2591,7 +2617,10 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                     class="pointer-events-none absolute inset-y-0 left-0 z-20 w-[2px] bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)] will-change-transform"
                     :style="{ transform: `translateX(${((currentTimeMs / 1000) * pxPerSec).toFixed(2)}px)` }"
                   >
-                    <div class="absolute -left-[4px] top-0 h-2.5 w-2.5 rounded-full bg-rose-500" />
+                    <div
+                      class="pointer-events-auto absolute -left-[5px] top-0 h-3 w-3 cursor-ew-resize rounded-full bg-rose-500"
+                      @pointerdown="handlePlayheadPointerDown"
+                    />
                   </div>
                 </div>
               </div>
