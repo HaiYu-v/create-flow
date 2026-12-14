@@ -10,6 +10,7 @@ import {
   Trash2,
   UserCheck,
 } from '@lucide/vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import QualityJudgeReviewModal, {
@@ -475,9 +476,10 @@ function quickAdoptPreReview() {
       </div>
     </template>
 
-    <!-- 主体：零弹窗·原地手风琴评分项列表 -->
-    <div class="nodrag nopan flex flex-col gap-1.5" @mousedown.stop>
-      <div class="flex flex-col gap-1">
+    <!-- 主体：上方评分项清单 + 下方智能体多轮对话面板 -->
+    <template #default="{ model }">
+    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
+      <div class="flex max-h-[260px] shrink-0 flex-col gap-1 overflow-y-auto" @wheel.stop>
         <div
           v-for="item in criteriaItems"
           :key="item.id"
@@ -804,7 +806,7 @@ function quickAdoptPreReview() {
       <!-- 最终结果摘要条 -->
       <div
         v-else-if="lastResult"
-        class="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
+        class="flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
         :class="lastResult.passed === false ? 'bg-danger/15 text-danger' : 'bg-success/15 text-success'"
       >
         <span class="truncate font-medium">{{ lastResult.label || lastResult.winner }}</span>
@@ -817,15 +819,25 @@ function quickAdoptPreReview() {
           </template>
         </span>
       </div>
-    </div>
 
-    <!-- 人工逐条审阅弹窗（仅运行挂起等待人工审核时打开） -->
-    <QualityJudgeReviewModal
-      v-model:open="reviewModalOpen"
-      :payload="pendingReview"
-      :submitting="reviewSubmitting"
-      :base-url="settings.normalizedUrl"
-      @submit="handleSubmitReview"
-    />
+      <!-- 智能体多轮对话面板 -->
+      <AgentChatPanel
+        :node-id="id"
+        :node-title="data.title"
+        :data="data"
+        :model="model"
+        placeholder="直接向质量判断智能体对话、提问或测试评判…"
+      />
+    </div>
+    </template>
   </AgentNodeShell>
+
+  <!-- 人工逐条审阅弹窗（仅运行挂起等待人工审核时打开） -->
+  <QualityJudgeReviewModal
+    v-model:open="reviewModalOpen"
+    :payload="pendingReview"
+    :submitting="reviewSubmitting"
+    :base-url="settings.normalizedUrl"
+    @submit="handleSubmitReview"
+  />
 </template>
