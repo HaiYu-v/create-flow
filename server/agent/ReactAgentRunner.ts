@@ -2096,7 +2096,29 @@ export class ReactAgentRunner {
   }
 
   protected emitToolCallsUpdate() {
-    this.ctx.onToolCallsUpdate?.(this.getToolCalls())
+    const calls = this.getToolCalls()
+    this.ctx.onToolCallsUpdate?.(calls)
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_TOOL_CALLS__',
+          value: JSON.stringify(calls),
+        },
+      ])
+    }
+  }
+
+  protected clearLiveToolCallsBroadcast() {
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_TOOL_CALLS__',
+          value: '[]',
+        },
+      ])
+    }
   }
 
   public getWidgetPatches(): Array<{ nodeId: string; key: string; value: string }> {
@@ -2209,57 +2231,62 @@ export class ReactAgentRunner {
 
     this.pushLog(`[启动] ${this.startStatusText}`)
 
-    const reactRes = await piRunAgent({
-      bundle: this.ctx.model,
-      system,
-      ...input,
-      tools,
-      maxSteps: this.ctx.maxSteps ?? 200,
-      parallelTools: this.ctx.parallelTools === true,
-      temperature: this.temperature,
-      maxTokens: Math.max(8192, Math.min(this.ctx.model.model.maxTokens || 16384, 32768)),
-      signal: this.ctx.abortSignal,
-      shouldStop: () => this.isFinished,
-      nodeId: this.ctx.step.id,
-      onEvent: (ev) => {
-        if (ev.type === 'tool_execution_start') {
-          const id = String(ev.toolCallId || `tc-${this.toolCalls.length + 1}`)
-          const argsText = formatToolPayloadText(ev.args, 4000)
-          this.toolCalls.push({
-            id,
-            toolName: ev.toolName,
-            ...(argsText ? { args: argsText } : {}),
-            status: 'running',
-            startedAt: Date.now(),
-          })
-          this.emitToolCallsUpdate()
-        } else if (ev.type === 'tool_execution_end') {
-          const id = String(ev.toolCallId || '')
-          const resultText = extractPiToolResultText(ev.result, 8000)
-          const target = this.toolCalls.find((t) => t.id === id)
-          if (target) {
-            target.result = resultText || undefined
-            target.status = ev.isError ? 'error' : 'done'
-            target.endedAt = Date.now()
-          } else {
+    let reactRes: Awaited<ReturnType<typeof piRunAgent>>
+    try {
+      reactRes = await piRunAgent({
+        bundle: this.ctx.model,
+        system,
+        ...input,
+        tools,
+        maxSteps: this.ctx.maxSteps ?? 200,
+        parallelTools: this.ctx.parallelTools === true,
+        temperature: this.temperature,
+        maxTokens: Math.max(8192, Math.min(this.ctx.model.model.maxTokens || 16384, 32768)),
+        signal: this.ctx.abortSignal,
+        shouldStop: () => this.isFinished,
+        nodeId: this.ctx.step.id,
+        onEvent: (ev) => {
+          if (ev.type === 'tool_execution_start') {
+            const id = String(ev.toolCallId || `tc-${this.toolCalls.length + 1}`)
+            const argsText = formatToolPayloadText(ev.args, 4000)
             this.toolCalls.push({
-              id: id || `tc-${this.toolCalls.length + 1}`,
+              id,
               toolName: ev.toolName,
-              ...(resultText ? { result: resultText } : {}),
-              status: ev.isError ? 'error' : 'done',
+              ...(argsText ? { args: argsText } : {}),
+              status: 'running',
               startedAt: Date.now(),
-              endedAt: Date.now(),
             })
+            this.emitToolCallsUpdate()
+          } else if (ev.type === 'tool_execution_end') {
+            const id = String(ev.toolCallId || '')
+            const resultText = extractPiToolResultText(ev.result, 8000)
+            const target = this.toolCalls.find((t) => t.id === id)
+            if (target) {
+              target.result = resultText || undefined
+              target.status = ev.isError ? 'error' : 'done'
+              target.endedAt = Date.now()
+            } else {
+              this.toolCalls.push({
+                id: id || `tc-${this.toolCalls.length + 1}`,
+                toolName: ev.toolName,
+                ...(resultText ? { result: resultText } : {}),
+                status: ev.isError ? 'error' : 'done',
+                startedAt: Date.now(),
+                endedAt: Date.now(),
+              })
+            }
+            this.emitToolCallsUpdate()
           }
-          this.emitToolCallsUpdate()
-        }
-      },
-      onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
-        const shortErr = errMsg.replace(/\s+/g, ' ').slice(0, 80)
-        this.pushLog(`[重试 ${attempt}/${maxAttempts}] 网络波动（${shortErr}），${Math.round(delayMs / 1000)}s 后继续…`)
-      },
-      ...sessionOpts,
-    })
+        },
+        onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
+          const shortErr = errMsg.replace(/\s+/g, ' ').slice(0, 80)
+          this.pushLog(`[重试 ${attempt}/${maxAttempts}] 网络波动（${shortErr}），${Math.round(delayMs / 1000)}s 后继续…`)
+        },
+        ...sessionOpts,
+      })
+    } finally {
+      this.clearLiveToolCallsBroadcast()
+    }
 
     this.flushPendingParentReports()
     return this.buildResult(reactRes.steps, reactRes.text)

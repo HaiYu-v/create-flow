@@ -77,11 +77,18 @@ const agentIncomingMessageHandlers = new Map<
   string,
   (content: string, opts?: IncomingAgentMessageOptions) => void
 >()
+const agentLiveToolCallsHandlers = new Map<string, (calls: ChatToolCallRecord[]) => void>()
 /** 目标节点尚未挂载完成（或热更新重挂中）时暂存的外部消息，待挂载注册后立即补发 */
 const pendingIncomingMessages = new Map<
   string,
   Array<{ content: string; opts?: IncomingAgentMessageOptions }>
 >()
+
+/** 供全局 live-events 实时同步节点当前正在执行的工具调用（避免 HMR/多窗口下看不到工具调用记录） */
+export function syncExternalLiveToolCalls(nodeId: string, calls: ChatToolCallRecord[]): void {
+  const handler = agentLiveToolCallsHandlers.get(nodeId)
+  if (handler) handler(calls)
+}
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
 export function stopAllFrontendAgentChats(): void {
@@ -832,8 +839,14 @@ export function useAgentChat(props: UseAgentChatProps) {
     finishRunningStates('idle')
   }
 
+  const applyExternalLiveToolCalls = (calls: ChatToolCallRecord[]) => {
+    liveToolCalls.value = calls
+    if (calls.length > 0) scrollToBottom(true)
+  }
+
   activeAgentStopFns.add(stopGeneration)
   agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
+  agentLiveToolCallsHandlers.set(props.nodeId, applyExternalLiveToolCalls)
   const buffered = pendingIncomingMessages.get(props.nodeId)
   if (buffered && buffered.length > 0) {
     pendingIncomingMessages.delete(props.nodeId)
@@ -846,6 +859,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeAgentStopFns.delete(stopGeneration)
     if (agentIncomingMessageHandlers.get(props.nodeId) === enqueueIncomingMessage) {
       agentIncomingMessageHandlers.delete(props.nodeId)
+    }
+    if (agentLiveToolCallsHandlers.get(props.nodeId) === applyExternalLiveToolCalls) {
+      agentLiveToolCallsHandlers.delete(props.nodeId)
     }
     stopGeneration()
   })

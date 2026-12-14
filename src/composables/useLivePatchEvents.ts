@@ -9,7 +9,11 @@ import {
   mergeArraysWithUniqueKeys,
   parseVisualConfigUniqueKeys,
 } from '@/utils/jsonPreviewHelper'
-import { triggerFrontendAgentMessage } from '@/composables/useAgentChat'
+import {
+  syncExternalLiveToolCalls,
+  triggerFrontendAgentMessage,
+  type ChatToolCallRecord,
+} from '@/composables/useAgentChat'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -99,6 +103,18 @@ export function applyNodeWidgetPatches(
 
     if (p.key === '__NODE_LOG__') {
       target.data.previewText = p.value
+      continue
+    }
+
+    if (p.key === '__LIVE_TOOL_CALLS__') {
+      try {
+        const parsed = JSON.parse(p.value) as unknown
+        if (Array.isArray(parsed)) {
+          syncExternalLiveToolCalls(target.id, parsed as ChatToolCallRecord[])
+        }
+      } catch {
+        /* ignore malformed live tool calls patch */
+      }
       continue
     }
 

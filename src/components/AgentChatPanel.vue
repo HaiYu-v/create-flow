@@ -692,7 +692,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
         </div>
 
         <!-- 实时执行中的结构化 ReAct 过程与工具调用 -->
-        <div v-if="sending" class="flex shrink-0 flex-col items-start gap-1">
+        <div v-if="sending || liveToolCalls.length > 0" class="flex shrink-0 flex-col items-start gap-1">
           <div class="w-full rounded-xl bg-ui-900/90 px-2.5 py-2">
             <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-accent-hi">
               <span class="flex items-center justify-center">
