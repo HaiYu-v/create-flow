@@ -1,5 +1,6 @@
 import {
   Filter,
+  FolderSearch,
   GitBranch,
   GitFork,
   Globe,
@@ -120,6 +121,26 @@ export const INTEGRATION_NODE_DEFS = {
     widgets: [
       { key: 'repoDir', label: '仓库目录', kind: 'text', default: '', placeholder: '留空自动创建本地 Git 仓库' },
       { key: 'branch', label: '分支', kind: 'text', default: 'main' },
+    ],
+  },
+  'project-read': {
+    kind: 'project-read',
+    title: '项目阅读',
+    typeName: 'ProjectRead',
+    category: 'transform',
+    icon: FolderSearch,
+    description:
+      '基于 pi 只读源码工具（read / grep / find / ls），挂载到智能体工具口后可安全只读项目源码，并支持限定允许阅读的子目录与排除规则。',
+    width: 312,
+    inputs: [],
+    outputs: [
+      { id: 'TOOL', label: '工具', type: 'TOOL', placement: 'top' },
+    ],
+    widgets: [
+      { key: 'rootDir', label: '项目根目录', kind: 'text', default: '' },
+      { key: 'includePaths', label: '限定子目录', kind: 'text', default: '' },
+      { key: 'excludePatterns', label: '排除目录/文件', kind: 'text', default: 'node_modules, .git, dist, .env, .env.*' },
+      { key: 'enabledToolsJson', label: '启用工具', kind: 'text', default: JSON.stringify(['read', 'grep', 'find', 'ls']) },
     ],
   },
   'douyin-cli': {

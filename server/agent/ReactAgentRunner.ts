@@ -19,6 +19,7 @@ import { deliverChildReportToParent } from './helpers/chatHelper'
 import { updateGoalTreeNode } from './goalTaskTree'
 import { registerKnowledgeTools } from './tools/knowledgeTools'
 import { registerMediaTools } from './tools/mediaTools'
+import { registerProjectReadTools, type ProjectReadToolConfig } from './tools/projectReadTools'
 import { registerScriptTools } from './tools/scriptTools'
 import { registerWorkflowTools } from './tools/workflowTools'
 import {
@@ -161,6 +162,7 @@ export class ReactAgentRunner {
     usageNote?: string
     step: PlanStep
   }> = []
+  protected readonly projectReadTools: ProjectReadToolConfig[] = []
   protected readonly systemPromptTools: Array<{
     nodeId: string
     name: string
@@ -396,6 +398,22 @@ export class ReactAgentRunner {
               : 10,
           note: String(t.note ?? '').trim(),
         })
+      } else if (t.toolKind === 'project-read') {
+        const cfg = t.projectReadConfig
+        const rootDir = String(cfg?.rootDir ?? t.cwd ?? '').trim()
+        if (rootDir) {
+          this.projectReadTools.push({
+            nodeId: t.nodeId,
+            name: t.name,
+            rootDir,
+            includePaths: Array.isArray(cfg?.includePaths) ? cfg.includePaths : [],
+            excludePatterns: Array.isArray(cfg?.excludePatterns) ? cfg.excludePatterns : [],
+            enabledTools: Array.isArray(cfg?.enabledTools) && cfg.enabledTools.length > 0
+              ? cfg.enabledTools
+              : ['read', 'grep', 'find', 'ls'],
+            usageNote: t.usageNote?.trim() || undefined,
+          })
+        }
       } else if (t.toolKind === 'json-preview') {
         const rawCfg = String(t.visualConfig ?? '').trim()
         let cfgLocked = false
@@ -717,6 +735,7 @@ export class ReactAgentRunner {
     await registerScriptTools(host, tools)
     registerMediaTools(host, tools)
     registerWorkflowTools(host, tools)
+    registerProjectReadTools(this.projectReadTools, tools, (line) => this.pushLog(line))
 
     // 后台挂起工具（不阻塞下个工具的执行）与后台任务状态查询/等待
     tools.run_tool_background = tool({
@@ -1425,6 +1444,22 @@ export class ReactAgentRunner {
         sfx.usageNote ? `- **使用备注**：${sfx.usageNote}` : '',
         `- **生成音效**：\`generate_sfx({ preset: "whoosh"|"pop"|"chime"|"click"|"riser"|"success"|"impact"|"typing", durationSec?, volume?, outputFilename?, dataFlow?, batchTimestamp? })\``,
         `- **生成 BGM**：\`generate_bgm({ style: "lofi"|"tech"|"ambient"|"upbeat"|"cinematic"|"suspense", durationSec?, bpm?, volume?, fadeInSec?, fadeOutSec?, outputFilename?, dataFlow?, batchTimestamp? })\``,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const pr of this.projectReadTools) {
+      const enabledStr = pr.enabledTools.map((x) => `\`${x}\``).join('、')
+      const scopeStr =
+        pr.includePaths.length > 0
+          ? `仅限子目录：${pr.includePaths.join(', ')}`
+          : '整个项目根目录'
+      const details = [
+        `### 项目阅读（只读源码工具） · ${pr.name}`,
+        `- **项目根目录**：\`${pr.rootDir}\``,
+        `- **允许阅读范围**：${scopeStr}`,
+        pr.excludePatterns.length > 0 ? `- **排除路径**：${pr.excludePatterns.join(', ')}` : '',
+        `- **可用工具**：${enabledStr}（均为安全只读操作，不会修改源码）`,
+        pr.usageNote ? `- **使用备注**：${pr.usageNote}` : '',
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

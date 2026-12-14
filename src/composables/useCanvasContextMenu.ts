@@ -333,6 +333,7 @@ export function useCanvasContextMenu(opts: {
         'python-scripts',
         'shell-cli',
         'git-repo',
+        'project-read',
         'ego-skill',
         'web-search',
         'jev-judge',

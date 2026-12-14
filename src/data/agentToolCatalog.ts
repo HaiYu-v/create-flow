@@ -69,6 +69,15 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     label: '命令行',
     tools: [{ name: 'run_shell_command', label: '执行本机命令' }],
   },
+  'project-read': {
+    label: '项目阅读',
+    tools: [
+      { name: 'read', label: '读取文件内容' },
+      { name: 'grep', label: '搜索代码内容' },
+      { name: 'find', label: '按名查找文件' },
+      { name: 'ls', label: '列出目录结构' },
+    ],
+  },
   'web-search': {
     label: '联网搜索',
     tools: [

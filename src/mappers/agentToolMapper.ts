@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -377,6 +377,43 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           scriptsDir: String(src.data.widgets?.repoDir ?? ''),
           forwardedInputs: {},
           branch: String(src.data.widgets?.branch ?? 'main'),
+        } as AgentToolEntry)
+        continue
+      }
+
+      if (src.data.kind === 'project-read') {
+        const splitList = (raw: unknown): string[] =>
+          String(raw ?? '')
+            .split(/[\n,;，；]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        let enabledTools: Array<'read' | 'grep' | 'find' | 'ls'> = ['read', 'grep', 'find', 'ls']
+        try {
+          const parsed = JSON.parse(String(src.data.widgets?.enabledToolsJson ?? '[]')) as unknown
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            enabledTools = parsed.filter(
+              (x): x is 'read' | 'grep' | 'find' | 'ls' =>
+                x === 'read' || x === 'grep' || x === 'find' || x === 'ls',
+            )
+          }
+        } catch {
+          /* ignore */
+        }
+        entries.push({
+          toolKind: 'project-read',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true,
+          cwd: String(src.data.widgets?.rootDir ?? '').trim(),
+          projectReadConfig: {
+            rootDir: String(src.data.widgets?.rootDir ?? '').trim(),
+            includePaths: splitList(src.data.widgets?.includePaths),
+            excludePatterns: splitList(src.data.widgets?.excludePatterns),
+            enabledTools,
+          },
+          forwardedInputs: {},
         } as AgentToolEntry)
         continue
       }

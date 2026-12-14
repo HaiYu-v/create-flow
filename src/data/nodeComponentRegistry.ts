@@ -13,6 +13,7 @@ import DouyinCliNode from '@/nodes/integration/DouyinCliNode.vue'
 import EgoSkillNode from '@/nodes/ai/EgoSkillNode.vue'
 import FfmpegSkillNode from '@/nodes/media/FfmpegSkillNode.vue'
 import GitRepoNode from '@/nodes/integration/GitRepoNode.vue'
+import ProjectReadNode from '@/nodes/integration/ProjectReadNode.vue'
 import GroupNode from '@/nodes/core/GroupNode.vue'
 import ImageInputNode from '@/nodes/core/ImageInputNode.vue'
 import JevJudgeNode from '@/nodes/integration/JevJudgeNode.vue'
@@ -105,6 +106,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'agent-memory': markRaw(MemoryNode),
   'python-scripts': markRaw(PythonScriptsNode),
   'git-repo': markRaw(GitRepoNode),
+  'project-read': markRaw(ProjectReadNode),
   'douyin-cli': markRaw(DouyinCliNode),
   'shell-cli': markRaw(ShellCliNode),
   'web-search': markRaw(WebSearchNode),

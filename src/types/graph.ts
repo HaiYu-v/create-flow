@@ -78,6 +78,7 @@ export type BuiltinNodeKind =
   | 'tool-manager'
   | 'python-scripts'
   | 'git-repo'
+  | 'project-read'
   | 'douyin-cli'
   | 'shell-cli'
   | 'web-search'

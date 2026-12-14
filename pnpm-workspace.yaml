@@ -2,6 +2,7 @@ allowBuilds:
   '@google/genai': set this to true or false
   core-js: set this to true or false
   esbuild: true
+  koffi: set this to true or false
   msedge-tts: false
   protobufjs: set this to true or false
   vue-demi: true
