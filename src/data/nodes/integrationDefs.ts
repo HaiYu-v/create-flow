@@ -197,7 +197,7 @@ export const INTEGRATION_NODE_DEFS = {
     ],
     widgets: [
       { key: 'cliId', label: 'CLI', kind: 'text', default: '' },
-      { key: 'sessionMode', label: '会话模式', kind: 'select', default: 'new', options: ['new', 'continue', 'specific'] },
+      { key: 'sessionMode', label: '会话模式', kind: 'select', default: 'inherit', options: ['inherit', 'new', 'continue', 'specific'] },
       { key: 'sessionId', label: '指定会话', kind: 'text', default: '' },
       { key: 'cliConfigJson', label: 'CLI 配置', kind: 'textarea', rows: 2, default: '' },
       { key: 'message', label: '发送消息', kind: 'textarea', rows: 2, default: '' },

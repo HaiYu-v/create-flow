@@ -470,11 +470,11 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
 
       if (src.data.kind === 'cli-client') {
         const rawCfg = String(src.data.widgets?.cliConfigJson ?? '').trim()
-        const modeRaw = String(src.data.widgets?.sessionMode ?? 'new')
-        const sessionMode = modeRaw === 'continue' || modeRaw === 'specific' ? modeRaw : 'new'
+        const modeRaw = String(src.data.widgets?.sessionMode ?? 'inherit')
         const sessionId = String(src.data.widgets?.sessionId ?? '').trim()
         let finalCfgJson = rawCfg
-        if (rawCfg) {
+        if (rawCfg && modeRaw !== 'inherit') {
+          const sessionMode = modeRaw === 'continue' || modeRaw === 'specific' ? modeRaw : 'new'
           try {
             const parsed = JSON.parse(rawCfg) as Record<string, unknown>
             finalCfgJson = JSON.stringify({

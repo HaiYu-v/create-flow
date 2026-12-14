@@ -27,9 +27,13 @@ interface CliChatItem {
 interface CliOptionItem {
   value: string
   label: string
+  group: string
+  fromSettings: boolean
   cli: CliConfig
   available?: boolean
 }
+
+type NodeSessionMode = 'inherit' | CliSessionMode
 
 const props = defineProps<{
   id: string
@@ -52,26 +56,34 @@ const copiedId = ref<string | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 let abortCtrl: AbortController | null = null
 
+const CLI_TOOL_GROUP_LABELS: Record<CliToolId, string> = {
+  agy: 'Antigravity CLI',
+  codex: 'Codex CLI',
+  dsh: 'DSH CLI',
+  custom: '自定义 CLI',
+}
+
 const PRESET_TOOLS: Array<{ tool: CliToolId; label: string; command: string }> = [
   { tool: 'agy', label: 'Antigravity (agy)', command: 'agy' },
   { tool: 'codex', label: 'Codex (codex)', command: 'codex' },
   { tool: 'dsh', label: 'DSH (dsh)', command: 'dsh' },
 ]
 
-const SESSION_MODE_OPTIONS: Array<{ value: CliSessionMode; label: string }> = [
-  { value: 'new', label: '新建会话' },
-  { value: 'continue', label: '继续最近' },
-  { value: 'specific', label: '指定会话' },
-]
-
 const configuredOptions = computed<CliOptionItem[]>(() =>
   models.providers
     .filter((p) => p.protocol === 'local-cli' && p.cli)
-    .map((p) => ({
-      value: `provider:${p.id}`,
-      label: p.name || p.cli!.command || p.cli!.tool,
-      cli: { ...p.cli! },
-    })),
+    .map((p) => {
+      const cli = p.cli!
+      const baseName = p.name || cli.command || cli.tool
+      const modelSuffix = cli.model?.trim() ? ` · ${cli.model.trim()}` : ''
+      return {
+        value: `provider:${p.id}`,
+        label: `${baseName}${modelSuffix}`,
+        group: CLI_TOOL_GROUP_LABELS[cli.tool] || '本地 CLI',
+        fromSettings: true,
+        cli: { ...cli },
+      }
+    }),
 )
 
 const presetOptions = computed<CliOptionItem[]>(() =>
@@ -80,6 +92,8 @@ const presetOptions = computed<CliOptionItem[]>(() =>
     return {
       value: `preset:${preset.tool}`,
       label: hit?.available ? `${preset.label} · 已安装` : preset.label,
+      group: '未配置 · 本机检测',
+      fromSettings: false,
       available: hit?.available,
       cli: {
         tool: preset.tool,
@@ -101,16 +115,30 @@ const allOptions = computed<CliOptionItem[]>(() => [
 
 const selectGroups = computed(() => {
   const groups: Array<{ label: string; options: Array<{ label: string; value: string }> }> = []
-  if (configuredOptions.value.length > 0) {
-    groups.push({
-      label: '已配置 CLI',
-      options: configuredOptions.value.map((o) => ({ label: o.label, value: o.value })),
-    })
+  const byGroup = new Map<string, Array<{ label: string; value: string }>>()
+  for (const o of configuredOptions.value) {
+    const list = byGroup.get(o.group) ?? []
+    list.push({ label: o.label, value: o.value })
+    byGroup.set(o.group, list)
   }
-  groups.push({
-    label: '本机 CLI',
-    options: presetOptions.value.map((o) => ({ label: o.label, value: o.value })),
-  })
+  for (const [label, options] of byGroup.entries()) {
+    groups.push({ label: `${label}（模型设置）`, options })
+  }
+  if (configuredOptions.value.length === 0) {
+    groups.push({
+      label: '本机 CLI',
+      options: presetOptions.value.map((o) => ({ label: o.label, value: o.value })),
+    })
+  } else {
+    const configuredTools = new Set(configuredOptions.value.map((o) => o.cli.tool))
+    const unconfiguredPresets = presetOptions.value.filter((o) => !configuredTools.has(o.cli.tool))
+    if (unconfiguredPresets.length > 0) {
+      groups.push({
+        label: '本机其他 CLI',
+        options: unconfiguredPresets.map((o) => ({ label: o.label, value: o.value })),
+      })
+    }
+  }
   return groups
 })
 
@@ -121,11 +149,16 @@ const cliId = computed({
     graph.updateWidget(props.id, 'cliId', v)
     const found = allOptions.value.find((o) => o.value === v)
     if (found) {
-      if (v.startsWith('provider:')) {
-        graph.updateWidget(props.id, 'sessionMode', found.cli.sessionMode || 'new')
-        graph.updateWidget(props.id, 'sessionId', found.cli.sessionId || '')
-      } else if (prevTool && prevTool !== found.cli.tool) {
+      if (found.fromSettings) {
+        graph.updateWidget(props.id, 'sessionMode', 'inherit')
         graph.updateWidget(props.id, 'sessionId', '')
+      } else {
+        if (sessionMode.value === 'inherit') {
+          graph.updateWidget(props.id, 'sessionMode', 'new')
+        }
+        if (prevTool && prevTool !== found.cli.tool) {
+          graph.updateWidget(props.id, 'sessionId', '')
+        }
       }
       syncCliConfigWidget(v)
       if (found.cli.tool !== 'custom' && sessionMode.value === 'specific') {
@@ -135,12 +168,34 @@ const cliId = computed({
   },
 })
 
-const sessionMode = computed<CliSessionMode>({
+const sessionModeOptions = computed<Array<{ value: NodeSessionMode; label: string }>>(() => {
+  const opt = selectedOption.value
+  const base: Array<{ value: NodeSessionMode; label: string }> = [
+    { value: 'new', label: '新建会话' },
+    { value: 'continue', label: '继续最近' },
+    { value: 'specific', label: '指定会话' },
+  ]
+  if (opt?.fromSettings) {
+    const modeText =
+      opt.cli.sessionMode === 'continue'
+        ? '继续最近'
+        : opt.cli.sessionMode === 'specific'
+          ? '指定会话'
+          : '新建会话'
+    return [{ value: 'inherit', label: `沿用设置（${modeText}）` }, ...base]
+  }
+  return base
+})
+
+const sessionMode = computed<NodeSessionMode>({
   get: () => {
-    const raw = String(props.data.widgets.sessionMode ?? 'new')
+    const raw = String(props.data.widgets.sessionMode ?? 'inherit')
+    if (raw === 'inherit') {
+      return selectedOption.value?.fromSettings ? 'inherit' : 'new'
+    }
     return raw === 'continue' || raw === 'specific' ? raw : 'new'
   },
-  set: (v: CliSessionMode) => {
+  set: (v: NodeSessionMode) => {
     graph.updateWidget(props.id, 'sessionMode', v)
     syncCliConfigWidget(cliId.value)
     if (v === 'specific' && selectedOption.value && selectedOption.value.cli.tool !== 'custom') {
@@ -166,10 +221,14 @@ const selectedOption = computed<CliOptionItem | null>(() => {
 const effectiveCli = computed<CliConfig | null>(() => {
   const opt = selectedOption.value
   if (!opt) return null
+  if (sessionMode.value === 'inherit' && opt.fromSettings) {
+    return { ...opt.cli }
+  }
+  const mode: CliSessionMode = sessionMode.value === 'inherit' ? 'new' : sessionMode.value
   return {
     ...opt.cli,
-    sessionMode: sessionMode.value,
-    sessionId: sessionMode.value === 'specific' ? sessionId.value.trim() : '',
+    sessionMode: mode,
+    sessionId: mode === 'specific' ? sessionId.value.trim() : '',
   }
 })
 
@@ -225,15 +284,17 @@ function saveMessagesToWidget() {
 
 function syncCliConfigWidget(targetId: string) {
   const found = allOptions.value.find((o) => o.value === targetId)
-  if (found) {
-    const mode = sessionMode.value
-    const cfg: CliConfig = {
-      ...found.cli,
-      sessionMode: mode,
-      sessionId: mode === 'specific' ? sessionId.value.trim() : '',
-    }
-    graph.updateWidget(props.id, 'cliConfigJson', JSON.stringify(cfg))
-  }
+  if (!found) return
+  const mode = sessionMode.value
+  const cfg: CliConfig =
+    mode === 'inherit' && found.fromSettings
+      ? { ...found.cli }
+      : {
+          ...found.cli,
+          sessionMode: mode === 'inherit' ? 'new' : mode,
+          sessionId: mode === 'specific' ? sessionId.value.trim() : '',
+        }
+  graph.updateWidget(props.id, 'cliConfigJson', JSON.stringify(cfg))
 }
 
 function syncResponseToOutput(text: string) {
@@ -548,7 +609,7 @@ onBeforeUnmount(() => {
             size="small"
             class="shrink-0"
             :class="sessionMode === 'specific' ? 'w-[88px]' : 'flex-1'"
-            :options="SESSION_MODE_OPTIONS"
+            :options="sessionModeOptions"
             :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
           />
           <template v-if="sessionMode === 'specific'">
