@@ -570,9 +570,18 @@ function quickAdoptPreReview() {
       </div>
     </template>
 
-    <!-- 主体：上方评分项清单 + 下方智能体多轮对话面板 -->
+    <!-- 主体：上方智能体多轮对话面板 + 下方评分项清单 -->
     <template #default="{ model }">
       <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
+        <!-- 智能体多轮对话面板 -->
+        <AgentChatPanel
+          :node-id="id"
+          :node-title="data.title"
+          :data="data"
+          :model="model"
+          placeholder="直接向质量判断智能体对话、提问或测试评判…"
+        />
+
         <!-- 乐观操作撤销条（删除 / AI 覆盖后 6 秒内可一键撤销） -->
         <div
           v-if="undoBanner"
@@ -982,15 +991,6 @@ function quickAdoptPreReview() {
             </template>
           </span>
         </div>
-
-        <!-- 智能体多轮对话面板 -->
-        <AgentChatPanel
-          :node-id="id"
-          :node-title="data.title"
-          :data="data"
-          :model="model"
-          placeholder="直接向质量判断智能体对话、提问或测试评判…"
-        />
       </div>
     </template>
   </AgentNodeShell>
