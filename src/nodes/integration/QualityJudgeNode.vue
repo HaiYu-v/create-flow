@@ -787,7 +787,11 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
         </div>
 
         <!-- 树形评分项列表 -->
-        <div class="flex max-h-[290px] shrink-0 flex-col gap-1 overflow-y-auto" @wheel.stop>
+        <div
+          class="flex shrink-0 flex-col gap-1 overflow-y-auto"
+          :class="expandedId ? 'max-h-[560px]' : 'max-h-[290px]'"
+          @wheel.stop
+        >
           <div
             v-for="row in flatRows"
             :key="row.item.id"
