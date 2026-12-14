@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowDownUp,
   Box,
+  FileCode2,
   Film,
   Lock,
   Plus,
@@ -14,6 +15,7 @@ import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import ThreeCardThumb from '@/components/ThreeCardThumb.vue'
+import CodePreviewDialog from '@/components/CodePreviewDialog.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { cleanBaseUrl } from '@/services/http'
@@ -71,6 +73,24 @@ const workspace = ref<CardListWorkspaceData>(parseCardListData(props.data.widget
 const activeChapterId = ref<string>(workspace.value.chapters[0]?.id || 'ch-1')
 const compilingId = ref('')
 const compilingAll = ref(false)
+
+/* ---------- 卡片代码只读预览（弹窗内不可编辑，避免界面冗余） ---------- */
+const codePreviewOpen = ref(false)
+const codePreviewTitle = ref('卡片代码预览')
+const codePreviewSubtitle = ref('')
+const codePreviewCode = ref('')
+
+function openCardCodePreview(card: CardListItem) {
+  const code = (card.kind === 'web' ? card.motionCanvasCode : card.threeCode)?.trim()
+  if (!code) {
+    toast.push('info', '该卡片暂无代码')
+    return
+  }
+  codePreviewTitle.value = card.kind === 'web' ? 'Motion Canvas 代码预览' : 'Three.js 3D 代码预览'
+  codePreviewSubtitle.value = card.title || ''
+  codePreviewCode.value = code
+  codePreviewOpen.value = true
+}
 
 function isHtmlText(raw?: string): boolean {
   return Boolean(raw && /<[a-z][\s\S]*>/i.test(raw))
@@ -242,9 +262,11 @@ async function removeChapter(chId: string) {
     toast.push('error', '至少保留一个章节')
     return
   }
+  const ch = workspace.value.chapters.find((c) => c.id === chId)
+  if (!ch) return
   const ok = await confirm.ask({
-    title: '删除该章节？',
-    message: '删除后该章节下的卡片也会一并移除。',
+    title: '删除章节',
+    message: `确定删除章节「${ch.title || '未命名'}」？该章节下的卡片也会一并移除，且不可恢复。`,
     confirmLabel: '删除',
     danger: true,
   })
@@ -301,7 +323,16 @@ function toggleCardLock(cardId: string) {
   })
 }
 
-function removeCard(cardId: string) {
+async function removeCard(cardId: string) {
+  const card = workspace.value.cards.find((c) => c.id === cardId)
+  if (!card) return
+  const ok = await confirm.ask({
+    title: '删除卡片',
+    message: `确定删除卡片「${card.title || '未命名'}」？该操作不可恢复。`,
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
   persistWorkspace({
     ...workspace.value,
     cards: workspace.value.cards.filter((c) => c.id !== cardId),
@@ -466,6 +497,7 @@ async function compileAllWebCards() {
                 v-if="activeChapter && workspace.chapters.length > 1"
                 size="small"
                 type="text"
+                class="px-1"
                 danger
                 title="删除当前章节"
                 @click="removeChapter(activeChapter.id)"
@@ -479,6 +511,7 @@ async function compileAllWebCards() {
           <div v-if="activeChapter" class="flex items-center gap-2">
             <a-input
               size="small"
+              class="min-w-0 flex-1"
               :value="activeChapter.title"
               placeholder="当前章节标题"
               @change="(e: Event) => renameActiveChapter((e.target as HTMLInputElement).value)"
@@ -498,7 +531,7 @@ async function compileAllWebCards() {
                   <span class="text-[11px] font-medium text-ui-300">{{ box.label }}（{{ box.cards.length }}）</span>
                   <select
                     :value="box.columns"
-                    class="nodrag nopan field h-[20px] px-1 text-[9.5px] text-ui-300"
+                    class="nodrag nopan field h-[20px] w-[68px] shrink-0 px-1 text-[9.5px] text-ui-300"
                     title="设置该盒子在 3D 工作台中的列数"
                     @mousedown.stop
                     @change="(e) => setBoxColumns(box.position, Number((e.target as HTMLSelectElement).value))"
@@ -530,10 +563,10 @@ async function compileAllWebCards() {
               <div
                 v-for="card in box.cards"
                 :key="card.id"
-                class="flex flex-col gap-1.5 rounded-xl bg-[var(--overlay-soft)] p-1.5"
+                class="flex flex-col gap-1"
               >
                 <!-- 4:3 完整卡片实时渲染 -->
-                <div class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-xl bg-white p-2.5 text-slate-900 shadow-sm">
+                <div class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-lg bg-white p-2.5 text-slate-900">
                   <!-- 上区 -->
                   <div class="flex items-center overflow-hidden">
                     <div v-if="isHtmlText(card.title)" class="w-full text-[11px] leading-tight" v-html="card.title" />
@@ -574,19 +607,22 @@ async function compileAllWebCards() {
                 </div>
 
                 <!-- 卡片底部精简操作条 -->
-                <div class="flex items-center justify-between gap-1 px-1">
+                <div class="flex items-center justify-between gap-1">
                   <span class="rounded bg-black/30 px-1.5 py-0.5 text-[9.5px] text-ui-300">
                     {{ card.kind === 'web' ? 'Motion Canvas' : 'Three.js 3D' }}
                   </span>
                   <div class="flex shrink-0 items-center gap-0.5">
-                    <a-button size="small" type="text" :title="box.toggleTitle" @click="toggleCardPosition(card.id)">
+                    <a-button size="small" type="text" class="px-1" :title="box.toggleTitle" @click="toggleCardPosition(card.id)">
                       <ArrowDownUp :size="11" />
                     </a-button>
-                    <a-button size="small" type="text" :title="card.locked ? '解锁' : '锁定'" @click="toggleCardLock(card.id)">
+                    <a-button size="small" type="text" class="px-1" :title="card.locked ? '解锁' : '锁定'" @click="toggleCardLock(card.id)">
                       <Lock v-if="card.locked" :size="11" />
                       <Unlock v-else :size="11" />
                     </a-button>
-                    <a-button size="small" type="text" danger title="删除" @click="removeCard(card.id)">
+                    <a-button size="small" type="text" class="px-1" title="查看代码" @click="openCardCodePreview(card)">
+                      <FileCode2 :size="11" />
+                    </a-button>
+                    <a-button size="small" type="text" class="px-1" danger title="删除" @click="removeCard(card.id)">
                       <Trash2 :size="11" />
                     </a-button>
                   </div>
@@ -597,5 +633,13 @@ async function compileAllWebCards() {
         </div>
       </div>
     </template>
+
+    <!-- 卡片代码只读预览弹窗（全局仅需一个实例） -->
+    <CodePreviewDialog
+      v-model:open="codePreviewOpen"
+      :title="codePreviewTitle"
+      :subtitle="codePreviewSubtitle"
+      :code="codePreviewCode"
+    />
   </BaseNode>
 </template>
