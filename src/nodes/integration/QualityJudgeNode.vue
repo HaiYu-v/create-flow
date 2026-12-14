@@ -9,6 +9,7 @@ import {
   Code2,
   Eye,
   FolderPlus,
+  Layers,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -34,6 +35,10 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
+import {
+  QUALITY_JUDGE_PRESET_TEMPLATES,
+  type QualityJudgePresetTemplate,
+} from '@/data/qualityJudgeTemplates'
 import type { GraphNodeData } from '@/types/graph'
 import {
   appendChildInTree,
@@ -517,6 +522,17 @@ function ruleShortTag(row: FlatCriterionRow): string {
   return `${row.item.maxScore}分 ≥${row.item.minScore}`
 }
 
+function applyPresetTemplate(tpl: QualityJudgePresetTemplate) {
+  if (localCriteria.value.length > 0) {
+    pushUndoSnapshot(`已套用模板「${tpl.name}」`, localCriteria.value)
+  }
+  const cloned = JSON.parse(JSON.stringify(tpl.criteria)) as QualityCriterionItem[]
+  passThreshold.value = tpl.passThreshold
+  commitCriteria(cloned, true)
+  expandedId.value = null
+  toast.push('success', `已套用质检模板「${tpl.name}」`)
+}
+
 /* ---------- AI 一键生成评分项树（支持撤销） ---------- */
 async function handleAiGenerateCriteria(modelConfig: AiConfigModelPayload) {
   const prompt = aiPrompt.value.trim()
@@ -722,8 +738,40 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     :selected="selected"
     model-label="AI 评判与对话模型"
   >
-    <!-- 头部扩展：AI 一键生成评分项树 -->
+    <!-- 头部扩展：现成质检模板 + AI 一键生成评分项树 -->
     <template #header-actions-extra>
+      <a-dropdown :trigger="['click']">
+        <button
+          type="button"
+          class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          title="套用现成质检模板（含 UI 控件宽度像素检测）"
+          @click.stop
+        >
+          <Layers :size="12" />
+        </button>
+        <template #overlay>
+          <a-menu>
+            <a-menu-item
+              v-for="tpl in QUALITY_JUDGE_PRESET_TEMPLATES"
+              :key="tpl.id"
+              @click="applyPresetTemplate(tpl)"
+            >
+              <div class="flex flex-col gap-0.5 py-0.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[12px] font-medium">{{ tpl.name }}</span>
+                  <span class="rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] text-accent-hi">
+                    {{ tpl.tag }}
+                  </span>
+                </div>
+                <span class="max-w-[240px] truncate text-[10px] text-ui-400">
+                  {{ tpl.description }}
+                </span>
+              </div>
+            </a-menu-item>
+          </a-menu>
+        </template>
+      </a-dropdown>
+
       <NodeAiConfigButton
         v-model:open="aiOpen"
         v-model:prompt="aiPrompt"
