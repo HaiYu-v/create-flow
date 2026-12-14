@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -34,6 +34,8 @@ export interface AgentToolEntry {
   scripts?: string
   cwd?: string
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
+  cliConfigJson?: string
+  messagesJson?: string
   timeoutSec?: number
   note?: string
   fineScanMaxSec?: number
@@ -461,6 +463,37 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           shell,
           timeoutSec: Number.isFinite(rawTimeout) && rawTimeout >= 5 ? Math.round(rawTimeout) : 60,
           note: String(src.data.widgets?.note ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'cli-client') {
+        const rawCfg = String(src.data.widgets?.cliConfigJson ?? '').trim()
+        const modeRaw = String(src.data.widgets?.sessionMode ?? 'new')
+        const sessionMode = modeRaw === 'continue' || modeRaw === 'specific' ? modeRaw : 'new'
+        const sessionId = String(src.data.widgets?.sessionId ?? '').trim()
+        let finalCfgJson = rawCfg
+        if (rawCfg) {
+          try {
+            const parsed = JSON.parse(rawCfg) as Record<string, unknown>
+            finalCfgJson = JSON.stringify({
+              ...parsed,
+              sessionMode,
+              sessionId: sessionMode === 'specific' ? sessionId : '',
+            })
+          } catch {
+            /* keep raw */
+          }
+        }
+        entries.push({
+          toolKind: 'cli-client',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          cliConfigJson: finalCfgJson,
+          messagesJson: String(src.data.widgets?.messagesJson ?? '[]'),
           forwardedInputs: {},
         })
         continue

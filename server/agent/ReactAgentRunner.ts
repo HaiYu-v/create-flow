@@ -19,6 +19,7 @@ import { deliverChildReportToParent } from './helpers/chatHelper'
 import { updateGoalTreeNode } from './goalTaskTree'
 import { registerKnowledgeTools } from './tools/knowledgeTools'
 import { registerMediaTools } from './tools/mediaTools'
+import type { CliConfig } from '../../src/types/model'
 import { registerProjectReadTools, type ProjectReadToolConfig } from './tools/projectReadTools'
 import { registerScriptTools } from './tools/scriptTools'
 import { registerWorkflowTools } from './tools/workflowTools'
@@ -70,6 +71,13 @@ export class ReactAgentRunner {
     shell: 'auto' | 'powershell' | 'cmd' | 'bash'
     timeoutMs: number
     note: string
+  }> = []
+  protected readonly cliClientTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    cli: CliConfig
+    messages: Array<{ id: string; role: 'user' | 'assistant' | 'error'; text: string; cliLabel?: string; at: number }>
   }> = []
   protected readonly webSearchTools: Array<{
     nodeId: string
@@ -351,6 +359,59 @@ export class ReactAgentRunner {
           shell,
           timeoutMs: sec * 1000,
           note: String(t.note ?? '').trim(),
+        })
+      } else if (t.toolKind === 'cli-client') {
+        let cli: CliConfig | null = null
+        const rawCfg = String(t.cliConfigJson ?? '').trim()
+        if (rawCfg) {
+          try {
+            const parsed = JSON.parse(rawCfg) as Partial<CliConfig>
+            if (parsed && typeof parsed === 'object' && parsed.tool) {
+              cli = {
+                tool: parsed.tool,
+                command: parsed.command || (parsed.tool === 'custom' ? '' : parsed.tool),
+                model: parsed.model ?? '',
+                sessionMode: parsed.sessionMode || 'new',
+                sessionId: parsed.sessionId ?? '',
+                extraArgs: parsed.extraArgs ?? '',
+                cwd: parsed.cwd ?? '',
+              }
+            }
+          } catch {
+            /* ignore invalid cli config */
+          }
+        }
+        if (!cli) {
+          cli = {
+            tool: 'agy',
+            command: 'agy',
+            model: '',
+            sessionMode: 'new',
+            sessionId: '',
+            extraArgs: '',
+            cwd: '',
+          }
+        }
+        let messages: Array<{ id: string; role: 'user' | 'assistant' | 'error'; text: string; cliLabel?: string; at: number }> = []
+        if (typeof t.messagesJson === 'string' && t.messagesJson.trim()) {
+          try {
+            const parsed = JSON.parse(t.messagesJson) as unknown
+            if (Array.isArray(parsed)) {
+              messages = parsed.filter(
+                (m): m is { id: string; role: 'user' | 'assistant' | 'error'; text: string; cliLabel?: string; at: number } =>
+                  Boolean(m) && typeof m === 'object' && typeof (m as { text?: unknown }).text === 'string',
+              )
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        this.cliClientTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          cli,
+          messages,
         })
       } else if (t.toolKind === 'ego-skill') {
         const sec =
@@ -700,6 +761,7 @@ export class ReactAgentRunner {
       egoSkills: this.egoSkills,
       douyinTools: this.douyinTools,
       shellTools: this.shellTools,
+      cliClientTools: this.cliClientTools,
       webSearchTools: this.webSearchTools,
       jsonPreviewTools: this.jsonPreviewTools,
       materialListTools: this.materialListTools,
@@ -1303,6 +1365,20 @@ export class ReactAgentRunner {
       ]
       if (s.usageNote) parts.push(`- **使用备注**：${s.usageNote}`)
       if (s.note) parts.push(`- **补充说明**：${s.note}`)
+      lines.push(parts.join('\n'))
+    }
+    for (const c of this.cliClientTools) {
+      const sessionHint =
+        c.cli.sessionMode === 'specific' && c.cli.sessionId
+          ? `指定会话 ${c.cli.sessionId.slice(0, 8)}`
+          : c.cli.sessionMode === 'continue'
+            ? '继续最近会话'
+            : '新建会话'
+      const parts = [
+        `### Cli端 · ${c.name}`,
+        `- **调用**：\`send_cli_message({ message, toolName?, sessionMode?, sessionId? })\`，向本地 CLI（\`${c.cli.command || c.cli.tool}\`，${sessionHint}）发送消息并等待接收其返回值。`,
+      ]
+      if (c.usageNote) parts.push(`- **使用备注**：${c.usageNote}`)
       lines.push(parts.join('\n'))
     }
     for (const e of this.egoSkills) {

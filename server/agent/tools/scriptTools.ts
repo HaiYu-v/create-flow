@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { runCliPrompt } from '../../runners/cliRunner'
 import { getDouyinStatus, runDouyinReadCommand } from '../../runners/douyinCliRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from '../../runners/egoBrowserRunner'
 import { runShellCommand } from '../../runners/shellCliRunner'
@@ -278,6 +279,81 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         })
         host.updateLastLog(`[命令行] ${label} (${res.ok ? '成功' : `失败 exit=${res.exitCode ?? 'err'}`})`)
         return res
+      },
+    })
+  }
+
+  // 2.4c CLI Client tool (send message to local CLI and receive reply)
+  if (host.cliClientTools.length > 0) {
+    const resolveCliTarget = (toolName?: string) =>
+      (toolName ? host.cliClientTools.find((c) => c.name === toolName) : undefined) ??
+      host.cliClientTools[0]
+
+    tools.send_cli_message = tool({
+      description:
+        '向已连接的「Cli端」本地 CLI（如 agy / codex / dsh / 自定义 CLI）发送消息并接收返回值。默认使用节点上选择的 CLI 与会话，也可按需指定 sessionMode / sessionId。',
+      inputSchema: z.object({
+        message: z.string().min(1).describe('要发送给 CLI 的消息内容'),
+        toolName: z.string().optional().describe('Cli端节点名称；仅连接 1 个时可省略'),
+        sessionMode: z
+          .enum(['new', 'continue', 'specific'])
+          .optional()
+          .describe('可选：覆盖会话模式（new=新建会话，continue=继续最近，specific=指定会话）'),
+        sessionId: z.string().optional().describe('可选：sessionMode=specific 时的会话 ID'),
+      }),
+      execute: async ({ message, toolName, sessionMode, sessionId }) => {
+        const target = resolveCliTarget(toolName)
+        const cli = {
+          ...target.cli,
+          ...(sessionMode ? { sessionMode } : {}),
+          ...(sessionId !== undefined ? { sessionId } : {}),
+        }
+        const label = cli.command || cli.tool
+        host.pushLog(`[Cli端 · ${target.name}] 向 ${label} 发送消息…`)
+
+        target.messages.push({
+          id: `u-${Date.now()}`,
+          role: 'user',
+          text: message,
+          at: Date.now(),
+        })
+        host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
+
+        try {
+          const res = await runCliPrompt({ cli, prompt: message })
+          target.messages.push({
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: res.text,
+            cliLabel: res.commandLabel,
+            at: Date.now(),
+          })
+          host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
+          host.emitWidgetSync(target.nodeId, 'lastResponse', res.text)
+          host.updateLastLog(`[Cli端 · ${target.name}] 收到 ${res.commandLabel} 返回（${res.text.length} 字）`)
+          return {
+            ok: true,
+            nodeName: target.name,
+            cli: res.commandLabel,
+            reply: res.text,
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err)
+          target.messages.push({
+            id: `e-${Date.now()}`,
+            role: 'error',
+            text: errMsg,
+            at: Date.now(),
+          })
+          host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
+          host.updateLastLog(`[Cli端 · ${target.name}] 调用失败：${errMsg.slice(0, 80)}`)
+          return {
+            ok: false,
+            nodeName: target.name,
+            cli: label,
+            error: errMsg,
+          }
+        }
       },
     })
   }

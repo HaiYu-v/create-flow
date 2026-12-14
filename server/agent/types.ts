@@ -1,3 +1,4 @@
+import type { CliConfig } from '../../src/types/model'
 import type { PlanStep } from '../../src/types/plan'
 import type { PiModelBundle } from './piRuntime'
 import type { EmbedConfig } from '../storage/vectorStore'
@@ -368,7 +369,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -397,6 +398,8 @@ export interface AgentToolRecord {
   scripts?: string
   cwd?: string
   shell?: 'auto' | 'powershell' | 'cmd' | 'bash'
+  cliConfigJson?: string
+  messagesJson?: string
   timeoutSec?: number
   note?: string
   fineScanMaxSec?: number
@@ -635,6 +638,13 @@ export interface AgentToolHost {
     shell: 'auto' | 'powershell' | 'cmd' | 'bash'
     timeoutMs: number
     note: string
+  }>
+  readonly cliClientTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    cli: CliConfig
+    messages: Array<{ id: string; role: 'user' | 'assistant' | 'error'; text: string; cliLabel?: string; at: number }>
   }>
   readonly webSearchTools: Array<{
     nodeId: string

@@ -69,6 +69,10 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     label: '命令行',
     tools: [{ name: 'run_shell_command', label: '执行本机命令' }],
   },
+  'cli-client': {
+    label: 'Cli端',
+    tools: [{ name: 'send_cli_message', label: '向 CLI 发送消息并接收返回' }],
+  },
   'project-read': {
     label: '项目阅读',
     tools: [

@@ -186,16 +186,19 @@ export const INTEGRATION_NODE_DEFS = {
     typeName: 'CliClient',
     category: 'transform',
     icon: Terminal,
-    description: '选择本地 CLI，发送消息并接收返回值。',
+    description: '选择本地 CLI 与会话，发送消息并接收返回值；也可连入智能体工具口供智能体收发消息。',
     width: 360,
     inputs: [
       { id: 'message', label: '消息', type: 'TEXT', optional: true },
     ],
     outputs: [
+      { id: 'CLI_TOOL', label: 'CLI 工具', type: 'TOOL', placement: 'top' },
       { id: 'TEXT', label: '返回值', type: 'TEXT' },
     ],
     widgets: [
       { key: 'cliId', label: 'CLI', kind: 'text', default: '' },
+      { key: 'sessionMode', label: '会话模式', kind: 'select', default: 'new', options: ['new', 'continue', 'specific'] },
+      { key: 'sessionId', label: '指定会话', kind: 'text', default: '' },
       { key: 'cliConfigJson', label: 'CLI 配置', kind: 'textarea', rows: 2, default: '' },
       { key: 'message', label: '发送消息', kind: 'textarea', rows: 2, default: '' },
       { key: 'messagesJson', label: '消息记录', kind: 'textarea', rows: 2, default: '[]' },

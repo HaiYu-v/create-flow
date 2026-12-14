@@ -103,6 +103,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'tool-manager') return '工具管理'
   if (kind === 'python-scripts') return 'Python'
   if (kind === 'shell-cli') return '命令行'
+  if (kind === 'cli-client') return 'Cli端'
   if (kind === 'web-search') return '联网'
   if (kind === 'ego-skill') return 'Ego'
   if (kind === 'json-preview') return 'JSON 预览'
@@ -167,7 +168,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <Volume2 v-else-if="t.kind === 'text-to-audio' || t.kind === 'sfx-skill'" :size="9" />
                   <BookOpen v-else-if="t.kind === 'agent-memory'" :size="9" />
                   <ScrollText v-else-if="t.kind === 'system-prompt'" :size="9" />
-                  <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli'" :size="9" />
+                  <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli' || t.kind === 'cli-client'" :size="9" />
                   <Globe v-else-if="t.kind === 'ego-skill' || t.kind === 'web-search'" :size="9" />
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
