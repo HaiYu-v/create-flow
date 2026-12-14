@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../../src/types/model'
 import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import { resolveEnvCredentials } from '../storage/credentials'
 
 export interface DetectedCli {
   tool: CliToolId
@@ -884,6 +885,7 @@ export async function runCliPrompt(options: {
     }
     const child = spawn(resolvedCommand, args, {
       cwd: cli.cwd?.trim() || defaultCwd,
+      env: { ...resolveEnvCredentials(), ...process.env },
       shell: useShell,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

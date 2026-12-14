@@ -93,3 +93,17 @@ export function resolveCredential(ref?: string): string | undefined {
   const envVal = process.env[key]?.trim()
   return envVal || undefined
 }
+
+/** 返回凭据库中所有符合环境变量命名规范的键值（供本地 CLI 如 dsh/codex 继承） */
+export function resolveEnvCredentials(): Record<string, string> {
+  const map = readAll()
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(map)) {
+    const key = k.trim()
+    const val = typeof v === 'string' ? v.trim() : ''
+    if (key && val && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      out[key] = val
+    }
+  }
+  return out
+}

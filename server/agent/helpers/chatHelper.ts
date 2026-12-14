@@ -842,7 +842,10 @@ async function executeChatAgentTurnInner(
 
   const cfg = getApiConfig(syntheticStep)
   if (!cfg) {
-    throw new Error('所选模型未配置 API Key，请先在「设置 → 密钥」中配置')
+    const detail = mc.apiKeyEnv
+      ? `密钥「${mc.apiKeyEnv}」未配置，请先在「设置 → 密钥」中配置`
+      : `未找到模型「${mc.model}」所属服务商，请在该节点下拉框重新选择可用模型`
+    throw new Error(`所选模型「${mc.model}」无法调用：${detail}`)
   }
 
   const runId = `chat-${Date.now().toString(36)}`
@@ -1158,7 +1161,12 @@ export async function runCompactChatHistory(req: CompactChatRequest) {
     },
   }
   const cfg = getApiConfig(syntheticStep)
-  if (!cfg) throw new Error('所选模型未配置 API Key，请先在「设置 → 密钥」中配置')
+  if (!cfg) {
+    const detail = mc.apiKeyEnv
+      ? `密钥「${mc.apiKeyEnv}」未配置，请先在「设置 → 密钥」中配置`
+      : `未找到模型「${mc.model}」所属服务商，请在该节点下拉框重新选择可用模型`
+    throw new Error(`所选模型「${mc.model}」无法调用：${detail}`)
+  }
   const model = buildLanguageModel(
     cfg,
     mc.model,
