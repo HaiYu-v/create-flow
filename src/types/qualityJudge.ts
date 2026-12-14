@@ -39,7 +39,7 @@ export interface FlatCriterionRow {
   pathLabels: string[]
 }
 
-/** 将评分项树展平为可视化/遍历列表（保留缩进深度与生效判断方式） */
+/** 将两层评分项树展平为可视化列表：严格限制最多 2 层，第二层强制继承第一层的判断方式 */
 export function flattenCriteriaTree(
   nodes: QualityCriterionItem[],
   depth = 0,
@@ -50,9 +50,10 @@ export function flattenCriteriaTree(
 ): FlatCriterionRow[] {
   const out: FlatCriterionRow[] = []
   for (const node of nodes) {
-    const isGroup = Array.isArray(node.children) && node.children.length > 0
+    const canHaveChildren = depth === 0
+    const isGroup = canHaveChildren && Array.isArray(node.children) && node.children.length > 0
     const effectiveEvaluator: CriterionEvaluator =
-      parentEvaluator && node.inheritEvaluator !== false ? parentEvaluator : node.evaluator
+      depth > 0 && parentEvaluator ? parentEvaluator : node.evaluator
     const pathLabels = [...parentPath, node.label]
     out.push({
       item: node,
@@ -67,7 +68,7 @@ export function flattenCriteriaTree(
       out.push(
         ...flattenCriteriaTree(
           node.children!,
-          depth + 1,
+          1,
           node.id,
           effectiveEvaluator,
           pathLabels,

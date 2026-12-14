@@ -322,41 +322,35 @@ function parseCriteriaItems(step: ExecutorContext['step']): QualityCriterion[] {
   return []
 }
 
-/** 递归收集所有叶子评分项（自动处理继承父节点判断方式、Jev 模型与完整路径名） */
-function collectResolvedLeaves(
-  nodes: QualityCriterion[],
-  parentEvaluator: CriterionEvaluator | null = null,
-  parentJevModel = '',
-  parentId: string | null = null,
-  parentInstructions = '',
-  parentPath: string[] = [],
-): ResolvedLeaf[] {
+/** 收集两层树中的所有叶子评分项：严格仅由第一层决定谁来判（evaluator / jevModel / aiPreReview） */
+function collectResolvedLeaves(nodes: QualityCriterion[]): ResolvedLeaf[] {
   const out: ResolvedLeaf[] = []
-  for (const node of nodes) {
-    const effectiveEvaluator: CriterionEvaluator =
-      parentEvaluator && node.inheritEvaluator !== false ? parentEvaluator : node.evaluator
-    const effectiveJevModel = node.jevModel || parentJevModel
-    const nextPath = [...parentPath, node.label]
-    if (node.children && node.children.length > 0) {
-      const mergedInstr = [parentInstructions, node.instructions].filter(Boolean).join('；')
-      out.push(
-        ...collectResolvedLeaves(
-          node.children,
-          effectiveEvaluator,
-          effectiveJevModel,
-          node.id,
-          mergedInstr,
-          nextPath,
-        ),
-      )
+  for (const top of nodes) {
+    const groupEvaluator = top.evaluator
+    const groupJevModel = top.jevModel || ''
+    if (top.children && top.children.length > 0) {
+      for (const child of top.children) {
+        out.push({
+          criterion: {
+            ...child,
+            evaluator: groupEvaluator,
+            aiPreReview: top.aiPreReview !== false,
+          },
+          effectiveEvaluator: groupEvaluator,
+          effectiveJevModel: groupJevModel,
+          parentId: top.id,
+          parentInstructions: top.instructions,
+          pathLabel: `${top.label} / ${child.label}`,
+        })
+      }
     } else {
       out.push({
-        criterion: node,
-        effectiveEvaluator,
-        effectiveJevModel,
-        parentId,
-        parentInstructions,
-        pathLabel: nextPath.join(' / '),
+        criterion: top,
+        effectiveEvaluator: groupEvaluator,
+        effectiveJevModel: groupJevModel,
+        parentId: null,
+        parentInstructions: '',
+        pathLabel: top.label,
       })
     }
   }

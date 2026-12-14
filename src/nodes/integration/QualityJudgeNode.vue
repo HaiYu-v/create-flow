@@ -689,21 +689,16 @@ function quickAdoptPreReview() {
                 <ChevronDown v-else :size="11" />
               </button>
 
-              <!-- 谁来判下拉徽章（支持父组一次多维评判、子项默认跟随父组或单独指定） -->
-              <a-dropdown :trigger="['click']">
+              <!-- 仅第一层显示「谁来判」下拉徽章；第二层完全跟随第一层，不再重复显示 -->
+              <a-dropdown v-if="row.depth === 0" :trigger="['click']">
                 <button
                   type="button"
                   class="flex shrink-0 items-center justify-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition hover:opacity-85"
-                  :class="[
-                    evaluatorMeta(row.effectiveEvaluator).cls,
-                    row.parentEvaluator && row.item.inheritEvaluator !== false ? 'opacity-75' : '',
-                  ]"
+                  :class="evaluatorMeta(row.effectiveEvaluator).cls"
                   :title="
-                    row.parentEvaluator && row.item.inheritEvaluator !== false
-                      ? `跟随父组（${evaluatorMeta(row.effectiveEvaluator).label} 一次评完），点击可独立修改`
-                      : row.isGroup
-                        ? `本组下继承的子项将由 ${evaluatorMeta(row.effectiveEvaluator).label} 一次批量评完`
-                        : '点击选择由谁来判'
+                    row.isGroup
+                      ? `本组下所有子项将由 ${evaluatorMeta(row.effectiveEvaluator).label} 一次批量评完`
+                      : '点击选择由谁来判'
                   "
                   @click.stop
                 >
@@ -716,17 +711,6 @@ function quickAdoptPreReview() {
                 <template #overlay>
                   <a-menu>
                     <a-menu-item
-                      v-if="row.parentEvaluator"
-                      key="inherit"
-                      @click="selectEvaluator(row, 'inherit')"
-                    >
-                      <div class="flex items-center justify-between gap-3">
-                        <span>跟随父组（{{ evaluatorMeta(row.parentEvaluator).label }}）</span>
-                        <Check v-if="row.item.inheritEvaluator !== false" :size="12" class="text-accent-hi" />
-                      </div>
-                    </a-menu-item>
-                    <a-menu-divider v-if="row.parentEvaluator" />
-                    <a-menu-item
                       v-for="opt in EVALUATOR_ITEMS"
                       :key="opt.value"
                       @click="selectEvaluator(row, opt.value)"
@@ -734,7 +718,7 @@ function quickAdoptPreReview() {
                       <div class="flex items-center justify-between gap-3">
                         <span>{{ opt.label }}</span>
                         <Check
-                          v-if="(!row.parentEvaluator || row.item.inheritEvaluator === false) && row.item.evaluator === opt.value"
+                          v-if="row.item.evaluator === opt.value"
                           :size="12"
                           class="text-accent-hi"
                         />
@@ -743,6 +727,10 @@ function quickAdoptPreReview() {
                   </a-menu>
                 </template>
               </a-dropdown>
+              <span
+                v-else
+                class="size-1.5 shrink-0 rounded-full bg-ui-500/70"
+              />
 
               <!-- 名称 -->
               <span
@@ -776,11 +764,12 @@ function quickAdoptPreReview() {
                 {{ ruleShortTag(row) }}
               </span>
 
-              <!-- 添加子项按钮（一键向下建树，零弹窗） -->
+              <!-- 仅第一层允许添加子项（严格两层结构） -->
               <button
+                v-if="row.depth === 0"
                 type="button"
                 class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 opacity-65 transition hover:bg-accent/15 hover:text-accent-hi hover:opacity-100"
-                title="在此项下添加子评分项"
+                title="添加子评分项"
                 @click.stop="addChildCriterion(row)"
               >
                 <FolderPlus :size="12" />
@@ -810,8 +799,8 @@ function quickAdoptPreReview() {
                 @update:value="(v: string) => patchCriterion(row.item.id, { label: v })"
               />
 
-              <!-- 谁来判 -->
-              <div class="flex items-center gap-2">
+              <!-- 仅第一层可配置「谁来判」 -->
+              <div v-if="row.depth === 0" class="flex items-center gap-2">
                 <span class="w-[38px] shrink-0 text-[10px] text-ui-400">谁来判</span>
                 <a-segmented
                   :value="row.effectiveEvaluator"
@@ -823,16 +812,29 @@ function quickAdoptPreReview() {
                 />
               </div>
 
+              <!-- 第一层人工分组的 AI 预审开关 -->
+              <div
+                v-if="row.depth === 0 && row.effectiveEvaluator === 'human'"
+                class="flex items-center justify-between rounded-md bg-amber-500/10 px-2 py-1 text-[10px] text-amber-300"
+              >
+                <span>人工审核前先由 AI 生成预审建议</span>
+                <a-switch
+                  :checked="row.item.aiPreReview !== false"
+                  size="small"
+                  @update:checked="(v: boolean) => patchCriterion(row.item.id, { aiPreReview: Boolean(v) }, true)"
+                />
+              </div>
+
               <!-- 分组节点提示：同组 Jev / AI 一次评完 -->
               <div
                 v-if="row.isGroup && (row.effectiveEvaluator === 'jev' || row.effectiveEvaluator === 'agent')"
                 class="rounded-md bg-accent/10 px-2 py-1 text-[10px] text-ui-300"
               >
-                本组下继承方式的 {{ row.item.children?.length ?? 0 }} 个子项将由
+                本组下 {{ row.item.children?.length ?? 0 }} 个子项将由
                 <strong>{{ evaluatorMeta(row.effectiveEvaluator).label }}</strong> 一次批量评完
               </div>
 
-              <!-- 叶子专属：怎么判 + 人工 AI 预审 -->
+              <!-- 叶子专属：怎么判（打分 / 选项） -->
               <div v-if="!row.isGroup" class="flex items-center gap-2">
                 <span class="w-[38px] shrink-0 text-[10px] text-ui-400">怎么判</span>
                 <a-segmented
@@ -842,17 +844,6 @@ function quickAdoptPreReview() {
                   class="shrink-0"
                   @update:value="(v: 'score' | 'choice') => patchCriterion(row.item.id, { judgeType: v }, true)"
                 />
-                <label
-                  v-if="row.effectiveEvaluator === 'human'"
-                  class="ml-auto flex cursor-pointer items-center gap-1 text-[10px] text-amber-300"
-                >
-                  <span>AI 预审</span>
-                  <a-switch
-                    :checked="row.item.aiPreReview !== false"
-                    size="small"
-                    @update:checked="(v: boolean) => patchCriterion(row.item.id, { aiPreReview: Boolean(v) }, true)"
-                  />
-                </label>
               </div>
 
               <!-- 评判标准说明 -->
@@ -864,16 +855,16 @@ function quickAdoptPreReview() {
                 @update:value="(v: string) => patchCriterion(row.item.id, { instructions: v })"
               />
 
-              <!-- Python 脚本框（Py 叶子或 Py 分组统一脚本） -->
+              <!-- Python 脚本框（仅第一层选 Py 时编辑） -->
               <a-textarea
-                v-if="row.effectiveEvaluator === 'python'"
+                v-if="row.depth === 0 && row.effectiveEvaluator === 'python'"
                 :value="row.item.pythonCode || ''"
                 :rows="4"
                 size="small"
                 class="mono text-[10px]"
                 :placeholder="
                   row.isGroup
-                    ? '分组统一 Python 脚本（可选）：一次输出本组所有子项结果'
+                    ? '分组统一 Python 脚本：stdin 读 {items, criteria}，一次输出本组所有子项结果'
                     : 'stdin 读 JSON {items, criterion}，stdout 输出 {results: [...]}'
                 "
                 @update:value="(v: string) => patchCriterion(row.item.id, { pythonCode: v })"
@@ -988,7 +979,7 @@ function quickAdoptPreReview() {
                     </label>
                   </div>
 
-                  <div v-if="row.effectiveEvaluator === 'jev'" class="flex items-center gap-2 text-[10.5px]">
+                  <div v-if="row.depth === 0 && row.effectiveEvaluator === 'jev'" class="flex items-center gap-2 text-[10.5px]">
                     <span class="shrink-0 text-ui-400">Jev 模型</span>
                     <a-select
                       :value="row.item.jevModel || ''"
