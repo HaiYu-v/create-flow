@@ -823,28 +823,8 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     :selected="selected"
     model-label="AI 评判与对话模型"
   >
-    <!-- 头部扩展：锁定评分项 + 现成质检模板 + AI 一键生成评分项树 -->
+    <!-- 头部扩展：现成质检模板 + AI 一键生成评分项树 -->
     <template #header-actions-extra>
-      <!-- 锁定后不再向智能体提供修改评分项的工具 -->
-      <button
-        type="button"
-        class="flex size-5 items-center justify-center rounded-md transition"
-        :class="
-          criteriaLocked
-            ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
-            : 'text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-        "
-        :title="
-          criteriaLocked
-            ? '评分项已锁定（智能体不可修改，点击解锁）'
-            : '锁定评分项（锁定后智能体无法修改评分项）'
-        "
-        @click.stop="toggleCriteriaLocked"
-      >
-        <Lock v-if="criteriaLocked" :size="11.5" />
-        <Unlock v-else :size="11.5" />
-      </button>
-
       <a-dropdown :trigger="['click']">
         <button
           type="button"
@@ -1357,14 +1337,36 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           </div>
         </div>
 
-        <!-- 底部操作行：新增顶层评分项 + 保存为模板 + 综合判定规则 -->
+        <!-- 底部操作行：锁定评分项 + 新增顶层评分项 + 保存为模板 + 综合判定规则 -->
         <div class="flex shrink-0 items-center justify-between gap-1.5 pt-0.5">
-          <a-button size="small" type="dashed" class="shrink-0" @click="addTopCriterion">
-            <template #icon>
-              <span class="inline-flex items-center justify-center"><Plus :size="11" /></span>
-            </template>
-            添加评分项 ({{ leafRows.length }})
-          </a-button>
+          <div class="flex shrink-0 items-center gap-1">
+            <!-- 锁定后不再向智能体提供修改评分项的工具 -->
+            <button
+              type="button"
+              class="flex size-6 shrink-0 items-center justify-center rounded-md transition"
+              :class="
+                criteriaLocked
+                  ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
+                  : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+              "
+              :title="
+                criteriaLocked
+                  ? '评分项已锁定（智能体不可修改，点击解锁）'
+                  : '锁定评分项（锁定后智能体无法修改评分项）'
+              "
+              @click.stop="toggleCriteriaLocked"
+            >
+              <Lock v-if="criteriaLocked" :size="12" />
+              <Unlock v-else :size="12" />
+            </button>
+
+            <a-button size="small" type="dashed" class="shrink-0" @click="addTopCriterion">
+              <template #icon>
+                <span class="inline-flex items-center justify-center"><Plus :size="11" /></span>
+              </template>
+              添加评分项 ({{ leafRows.length }})
+            </a-button>
+          </div>
 
           <div class="flex shrink-0 items-center gap-1.5">
             <!-- 必过左边：保存为模板按钮 -->
