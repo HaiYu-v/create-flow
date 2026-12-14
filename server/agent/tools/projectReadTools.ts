@@ -204,8 +204,12 @@ export function registerProjectReadTools(
       piToolInstance: { description: string; parameters: unknown; execute: Function },
     ) => {
       const toolName = `${prefix}${kind}`
+      const readHint =
+        kind === 'read'
+          ? '\n[读取建议] 单次默认支持最多 2000 行 / 50KB；常规源码文件请直接不传 limit 一次性读完，不要每次只传 60~100 行反复分页调用。'
+          : ''
       tools[toolName] = {
-        description: `${piToolInstance.description}\n[项目阅读限制 · ${cfg.name}] ${scopeDesc}`,
+        description: `${piToolInstance.description}\n[项目阅读限制 · ${cfg.name}] ${scopeDesc}${readHint}`,
         jsonSchema: piToolInstance.parameters as Record<string, unknown>,
         execute: async (input: Record<string, unknown>) => {
           const rawPath = typeof input?.path === 'string' ? input.path : undefined
