@@ -307,30 +307,6 @@ function getCardLevel3Actions(card: SchemaCardSummary): {
   return { moveAndModeActions, fullAnimAction }
 }
 
-const globalPaletteItems = computed<PaletteDragItem[]>(() => {
-  const fps = timeline.value.fps || 30
-  return [
-    {
-      actionType: 'camera',
-      targetCellId: 'overview',
-      label: '放大(200%)',
-      targetTrackKind: 'camera',
-      durationMs: frameToMs(fps, fps),
-      presetUserScale: 2.0,
-      inheritTarget: true,
-    },
-    {
-      actionType: 'camera',
-      targetCellId: 'overview',
-      label: '回正(100%)',
-      targetTrackKind: 'camera',
-      durationMs: frameToMs(fps, fps),
-      presetUserScale: 1.0,
-      presetTiltX: 28,
-    },
-  ]
-})
-
 function dropPaletteItemIntoTrack(item: PaletteDragItem, trackId: string, desiredStartMs: number) {
   if (isTrackLocked(trackId)) {
     toast.push('info', '该轨道已锁定')
@@ -2147,21 +2123,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             <div class="flex items-center justify-between text-[10.5px] font-semibold text-ui-300">
               <span>动效树（拖入轨道）</span>
               <span class="text-[9.5px] font-normal text-ui-500">{{ schemaCards.length }} 卡</span>
-            </div>
-
-            <!-- 场景快捷动作：放大(200%) / 回正(100%) -->
-            <div class="flex flex-wrap items-center gap-1">
-              <span class="text-[10px] font-medium text-ui-400">场景:</span>
-              <div
-                v-for="item in globalPaletteItems"
-                :key="`${item.actionType}-${item.targetCellId}-${item.label}`"
-                class="flex cursor-grab items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium text-white shadow-sm transition active:cursor-grabbing"
-                :class="ACTION_META[item.actionType].bg"
-                title="拖到下方镜头轨，或单击直接添加到播放头位置"
-                @pointerdown="(e) => startPaletteDrag(e, item)"
-              >
-                <span>{{ item.label }}</span>
-              </div>
             </div>
 
             <div v-if="schemaSectionTree.length === 0" class="py-6 text-center text-[10.5px] text-ui-500">
