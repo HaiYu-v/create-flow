@@ -845,7 +845,9 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   // 1. 执行所有 Python 评分项
   const pythonCriteria = criteria.filter((c) => c.evaluator === 'python')
-  for (const c of pythonCriteria) {
+  for (let i = 0; i < pythonCriteria.length; i += 1) {
+    const c = pythonCriteria[i]
+    ctx.onStreamText?.(`正在执行 Python 脚本项：${c.label} (${i + 1}/${pythonCriteria.length})…`)
     const pyMap = await runPythonCriterion(c, items, timeoutSec, step.id)
     for (const [idx, v] of pyMap.entries()) {
       verdictStore.set(`${idx}::${c.id}`, v)
@@ -854,7 +856,9 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   // 2. 执行所有 Jev 评分项
   const jevCriteria = criteria.filter((c) => c.evaluator === 'jev')
-  for (const c of jevCriteria) {
+  for (let i = 0; i < jevCriteria.length; i += 1) {
+    const c = jevCriteria[i]
+    ctx.onStreamText?.(`正在执行 Jev 模型项：${c.label} (${i + 1}/${jevCriteria.length})…`)
     const jevMap = await runJevCriterion(step, c, records, concurrency)
     for (const [idx, v] of jevMap.entries()) {
       verdictStore.set(`${idx}::${c.id}`, v)
@@ -866,6 +870,9 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     (c) => c.evaluator === 'agent' || (c.evaluator === 'human' && c.aiPreReview !== false),
   )
   if (agentAndPreReviewCriteria.length > 0) {
+    ctx.onStreamText?.(
+      `正在由智能体评判 ${agentAndPreReviewCriteria.length} 个评分项（${agentAndPreReviewCriteria.map((c) => c.label).join('、')}）…`,
+    )
     const aiMap = await runAgentCriteriaBatch(ctx, agentAndPreReviewCriteria, records)
     for (const [k, v] of aiMap.entries()) {
       verdictStore.set(k, v)
