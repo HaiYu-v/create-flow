@@ -363,7 +363,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                 <ChevronRight v-else :size="10" />
               </span>
               <span class="flex items-center justify-center">
-                <Wrench v-if="msg.toolCalls?.length" :size="9.5" class="text-emerald-400" />
+                <Wrench v-if="msg.toolCalls?.length" :size="9.5" class="text-accent-hi" />
                 <Bot v-else :size="9.5" class="text-accent-hi" />
               </span>
               <span v-if="msg.toolCalls?.length">
@@ -381,7 +381,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
               <div
                 v-for="(tc, tIdx) in msg.toolCalls ?? []"
                 :key="`${msg.id}-tc-${tc.id}-${tIdx}`"
-                class="rounded-lg bg-ui-950/70 px-2 py-1"
+                class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1 transition hover:bg-[var(--overlay-soft)]"
               >
                 <button
                   type="button"
@@ -399,7 +399,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                       :size="10"
                       class="text-danger"
                     />
-                    <CheckCircle2 v-else :size="10" class="text-emerald-400" />
+                    <CheckCircle2 v-else :size="10" class="text-success" />
                   </span>
                   <span
                     class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
@@ -451,7 +451,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                         <Check
                           v-if="copiedToolKey === `${msg.id}:${tc.id}:${tIdx}:args`"
                           :size="8.5"
-                          class="text-emerald-400"
+                          class="text-success"
                         />
                         <Copy v-else :size="8.5" />
                       </button>
@@ -473,7 +473,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                         <Check
                           v-if="copiedToolKey === `${msg.id}:${tc.id}:${tIdx}:res`"
                           :size="8.5"
-                          class="text-emerald-400"
+                          class="text-success"
                         />
                         <Copy v-else :size="8.5" />
                       </button>
@@ -709,7 +709,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
               <div
                 v-for="(tc, tIdx) in liveToolCalls"
                 :key="`live-tc-${tc.id}-${tIdx}`"
-                class="rounded-lg bg-ui-950/70 px-2 py-1 text-[9px]"
+                class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[9px] transition hover:bg-[var(--overlay-soft)]"
               >
                 <button
                   type="button"
@@ -727,7 +727,7 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                       :size="10"
                       class="text-danger"
                     />
-                    <CheckCircle2 v-else :size="10" class="text-emerald-400" />
+                    <CheckCircle2 v-else :size="10" class="text-success" />
                   </span>
                   <span
                     class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
