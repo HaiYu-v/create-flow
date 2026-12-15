@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { Bot, Check, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
+import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
+import { nodeTraceStore } from '@/composables/useLivePatchEvents'
 import { useReactNode } from '@/composables/useReactNode'
 import { useGraphStore } from '@/stores/useGraphStore'
 import type { GraphNodeData } from '@/types/graph'
@@ -76,32 +78,48 @@ const modelSelectOptions = computed(() =>
 )
 
 const executionLog = computed(() => props.data.previewText ?? '')
-const executionLogBodyRef = ref<HTMLElement | null>(null)
 const copiedLog = ref(false)
 let copyLogTimer: ReturnType<typeof setTimeout> | null = null
 
-function scrollExecutionLogToBottom() {
-  void nextTick(() => {
-    const el = executionLogBodyRef.value
-    if (el) el.scrollTop = el.scrollHeight
-    requestAnimationFrame(() => {
-      const el2 = executionLogBodyRef.value
-      if (el2) el2.scrollTop = el2.scrollHeight
+const reactTrace = computed(() => nodeTraceStore[props.id])
+const reactRunning = computed(() => props.data.state === 'running')
+
+const reactChatRecords = computed<SharedChatRecord[]>(() => {
+  const out: SharedChatRecord[] = []
+  const trace = reactTrace.value
+  const outputText = String(props.data.outputs?.TEXT ?? props.data.outputs?.OUT ?? '').trim()
+  const rawSteps = executionLog.value
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  if (props.data.error) {
+    out.push({
+      id: `${props.id}-err`,
+      role: 'error',
+      content: props.data.error,
     })
-  })
-}
-
-onMounted(() => {
-  if (props.showExecutionLog) scrollExecutionLogToBottom()
+  } else if (
+    !reactRunning.value &&
+    (outputText ||
+      (trace?.lastTimeline && trace.lastTimeline.length > 0) ||
+      trace?.lastReasoning ||
+      (trace?.lastToolCalls && trace.lastToolCalls.length > 0) ||
+      rawSteps.length > 0)
+  ) {
+    out.push({
+      id: `${props.id}-last`,
+      role: 'assistant',
+      content: outputText,
+      badge: `ReAct · ${statusLabel.value}`,
+      traceTimeline: trace?.lastTimeline,
+      reasoning: trace?.lastReasoning,
+      toolCalls: trace?.lastToolCalls,
+      steps: rawSteps.length > 0 ? rawSteps : undefined,
+    })
+  }
+  return out
 })
-
-watch(
-  () => [props.showExecutionLog, executionLog.value, props.data.error] as const,
-  ([show]) => {
-    if (show) scrollExecutionLogToBottom()
-  },
-  { flush: 'post' },
-)
 
 async function copyExecutionLog() {
   if (!executionLog.value) return
@@ -227,41 +245,38 @@ async function copyExecutionLog() {
           :connected-tools="connectedTools"
         />
 
-        <!-- 通用 ReAct 执行流程面板（所有继承节点可一键启用，高度随组件拉伸） -->
+        <!-- 通用 ReAct 执行记录面板：直接复用 AgentChatHistoryList（思维链 + 工具调用 + 输出） -->
         <div
           v-if="showExecutionLog"
-          class="nodrag nopan flex flex-col overflow-hidden rounded-lg border border-line bg-ui-950/95"
-          :class="data.height ? 'min-h-[96px] flex-1' : executionLogHeightClass"
+          class="nodrag nopan flex flex-col overflow-hidden rounded-xl bg-ui-950/90"
+          :class="data.height ? 'min-h-[120px] flex-1' : executionLogHeightClass"
           @mousedown.stop
           @wheel.stop
         >
-          <div class="flex shrink-0 items-center justify-between border-b border-line bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400">
-            <span class="mono">执行流程 · {{ statusLabel }}</span>
+          <div class="flex shrink-0 items-center justify-between px-2.5 py-1 text-[9px] text-ui-400">
+            <span class="mono">执行记录 · {{ statusLabel }}</span>
             <button
               v-if="executionLog"
               type="button"
               class="flex size-4 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              :title="copiedLog ? '已复制' : '复制执行流程'"
+              :title="copiedLog ? '已复制' : '复制执行日志'"
               @click.stop="copyExecutionLog"
             >
               <Check v-if="copiedLog" :size="9.5" class="text-emerald-400" />
               <Copy v-else :size="9.5" />
             </button>
           </div>
-          <div ref="executionLogBodyRef" class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
-            <pre
-              v-if="executionLog"
-              class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-200"
-            >{{ executionLog }}</pre>
-            <div
-              v-else-if="data.error"
-              class="text-[9.5px] leading-relaxed text-danger"
-            >
-              {{ data.error }}
-            </div>
-            <div v-else class="flex h-full items-center justify-center text-[9.5px] text-ui-600">
-              {{ executionLogPlaceholder }}
-            </div>
+          <div class="relative min-h-0 flex-1">
+            <AgentChatHistoryList
+              :messages="reactChatRecords"
+              :running="reactRunning"
+              :live-reasoning="reactTrace?.liveReasoning"
+              :live-tool-calls="reactTrace?.liveToolCalls"
+              :live-trace-timeline="reactTrace?.liveTimeline"
+              :empty-text="executionLogPlaceholder"
+              running-label="ReAct 思考与执行中…"
+              flat
+            />
           </div>
         </div>
       </div>

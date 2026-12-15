@@ -1010,6 +1010,63 @@ body.cf-parent-dragging iframe {
   pointer-events: none;
 }
 
+/* Ported from deepseek-ai/chat-demo ReplyArea: shimmer title, pulsing dot & vertical timeline spine */
+@keyframes ds-reply-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes ds-reply-dot-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45%,
+  60% {
+    transform: scale(1.32);
+  }
+}
+
+.ds-reply-shimmer {
+  color: transparent;
+  background: linear-gradient(
+      90deg,
+      var(--color-ui-400) 0%,
+      var(--color-ui-400) 40%,
+      var(--color-ui-100) 50%,
+      var(--color-ui-400) 60%,
+      var(--color-ui-400) 100%
+    )
+    0 0 / 220% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: ds-reply-shimmer 1.8s linear infinite;
+}
+
+.ds-reply-dot-pulse {
+  animation: ds-reply-dot-pulse 1.5s linear infinite;
+}
+
+.ds-reply-spine::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 20px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--color-line-strong);
+}
+
+.ds-think-content .ds-markdown {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--color-ui-400);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

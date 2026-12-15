@@ -1,7 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
-  ArrowDown,
-  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -10,8 +9,6 @@ import {
   Eraser,
   FileText,
   Image as ImageIcon,
-  LoaderCircle,
-  MessageSquare,
   Minimize2,
   Paperclip,
   Pencil,
@@ -24,7 +21,7 @@ import {
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard from '@/components/AgentQuestionCard.vue'
-import AgentTraceTimeline from '@/components/AgentTraceTimeline.vue'
+import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   useAgentChat,
@@ -101,10 +98,7 @@ const {
   liveReasoning,
   liveTraceTimeline,
   summaryExpanded,
-  expandedSteps,
   copiedMsgId,
-  chatBodyRef,
-  isNearBottom,
   editingMsgId,
   editingMsgText,
   draftAttachments,
@@ -115,10 +109,6 @@ const {
   createSession,
   deleteActiveSession,
   clearActiveSession,
-  onChatScroll,
-  scrollToBottom,
-  toggleStepTrace,
-  parseStepLine,
   copyMessage,
   removeDraftAttachment,
   onFileInputChange,
@@ -136,6 +126,25 @@ const {
   submitEditMessage,
   onInputKeydown,
 } = useAgentChat(props)
+
+const sharedChatRecords = computed<SharedChatRecord[]>(() =>
+  (activeSession.value?.messages ?? []).map((msg) => ({
+    id: msg.id,
+    role: msg.role,
+    content: msg.content,
+    source: msg.source,
+    reasoning: msg.reasoning,
+    toolCalls: msg.toolCalls,
+    traceTimeline: msg.traceTimeline,
+    steps: msg.steps,
+    hasAttachments: Boolean(msg.attachments && msg.attachments.length > 0),
+    raw: msg,
+  })),
+)
+
+function asRawMsg(item: SharedChatRecord): ChatMessageItem {
+  return item.raw as ChatMessageItem
+}
 </script>
 
 <template>
@@ -239,127 +248,55 @@ const {
       </button>
     </div>
 
-    <!-- 中部：对话消息流 + 回到底部悬浮按钮 -->
-    <!-- 聊天记录区（有最小高度兜底，节点未手动拉高时不会被 flex 压成 0；消息增多时内部滚动） -->
+    <!-- 中部：统一复用 AgentChatHistoryList（智能体 / ReAct / Cli端共用同一聊天记录组件） -->
     <div
       class="relative flex-1"
       :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'min-h-[200px]'"
     >
-      <div
-        :ref="(el) => { chatBodyRef = el as HTMLElement | null }"
-        class="nodrag nopan absolute inset-0 flex flex-col gap-2 overflow-y-auto"
-        :class="flat ? 'p-1' : 'rounded-lg bg-ui-950/90 p-2'"
-        @mousedown.stop
-        @wheel.stop
-        @scroll="onChatScroll"
+      <AgentChatHistoryList
+        :messages="sharedChatRecords"
+        :running="sending"
+        :live-reasoning="liveReasoning"
+        :live-tool-calls="liveToolCalls"
+        :live-trace-timeline="liveTraceTimeline"
+        :empty-title="emptyTitle"
+        :empty-sub="emptySub"
+        :flat="flat"
+        :editing-id="editingMsgId"
+        running-label="思考与执行中…"
       >
         <!-- 已压缩历史摘要折叠条 -->
-        <div
-          v-if="activeSession?.summary"
-          class="shrink-0 rounded-md bg-accent/[0.08] px-2 py-1 text-[9.5px]"
-        >
-          <button
-            type="button"
-            class="flex w-full items-center justify-between text-left font-medium text-accent-hi"
-            @click.stop="summaryExpanded = !summaryExpanded"
-          >
-            <span class="inline-flex items-center gap-1">
-              <Minimize2 :size="9.5" />
-              <span>已压缩历史上下文摘要</span>
-            </span>
-            <ChevronDown v-if="summaryExpanded" :size="11" />
-            <ChevronRight v-else :size="11" />
-          </button>
-          <div v-if="summaryExpanded" class="mt-1.5 pt-1 text-[10px] text-ui-300">
-            <MarkdownRenderer :source="activeSession.summary" />
-          </div>
-        </div>
-
-        <!-- 空状态 -->
-        <div
-          v-if="!activeSession?.messages.length && !sending"
-          class="flex flex-1 flex-col items-center justify-center gap-1 py-4 text-center text-[10px] text-ui-500"
-        >
-          <MessageSquare :size="16" class="text-ui-600" />
-          <div>{{ emptyTitle }}</div>
-          <div class="text-[9px] text-ui-600">{{ emptySub }}</div>
-        </div>
-
-        <!-- 消息气泡 -->
-        <div
-          v-for="(msg, mIdx) in activeSession?.messages ?? []"
-          :key="msg.id"
-          class="group/msg flex shrink-0 flex-col gap-1"
-          :class="msg.role === 'user' ? 'items-end' : 'items-start'"
-        >
-          <!-- 统一思维链 + 工具调用列表（按发生顺序混排展示，复用 AgentTraceTimeline） -->
+        <template #top>
           <div
-            v-if="
-              msg.role === 'assistant' &&
-                ((msg.traceTimeline && msg.traceTimeline.length > 0) ||
-                  msg.reasoning ||
-                  (msg.toolCalls && msg.toolCalls.length > 0))
-            "
-            class="w-full max-w-[95%]"
-          >
-            <AgentTraceTimeline
-              :entries="msg.traceTimeline"
-              :reasoning="msg.reasoning"
-              :tool-calls="msg.toolCalls"
-              :default-expanded="false"
-            />
-          </div>
-
-          <!-- 无思维链与工具调用时，回退展示纯步骤日志 -->
-          <div
-            v-else-if="msg.role === 'assistant' && msg.steps && msg.steps.length > 0"
-            class="w-full max-w-[95%] rounded-lg bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400"
+            v-if="activeSession?.summary"
+            class="shrink-0 rounded-md bg-accent/[0.08] px-2 py-1 text-[9.5px]"
           >
             <button
               type="button"
-              class="flex w-full items-center gap-1 transition hover:text-ui-200"
-              @click.stop="toggleStepTrace(msg.id)"
+              class="flex w-full items-center justify-between text-left font-medium text-accent-hi"
+              @click.stop="summaryExpanded = !summaryExpanded"
             >
-              <span class="flex items-center justify-center">
-                <ChevronDown v-if="expandedSteps[msg.id] !== false" :size="10" />
-                <ChevronRight v-else :size="10" />
+              <span class="inline-flex items-center gap-1">
+                <Minimize2 :size="9.5" />
+                <span>已压缩历史上下文摘要</span>
               </span>
-              <span class="flex items-center justify-center">
-                <Bot :size="9.5" class="text-accent-hi" />
-              </span>
-              <span>ReAct 执行过程（{{ msg.steps.length }} 步）</span>
+              <ChevronDown v-if="summaryExpanded" :size="11" />
+              <ChevronRight v-else :size="11" />
             </button>
-            <div
-              v-if="expandedSteps[msg.id] !== false"
-              data-step-scroll
-              class="mt-1.5 flex max-h-[200px] flex-col gap-1 overflow-y-auto"
-            >
-              <div
-                v-for="(sLine, sIdx) in msg.steps"
-                :key="sIdx"
-                class="flex items-start gap-1.5 text-[9px] leading-snug"
-              >
-                <span
-                  class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                  :class="parseStepLine(sLine).tone"
-                >
-                  {{ parseStepLine(sLine).tag }}
-                </span>
-                <span class="break-all text-ui-300">{{ parseStepLine(sLine).text }}</span>
-              </div>
+            <div v-if="summaryExpanded" class="mt-1.5 pt-1 text-[10px] text-ui-300">
+              <MarkdownRenderer :source="activeSession.summary" />
             </div>
           </div>
+        </template>
 
-          <!-- 用户消息内联编辑态 -->
-          <div
-            v-if="editingMsgId === msg.id"
-            class="w-[92%] space-y-1.5 rounded-xl bg-ui-900 p-2"
-          >
+        <!-- 用户消息内联编辑态 -->
+        <template #message-editor="{ index }">
+          <div class="w-[92%] space-y-1.5 rounded-xl bg-ui-900 p-2">
             <textarea
               v-model="editingMsgText"
               rows="2"
               class="field h-auto w-full resize-none px-2 py-1 text-[10.5px] leading-relaxed"
-              @keydown.enter.ctrl.prevent="submitEditMessage(mIdx)"
+              @keydown.enter.ctrl.prevent="submitEditMessage(index)"
               @keydown.esc.prevent="cancelEditMessage"
             />
             <div class="flex items-center justify-end gap-1.5">
@@ -373,123 +310,110 @@ const {
               <button
                 type="button"
                 class="rounded bg-accent px-2 py-0.5 text-[9.5px] text-white hover:opacity-90"
-                @click.stop="submitEditMessage(mIdx)"
+                @click.stop="submitEditMessage(index)"
               >
                 保存并重发
               </button>
             </div>
           </div>
+        </template>
 
-          <!-- 气泡主体（无实际正文与附件时不渲染空气泡） -->
+        <!-- 气泡头部：上游/记忆标识 + 附件预览 -->
+        <template #bubble-top="{ item }">
           <div
-            v-else-if="msg.role === 'user' || msg.content.trim() || (msg.attachments && msg.attachments.length > 0)"
-            class="relative max-w-[92%] select-text rounded-xl px-2.5 py-1.5 text-[10.5px] leading-relaxed"
-            :class="
-              msg.source === 'memory'
-                ? 'bg-amber-500/12 text-ui-100'
-                : msg.source === 'upstream'
-                  ? 'bg-sky-500/12 text-ui-100'
-                  : msg.role === 'user'
-                    ? 'bg-accent/18 text-ui-100'
-                    : 'bg-ui-900/90 text-ui-200'
-            "
+            v-if="asRawMsg(item).source === 'memory'"
+            class="mb-1 inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium text-amber-300"
           >
-            <!-- 上游 / 记忆自动注入标识 -->
-            <div
-              v-if="msg.source === 'memory'"
-              class="mb-1 inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-medium text-amber-300"
-            >
-              <span>记忆</span>
-            </div>
-            <div
-              v-else-if="msg.source === 'upstream'"
-              class="mb-1 inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-medium text-sky-300"
-            >
-              <span>上游输入</span>
-            </div>
+            <span>记忆</span>
+          </div>
+          <div
+            v-else-if="asRawMsg(item).source === 'upstream'"
+            class="mb-1 inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-medium text-sky-300"
+          >
+            <span>上游输入</span>
+          </div>
 
-            <!-- 消息附带的附件预览 -->
-            <div v-if="msg.attachments?.length" class="mb-1.5 flex flex-wrap gap-1.5">
-              <template v-for="(att, aIdx) in msg.attachments" :key="aIdx">
-                <video
-                  v-if="isVideoAttachment(att) && att.dataUrl"
+          <div v-if="asRawMsg(item).attachments?.length" class="mb-1.5 flex flex-wrap gap-1.5">
+            <template v-for="(att, aIdx) in asRawMsg(item).attachments" :key="aIdx">
+              <video
+                v-if="isVideoAttachment(att) && att.dataUrl"
+                :src="att.dataUrl"
+                controls
+                preload="metadata"
+                playsinline
+                class="nodrag nopan max-h-[180px] w-full rounded-lg bg-black object-contain"
+                @mousedown.stop
+              />
+              <div
+                v-else
+                class="inline-flex items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[9px] text-ui-300"
+              >
+                <img
+                  v-if="att.kind === 'image' && att.dataUrl"
                   :src="att.dataUrl"
-                  controls
-                  preload="metadata"
-                  playsinline
-                  class="nodrag nopan max-h-[180px] w-full rounded-lg bg-black object-contain"
-                  @mousedown.stop
+                  :alt="att.name"
+                  class="size-7 rounded object-cover"
                 />
-                <div
-                  v-else
-                  class="inline-flex items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[9px] text-ui-300"
-                >
-                  <img
-                    v-if="att.kind === 'image' && att.dataUrl"
-                    :src="att.dataUrl"
-                    :alt="att.name"
-                    class="size-7 rounded object-cover"
-                  />
-                  <FileText v-else :size="10" class="text-ui-400" />
-                  <span class="max-w-[120px] truncate">{{ att.name }}</span>
-                </div>
-              </template>
-            </div>
-
-            <MarkdownRenderer v-if="msg.role === 'assistant'" :source="msg.content" />
-            <template v-else>
-              <div class="whitespace-pre-wrap break-words">{{ msg.content }}</div>
-              <!-- 用户消息中视频链接直接内联预览 -->
-              <div v-if="extractUserVideoUrls(msg.content).length" class="mt-1.5 flex flex-col gap-1.5">
-                <video
-                  v-for="(vUrl, vIdx) in extractUserVideoUrls(msg.content)"
-                  :key="vIdx"
-                  :src="vUrl"
-                  controls
-                  preload="metadata"
-                  playsinline
-                  class="nodrag nopan max-h-[220px] w-full rounded-lg bg-black object-contain"
-                  @mousedown.stop
-                />
+                <FileText v-else :size="10" class="text-ui-400" />
+                <span class="max-w-[120px] truncate">{{ att.name }}</span>
               </div>
             </template>
+          </div>
+        </template>
 
-            <!-- 交互式选项提问卡片 -->
-            <AgentQuestionCard
-              v-if="msg.role === 'assistant' && msg.questionCard"
-              :card="msg.questionCard"
-              :disabled="sending || compacting"
-              @submit="(p) => onAnswerQuestionCard(msg.id, p)"
+        <!-- 气泡底部：用户视频内联预览 + 交互式提问卡片 -->
+        <template #bubble-bottom="{ item }">
+          <div
+            v-if="asRawMsg(item).role === 'user' && extractUserVideoUrls(asRawMsg(item).content).length"
+            class="mt-1.5 flex flex-col gap-1.5"
+          >
+            <video
+              v-for="(vUrl, vIdx) in extractUserVideoUrls(asRawMsg(item).content)"
+              :key="vIdx"
+              :src="vUrl"
+              controls
+              preload="metadata"
+              playsinline
+              class="nodrag nopan max-h-[220px] w-full rounded-lg bg-black object-contain"
+              @mousedown.stop
             />
           </div>
 
-          <!-- 气泡下方操作栏（分支切换 + 复制 + 编辑/重新生成） -->
+          <AgentQuestionCard
+            v-if="asRawMsg(item).role === 'assistant' && asRawMsg(item).questionCard"
+            :card="asRawMsg(item).questionCard!"
+            :disabled="sending || compacting"
+            @submit="(p) => onAnswerQuestionCard(asRawMsg(item).id, p)"
+          />
+        </template>
+
+        <!-- 气泡下方操作栏（分支切换 + 复制 + 编辑/重新生成） -->
+        <template #message-after="{ item, index }">
           <div
-            v-if="editingMsgId !== msg.id"
+            v-if="editingMsgId !== asRawMsg(item).id"
             class="flex items-center gap-1 px-0.5 text-[9px] text-ui-500"
-            :class="getVersionInfo(msg).total > 1 ? 'opacity-100' : 'opacity-0 transition group-hover/msg:opacity-100'"
+            :class="getVersionInfo(asRawMsg(item)).total > 1 ? 'opacity-100' : 'opacity-0 transition group-hover/msg:opacity-100'"
           >
-            <!-- 分支切换器 (< 1 / 2 >) -->
             <div
-              v-if="getVersionInfo(msg).total > 1"
+              v-if="getVersionInfo(asRawMsg(item)).total > 1"
               class="inline-flex items-center gap-0.5 rounded bg-ui-900/80 px-1 py-[1px] text-ui-300"
             >
               <button
                 type="button"
                 class="flex size-3.5 items-center justify-center rounded hover:bg-[var(--overlay-hover)] disabled:opacity-35"
-                :disabled="getVersionInfo(msg).index <= 0 || sending"
-                @click.stop="switchMessageVersion(msg.id, -1)"
+                :disabled="getVersionInfo(asRawMsg(item)).index <= 0 || sending"
+                @click.stop="switchMessageVersion(asRawMsg(item).id, -1)"
               >
                 <ChevronLeft :size="9" />
               </button>
               <span class="mono px-0.5 text-[8.5px]">
-                {{ getVersionInfo(msg).index + 1 }}/{{ getVersionInfo(msg).total }}
+                {{ getVersionInfo(asRawMsg(item)).index + 1 }}/{{ getVersionInfo(asRawMsg(item)).total }}
               </span>
               <button
                 type="button"
                 class="flex size-3.5 items-center justify-center rounded hover:bg-[var(--overlay-hover)] disabled:opacity-35"
-                :disabled="getVersionInfo(msg).index >= getVersionInfo(msg).total - 1 || sending"
-                @click.stop="switchMessageVersion(msg.id, 1)"
+                :disabled="getVersionInfo(asRawMsg(item)).index >= getVersionInfo(asRawMsg(item)).total - 1 || sending"
+                @click.stop="switchMessageVersion(asRawMsg(item).id, 1)"
               >
                 <ChevronRight :size="9" />
               </button>
@@ -499,86 +423,52 @@ const {
               type="button"
               class="flex size-4 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-ui-100"
               title="复制消息"
-              @click.stop="copyMessage(msg)"
+              @click.stop="copyMessage(asRawMsg(item))"
             >
-              <Check v-if="copiedMsgId === msg.id" :size="9" class="text-emerald-400" />
+              <Check v-if="copiedMsgId === asRawMsg(item).id" :size="9" class="text-emerald-400" />
               <Copy v-else :size="9" />
             </button>
 
             <button
-              v-if="msg.role === 'user'"
+              v-if="asRawMsg(item).role === 'user'"
               type="button"
               class="flex size-4 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-accent-hi disabled:opacity-35"
               title="编辑并重新发送"
               :disabled="sending || compacting"
-              @click.stop="startEditMessage(msg)"
+              @click.stop="startEditMessage(asRawMsg(item))"
             >
               <Pencil :size="9" />
             </button>
 
             <button
-              v-if="msg.role === 'assistant'"
+              v-if="asRawMsg(item).role === 'assistant'"
               type="button"
               class="flex size-4 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-accent-hi disabled:opacity-35"
               title="重新生成回复（保留为新分支）"
               :disabled="sending || compacting"
-              @click.stop="regenerateAssistant(mIdx)"
+              @click.stop="regenerateAssistant(index)"
             >
               <RotateCw :size="9" />
             </button>
           </div>
-        </div>
+        </template>
 
-        <!-- 实时执行中的统一思维链与工具调用列表 -->
-        <div
-          v-if="sending || liveTraceTimeline.length > 0 || liveToolCalls.length > 0 || Boolean(liveReasoning)"
-          class="flex shrink-0 flex-col items-start gap-1"
-        >
-          <div class="w-full rounded-xl bg-ui-900/90 px-2.5 py-2">
-            <AgentTraceTimeline
-              v-if="liveTraceTimeline.length > 0 || liveToolCalls.length > 0 || Boolean(liveReasoning)"
-              :entries="liveTraceTimeline"
-              :reasoning="liveReasoning"
-              :tool-calls="liveToolCalls"
-              live
-              default-expanded
-            />
-            <template v-else>
-              <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-accent-hi">
-                <span class="flex items-center justify-center">
-                  <LoaderCircle :size="10.5" class="animate-spin-slow" />
-                </span>
-                <span>ReAct 循环执行中…</span>
-              </div>
-              <div v-if="liveStepRows.length > 0" data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
-                <div
-                  v-for="(row, rIdx) in liveStepRows"
-                  :key="rIdx"
-                  class="flex items-start gap-1.5 text-[9px] leading-snug"
-                >
-                  <span class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium" :class="row.tone">
-                    {{ row.tag }}
-                  </span>
-                  <span class="break-all text-ui-300">{{ row.text }}</span>
-                </div>
-              </div>
-            </template>
+        <!-- 尚无思维链和工具调用时的实时步骤回退 -->
+        <template #live-fallback>
+          <div v-if="liveStepRows.length > 0" data-step-scroll class="mt-1 flex max-h-[100px] flex-col gap-1 overflow-y-auto">
+            <div
+              v-for="(row, rIdx) in liveStepRows"
+              :key="rIdx"
+              class="flex items-start gap-1.5 text-[9px] leading-snug"
+            >
+              <span class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium" :class="row.tone">
+                {{ row.tag }}
+              </span>
+              <span class="break-all text-ui-300">{{ row.text }}</span>
+            </div>
           </div>
-        </div>
-      </div>
-
-      <!-- 悬浮「回到底部」按钮 -->
-      <button
-        v-if="!isNearBottom"
-        type="button"
-        class="nodrag nopan absolute bottom-2 right-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-ui-800/95 px-2 py-1 text-[9.5px] text-ui-200 shadow-float transition hover:bg-ui-700"
-        title="回到底部"
-        @mousedown.stop
-        @click.stop="scrollToBottom(true)"
-      >
-        <ArrowDown :size="10" />
-        <span>回到底部</span>
-      </button>
+        </template>
+      </AgentChatHistoryList>
     </div>
 
     <!-- 待发送附件预览条 -->

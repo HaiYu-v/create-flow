@@ -1,4 +1,4 @@
-import { onBeforeUnmount, watch } from 'vue'
+import { onBeforeUnmount, reactive, watch } from 'vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useGoalTaskTreeStore, type GoalTreeNode } from '@/stores/useGoalTaskTreeStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -28,6 +28,35 @@ export interface LiveWidgetPatch {
 
 /** 当前正处于后台子任务运行中的节点 ID 集合（父节点结束本轮对话时不得重置其 running 状态） */
 export const bgRunningNodeIds = new Set<string>()
+
+/** 各节点的实时/最近一次思维链与工具调用记录（供 ReAct 节点等共享聊天记录组件直接读取） */
+export const nodeTraceStore = reactive<
+  Record<
+    string,
+    {
+      liveTimeline: ChatTraceEntry[]
+      liveReasoning: string
+      liveToolCalls: ChatToolCallRecord[]
+      lastTimeline: ChatTraceEntry[]
+      lastReasoning: string
+      lastToolCalls: ChatToolCallRecord[]
+    }
+  >
+>({})
+
+function ensureNodeTrace(nodeId: string) {
+  if (!nodeTraceStore[nodeId]) {
+    nodeTraceStore[nodeId] = {
+      liveTimeline: [],
+      liveReasoning: '',
+      liveToolCalls: [],
+      lastTimeline: [],
+      lastReasoning: '',
+      lastToolCalls: [],
+    }
+  }
+  return nodeTraceStore[nodeId]
+}
 
 /** 已消费的 __TRIGGER_AGENT_MESSAGE__ 派发 ID 集合（防止父节点对话流 + 全局 live-events 双通道重复触发） */
 const processedTriggerDispatchIds = new Set<string>()
@@ -113,7 +142,11 @@ export function applyNodeWidgetPatches(
       try {
         const parsed = JSON.parse(p.value) as unknown
         if (Array.isArray(parsed)) {
-          syncExternalLiveToolCalls(target.id, parsed as ChatToolCallRecord[])
+          const calls = parsed as ChatToolCallRecord[]
+          const rec = ensureNodeTrace(target.id)
+          if (calls.length > 0) rec.lastToolCalls = calls
+          rec.liveToolCalls = calls
+          syncExternalLiveToolCalls(target.id, calls)
         }
       } catch {
         /* ignore malformed live tool calls patch */
@@ -122,7 +155,11 @@ export function applyNodeWidgetPatches(
     }
 
     if (p.key === '__LIVE_REASONING__') {
-      syncExternalLiveReasoning(target.id, p.value || '')
+      const val = p.value || ''
+      const rec = ensureNodeTrace(target.id)
+      if (val.trim()) rec.lastReasoning = val
+      rec.liveReasoning = val
+      syncExternalLiveReasoning(target.id, val)
       continue
     }
 
@@ -130,7 +167,11 @@ export function applyNodeWidgetPatches(
       try {
         const parsed = JSON.parse(p.value) as unknown
         if (Array.isArray(parsed)) {
-          syncExternalLiveTraceTimeline(target.id, parsed as ChatTraceEntry[])
+          const entries = parsed as ChatTraceEntry[]
+          const rec = ensureNodeTrace(target.id)
+          if (entries.length > 0) rec.lastTimeline = entries
+          rec.liveTimeline = entries
+          syncExternalLiveTraceTimeline(target.id, entries)
         }
       } catch {
         /* ignore malformed live trace timeline patch */
