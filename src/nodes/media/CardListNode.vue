@@ -387,7 +387,7 @@ async function compileWebCard(cardId: string) {
       body: JSON.stringify({
         title: card.title,
         width: 1280,
-        height: 720,
+        height: 960,
         fps: 30,
         cardMode: true,
         scenes: [
@@ -578,17 +578,11 @@ async function compileAllWebCards() {
                 @mouseenter="onCardMouseEnter(card)"
                 @mouseleave="onCardMouseLeave(card)"
               >
-                <!-- 4:3 完整卡片预览 -->
-                <div class="grid aspect-[4/3] w-full grid-rows-[1.5fr_9fr_1.5fr] rounded-lg bg-white p-2.5 text-slate-900">
-                  <!-- 上区 -->
-                  <div class="flex items-center overflow-hidden">
-                    <div v-if="isHtmlText(card.title)" class="w-full text-[11px] leading-tight" v-html="card.title" />
-                    <div v-else class="truncate text-[12px] font-extrabold text-slate-900">
-                      {{ card.title }}
-                    </div>
-                  </div>
+                <!-- 8:6 完整卡片预览：无上区，上间距 0.5 + 卡片 6 + 间距 0.5 + 下区 1 -->
+                <div class="grid aspect-square w-full grid-rows-[0.5fr_6fr_0.5fr_1fr] rounded-lg bg-white px-2.5 text-slate-900">
+                  <div aria-hidden="true" />
 
-                  <!-- 中区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
+                  <!-- 卡片区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
                   <div class="relative h-full w-full overflow-hidden rounded-lg bg-slate-100">
                     <iframe
                       v-if="card.kind === 'web' && card.htmlUrl"
@@ -612,6 +606,8 @@ async function compileAllWebCards() {
                       {{ compilingId === card.id ? '正在编译动效...' : '点击编译网页卡' }}
                     </button>
                   </div>
+
+                  <div aria-hidden="true" />
 
                   <!-- 下区 -->
                   <div class="flex items-center justify-center overflow-hidden">
