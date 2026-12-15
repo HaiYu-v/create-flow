@@ -12,6 +12,7 @@ import {
 } from '@lucide/vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { deleteAgentSession } from '@/services/agentApi'
+import { nodeTraceStore } from '@/composables/useLivePatchEvents'
 import { pingServer } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGoalTaskTreeStore } from '@/stores/useGoalTaskTreeStore'
@@ -51,17 +52,18 @@ async function clearAllAgentSessions() {
       NODE_DEFS[n.data.kind]?.isAgentBased === true ||
       n.data.kind === 'chat-agent' ||
       n.data.kind === 'agent' ||
+      n.data.kind === 'cli-client' ||
       n.data.kind === 'storyboard' ||
       n.data.kind === 'canvas-storyboard' ||
       typeof n.data.widgets?.sessionsJson === 'string',
   )
   if (agentNodes.length === 0) {
-    toast.push('info', '当前画布没有智能体或 ReAct 节点')
+    toast.push('info', '当前画布没有智能体、ReAct 或 Cli端 节点')
     return
   }
   const ok = await confirm.ask({
     title: '清空所有智能体会话？',
-    message: `将清空当前画布 ${agentNodes.length} 个智能体与 ReAct 相关节点的会话记录、执行日志与运行输出，无法恢复。`,
+    message: `将清空当前画布 ${agentNodes.length} 个智能体、ReAct 与 Cli端 节点的会话记录、执行日志与运行输出，无法恢复。`,
     confirmLabel: '清空会话',
     danger: true,
   })
@@ -100,6 +102,14 @@ async function clearAllAgentSessions() {
     // 同步清理 ReAct 及所有智能体派生节点的后端会话、执行日志与输出缓存
     void deleteAgentSession(settings.normalizedUrl, `${node.id}-agent`).catch(() => {})
     void deleteAgentSession(settings.normalizedUrl, `${node.id}-chat-agent`).catch(() => {})
+    if (node.data.kind === 'cli-client') {
+      graph.updateWidget(node.id, 'messagesJson', '[]')
+      graph.updateWidget(node.id, 'lastResponse', '')
+      graph.updateWidget(node.id, '__CLI_LIVE_STREAM__', '')
+    }
+    if (nodeTraceStore[node.id]) {
+      delete nodeTraceStore[node.id]
+    }
     if (node.data.kind === 'goal-agent') {
       graph.updateWidget(node.id, 'goalActive', false)
       graph.updateWidget(node.id, 'goalStatus', 'idle')
