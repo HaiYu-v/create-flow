@@ -1307,8 +1307,8 @@ async function refreshCardPanMap() {
 function applyFrameToIframe(timeMs: number, deterministic?: boolean) {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return
-  const effectiveDeterministic =
-    deterministic !== undefined ? deterministic : !isPlaying.value && !isFullscreen.value
+  // 仅在播放中启用 deterministic 锁定（交给时间轴独占驱动）；空闲/暂停时必须为 false，否则 3D 舞台会跳过 updateAmbientCamera 导致无法拖拽缩放
+  const effectiveDeterministic = deterministic !== undefined ? deterministic : isPlaying.value
   const frame = evaluateDirectorFrameAt(timeline.value, timeMs, cardPanMap.value, effectiveDeterministic)
   try {
     win.postMessage({ type: 'cf:director-apply', state: frame }, '*')
@@ -2033,8 +2033,8 @@ onMounted(() => {
 watch(
   () => [isPlaying.value, isFullscreen.value] as const,
   ([playing, full]) => {
-    if (playing || full) {
-      applyFrameToIframe(currentTimeMs.value, false)
+    if (full) {
+      applyFrameToIframe(currentTimeMs.value, playing)
     }
   },
 )
