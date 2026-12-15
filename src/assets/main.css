@@ -1067,6 +1067,34 @@ body.cf-parent-dragging iframe {
   color: var(--color-ui-400);
 }
 
+/* Ported from deepseek-ai/chat-demo AssistantMessage: 3-dot fading waiting indicator */
+@keyframes ds-waiting-fade {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  33%,
+  66% {
+    opacity: 1;
+  }
+}
+
+.ds-waiting-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--color-ui-400);
+  animation: ds-waiting-fade 0.9s linear infinite;
+}
+
+.ds-waiting-dot:nth-child(2) {
+  animation-delay: 0.12s;
+}
+
+.ds-waiting-dot:nth-child(3) {
+  animation-delay: 0.24s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

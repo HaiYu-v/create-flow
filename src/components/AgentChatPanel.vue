@@ -529,8 +529,11 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
       </div>
     </div>
 
-    <!-- 底部：附件按钮 + 输入框 + 发送/排队/停止按钮 -->
-    <div class="nodrag nopan flex shrink-0 items-end gap-1.5" @mousedown.stop>
+    <!-- 底部：复刻 deepseek-ai/chat-demo 胶囊输入框（圆角容器 + 无边框输入 + 底部工具与圆形发送/停止按钮） -->
+    <div
+      class="nodrag nopan flex shrink-0 flex-col overflow-hidden rounded-[18px] bg-ui-900/95 px-2.5 pb-1.5 pt-2 transition focus-within:ring-1 focus-within:ring-accent/45"
+      @mousedown.stop
+    >
       <input
         ref="fileInputRef"
         type="file"
@@ -538,61 +541,61 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
         class="hidden"
         @change="onFileInputChange"
       />
-      <button
-        type="button"
-        class="flex shrink-0 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
-        :class="compact ? 'size-[32px]' : 'size-[42px]'"
-        title="添加图片或文本附件（也可直接粘贴或拖入）"
-        :disabled="compacting"
-        @click.stop="fileInputRef?.click()"
-      >
-        <Paperclip :size="12" />
-      </button>
-
       <textarea
         v-model="inputText"
         :rows="compact ? 1 : 2"
         :disabled="compacting"
         :placeholder="sending ? '上一条回复中，回车可加入待发送队列…' : placeholder"
-        class="field field-compact h-auto min-w-0 flex-1 resize-none px-2 py-1.5 text-[10.5px] leading-[1.45]"
-        :class="compact ? 'min-h-[32px] max-h-[72px]' : 'min-h-[42px] max-h-[100px]'"
+        class="w-full resize-none border-0 bg-transparent px-1 text-[11px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
+        :class="compact ? 'min-h-[24px] max-h-[72px]' : 'min-h-[34px] max-h-[110px]'"
         @keydown="onInputKeydown"
         @paste="onPaste"
         @wheel.stop
       />
 
-      <button
-        v-if="sending || data.state === 'running'"
-        type="button"
-        class="btn btn-primary flex shrink-0 items-center justify-center px-2 text-[10.5px]"
-        :class="compact ? 'h-[32px]' : 'h-[42px]'"
-        :disabled="compacting || (!inputText.trim() && draftAttachments.length === 0)"
-        title="加入待发送队列（等上一条回复完自动发出）"
-        @click.stop="sendMessage"
-      >
-        <Send :size="11.5" />
-      </button>
-      <button
-        v-if="sending || data.state === 'running'"
-        type="button"
-        class="flex shrink-0 items-center justify-center rounded-md bg-danger/85 px-2.5 text-[10.5px] text-white transition hover:bg-danger"
-        :class="compact ? 'h-[32px]' : 'h-[42px]'"
-        title="停止生成并清空队列"
-        @click.stop="stopGeneration"
-      >
-        <Square :size="11" />
-      </button>
-      <button
-        v-else
-        type="button"
-        class="btn btn-primary flex shrink-0 items-center justify-center px-2.5 text-[10.5px]"
-        :class="compact ? 'h-[32px]' : 'h-[42px]'"
-        :disabled="compacting || (!inputText.trim() && draftAttachments.length === 0)"
-        title="发送并触发 ReAct 循环"
-        @click.stop="sendMessage"
-      >
-        <Send :size="12" />
-      </button>
+      <div class="mt-1 flex items-center justify-between gap-1.5">
+        <button
+          type="button"
+          class="flex size-[26px] shrink-0 items-center justify-center rounded-full text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
+          title="添加图片或文本附件（也可直接粘贴或拖入）"
+          :disabled="compacting"
+          @click.stop="fileInputRef?.click()"
+        >
+          <Paperclip :size="13" />
+        </button>
+
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button
+            v-if="sending || data.state === 'running'"
+            type="button"
+            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
+            :disabled="compacting || (!inputText.trim() && draftAttachments.length === 0)"
+            title="加入待发送队列（等上一条回复完自动发出）"
+            @click.stop="sendMessage"
+          >
+            <Send :size="11.5" />
+          </button>
+          <button
+            v-if="sending || data.state === 'running'"
+            type="button"
+            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
+            title="停止生成并清空队列"
+            @click.stop="stopGeneration"
+          >
+            <Square :size="10.5" />
+          </button>
+          <button
+            v-else
+            type="button"
+            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
+            :disabled="compacting || (!inputText.trim() && draftAttachments.length === 0)"
+            title="发送"
+            @click.stop="sendMessage"
+          >
+            <Send :size="12" />
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

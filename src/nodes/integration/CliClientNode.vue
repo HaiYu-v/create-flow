@@ -499,44 +499,39 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <!-- 底部：消息输入与发送 -->
-        <div class="flex items-end gap-1.5">
-          <a-textarea
-            v-model:value="messageInput"
-            :auto-size="{ minRows: 1, maxRows: 4 }"
-            size="small"
-            class="flex-1 rounded-lg text-[11px]"
+        <!-- 底部：复刻 deepseek-ai/chat-demo 胶囊输入框 -->
+        <div
+          class="nodrag nopan flex shrink-0 items-end gap-1.5 rounded-[18px] bg-ui-900/95 px-2.5 py-1.5 transition focus-within:ring-1 focus-within:ring-accent/45"
+          @mousedown.stop
+        >
+          <textarea
+            v-model="messageInput"
+            rows="1"
+            class="min-h-[24px] max-h-[84px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[11px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
             placeholder="输入消息，Enter 发送…"
             :disabled="sending"
             @keydown="onTextareaKeydown"
             @wheel.stop
           />
-          <a-button
+          <button
             v-if="isRunning"
-            size="small"
-            danger
-            class="flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2"
+            type="button"
+            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
+            title="打断 CLI 执行"
             @click="stopSending"
           >
-            <span class="flex items-center justify-center">
-              <Square :size="11" />
-            </span>
-            <span class="text-[11px]">打断</span>
-          </a-button>
-          <a-button
+            <Square :size="10.5" />
+          </button>
+          <button
             v-else
-            size="small"
-            type="primary"
-            class="flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg px-2.5"
-            :loading="sending"
+            type="button"
+            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
             :disabled="!messageInput.trim()"
+            title="发送"
             @click="sendMessage"
           >
-            <span class="flex items-center justify-center">
-              <Send :size="11" />
-            </span>
-            <span class="text-[11px]">发送</span>
-          </a-button>
+            <Send :size="12" />
+          </button>
         </div>
       </div>
     </template>
