@@ -757,7 +757,7 @@ export function createDefaultCardListData(): CardListWorkspaceData {
         conclusion: '同一核心模型，分化出网页对话、API、智能体三种范式',
         threeCode: DEFAULT_THREE_CARD_CODE,
         durationSec: 4,
-        darkFrame: true,
+        darkFrame: false,
       },
       {
         id: 'card-demo-2',
@@ -826,7 +826,7 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
             ),
             motionCanvasCode: typeof item.motionCanvasCode === 'string' ? item.motionCanvasCode : '',
             durationSec: typeof item.durationSec === 'number' && item.durationSec > 0 ? item.durationSec : 4,
-            darkFrame: item.darkFrame !== false,
+            darkFrame: item.darkFrame === true,
             htmlUrl: typeof item.htmlUrl === 'string' ? item.htmlUrl : '',
             threeCode: typeof item.threeCode === 'string' ? item.threeCode : '',
             css3dHtml: typeof item.css3dHtml === 'string' ? item.css3dHtml : '',
@@ -905,13 +905,13 @@ function buildBoardFromCards(
           bottomSlot,
           card: {
             componentName: 'WebCardMotionCanvas',
-            darkFrame: card.darkFrame !== false,
+            darkFrame: card.darkFrame === true,
             componentProps: {
               title: displayTitle,
               code: card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE,
               htmlUrl: card.htmlUrl || '',
               durationSec: card.durationSec || 4,
-              darkFrame: card.darkFrame !== false,
+              darkFrame: card.darkFrame === true,
             },
           },
         }

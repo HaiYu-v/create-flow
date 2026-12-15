@@ -328,7 +328,7 @@ function addCard(kind: CardListKind, position: CardBoardPosition) {
     conclusion: '',
     motionCanvasCode: kind === 'web' ? DEFAULT_MOTION_CANVAS_CARD_CODE : '',
     durationSec: 4,
-    darkFrame: true,
+    darkFrame: false,
     htmlUrl: '',
     threeCode: kind === '3d' ? DEFAULT_THREE_CARD_CODE : '',
     locked: false,
@@ -581,7 +581,7 @@ async function compileAllWebCards() {
                 <!-- 16:9 完整卡片预览：上/左/右内边距一致，下方文本区+下内边距视觉等距 -->
                 <div class="flex w-full flex-col rounded-lg bg-white px-2.5 pb-[2px] pt-2.5 text-slate-900">
                   <!-- 卡片区（16:9）：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
-                  <div class="relative aspect-video w-full overflow-hidden rounded-lg bg-slate-100">
+                  <div class="relative aspect-video w-full overflow-hidden rounded-lg bg-white">
                     <iframe
                       v-if="card.kind === 'web' && card.htmlUrl"
                       :ref="(el) => setWebIframeRef(card.id, el)"

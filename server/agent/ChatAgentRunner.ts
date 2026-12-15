@@ -453,7 +453,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
           conclusion: z.string().optional().describe('卡片下方文字区内容（高度 30px，建议简洁一句话，支持纯文本或轻量 HTML）'),
           motionCanvasCode: z.string().optional().describe('当 kind="web" 时：完整 Motion Canvas 2D 代码'),
           durationSec: z.number().optional().describe('当 kind="web" 时：循环时长（秒），默认 4'),
-          darkFrame: z.boolean().optional().describe('当 kind="web" 时：是否深色外壳，默认 true'),
+          darkFrame: z.boolean().optional().describe('当 kind="web" 时：是否深色外壳，默认 false（默认背景色与盒子一致）'),
           threeCode: z.string().optional().describe('当 kind="3d" 时：Three.js 场景代码（无需 import，直接操作 THREE/scene/camera，可 return (t, dt) => {}）'),
         }),
         execute: async (input) => {
@@ -532,7 +532,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
             conclusion: input.conclusion ?? prev?.conclusion ?? '',
             motionCanvasCode: input.motionCanvasCode ?? prev?.motionCanvasCode ?? '',
             durationSec: input.durationSec ?? prev?.durationSec ?? 4,
-            darkFrame: input.darkFrame ?? prev?.darkFrame ?? true,
+            darkFrame: input.darkFrame ?? prev?.darkFrame ?? false,
             htmlUrl,
             threeCode: input.threeCode ?? prev?.threeCode ?? '',
             locked: prev?.locked ?? false,
@@ -3249,7 +3249,7 @@ export default makeScene2D(function* (view) {
         ? `<card_list_workbench>\n${[
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
             '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状，通过 `get_card_code` 查看卡片带行号源码，通过 `annotate_card_animations` 在源码中标注动效位置、层级与时间；还可以调用 `export_cards_images` 批量导出多张卡片的静态预览图（PNG），或调用 `export_cards_videos` 批量导出多张卡片的预览视频（MP4）用于画面检查与质检。',
-            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，16:9 比例，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让底座乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
+            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，16:9 比例，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，**默认背景色与盒子背景色一致（`#FFFFFF`）**，`darkFrame` 默认 `false`；适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - **禁止绘制地基或底色底板**：3D 卡**不需要地基、大底座或底色背景板**，背景保持透明与盒子融为一体，所有 3D 立体物体直接落在 `z = 0` 画板平面上（如需辅助对齐，最多用极细虚线网格，绝不铺实心底色板）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让主体乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
             '- **卡片版式（无上区）**：卡片为 16:9（1280×720）比例，**不需要生成上区内容**（`title` 可留空或仅作内部标识，不会显示）；只需生成卡片主体代码和下区说明（`conclusion`，显示在卡片下方 30px 文本区，建议精炼一句话，支持纯文本或轻量 HTML）。',
             '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
             cl.prompt?.trim() ? `### 已连入的生成要求\n\n${cl.prompt.trim()}` : '',
