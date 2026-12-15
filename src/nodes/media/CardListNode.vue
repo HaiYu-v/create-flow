@@ -578,10 +578,8 @@ async function compileAllWebCards() {
                 @mouseenter="onCardMouseEnter(card)"
                 @mouseleave="onCardMouseLeave(card)"
               >
-                <!-- 16:9 完整卡片预览：无上区，上间距 0.5 + 16:9 卡片 9 + 下间距 0.4 + 下区文字 2.1 -->
-                <div class="grid aspect-[4/3] w-full grid-rows-[0.5fr_9fr_0.4fr_2.1fr] rounded-lg bg-white px-2.5 text-slate-900">
-                  <div aria-hidden="true" />
-
+                <!-- 16:9 完整卡片预览：上/左/右边距一致，下边距更小留给下方文字 -->
+                <div class="grid aspect-[4/3] w-full grid-rows-[9fr_0.5fr_2.5fr] rounded-lg bg-white px-2.5 pb-1.5 pt-2.5 text-slate-900">
                   <!-- 卡片区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
                   <div class="relative h-full w-full overflow-hidden rounded-lg bg-slate-100">
                     <iframe
