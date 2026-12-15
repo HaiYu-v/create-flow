@@ -1104,3 +1104,16 @@ body.cf-parent-dragging iframe {
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * 选择类控件宽度按内容自适应：既避免控件远宽于文字导致排版松散、行数变多，
+ * 也避免固定过窄让长标题（会话名、模型名）被截断溢出。
+ * 节点作用域选择器优先级高于 Tailwind 的 flex-1 / max-w-[...] 工具类，无需 !important。
+ */
+.vue-flow__node-card-list .ant-select,
+.vue-flow__node-quality-judge .ant-select {
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 96px;
+  max-width: 240px;
+}
