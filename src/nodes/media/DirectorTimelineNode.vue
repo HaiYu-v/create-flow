@@ -109,20 +109,6 @@ const sampleSubtitleText = computed(
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
-/** 鼠标是否在编排组件内：未移入且未播放时以 deterministic 静态帧模式定格 3D 舞台内卡片动效，移入后恢复动画 */
-const workspaceHovered = ref(false)
-
-function onWorkspaceMouseEnter() {
-  workspaceHovered.value = true
-  applyFrameToIframe(currentTimeMs.value, false)
-}
-
-function onWorkspaceMouseLeave() {
-  workspaceHovered.value = false
-  if (!isPlaying.value && !isFullscreen.value) {
-    applyFrameToIframe(currentTimeMs.value, true)
-  }
-}
 const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
 const playheadElRef = ref<HTMLElement | null>(null)
@@ -1322,9 +1308,7 @@ function applyFrameToIframe(timeMs: number, deterministic?: boolean) {
   const win = iframeRef.value?.contentWindow
   if (!win || !iframeReady.value) return
   const effectiveDeterministic =
-    deterministic !== undefined
-      ? deterministic
-      : !workspaceHovered.value && !isPlaying.value && !isFullscreen.value
+    deterministic !== undefined ? deterministic : !isPlaying.value && !isFullscreen.value
   const frame = evaluateDirectorFrameAt(timeline.value, timeMs, cardPanMap.value, effectiveDeterministic)
   try {
     win.postMessage({ type: 'cf:director-apply', state: frame }, '*')
@@ -1469,7 +1453,11 @@ function stepFrame(delta: number) {
   seekTo(frameToMs(nextFrame, timeline.value.fps))
 }
 
-function updateSelectedCamera(patch: Partial<DirectorCameraClip>, recordHistory = true) {
+function updateSelectedCamera(
+  patch: Partial<DirectorCameraClip>,
+  recordHistory = true,
+  skipIframeSync = false,
+) {
   const cur = selectedCameraClip.value
   if (!cur || isTrackLocked(cur.trackId)) return
   const nextPatch = { ...patch }
@@ -1497,7 +1485,9 @@ function updateSelectedCamera(patch: Partial<DirectorCameraClip>, recordHistory 
       currentTimeMs.value = endMs
     }
   }
-  applyFrameToIframe(currentTimeMs.value)
+  if (!skipIframeSync) {
+    applyFrameToIframe(currentTimeMs.value)
+  }
 }
 
 function updateSelectedSubtitle(patch: Partial<DirectorSubtitleClip>) {
@@ -1976,6 +1966,7 @@ function handleWindowMessage(event: MessageEvent) {
         panY: Number(msg.panY || 0),
       },
       false,
+      true,
     )
     return
   }
@@ -2044,8 +2035,6 @@ watch(
   ([playing, full]) => {
     if (playing || full) {
       applyFrameToIframe(currentTimeMs.value, false)
-    } else if (!workspaceHovered.value) {
-      applyFrameToIframe(currentTimeMs.value, true)
     }
   },
 )
@@ -2081,8 +2070,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         :class="isFullscreen ? 'h-screen w-screen bg-[#0f1117] p-3' : 'min-h-[540px]'"
         @mousedown.stop
         @keydown="handleWorkspaceKeydown"
-        @mouseenter="onWorkspaceMouseEnter"
-        @mouseleave="onWorkspaceMouseLeave"
       >
         <!-- 隐藏本地音频上传输入框 -->
         <input
