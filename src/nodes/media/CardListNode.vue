@@ -11,17 +11,14 @@ import {
   Trash2,
   Unlock,
 } from '@lucide/vue'
-import BaseNode from '@/nodes/core/BaseNode.vue'
+import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
 import ThreeCardThumb from '@/components/ThreeCardThumb.vue'
 import CodePreviewDialog from '@/components/CodePreviewDialog.vue'
-import { useReactNode } from '@/composables/useReactNode'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { cleanBaseUrl } from '@/services/http'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type {
@@ -45,29 +42,9 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
-
-const {
-  connectedTools,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-} = useReactNode(
-  () => props.id,
-  () => props.data,
-  { toolHandles: ['tools'], preferOnlineModel: true },
-)
 
 const workspace = ref<CardListWorkspaceData>(parseCardListData(props.data.widgets?.cardListJson))
 const activeChapterId = ref<string>(workspace.value.chapters[0]?.id || 'ch-1')
@@ -217,22 +194,6 @@ const cardBoxes = computed(() => [
     columns: activeChapter.value?.bottomColumns ?? 0,
   },
 ])
-
-const textModelGroups = computed(() => models.groupedModelsFor('text'))
-
-const selectedModel = computed({
-  get: () => {
-    const saved = String(props.data.widgets?.model ?? '').trim()
-    if (saved) return saved
-    return textModelGroups.value[0]?.models[0]?.id ?? ''
-  },
-  set: (v: string) => graph.updateWidget(props.id, 'model', v),
-})
-
-const parallelTools = computed({
-  get: () => props.data.widgets?.parallelTools === true,
-  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
-})
 
 function resolveHandleText(handleId: string): string {
   const edges = graph.edges.filter((e) => e.target === props.id && e.targetHandle === handleId)
@@ -456,69 +417,23 @@ async function compileAllWebCards() {
 </script>
 
 <template>
-  <BaseNode :id="id" :data="data" :selected="selected">
-    <template #widgets>
-      <div class="mt-1.5 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 已连入工具条 -->
-        <ReactToolList
-          v-if="connectedTools.length > 0"
-          :tools="connectedTools"
-          :tool-badge-class="toolBadgeClass"
-          :get-tool-note="getToolNote"
-          :set-tool-note="setToolNote"
-          :is-read-only="isToolReadOnly"
-          :set-read-only="setToolReadOnly"
-          :can-create-task="canCreateTask"
-          :set-can-create-task="setCanCreateTask"
-          :get-task-exclude-input-fields="getTaskExcludeInputFields"
-          :set-task-exclude-input-fields="setTaskExcludeInputFields"
-          :can-manage-json="canManageJson"
-          :set-can-manage-json="setCanManageJson"
-        />
+  <!-- 继承 AgentNodeShell：复用执行模型、并发开关与顶部工具浮窗 -->
+  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
+      <!-- 智能体多轮对话面板 -->
+      <AgentChatPanel
+        :node-id="id"
+        :node-title="data.title"
+        :data="data"
+        :model="model"
+        placeholder="对智能体发指令（如：按文案规划 2 个章节，网页卡用 Motion Canvas，对比数据用 Three.js 3D 卡）…"
+        empty-title="3D 信息图卡片智能体已就绪"
+        empty-sub="支持按章节与上下盒子批量生成 Motion Canvas 网页卡与 Three.js 3D 卡"
+        :extra-payload="buildCardListChatExtra"
+      />
 
-        <!-- 对话模型选择 + 并发工具开关 -->
-        <div
-          class="nodrag nopan flex shrink-0 items-center gap-2 rounded-xl bg-[var(--overlay-faint)] px-2.5 py-1.5"
-          @mousedown.stop
-        >
-          <span class="shrink-0 text-[10.5px] text-ui-400">对话模型</span>
-          <select
-            v-model="selectedModel"
-            class="field h-[24px] min-w-0 flex-1 px-1.5 text-[11px] text-ui-200"
-            title="选择用于规划和生成卡片的对话模型"
-          >
-            <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-              <option v-for="m in group.models" :key="m.id" :value="m.id">
-                {{ m.name || m.id }}
-              </option>
-            </optgroup>
-          </select>
-          <label
-            class="flex shrink-0 cursor-pointer items-center gap-1.5 text-[10.5px] text-ui-300 select-none"
-            title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
-          >
-            <span>并发工具</span>
-            <a-switch v-model:checked="parallelTools" size="small" />
-          </label>
-        </div>
-
-        <!-- 上半区：AI 智能体对话区 -->
-        <div class="nodrag nopan h-[230px] shrink-0 overflow-hidden rounded-xl bg-[var(--overlay-faint)]">
-          <AgentChatPanel
-            :node-id="id"
-            :node-title="data.title"
-            :data="data"
-            :model="selectedModel"
-            compact
-            placeholder="对智能体发指令（如：按文案规划 2 个章节，网页卡用 Motion Canvas，对比数据用 Three.js 3D 卡）…"
-            empty-title="3D 信息图卡片智能体已就绪"
-            empty-sub="支持按章节与上下盒子批量生成 Motion Canvas 网页卡与 Three.js 3D 卡"
-            :extra-payload="buildCardListChatExtra"
-          />
-        </div>
-
-        <!-- 下半区：章节切换 + 上下盒子卡片列表 -->
-        <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2">
+      <!-- 下半区：章节切换 + 上下盒子卡片列表 -->
+      <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2">
           <!-- 章节导航条 -->
           <div class="flex flex-wrap items-center justify-between gap-1.5">
             <div class="flex flex-wrap items-center gap-1">
@@ -695,7 +610,6 @@ async function compileAllWebCards() {
           </div>
         </div>
       </div>
-    </template>
 
     <!-- 卡片代码只读预览弹窗（全局仅需一个实例） -->
     <CodePreviewDialog
@@ -704,5 +618,5 @@ async function compileAllWebCards() {
       :subtitle="codePreviewSubtitle"
       :code="codePreviewCode"
     />
-  </BaseNode>
+  </AgentNodeShell>
 </template>
