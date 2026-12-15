@@ -258,9 +258,13 @@ export class ReactAgentRunner {
   protected finishedResult = ''
   protected isFinished = false
   protected egoSkillGuideBlock = ''
+  /** 本次请求携带画布快照的基准时间戳（子智能体继承父智能体） */
+  protected readonly snapshotAt: number
 
   constructor(ctx: ReactAgentContext) {
     this.ctx = ctx
+    const inherited = Number(ctx.step.params?.__snapshotAt)
+    this.snapshotAt = Number.isFinite(inherited) && inherited > 0 ? inherited : Date.now()
     this.initBoundTools(ctx.boundTools)
   }
 
@@ -818,6 +822,7 @@ export class ReactAgentRunner {
     const self = this
     return {
       ctx: this.ctx,
+      snapshotAt: this.snapshotAt,
       memoryStates: this.memoryStates,
       pyStates: this.pyStates,
       egoSkills: this.egoSkills,

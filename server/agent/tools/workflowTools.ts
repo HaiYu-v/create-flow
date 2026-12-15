@@ -274,9 +274,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
 
     // Helper: 定位 JSON 预览中的目标数组（支持根数组 [...] 或 visualConfig.sourcePath 指定的嵌套数组）
     const getArrayContainer = (target: { nodeId: string; content: string; visualConfig: string }) => {
-      // 多子智能体并发读写同一个 JSON 预览节点时，优先同步 livePatchBus 中的最新实时数据，避免旧快照互相覆盖
-      const liveLatest = getLiveNodeOutput(target.nodeId)
-      if (typeof liveLatest === 'string' && liveLatest.trim()) {
+      // 多子智能体并发读写同一个 JSON 预览节点时，仅同步本轮快照之后（updatedAt > snapshotAt）的新实时写入，避免旧轮次缓存覆盖当前画布最新数据
+      const liveLatest = getLiveNodeOutput(target.nodeId, undefined, host.snapshotAt)
+      if (typeof liveLatest === 'string') {
         target.content = liveLatest
       }
       let sourcePath = ''
@@ -654,7 +654,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             const liveVals: string[] = []
             for (const entry of entries) {
               if (!entry?.nodeId) continue
-              const live = getLiveNodeOutput(entry.nodeId, entry.outKey)
+              const live = getLiveNodeOutput(entry.nodeId, entry.outKey, host.snapshotAt)
               if (live && live.trim()) liveVals.push(live.trim())
             }
             if (liveVals.length === 1) {
@@ -769,6 +769,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             params: {
               ...target.step.params,
               __subAgentDepth: currentDepth + 1,
+              __snapshotAt: host.snapshotAt,
               __peerSenderName: senderName,
               ...(senderSid ? { __parentSessionId: senderSid } : {}),
             },
@@ -975,7 +976,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
         const callStep: PlanStep = {
           ...target.step,
-          params: { ...target.step.params, ...extraParams },
+          params: { ...target.step.params, __snapshotAt: host.snapshotAt, ...extraParams },
         }
         const res = await host.ctx.runSubStep(
           callStep,

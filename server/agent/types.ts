@@ -642,6 +642,8 @@ export interface PendingParentReport {
 
 export interface AgentToolHost {
   readonly ctx: ReactAgentContext
+  /** 本次请求携带画布快照的基准时间戳（子智能体继承父智能体）；仅采用晚于该时刻的 livePatchBus 缓存 */
+  readonly snapshotAt: number
   readonly memoryStates: Map<string, MemoryStateEntry>
   readonly pyStates: Map<string, PyStateEntry>
   readonly egoSkills: Array<{ nodeId: string; name: string; usageNote?: string; timeoutMs: number; note: string }>

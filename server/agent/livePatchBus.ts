@@ -135,38 +135,57 @@ export function subscribeLiveEvents(req: IncomingMessage, res: ServerResponse): 
   res.on('error', cleanup)
 }
 
-/** 按节点 ID 缓存最新的实时预览文本与端口输出，供后续子智能体跨轮读取上游最新数据（避免读到旧快照） */
-const liveNodePreviewCache = new Map<string, string>()
-const liveNodeOutputsCache = new Map<string, Record<string, string>>()
+/** 按节点 ID 缓存最新的实时预览文本与端口输出（带时间戳），供同一轮内并发子智能体读取，避免跨轮陈旧缓存覆盖画布最新快照 */
+const liveNodePreviewCache = new Map<string, { value: string; updatedAt: number }>()
+const liveNodeOutputsCache = new Map<string, { outputs: Record<string, string>; updatedAt: number }>()
 
-export function getLiveNodeOutput(nodeId: string, portKey?: string): string | undefined {
-  const outputs = liveNodeOutputsCache.get(nodeId)
-  if (outputs) {
+export function getLiveNodeOutput(nodeId: string, portKey?: string, sinceMs?: number): string | undefined {
+  const minTs = typeof sinceMs === 'number' && Number.isFinite(sinceMs) ? sinceMs : 0
+  const outEntry = liveNodeOutputsCache.get(nodeId)
+  const prevEntry = liveNodePreviewCache.get(nodeId)
+
+  const outFresh = outEntry && outEntry.updatedAt > minTs ? outEntry : undefined
+  const prevFresh = prevEntry && prevEntry.updatedAt > minTs ? prevEntry : undefined
+
+  const pickFromOutputs = (outputs: Record<string, string>): string | undefined => {
     if (portKey && typeof outputs[portKey] === 'string' && outputs[portKey].trim()) {
       return outputs[portKey]
     }
     const fallback = outputs.OUT ?? outputs.JSON ?? outputs.TEXT ?? outputs.IMAGE ?? outputs.VIDEO ?? outputs.AUDIO
     if (typeof fallback === 'string' && fallback.trim()) return fallback
+    return undefined
   }
-  const preview = liveNodePreviewCache.get(nodeId)
-  if (typeof preview === 'string' && preview.trim()) return preview
+
+  // 当未指定 portKey 时，若 __PREVIEW_TEXT__ 比 __NODE_OUTPUTS__ 更新，优先返回最新的 __PREVIEW_TEXT__
+  if (!portKey && prevFresh && (!outFresh || prevFresh.updatedAt >= outFresh.updatedAt)) {
+    return prevFresh.value
+  }
+  if (outFresh) {
+    const val = pickFromOutputs(outFresh.outputs)
+    if (val !== undefined) return val
+  }
+  if (prevFresh) {
+    return prevFresh.value
+  }
   return undefined
 }
 
 /** 向所有在线画布客户端广播节点状态/组件补丁（用于后台子任务跨轮实时刷新 UI） */
 export function broadcastLivePatches(patches: LiveWidgetPatch[]): void {
   if (!patches.length) return
+  const now = Date.now()
   for (const p of patches) {
     if (!p?.nodeId || !p.key) continue
     if (p.key === '__PREVIEW_TEXT__') {
-      liveNodePreviewCache.set(p.nodeId, p.value)
+      liveNodePreviewCache.set(p.nodeId, { value: p.value, updatedAt: now })
     } else if (p.key === '__NODE_OUTPUTS__') {
       try {
         const parsed = JSON.parse(p.value) as { outputs?: Record<string, string> }
         if (parsed?.outputs && typeof parsed.outputs === 'object') {
+          const prev = liveNodeOutputsCache.get(p.nodeId)?.outputs ?? {}
           liveNodeOutputsCache.set(p.nodeId, {
-            ...(liveNodeOutputsCache.get(p.nodeId) ?? {}),
-            ...parsed.outputs,
+            outputs: { ...prev, ...parsed.outputs },
+            updatedAt: now,
           })
         }
       } catch {
