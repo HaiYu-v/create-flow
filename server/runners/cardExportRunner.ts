@@ -271,9 +271,9 @@ export async function exportCardsAsImages(opts: {
   let session: HeadlessSession | null = null
   let loadedThreeHost = false
 
-  const ensureSession = async (initialUrl: string) => {
+  const ensureSession = async () => {
     if (!session) {
-      session = await launchHeadlessChrome(initialUrl, width, height)
+      session = await launchHeadlessChrome('about:blank', width, height)
     }
     return session
   }
@@ -319,11 +319,17 @@ export async function exportCardsAsImages(opts: {
             ],
           })
 
-          const targetUrl = `${opts.serverOrigin}${bundled.url}${bundled.url.includes('?') ? '&' : '?'}export=1`
-          const sess = await ensureSession(targetUrl)
+          const nonce = `cfimg_${Date.now()}_${i}`
+          const targetUrl = `${opts.serverOrigin}${bundled.url}${bundled.url.includes('?') ? '&' : '?'}export=1&__cf_nonce=${nonce}`
+          const sess = await ensureSession()
           loadedThreeHost = false
           await sess.cdp.send('Page.navigate', { url: targetUrl })
-          await waitUntilTruthy(sess.cdp, 'Boolean(window.__CF_HTML_VIDEO__)', 30000, opts.signal)
+          await waitUntilTruthy(
+            sess.cdp,
+            `location.href.includes(${JSON.stringify(nonce)}) && Boolean(window.__CF_HTML_VIDEO__)`,
+            30000,
+            opts.signal,
+          )
 
           const captured = await sess.cdp.evalAsync<{
             dataUrl: string
@@ -338,7 +344,7 @@ export async function exportCardsAsImages(opts: {
             const targetFrame = explicitSec !== null
               ? Math.min(total - 1, Math.max(0, Math.round(explicitSec * fps)))
               : Math.min(total - 1, Math.max(0, Math.floor((total - 1) * 0.65)));
-            const canvas = await api.renderFrame(targetFrame);
+            const canvas = await api.seekAndRender(targetFrame);
             return {
               dataUrl: canvas.toDataURL('image/png'),
               capturedAtSec: Number((targetFrame / fps).toFixed(2)),
@@ -386,10 +392,15 @@ export async function exportCardsAsImages(opts: {
           }
 
           const hostUrl = `${opts.serverOrigin}/api/card-render/three-host`
-          const sess = await ensureSession(hostUrl)
+          const sess = await ensureSession()
           if (!loadedThreeHost) {
             await sess.cdp.send('Page.navigate', { url: hostUrl })
-            await waitUntilTruthy(sess.cdp, 'Boolean(window.__cardThreeReady)', 20000, opts.signal)
+            await waitUntilTruthy(
+              sess.cdp,
+              `location.pathname === '/api/card-render/three-host' && Boolean(window.__cardThreeReady)`,
+              20000,
+              opts.signal,
+            )
             loadedThreeHost = true
           }
 
