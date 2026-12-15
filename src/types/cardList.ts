@@ -33,11 +33,11 @@ export interface CardListItem {
   position: CardBoardPosition
   /** 'web': Motion Canvas 2D 代码动效；'3d': Three.js 3D 场景代码 */
   kind: CardListKind
-  /** 上区标题 */
+  /** 卡片内部标识名（仅用于列表与时间轴识别，工作台无上区不展示） */
   title: string
-  /** 下区结论/说明 */
+  /** 下区结论/说明（卡片下方 30px 文字区） */
   conclusion?: string
-  /** 上区详细配置（文本配色/字号 或 自定义 HTML） */
+  /** @deprecated 卡片已移除上区，保留仅用于兼容旧数据 */
   topSlot?: CardSlotConfig
   /** 下区详细配置（文本配色 或 自定义 HTML） */
   bottomSlot?: CardSlotConfig

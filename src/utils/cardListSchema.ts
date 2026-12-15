@@ -881,19 +881,18 @@ function buildBoardFromCards(
       columns: rowCols,
       showMiddleDivider: rowCols === 2 && slice.length === 2,
       cells: slice.map((card) => {
-        const topSlot = buildSlotOutput(card.title || '', 'SlotTitle')
         const bottomSlot = buildSlotOutput(card.conclusion || '', 'SlotConclusion')
+        const displayTitle = card.title || card.conclusion?.replace(/<[^>]+>/g, '').trim().slice(0, 32) || card.id
 
         if (card.kind === '3d') {
           return {
             id: card.id,
             kind: '3d',
-            topSlot,
             bottomSlot,
             card: {
               componentName: 'Card3DThree',
               componentProps: {
-                title: card.title,
+                title: displayTitle,
                 code: card.threeCode?.trim() || DEFAULT_THREE_CARD_CODE,
               },
             },
@@ -903,13 +902,12 @@ function buildBoardFromCards(
         return {
           id: card.id,
           kind: 'web',
-          topSlot,
           bottomSlot,
           card: {
             componentName: 'WebCardMotionCanvas',
             darkFrame: card.darkFrame !== false,
             componentProps: {
-              title: card.title,
+              title: displayTitle,
               code: card.motionCanvasCode || DEFAULT_MOTION_CANVAS_CARD_CODE,
               htmlUrl: card.htmlUrl || '',
               durationSec: card.durationSec || 4,

@@ -405,6 +405,7 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
     kind?: string
     title?: string
     topSlot?: { content?: string; html?: string; componentProps?: { text?: string; title?: string } }
+    bottomSlot?: { content?: string; html?: string; componentProps?: { text?: string; title?: string } }
     card?: { componentProps?: { title?: string; code?: string; durationSec?: number } }
   }
   type RawBoard = {
@@ -431,6 +432,10 @@ export function extractSchemaCards(schemaRaw: unknown): SchemaCardSummary[] {
         const rawTitle =
           cell.card?.componentProps?.title ||
           cell.title ||
+          cell.bottomSlot?.componentProps?.text ||
+          cell.bottomSlot?.componentProps?.title ||
+          cell.bottomSlot?.html ||
+          cell.bottomSlot?.content ||
           cell.topSlot?.componentProps?.text ||
           cell.topSlot?.componentProps?.title ||
           cell.topSlot?.html ||
