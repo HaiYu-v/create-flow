@@ -651,10 +651,17 @@ async function boot() {
     new MetaFile('settings', false),
   );
 
+  // 3D 工作台网页卡在 3D 透视和焦点放大下容易发虚：按 2x~3x 超采样渲染（保持逻辑坐标系 1280×720 不变）
+  const stageResolutionScale = isExportMode
+    ? 1
+    : isCardMode
+      ? Math.max(2, Math.min(3, Math.ceil((window.devicePixelRatio || 1) * 1.5)))
+      : Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+
   const stage = new Stage();
   stage.configure({
     size: new Vector2(CONFIG.width, CONFIG.height),
-    resolutionScale: 1,
+    resolutionScale: stageResolutionScale,
     background: CONFIG.background,
   });
   stage.finalBuffer.style.width = '100%';
@@ -667,7 +674,7 @@ async function boot() {
     {
       fps: CONFIG.fps,
       size: new Vector2(CONFIG.width, CONFIG.height),
-      resolutionScale: 1,
+      resolutionScale: stageResolutionScale,
       range: [0, Infinity],
       audioOffset: 0,
     },
