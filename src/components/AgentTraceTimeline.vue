@@ -37,7 +37,16 @@ const props = withDefaults(
 )
 
 const open = ref(props.defaultExpanded)
+const expandedThinking = reactive<Record<string, boolean>>({})
 const expandedTools = reactive<Record<string, boolean>>({})
+
+function firstThinkingLine(text?: string): string {
+  const first = (text ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[#>*\-\s`]+/, '').trim())
+    .find(Boolean)
+  return first || '思考中…'
+}
 const copiedKey = ref<string | null>(null)
 const nowTick = ref(Date.now())
 let ticker: ReturnType<typeof setInterval> | null = null
@@ -209,7 +218,7 @@ async function copyPayload(key: string, text: string) {
           idx < normalizedEntries.length - 1 ? 'ds-reply-spine pb-1.5' : 'pb-0.5',
         ]"
       >
-        <!-- 思考段：左侧圆点 + 竖线，直接展示小号 Markdown 思维链 -->
+        <!-- 思考段：左侧圆点 + 竖线；默认折叠只显示第一行，点击展开完整思维链 -->
         <template v-if="entry.kind === 'thinking'">
           <span class="absolute left-0 top-[4px] flex size-[15px] items-center justify-center">
             <span
@@ -221,7 +230,24 @@ async function copyPayload(key: string, text: string) {
               "
             />
           </span>
-          <div class="ds-think-content select-text py-[1px] text-[10.5px] leading-relaxed text-ui-400">
+          <button
+            type="button"
+            class="flex min-h-[22px] w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left text-[10.5px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+            @click.stop="expandedThinking[`${entry.id}:${idx}`] = !expandedThinking[`${entry.id}:${idx}`]"
+          >
+            <span class="min-w-0 flex-1 truncate">{{ firstThinkingLine(entry.text) }}</span>
+            <span class="mono shrink-0 text-[8.5px] text-ui-500">
+              {{ (entry.text ?? '').length }}字
+            </span>
+            <span class="flex shrink-0 items-center justify-center text-ui-500">
+              <ChevronDown v-if="expandedThinking[`${entry.id}:${idx}`]" :size="10" />
+              <ChevronRight v-else :size="10" />
+            </span>
+          </button>
+          <div
+            v-if="expandedThinking[`${entry.id}:${idx}`]"
+            class="ds-think-content mt-1 select-text pl-1.5 text-[10.5px] leading-relaxed text-ui-400"
+          >
             <MarkdownRenderer
               :source="entry.text || ''"
               :streaming="entry.status === 'running' && live"
