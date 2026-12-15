@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  X,
 } from '@lucide/vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
@@ -276,6 +277,28 @@ function setBoxColumns(position: CardBoardPosition, value: number) {
   persistWorkspace(next)
 }
 
+async function clearAllCards() {
+  if (workspace.value.cards.length === 0 && workspace.value.chapters.length <= 1) {
+    toast.push('info', '当前卡片列表已为空')
+    return
+  }
+  const ok = await confirm.ask({
+    title: '清空卡片列表',
+    message: `确定清空全部 ${workspace.value.chapters.length} 个章节和 ${workspace.value.cards.length} 张卡片？此操作不可恢复。`,
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  const defaultChapter = { id: 'ch-1', shortLabel: '第一章', title: '第一章' }
+  persistWorkspace({
+    ...workspace.value,
+    chapters: [defaultChapter],
+    cards: [],
+  })
+  activeChapterId.value = defaultChapter.id
+  toast.push('success', '已清空卡片列表')
+}
+
 async function removeChapter(chId: string) {
   if (workspace.value.chapters.length <= 1) {
     toast.push('error', '至少保留一个章节')
@@ -441,7 +464,7 @@ async function compileAllWebCards() {
                 v-for="ch in workspace.chapters"
                 :key="ch.id"
                 type="button"
-                class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium transition"
+                class="group flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-medium transition"
                 :class="
                   activeChapterId === ch.id
                     ? 'bg-accent/20 text-accent-hi'
@@ -450,6 +473,15 @@ async function compileAllWebCards() {
                 @click="activeChapterId = ch.id"
               >
                 <span class="max-w-[110px] truncate">{{ ch.shortLabel }}</span>
+                <span
+                  v-if="workspace.chapters.length > 1"
+                  role="button"
+                  title="删除章节"
+                  class="flex size-3.5 items-center justify-center rounded text-ui-400 transition hover:bg-danger/20 hover:text-danger"
+                  @click.stop="removeChapter(ch.id)"
+                >
+                  <X :size="10" />
+                </span>
               </button>
               <a-button size="small" type="text" @click="addChapter">
                 <Plus :size="12" />
@@ -467,15 +499,15 @@ async function compileAllWebCards() {
                 <span>编译网页卡</span>
               </a-button>
               <a-button
-                v-if="activeChapter && workspace.chapters.length > 1"
                 size="small"
                 type="text"
-                class="px-1"
                 danger
-                title="删除当前章节"
-                @click="removeChapter(activeChapter.id)"
+                :disabled="workspace.cards.length === 0 && workspace.chapters.length <= 1"
+                title="清空全部章节与卡片"
+                @click="clearAllCards"
               >
                 <Trash2 :size="12" />
+                <span>清空</span>
               </a-button>
             </div>
           </div>
