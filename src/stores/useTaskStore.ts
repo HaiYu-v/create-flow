@@ -73,7 +73,9 @@ export const useTaskStore = defineStore('task', () => {
   /** 是否有「目标」节点正处于定时监工中 */
   const hasActiveGoalSupervisor = computed(() =>
     useGraphStore().nodes.some(
-      (n) => n.data.kind === 'goal-agent' && n.data.widgets?.goalActive === true,
+      (n) =>
+        n.data.kind === 'goal-agent' &&
+        (n.data.widgets?.goalActive === true || n.data.widgets?.goalActive === 'true'),
     ),
   )
 
@@ -134,14 +136,40 @@ export const useTaskStore = defineStore('task', () => {
     stopAllFrontendAgentChats()
     void fetch(`${settings.normalizedUrl}/api/agent/cancel-all`, { method: 'POST' }).catch(() => {})
     bgRunningNodeIds.clear()
-    // 同步停止所有处于监工状态的「目标」组件
+    // 同步停止所有处于监工状态的「目标」组件，并同步清除 localStorage 中的监工持久化标记防止重载复活
+    let stoppedAnyGoal = false
     for (const node of graph.nodes) {
-      if (node.data.kind === 'goal-agent' && node.data.widgets?.goalActive === true) {
+      if (node.data.kind !== 'goal-agent') continue
+      const isGoalOn =
+        node.data.widgets?.goalActive === true ||
+        node.data.widgets?.goalActive === 'true' ||
+        node.data.widgets?.goalStatus === 'supervising'
+      if (isGoalOn) {
         graph.updateWidget(node.id, 'goalActive', false)
         if (node.data.widgets?.goalStatus === 'supervising') {
           graph.updateWidget(node.id, 'goalStatus', 'paused')
         }
+        stoppedAnyGoal = true
       }
+      try {
+        const storageKey = `createflow.goalMonitor.v1:${node.id}`
+        const raw = localStorage.getItem(storageKey)
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>
+          if (parsed && parsed.active !== false) {
+            localStorage.setItem(
+              storageKey,
+              JSON.stringify({ ...parsed, active: false, updatedAt: Date.now() }),
+            )
+            stoppedAnyGoal = true
+          }
+        }
+      } catch {
+        /* ignore storage error */
+      }
+    }
+    if (stoppedAnyGoal) {
+      useProjectStore().flush(true)
     }
     graph.stopRunningState()
     status.value = 'idle'

@@ -16,6 +16,7 @@ import { triggerFrontendAgentMessage } from '@/composables/useAgentChat'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import { useGoalTaskTreeStore, type GoalTreeNode, type GoalTreeNodeStatus } from '@/stores/useGoalTaskTreeStore'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -28,6 +29,7 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const projects = useProjectStore()
 const settings = useSettingsStore()
 const task = useTaskStore()
 const toast = useToastStore()
@@ -41,7 +43,7 @@ const goalText = computed({
 })
 
 const goalActive = computed({
-  get: () => props.data.widgets?.goalActive === true,
+  get: () => props.data.widgets?.goalActive === true || props.data.widgets?.goalActive === 'true',
   set: (v: boolean) => graph.updateWidget(props.id, 'goalActive', v),
 })
 
@@ -122,10 +124,11 @@ function readPersistedMonitor(): PersistedMonitorState | null {
   }
 }
 
-function savePersistedMonitor() {
+function savePersistedMonitor(forceActive?: boolean) {
+  const activeFlag = typeof forceActive === 'boolean' ? forceActive : goalActive.value
   try {
     const payload: PersistedMonitorState = {
-      active: goalActive.value,
+      active: activeFlag,
       stagnantCount,
       lastSignature,
       patrolRounds: patrolRounds.value,
@@ -150,6 +153,7 @@ const patrolRounds = ref(
     : 0,
 )
 const resumedFromReload = ref(false)
+let unmounted = false
 let tickTimer: ReturnType<typeof setInterval> | null = null
 let stagnantCount = Number.isFinite(Number(props.data.widgets?.stagnantCount))
   ? Math.max(0, Math.round(Number(props.data.widgets?.stagnantCount)))
@@ -458,11 +462,13 @@ function triggerPatrolCheck(manual = false) {
 function toggleGoalActive() {
   if (locked.value) return
   if (goalActive.value) {
+    stopTimer()
     goalActive.value = false
     resumedFromReload.value = false
     if (goalStatus.value === 'supervising') goalStatus.value = 'paused'
     lastCheckNote.value = '已暂停监工'
-    savePersistedMonitor()
+    savePersistedMonitor(false)
+    projects.flush(true)
     return
   }
   if (!goalText.value.trim()) {
@@ -476,7 +482,8 @@ function toggleGoalActive() {
   patrolRounds.value = 0
   lastSignature = ''
   countdownSec.value = checkIntervalSec.value
-  savePersistedMonitor()
+  savePersistedMonitor(true)
+  projects.flush(true)
   // 启动监工时若画布空闲，立即发起首轮检查推进
   if (!task.anyRunning) {
     triggerPatrolCheck(true)
@@ -495,13 +502,17 @@ async function handleClearTree() {
 }
 
 function startTimer(initialDelaySec?: number) {
+  if (unmounted || !goalActive.value) return
   if (tickTimer) clearInterval(tickTimer)
   countdownSec.value =
     typeof initialDelaySec === 'number' && initialDelaySec > 0
       ? initialDelaySec
       : checkIntervalSec.value
   tickTimer = setInterval(() => {
-    if (!goalActive.value) return
+    if (unmounted || !goalActive.value) {
+      stopTimer()
+      return
+    }
     if (countdownSec.value > 1) {
       countdownSec.value -= 1
       return
@@ -519,7 +530,8 @@ function stopTimer() {
 }
 
 watch(goalActive, (active) => {
-  savePersistedMonitor()
+  savePersistedMonitor(active)
+  projects.flush(true)
   if (active) {
     if (!tickTimer) startTimer()
   } else {
@@ -545,17 +557,26 @@ watch(checkIntervalSec, (sec) => {
 
 onMounted(async () => {
   await goalTree.fetchFromServer(settings.normalizedUrl)
+  if (unmounted) return
   const stored = readPersistedMonitor()
   if (stored) {
     stagnantCount = stored.stagnantCount
     lastSignature = stored.lastSignature || lastSignature
     patrolRounds.value = stored.patrolRounds
-    if (stored.active && !goalActive.value && goalStatus.value !== 'completed') {
+    // 若节点本身已明确处于 paused / completed，绝不允许旧的 localStorage 反向复活监工
+    if (goalStatus.value === 'paused' || goalStatus.value === 'completed') {
+      if (goalActive.value) goalActive.value = false
+      if (stored.active) savePersistedMonitor(false)
+    } else if (stored.active && !goalActive.value) {
       goalActive.value = true
       goalStatus.value = 'supervising'
+    } else if (!stored.active && goalActive.value) {
+      // localStorage 已明确标记关闭（如停止所有工作流后），同步关闭节点状态
+      goalActive.value = false
+      if (goalStatus.value === 'supervising') goalStatus.value = 'paused'
     }
   }
-  if (goalActive.value) {
+  if (goalActive.value && !unmounted) {
     // 页面热重载/刷新恢复：给 6 秒短缓冲，方便人工暂停或自动快速续跑
     resumedFromReload.value = true
     lastCheckNote.value = `热重载已恢复监工，${RELOAD_RESUME_DELAY_SEC}s 后自动续跑`
@@ -564,6 +585,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   stopTimer()
 })
 </script>
