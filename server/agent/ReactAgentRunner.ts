@@ -2352,10 +2352,48 @@ export class ReactAgentRunner {
         },
         onEvent: (ev) => {
           if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+            const blocks = Array.isArray(ev.message.content) ? ev.message.content : []
+            const fullThinking = blocks
+              .filter((b): b is { type: 'thinking'; thinking: string } => b?.type === 'thinking' && typeof b.thinking === 'string')
+              .map((b) => b.thinking)
+              .join('')
+              .trim()
+            const hasToolCall = blocks.some((b) => b?.type === 'toolCall')
+            const intermediateText = hasToolCall
+              ? blocks
+                  .filter((b): b is { type: 'text'; text: string } => b?.type === 'text' && typeof b.text === 'string')
+                  .map((b) => b.text)
+                  .join('')
+                  .trim()
+              : ''
+
+            // 若流式期间未收到 thinking_delta，但 message_end 带有 thinking 块，补入时间线
+            if (fullThinking && !this.activeThinkingEntryId) {
+              this.traceTimeline.push({
+                id: `think-${this.traceTimeline.length + 1}-${Date.now().toString(36)}`,
+                kind: 'thinking',
+                text: fullThinking,
+                status: 'done',
+                startedAt: Date.now(),
+                endedAt: Date.now(),
+              })
+              this.reasoningSegments.push(fullThinking)
+            }
             this.finalizeActiveThinkingEntry()
             if (this.currentTurnReasoning.trim()) {
               this.reasoningSegments.push(this.currentTurnReasoning.trim())
               this.currentTurnReasoning = ''
+            }
+            // 复刻 deepseek-ai/chat-demo ReplyArea：调用工具前的过程性说明文本也作为思考步骤展示在时间线里
+            if (intermediateText) {
+              this.traceTimeline.push({
+                id: `note-${this.traceTimeline.length + 1}-${Date.now().toString(36)}`,
+                kind: 'thinking',
+                text: intermediateText,
+                status: 'done',
+                startedAt: Date.now(),
+                endedAt: Date.now(),
+              })
             }
             if (this.traceTimeline.length > 0) this.emitTraceTimelineUpdate()
           } else if (ev.type === 'tool_execution_start') {
