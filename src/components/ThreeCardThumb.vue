@@ -126,7 +126,7 @@ function mount() {
 
   scene = new THREE.Scene()
   const tiltRad = (32 * Math.PI) / 180
-  camera = new THREE.PerspectiveCamera(28, 4 / 3, 0.1, 100)
+  camera = new THREE.PerspectiveCamera(28, 16 / 9, 0.1, 100)
   camera.position.set(0, -6.6 * Math.sin(tiltRad), 6.6 * Math.cos(tiltRad))
   camera.up.set(0, Math.cos(tiltRad), Math.sin(tiltRad))
   camera.lookAt(0, 0, 0.52)

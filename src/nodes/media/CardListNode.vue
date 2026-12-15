@@ -387,7 +387,7 @@ async function compileWebCard(cardId: string) {
       body: JSON.stringify({
         title: card.title,
         width: 1280,
-        height: 960,
+        height: 720,
         fps: 30,
         cardMode: true,
         scenes: [
@@ -578,8 +578,8 @@ async function compileAllWebCards() {
                 @mouseenter="onCardMouseEnter(card)"
                 @mouseleave="onCardMouseLeave(card)"
               >
-                <!-- 8:6 完整卡片预览：无上区，上间距 0.5 + 卡片 6 + 间距 0.5 + 下区 1 -->
-                <div class="grid aspect-square w-full grid-rows-[0.5fr_6fr_0.5fr_1fr] rounded-lg bg-white px-2.5 text-slate-900">
+                <!-- 16:9 完整卡片预览：无上区，上间距 0.5 + 16:9 卡片 9 + 下间距 0.4 + 下区文字 2.1 -->
+                <div class="grid aspect-[4/3] w-full grid-rows-[0.5fr_9fr_0.4fr_2.1fr] rounded-lg bg-white px-2.5 text-slate-900">
                   <div aria-hidden="true" />
 
                   <!-- 卡片区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->

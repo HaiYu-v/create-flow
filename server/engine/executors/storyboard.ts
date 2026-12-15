@@ -1002,7 +1002,7 @@ async function execCardList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         const bundled = await bundleMotionCanvasHtml({
           title: card.title,
           width: 1280,
-          height: 960,
+          height: 720,
           fps: 30,
           cardMode: true,
           scenes: [

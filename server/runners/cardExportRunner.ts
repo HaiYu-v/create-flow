@@ -262,7 +262,7 @@ export async function exportCardsAsImages(opts: {
   onProgress?: (message: string) => void
 }): Promise<ExportedCardImageItem[]> {
   const width = Math.max(320, Math.min(1920, Math.round(opts.width ?? 1280)))
-  const height = Math.max(180, Math.min(1080, Math.round(opts.height ?? 960)))
+  const height = Math.max(180, Math.min(1080, Math.round(opts.height ?? 720)))
   const mediaRoot = resolveMediaDir()
   const exportDir = join(mediaRoot, 'card-exports')
   mkdirSync(exportDir, { recursive: true })
@@ -473,7 +473,7 @@ export async function exportCardsAsVideos(opts: {
   onProgress?: (message: string) => void
 }): Promise<ExportedCardVideoItem[]> {
   const width = Math.max(320, Math.min(1920, Math.round(opts.width ?? 1280)))
-  const height = Math.max(180, Math.min(1080, Math.round(opts.height ?? 960)))
+  const height = Math.max(180, Math.min(1080, Math.round(opts.height ?? 720)))
   const fps = Math.max(10, Math.min(60, Math.round(opts.fps ?? 30)))
   const mediaRoot = resolveMediaDir()
   const exportDir = join(mediaRoot, 'card-exports')
