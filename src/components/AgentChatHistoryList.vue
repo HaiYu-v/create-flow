@@ -112,7 +112,7 @@ defineExpose({
 
 <template>
   <!-- 复刻 deepseek-ai/chat-demo 对话区（供智能体、ReAct、Cli端共同复用） -->
-  <div class="relative h-full w-full">
+  <div class="relative h-full min-h-0 w-full flex-1">
     <div
       ref="listRef"
       class="nodrag nopan absolute inset-0 flex flex-col gap-3 overflow-y-auto"

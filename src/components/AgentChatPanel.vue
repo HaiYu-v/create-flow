@@ -250,8 +250,8 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
 
     <!-- 中部：统一复用 AgentChatHistoryList（智能体 / ReAct / Cli端共用同一聊天记录组件） -->
     <div
-      class="relative flex-1"
-      :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'min-h-[200px]'"
+      class="relative flex min-h-0 flex-1 flex-col"
+      :class="compact ? 'min-h-[168px]' : data.height ? 'min-h-[160px]' : 'h-[200px] min-h-[200px]'"
     >
       <AgentChatHistoryList
         :messages="sharedChatRecords"
