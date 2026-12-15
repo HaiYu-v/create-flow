@@ -108,7 +108,45 @@ const sampleSubtitleText = computed(
 )
 
 const workspaceRef = ref<HTMLElement | null>(null)
+const previewWrapRef = ref<HTMLElement | null>(null)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
+const previewBoxSize = ref({ w: 0, h: 0 })
+let previewResizeObserver: ResizeObserver | null = null
+
+/** 画布小窗口内按至少 1440px 虚拟高清视口渲染 3D 舞台再等比缩放，避免画布放大节点时 iframe 低分拉伸发虚 */
+const VIRTUAL_PREVIEW_MIN_W = 1440
+const iframeViewportStyle = computed(() => {
+  const { w, h } = previewBoxSize.value
+  if (isFullscreen.value || w <= 0 || h <= 0 || w >= VIRTUAL_PREVIEW_MIN_W) {
+    return { width: '100%', height: '100%' }
+  }
+  const scale = w / VIRTUAL_PREVIEW_MIN_W
+  const virtualH = Math.max(200, Math.round(h / scale))
+  return {
+    width: `${VIRTUAL_PREVIEW_MIN_W}px`,
+    height: `${virtualH}px`,
+    transformOrigin: '0 0',
+    transform: `scale(${scale})`,
+  }
+})
+
+watch(
+  previewWrapRef,
+  (el) => {
+    previewResizeObserver?.disconnect()
+    previewResizeObserver = null
+    if (!el) return
+    const sync = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        previewBoxSize.value = { w: el.clientWidth, h: el.clientHeight }
+      }
+    }
+    sync()
+    previewResizeObserver = new ResizeObserver(sync)
+    previewResizeObserver.observe(el)
+  },
+  { immediate: true },
+)
 const timelineScrollRef = ref<HTMLElement | null>(null)
 const audioFileInputRef = ref<HTMLInputElement | null>(null)
 const playheadElRef = ref<HTMLElement | null>(null)
@@ -2040,6 +2078,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  previewResizeObserver?.disconnect()
+  previewResizeObserver = null
   stopPlayback()
   stopExportPolling()
   window.removeEventListener('message', handleWindowMessage)
@@ -2277,11 +2317,12 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         <!-- 中间区：左侧 3D 舞台实时预览 + 右侧常驻动效树 -->
         <div class="grid min-h-[220px] flex-1 grid-cols-[minmax(0,1fr)_224px] gap-2">
           <!-- 左侧：3D 舞台预览窗（默认静态帧，鼠标移入或播放时恢复动态动画） -->
-          <div class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
+          <div ref="previewWrapRef" class="relative h-full min-h-0 overflow-hidden rounded-xl bg-[#f1f3f5]">
             <iframe
               ref="iframeRef"
               :src="workbenchUrl"
-              class="h-full w-full border-0"
+              class="absolute left-0 top-0 border-0"
+              :style="iframeViewportStyle"
               allow="fullscreen"
             />
             <div

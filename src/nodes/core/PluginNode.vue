@@ -233,12 +233,52 @@ async function handleInlineMessage(event: MessageEvent) {
   }
 }
 
+const inlineBoxSize = ref({ w: 0, h: 0 })
+let inlineResizeObserver: ResizeObserver | null = null
+
+/** 画布小窗口内按至少 1440px 虚拟高清视口渲染插件工作台，避免画布放大节点时 3D/网页卡发虚 */
+const VIRTUAL_INLINE_MIN_W = 1440
+const inlineIframeStyle = computed(() => {
+  const { w, h } = inlineBoxSize.value
+  if (isNativeFullscreen.value || w <= 0 || h <= 0 || w >= VIRTUAL_INLINE_MIN_W) {
+    return { width: '100%', height: '100%' }
+  }
+  const scale = w / VIRTUAL_INLINE_MIN_W
+  const virtualH = Math.max(200, Math.round(h / scale))
+  return {
+    width: `${VIRTUAL_INLINE_MIN_W}px`,
+    height: `${virtualH}px`,
+    transformOrigin: '0 0',
+    transform: `scale(${scale})`,
+  }
+})
+
+watch(
+  inlineWrapRef,
+  (el) => {
+    inlineResizeObserver?.disconnect()
+    inlineResizeObserver = null
+    if (!el) return
+    const sync = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        inlineBoxSize.value = { w: el.clientWidth, h: el.clientHeight }
+      }
+    }
+    sync()
+    inlineResizeObserver = new ResizeObserver(sync)
+    inlineResizeObserver.observe(el)
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   window.addEventListener('message', handleInlineMessage)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onBeforeUnmount(() => {
+  inlineResizeObserver?.disconnect()
+  inlineResizeObserver = null
   window.removeEventListener('message', handleInlineMessage)
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
 })
@@ -321,7 +361,8 @@ onBeforeUnmount(() => {
           <iframe
             ref="inlineIframeRef"
             :src="inlineSrc"
-            class="h-full w-full border-0"
+            class="absolute left-0 top-0 border-0"
+            :style="inlineIframeStyle"
             allow="clipboard-read; clipboard-write; fullscreen"
             @load="handleInlineLoad"
           />
