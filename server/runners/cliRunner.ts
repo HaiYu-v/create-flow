@@ -7,6 +7,7 @@ import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../../src/types/model'
+import type { ChatTraceEntry } from '../agent/types'
 import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 import { resolveEnvCredentials } from '../storage/credentials'
 
@@ -735,14 +736,47 @@ export interface CliToolCallTrace {
 export interface CliStreamTrace {
   reasoning: string
   toolCalls: CliToolCallTrace[]
+  traceTimeline: ChatTraceEntry[]
 }
 
 const ANSI_STRIP_RE = /\x1b\[[0-9;]*[a-zA-Z]/g
+
+function pushCliThinking(
+  text: string,
+  reasoningLines: string[],
+  timeline: ChatTraceEntry[],
+) {
+  reasoningLines.push(text)
+  if (reasoningLines.length > 160) {
+    reasoningLines.splice(0, reasoningLines.length - 160)
+  }
+  const last = timeline[timeline.length - 1]
+  if (last && last.kind === 'thinking' && last.status === 'running') {
+    last.text = `${last.text ? `${last.text}\n` : ''}${text}`.slice(-8000)
+  } else {
+    timeline.push({
+      id: `cli-think-${timeline.length + 1}`,
+      kind: 'thinking',
+      text: text.slice(-8000),
+      status: 'running',
+      startedAt: Date.now(),
+    })
+  }
+}
+
+function finalizeRunningTimelineThinking(timeline: ChatTraceEntry[]) {
+  const last = timeline[timeline.length - 1]
+  if (last && last.kind === 'thinking' && last.status === 'running') {
+    last.status = 'done'
+    last.endedAt = Date.now()
+  }
+}
 
 function parseCliTraceLine(
   rawLine: string,
   toolCalls: CliToolCallTrace[],
   reasoningLines: string[],
+  timeline: ChatTraceEntry[],
 ): boolean {
   const line = rawLine.replace(ANSI_STRIP_RE, '').trim()
   if (!line) return false
@@ -759,7 +793,7 @@ function parseCliTraceLine(
       if (itemType.includes('reasoning') || evType.includes('thinking') || evType.includes('reasoning')) {
         const txt = String(item.text ?? item.content ?? item.delta ?? '').trim()
         if (txt) {
-          reasoningLines.push(txt)
+          pushCliThinking(txt, reasoningLines, timeline)
           return true
         }
       }
@@ -769,35 +803,54 @@ function parseCliTraceLine(
         itemType.includes('function') ||
         evType.includes('tool')
       ) {
+        finalizeRunningTimelineThinking(timeline)
         const name = String(item.name ?? item.toolName ?? item.tool ?? (itemType.includes('command') ? 'bash' : 'cli_tool'))
         const args = String(item.command ?? item.arguments ?? item.input ?? '').trim().slice(0, 600)
         const result = String(item.output ?? item.aggregated_output ?? item.result ?? '').trim().slice(0, 1200)
         const id = String(item.id ?? `cli-tc-${toolCalls.length + 1}`)
         const existing = toolCalls.find((t) => t.id === id)
+        const tlExisting = timeline.find((e) => e.id === `tl-${id}`)
         const done = evType.includes('completed') || evType.includes('end') || Boolean(result)
+        const now = Date.now()
         if (existing) {
           if (args) existing.args = args
           if (result) existing.result = result
           if (done) {
             existing.status = ev.isError || item.exit_code ? 'error' : 'done'
-            existing.endedAt = Date.now()
+            existing.endedAt = now
+          }
+          if (tlExisting) {
+            if (args) tlExisting.args = args
+            if (result) tlExisting.result = result
+            if (done) {
+              tlExisting.status = existing.status
+              tlExisting.endedAt = now
+            }
           }
         } else {
           for (const prev of toolCalls) {
             if (prev.status === 'running') {
               prev.status = 'done'
-              prev.endedAt = Date.now()
+              prev.endedAt = now
             }
           }
-          toolCalls.push({
+          for (const prev of timeline) {
+            if (prev.status === 'running') {
+              prev.status = 'done'
+              prev.endedAt = now
+            }
+          }
+          const rec: CliToolCallTrace = {
             id,
             toolName: name,
             ...(args ? { args } : {}),
             ...(result ? { result } : {}),
             status: done ? 'done' : 'running',
-            startedAt: Date.now(),
-            ...(done ? { endedAt: Date.now() } : {}),
-          })
+            startedAt: now,
+            ...(done ? { endedAt: now } : {}),
+          }
+          toolCalls.push(rec)
+          timeline.push({ ...rec, id: `tl-${id}`, kind: 'tool' })
         }
         return true
       }
@@ -812,27 +865,35 @@ function parseCliTraceLine(
       line,
     )
   if (fnMatch) {
+    const now = Date.now()
+    finalizeRunningTimelineThinking(timeline)
     for (const prev of toolCalls) {
       if (prev.status === 'running') {
         prev.status = 'done'
-        prev.endedAt = Date.now()
+        prev.endedAt = now
       }
     }
-    toolCalls.push({
-      id: `cli-tc-${toolCalls.length + 1}`,
+    for (const prev of timeline) {
+      if (prev.status === 'running') {
+        prev.status = 'done'
+        prev.endedAt = now
+      }
+    }
+    const id = `cli-tc-${toolCalls.length + 1}`
+    const rec: CliToolCallTrace = {
+      id,
       toolName: fnMatch[1],
       args: (fnMatch[2] || fnMatch[3] || '').trim().slice(0, 600),
       status: 'running',
-      startedAt: Date.now(),
-    })
+      startedAt: now,
+    }
+    toolCalls.push(rec)
+    timeline.push({ ...rec, id: `tl-${id}`, kind: 'tool' })
     return true
   }
 
   // 3) 其余 stderr 进度/思考行归入思考与执行过程
-  reasoningLines.push(line)
-  if (reasoningLines.length > 160) {
-    reasoningLines.splice(0, reasoningLines.length - 160)
-  }
+  pushCliThinking(line, reasoningLines, timeline)
   return true
 }
 
@@ -844,7 +905,13 @@ export async function runCliPrompt(options: {
   timeoutMs?: number
   abortSignal?: AbortSignal
   nodeId?: string
-}): Promise<{ text: string; commandLabel: string; reasoning?: string; toolCalls?: CliToolCallTrace[] }> {
+}): Promise<{
+  text: string
+  commandLabel: string
+  reasoning?: string
+  toolCalls?: CliToolCallTrace[]
+  traceTimeline?: ChatTraceEntry[]
+}> {
   const { cli, prompt, onStreamText, onTraceUpdate, timeoutMs = 300_000, nodeId } = options
   const nodeKey = String(nodeId ?? '').trim()
   const localCtrl = nodeKey ? new AbortController() : null
@@ -1011,6 +1078,7 @@ export async function runCliPrompt(options: {
     let stderrLineBuf = ''
     const traceToolCalls: CliToolCallTrace[] = []
     const traceReasoningLines: string[] = []
+    const traceTimeline: ChatTraceEntry[] = []
     let lastEmit = 0
     let lastTraceEmit = 0
     let settled = false
@@ -1018,6 +1086,7 @@ export async function runCliPrompt(options: {
     const buildTraceSnapshot = (): CliStreamTrace => ({
       reasoning: traceReasoningLines.join('\n').slice(-12_000),
       toolCalls: traceToolCalls.map((t) => ({ ...t })),
+      traceTimeline: traceTimeline.map((e) => ({ ...e })),
     })
 
     const emitTrace = (force = false) => {
@@ -1113,13 +1182,20 @@ export async function runCliPrompt(options: {
         return
       }
       if (stderrLineBuf.trim()) {
-        parseCliTraceLine(stderrLineBuf, traceToolCalls, traceReasoningLines)
+        parseCliTraceLine(stderrLineBuf, traceToolCalls, traceReasoningLines, traceTimeline)
         stderrLineBuf = ''
       }
+      const nowEnd = Date.now()
       for (const tc of traceToolCalls) {
         if (tc.status === 'running') {
           tc.status = 'done'
-          tc.endedAt = Date.now()
+          tc.endedAt = nowEnd
+        }
+      }
+      for (const tl of traceTimeline) {
+        if (tl.status === 'running') {
+          tl.status = 'done'
+          tl.endedAt = nowEnd
         }
       }
       const finalTrace = buildTraceSnapshot()
@@ -1130,6 +1206,7 @@ export async function runCliPrompt(options: {
         commandLabel: command,
         ...(finalTrace.reasoning ? { reasoning: finalTrace.reasoning } : {}),
         ...(finalTrace.toolCalls.length > 0 ? { toolCalls: finalTrace.toolCalls } : {}),
+        ...(finalTrace.traceTimeline.length > 0 ? { traceTimeline: finalTrace.traceTimeline } : {}),
       })
     }
 
@@ -1202,7 +1279,7 @@ export async function runCliPrompt(options: {
       stderrLineBuf = lines.pop() ?? ''
       let changed = false
       for (const l of lines) {
-        if (parseCliTraceLine(l, traceToolCalls, traceReasoningLines)) changed = true
+        if (parseCliTraceLine(l, traceToolCalls, traceReasoningLines, traceTimeline)) changed = true
       }
       if (changed) emitTrace()
     })

@@ -332,6 +332,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
           let latestStreamText = ''
           let latestReasoning = ''
           let latestToolCalls: unknown[] = []
+          let latestTraceTimeline: unknown[] = []
           const emitCliLiveStream = () => {
             host.emitWidgetSync(
               target.nodeId,
@@ -341,6 +342,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
                 text: latestStreamText,
                 reasoning: latestReasoning,
                 toolCalls: latestToolCalls,
+                traceTimeline: latestTraceTimeline,
               }),
             )
           }
@@ -361,6 +363,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             onTraceUpdate: (trace) => {
               latestReasoning = trace.reasoning
               latestToolCalls = trace.toolCalls
+              latestTraceTimeline = trace.traceTimeline
               emitCliLiveStream()
             },
           })
@@ -372,6 +375,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             cliLabel: res.commandLabel,
             ...(res.reasoning ? { reasoning: res.reasoning } : {}),
             ...(res.toolCalls && res.toolCalls.length > 0 ? { toolCalls: res.toolCalls } : {}),
+            ...(res.traceTimeline && res.traceTimeline.length > 0 ? { traceTimeline: res.traceTimeline } : {}),
             at: Date.now(),
           })
           host.emitWidgetSync(target.nodeId, '__CLI_LIVE_STREAM__', '')

@@ -80,7 +80,12 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         abortSignal: abortController.signal,
         onStreamText: (fullText) => sendEvent({ type: 'delta', text: fullText }),
         onTraceUpdate: (trace) =>
-          sendEvent({ type: 'trace', reasoning: trace.reasoning, toolCalls: trace.toolCalls }),
+          sendEvent({
+            type: 'trace',
+            reasoning: trace.reasoning,
+            toolCalls: trace.toolCalls,
+            traceTimeline: trace.traceTimeline,
+          }),
       })
       sendEvent({
         type: 'done',
@@ -88,6 +93,9 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         commandLabel: result.commandLabel,
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         ...(result.toolCalls && result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
+        ...(result.traceTimeline && result.traceTimeline.length > 0
+          ? { traceTimeline: result.traceTimeline }
+          : {}),
       })
     } catch (err) {
       if (!abortController.signal.aborted) {

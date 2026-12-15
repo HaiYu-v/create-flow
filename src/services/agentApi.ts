@@ -17,11 +17,24 @@ export interface ChatToolCallRecord {
   endedAt?: number
 }
 
+export interface ChatTraceEntry {
+  id: string
+  kind: 'thinking' | 'tool'
+  text?: string
+  toolName?: string
+  args?: string
+  result?: string
+  status?: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
+
 export interface AgentChatStreamEvent {
-  type: 'progress' | 'tool-calls' | 'reasoning' | 'widget-sync' | 'done' | 'error'
+  type: 'progress' | 'tool-calls' | 'reasoning' | 'trace-timeline' | 'widget-sync' | 'done' | 'error'
   logText?: string
   toolCalls?: ChatToolCallRecord[]
   reasoning?: string
+  traceTimeline?: ChatTraceEntry[]
   patches?: AgentWidgetPatch[]
   reply?: string
   stepsLog?: string[]

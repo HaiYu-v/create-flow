@@ -32,6 +32,7 @@ import {
   type CanvasStoryboardShotRecord,
   type ChatAttachmentInput,
   type ChatToolCallRecord,
+  type ChatTraceEntry,
   type ChatTurnMessage,
   type StoryboardShotRecord,
 } from '../index'
@@ -133,6 +134,7 @@ export interface ChatAgentTurnResult {
   stepsLog: string[]
   toolCalls?: ChatToolCallRecord[]
   reasoning?: string
+  traceTimeline?: ChatTraceEntry[]
   widgetPatches: Array<{ nodeId: string; key: string; value: string }>
   questionCard?: AgentQuestionCard
   compactedState?: {
@@ -626,6 +628,7 @@ export async function runChatAgentTurn(
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onReasoning?: (reasoning: string) => void
+    onTraceTimeline?: (traceTimeline: ChatTraceEntry[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -653,6 +656,7 @@ async function executeChatAgentTurn(
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onReasoning?: (reasoning: string) => void
+    onTraceTimeline?: (traceTimeline: ChatTraceEntry[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -694,6 +698,7 @@ async function executeChatAgentTurnInner(
     onProgress?: (logText: string) => void
     onToolCalls?: (toolCalls: ChatToolCallRecord[]) => void
     onReasoning?: (reasoning: string) => void
+    onTraceTimeline?: (traceTimeline: ChatTraceEntry[]) => void
     onWidgetSync?: (patches: Array<{ nodeId: string; key: string; value: string }>) => void
     abortSignal?: AbortSignal
   } = {},
@@ -945,6 +950,7 @@ async function executeChatAgentTurnInner(
         onStreamText: callbacks.onProgress,
         onToolCallsUpdate: callbacks.onToolCalls,
         onReasoningUpdate: callbacks.onReasoning,
+        onTraceTimelineUpdate: callbacks.onTraceTimeline,
         abortSignal: callbacks.abortSignal,
         onStepOutputs: forwardWidgetSync,
       },
@@ -970,12 +976,14 @@ async function executeChatAgentTurnInner(
     const toolQuestionCard = runner.getQuestionCard()
     const piToolCalls = runner.getToolCalls()
     const piReasoning = runner.getReasoning()
+    const piTraceTimeline = runner.getTraceTimeline()
     if (toolQuestionCard) {
       return {
         reply: rawReply,
         stepsLog: runner.getStepLog(),
         ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
         ...(piReasoning ? { reasoning: piReasoning } : {}),
+        ...(piTraceTimeline.length > 0 ? { traceTimeline: piTraceTimeline } : {}),
         widgetPatches: runner.getWidgetPatches(),
         questionCard: toolQuestionCard,
         ...(compactedState ? { compactedState } : {}),
@@ -987,6 +995,7 @@ async function executeChatAgentTurnInner(
       stepsLog: runner.getStepLog(),
       ...(piToolCalls.length > 0 ? { toolCalls: piToolCalls } : {}),
       ...(piReasoning ? { reasoning: piReasoning } : {}),
+      ...(piTraceTimeline.length > 0 ? { traceTimeline: piTraceTimeline } : {}),
       widgetPatches: runner.getWidgetPatches(),
       ...(questionCard ? { questionCard } : {}),
       ...(compactedState ? { compactedState } : {}),

@@ -12,8 +12,10 @@ import {
 import {
   syncExternalLiveReasoning,
   syncExternalLiveToolCalls,
+  syncExternalLiveTraceTimeline,
   triggerFrontendAgentMessage,
   type ChatToolCallRecord,
+  type ChatTraceEntry,
 } from '@/composables/useAgentChat'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
@@ -121,6 +123,18 @@ export function applyNodeWidgetPatches(
 
     if (p.key === '__LIVE_REASONING__') {
       syncExternalLiveReasoning(target.id, p.value || '')
+      continue
+    }
+
+    if (p.key === '__LIVE_TRACE_TIMELINE__') {
+      try {
+        const parsed = JSON.parse(p.value) as unknown
+        if (Array.isArray(parsed)) {
+          syncExternalLiveTraceTimeline(target.id, parsed as ChatTraceEntry[])
+        }
+      } catch {
+        /* ignore malformed live trace timeline patch */
+      }
       continue
     }
 

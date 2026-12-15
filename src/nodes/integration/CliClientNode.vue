@@ -1,27 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import {
-  AlertCircle,
-  Brain,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  LoaderCircle,
-  Send,
-  Settings2,
-  Square,
-  Terminal,
-  Trash2,
-  Wrench,
-} from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { Send, Settings2, Square, Terminal, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
-import { resolveToolDisplay } from '@/data/agentToolCatalog'
 import { sendCliMessageStream } from '@/services/cloudApi'
-import type { ChatToolCallRecord } from '@/services/agentApi'
+import type { ChatToolCallRecord, ChatTraceEntry } from '@/services/agentApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -36,6 +20,7 @@ interface CliChatItem {
   cliLabel?: string
   reasoning?: string
   toolCalls?: ChatToolCallRecord[]
+  traceTimeline?: ChatTraceEntry[]
   at: number
 }
 
@@ -55,12 +40,8 @@ const sending = ref(false)
 const streamingText = ref('')
 const streamingReasoning = ref('')
 const streamingToolCalls = ref<ChatToolCallRecord[]>([])
-const liveReasoningExpanded = ref(true)
-const expandedReasoning = reactive<Record<string, boolean>>({})
-const expandedToolGroups = reactive<Record<string, boolean>>({})
-const expandedToolDetails = reactive<Record<string, boolean>>({})
-const copiedId = ref<string | null>(null)
-const listRef = ref<HTMLElement | null>(null)
+const streamingTraceTimeline = ref<ChatTraceEntry[]>([])
+const historyListRef = ref<InstanceType<typeof AgentChatHistoryList> | null>(null)
 let abortCtrl: AbortController | null = null
 
 const externalLiveStream = computed<{
@@ -68,24 +49,27 @@ const externalLiveStream = computed<{
   text: string
   reasoning: string
   toolCalls: ChatToolCallRecord[]
+  traceTimeline: ChatTraceEntry[]
 }>(() => {
   const raw = String(props.data.widgets?.__CLI_LIVE_STREAM__ ?? '').trim()
-  if (!raw) return { running: false, text: '', reasoning: '', toolCalls: [] }
+  if (!raw) return { running: false, text: '', reasoning: '', toolCalls: [], traceTimeline: [] }
   try {
     const parsed = JSON.parse(raw) as {
       running?: boolean
       text?: string
       reasoning?: string
       toolCalls?: ChatToolCallRecord[]
+      traceTimeline?: ChatTraceEntry[]
     }
     return {
       running: Boolean(parsed?.running),
       text: typeof parsed?.text === 'string' ? parsed.text : '',
       reasoning: typeof parsed?.reasoning === 'string' ? parsed.reasoning : '',
       toolCalls: Array.isArray(parsed?.toolCalls) ? parsed.toolCalls : [],
+      traceTimeline: Array.isArray(parsed?.traceTimeline) ? parsed.traceTimeline : [],
     }
   } catch {
-    return { running: false, text: '', reasoning: '', toolCalls: [] }
+    return { running: false, text: '', reasoning: '', toolCalls: [], traceTimeline: [] }
   }
 })
 
@@ -98,12 +82,21 @@ const effectiveStreamingReasoning = computed(() =>
 const effectiveStreamingToolCalls = computed(() =>
   sending.value ? streamingToolCalls.value : externalLiveStream.value.toolCalls,
 )
+const effectiveStreamingTraceTimeline = computed(() =>
+  sending.value ? streamingTraceTimeline.value : externalLiveStream.value.traceTimeline,
+)
 
-function formatToolDuration(startedAt: number, endedAt?: number): string {
-  if (!endedAt || endedAt < startedAt) return ''
-  const ms = endedAt - startedAt
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
-}
+const sharedChatRecords = computed<SharedChatRecord[]>(() =>
+  messages.value.map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.text,
+    badge: m.cliLabel,
+    reasoning: m.reasoning,
+    toolCalls: m.toolCalls,
+    traceTimeline: m.traceTimeline,
+  })),
+)
 
 function createDefaultCli(): CliConfig {
   const firstSaved = models.providers.find((p) => p.protocol === 'local-cli' && p.cli)?.cli
@@ -213,9 +206,7 @@ function syncResponseToOutput(text: string) {
 }
 
 async function scrollToBottom() {
-  await nextTick()
-  const el = listRef.value
-  if (el) el.scrollTop = el.scrollHeight
+  await historyListRef.value?.scrollToBottom()
 }
 
 async function sendMessage() {
@@ -247,6 +238,7 @@ async function sendMessage() {
   streamingText.value = ''
   streamingReasoning.value = ''
   streamingToolCalls.value = []
+  streamingTraceTimeline.value = []
   sending.value = true
   const selfNode = graph.nodes.find((n) => n.id === props.id)
   if (selfNode) {
@@ -272,6 +264,7 @@ async function sendMessage() {
         onTrace: (trace) => {
           streamingReasoning.value = trace.reasoning
           streamingToolCalls.value = trace.toolCalls
+          streamingTraceTimeline.value = trace.traceTimeline
           void scrollToBottom()
         },
       },
@@ -279,6 +272,9 @@ async function sendMessage() {
     const replyText = (res.text || streamingText.value).trim()
     const finalReasoning = (res.reasoning || streamingReasoning.value).trim()
     const finalToolCalls = res.toolCalls?.length ? res.toolCalls : streamingToolCalls.value
+    const finalTraceTimeline = res.traceTimeline?.length
+      ? res.traceTimeline
+      : streamingTraceTimeline.value
     messages.value.push({
       id: `a-${Date.now()}`,
       role: 'assistant',
@@ -286,6 +282,7 @@ async function sendMessage() {
       cliLabel: res.commandLabel || cliConfig.command || cliConfig.tool,
       ...(finalReasoning ? { reasoning: finalReasoning } : {}),
       ...(finalToolCalls.length > 0 ? { toolCalls: [...finalToolCalls] } : {}),
+      ...(finalTraceTimeline.length > 0 ? { traceTimeline: [...finalTraceTimeline] } : {}),
       at: Date.now(),
     })
     saveMessagesToWidget()
@@ -325,6 +322,7 @@ async function sendMessage() {
     streamingText.value = ''
     streamingReasoning.value = ''
     streamingToolCalls.value = []
+    streamingTraceTimeline.value = []
     abortCtrl = null
     void scrollToBottom()
   }
@@ -353,18 +351,6 @@ async function stopSending() {
 function clearHistory() {
   messages.value = []
   saveMessagesToWidget()
-}
-
-async function copyText(id: string, text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copiedId.value = id
-    setTimeout(() => {
-      if (copiedId.value === id) copiedId.value = null
-    }, 1500)
-  } catch {
-    toast.push('error', '复制失败')
-  }
 }
 
 function onTextareaKeydown(e: KeyboardEvent) {
@@ -495,240 +481,22 @@ onBeforeUnmount(() => {
           </a-tooltip>
         </div>
 
-        <!-- 中部：消息与返回值列表 -->
+        <!-- 中部：直接复用智能体风格的聊天记录组件（统一思维链 + 工具调用 + Markdown） -->
         <div
           class="relative min-h-0 flex-1"
           :class="data.height ? 'min-h-[130px]' : 'h-[220px]'"
         >
-          <div
-            ref="listRef"
-            class="absolute inset-0 flex flex-col gap-2 overflow-y-auto rounded-xl bg-[var(--overlay-faint)] p-2"
-            @wheel.stop
-          >
-          <div
-            v-if="messages.length === 0 && !sending"
-            class="flex flex-1 items-center justify-center text-[11px] text-ui-500"
-          >
-            点击上方配置 CLI，发送消息查看返回
-          </div>
-
-          <div
-            v-for="item in messages"
-            :key="item.id"
-            class="group flex flex-col gap-1"
-            :class="item.role === 'user' ? 'items-end' : 'items-start'"
-          >
-            <!-- 历史消息：思考与执行过程（复用智能体折叠样式） -->
-            <div
-              v-if="item.role === 'assistant' && item.reasoning"
-              class="w-full max-w-[95%] rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
-            >
-              <button
-                type="button"
-                class="flex w-full items-center gap-1 transition hover:text-violet-100"
-                @click.stop="expandedReasoning[item.id] = !expandedReasoning[item.id]"
-              >
-                <span class="flex items-center justify-center">
-                  <ChevronDown v-if="expandedReasoning[item.id]" :size="10" />
-                  <ChevronRight v-else :size="10" />
-                </span>
-                <span class="flex items-center justify-center">
-                  <Brain :size="9.5" class="text-violet-300" />
-                </span>
-                <span>思考与过程（{{ item.reasoning.length }} 字）</span>
-              </button>
-              <div
-                v-if="expandedReasoning[item.id]"
-                class="mt-1 max-h-[180px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1 text-[9.5px] leading-relaxed text-ui-300 select-text"
-              >{{ item.reasoning }}</div>
-            </div>
-
-            <!-- 历史消息：工具调用记录（复用智能体样式） -->
-            <div
-              v-if="item.role === 'assistant' && item.toolCalls && item.toolCalls.length > 0"
-              class="w-full max-w-[95%] rounded-lg bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400"
-            >
-              <button
-                type="button"
-                class="flex w-full items-center gap-1 transition hover:text-ui-200"
-                @click.stop="expandedToolGroups[item.id] = expandedToolGroups[item.id] === false"
-              >
-                <span class="flex items-center justify-center">
-                  <ChevronDown v-if="expandedToolGroups[item.id] !== false" :size="10" />
-                  <ChevronRight v-else :size="10" />
-                </span>
-                <span class="flex items-center justify-center">
-                  <Wrench :size="9.5" class="text-accent-hi" />
-                </span>
-                <span>工具调用（{{ item.toolCalls.length }} 次）</span>
-              </button>
-              <div
-                v-if="expandedToolGroups[item.id] !== false"
-                class="mt-1 flex max-h-[200px] flex-col gap-1 overflow-y-auto"
-              >
-                <div
-                  v-for="(tc, tIdx) in item.toolCalls"
-                  :key="`${item.id}-tc-${tc.id}-${tIdx}`"
-                  class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[9px]"
-                >
-                  <button
-                    type="button"
-                    class="flex w-full items-center gap-1.5 text-left transition hover:text-ui-100"
-                    @click.stop="expandedToolDetails[`${item.id}:${tIdx}`] = !expandedToolDetails[`${item.id}:${tIdx}`]"
-                  >
-                    <span class="flex shrink-0 items-center justify-center">
-                      <AlertCircle v-if="tc.status === 'error'" :size="10" class="text-danger" />
-                      <CheckCircle2 v-else :size="10" class="text-success" />
-                    </span>
-                    <span
-                      class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                      :class="resolveToolDisplay(tc.toolName).tone"
-                    >
-                      {{ resolveToolDisplay(tc.toolName).category }}
-                    </span>
-                    <span class="shrink-0 font-medium text-ui-200">
-                      {{ resolveToolDisplay(tc.toolName).label }}
-                    </span>
-                    <span v-if="tc.args" class="min-w-0 flex-1 truncate text-ui-400">
-                      {{ tc.args }}
-                    </span>
-                    <span
-                      v-if="formatToolDuration(tc.startedAt, tc.endedAt)"
-                      class="mono ml-auto shrink-0 text-[8.5px] text-ui-500"
-                    >
-                      {{ formatToolDuration(tc.startedAt, tc.endedAt) }}
-                    </span>
-                  </button>
-                  <div
-                    v-if="expandedToolDetails[`${item.id}:${tIdx}`]"
-                    class="mt-1 flex flex-col gap-1 select-text"
-                  >
-                    <pre
-                      v-if="tc.args"
-                      class="mono max-h-[90px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] text-ui-300"
-                    >{{ tc.args }}</pre>
-                    <pre
-                      v-if="tc.result"
-                      class="mono max-h-[120px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] text-ui-200"
-                    >{{ tc.result }}</pre>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div
-              class="relative max-w-[95%] break-words rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed select-text"
-              :class="
-                item.role === 'user'
-                  ? 'bg-accent/20 text-ui-100 whitespace-pre-wrap'
-                  : item.role === 'error'
-                    ? 'bg-danger/15 text-danger whitespace-pre-wrap'
-                    : 'bg-[var(--overlay-subtle)] text-ui-200'
-              "
-            >
-              <div
-                v-if="item.role === 'assistant' && item.cliLabel"
-                class="mb-0.5 flex items-center justify-between gap-2 text-[9px] text-ui-400"
-              >
-                <span>{{ item.cliLabel }}</span>
-                <button
-                  type="button"
-                  class="flex h-4 w-4 items-center justify-center rounded text-ui-400 opacity-0 transition hover:text-ui-100 group-hover:opacity-100"
-                  title="复制返回值"
-                  @click="copyText(item.id, item.text)"
-                >
-                  <Check v-if="copiedId === item.id" :size="10" class="text-emerald-400" />
-                  <Copy v-else :size="10" />
-                </button>
-              </div>
-              <MarkdownRenderer v-if="item.role === 'assistant'" :source="item.text" />
-              <div v-else>{{ item.text }}</div>
-            </div>
-          </div>
-
-          <!-- 流式接收中（复用智能体实时思考链 + 工具调用 + 正文样式） -->
-          <div v-if="isRunning || externalLiveStream.running" class="flex flex-col items-start gap-1">
-            <div class="w-full rounded-xl bg-ui-900/90 px-2.5 py-2">
-              <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-emerald-300">
-                <span class="flex items-center justify-center">
-                  <LoaderCircle :size="10.5" class="animate-spin-slow" />
-                </span>
-                <span>
-                  {{
-                    effectiveStreamingToolCalls.length > 0
-                      ? `执行中（已调用 ${effectiveStreamingToolCalls.length} 个工具）…`
-                      : effectiveStreamingReasoning
-                        ? '思考与执行中…'
-                        : '等待 CLI 返回…'
-                  }}
-                </span>
-              </div>
-
-              <!-- 实时思考与执行过程 -->
-              <div
-                v-if="effectiveStreamingReasoning"
-                class="mb-1.5 rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
-              >
-                <button
-                  type="button"
-                  class="flex w-full items-center gap-1 transition hover:text-violet-100"
-                  @click.stop="liveReasoningExpanded = !liveReasoningExpanded"
-                >
-                  <span class="flex items-center justify-center">
-                    <ChevronDown v-if="liveReasoningExpanded" :size="10" />
-                    <ChevronRight v-else :size="10" />
-                  </span>
-                  <span class="flex items-center justify-center">
-                    <Brain :size="9.5" class="text-violet-300" />
-                  </span>
-                  <span>思考与过程（{{ effectiveStreamingReasoning.length }} 字）</span>
-                </button>
-                <div
-                  v-if="liveReasoningExpanded"
-                  class="mt-1 max-h-[140px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1 text-[9.5px] leading-relaxed text-ui-300 select-text"
-                >{{ effectiveStreamingReasoning }}</div>
-              </div>
-
-              <!-- 实时工具调用列表 -->
-              <div
-                v-if="effectiveStreamingToolCalls.length > 0"
-                class="mb-1.5 flex max-h-[160px] flex-col gap-1 overflow-y-auto"
-              >
-                <div
-                  v-for="(tc, tIdx) in effectiveStreamingToolCalls"
-                  :key="`live-cli-tc-${tc.id}-${tIdx}`"
-                  class="flex items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[9px]"
-                >
-                  <span class="flex shrink-0 items-center justify-center">
-                    <LoaderCircle v-if="tc.status === 'running'" :size="10" class="animate-spin-slow text-accent-hi" />
-                    <AlertCircle v-else-if="tc.status === 'error'" :size="10" class="text-danger" />
-                    <CheckCircle2 v-else :size="10" class="text-success" />
-                  </span>
-                  <span
-                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                    :class="resolveToolDisplay(tc.toolName).tone"
-                  >
-                    {{ resolveToolDisplay(tc.toolName).category }}
-                  </span>
-                  <span class="shrink-0 font-medium text-ui-200">
-                    {{ resolveToolDisplay(tc.toolName).label }}
-                  </span>
-                  <span v-if="tc.args" class="min-w-0 flex-1 truncate text-ui-400">
-                    {{ tc.args }}
-                  </span>
-                </div>
-              </div>
-
-              <!-- 实时流式正文 -->
-              <div
-                v-if="effectiveStreamingText"
-                class="break-words text-[11px] leading-relaxed text-ui-200 whitespace-pre-wrap select-text"
-              >
-                {{ effectiveStreamingText }}
-              </div>
-            </div>
-          </div>
-          </div>
+          <AgentChatHistoryList
+            ref="historyListRef"
+            :messages="sharedChatRecords"
+            :running="isRunning || externalLiveStream.running"
+            :live-text="effectiveStreamingText"
+            :live-reasoning="effectiveStreamingReasoning"
+            :live-tool-calls="effectiveStreamingToolCalls"
+            :live-trace-timeline="effectiveStreamingTraceTimeline"
+            empty-text="点击上方配置 CLI，发送消息查看返回"
+            running-label="等待 CLI 返回…"
+          />
         </div>
 
         <!-- 底部：消息输入与发送 -->

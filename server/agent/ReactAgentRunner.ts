@@ -31,6 +31,7 @@ import {
   type AgentToolHost,
   type AgentToolRecord,
   type ChatToolCallRecord,
+  type ChatTraceEntry,
   type MemoryItemRecord,
   type PendingParentReport,
   type PyScriptItem,
@@ -223,6 +224,8 @@ export class ReactAgentRunner {
   protected readonly pendingWidgetPatches = new Map<string, { nodeId: string; key: string; value: string }>()
   protected readonly stepLog: string[] = []
   protected readonly toolCalls: ChatToolCallRecord[] = []
+  protected readonly traceTimeline: ChatTraceEntry[] = []
+  protected activeThinkingEntryId = ''
   protected readonly reasoningSegments: string[] = []
   protected currentTurnReasoning = ''
   protected readonly generatedImageUrls: string[] = []
@@ -2097,6 +2100,46 @@ export class ReactAgentRunner {
     return this.toolCalls.map((t) => ({ ...t }))
   }
 
+  public getTraceTimeline(): ChatTraceEntry[] {
+    return this.traceTimeline.map((e) => ({ ...e }))
+  }
+
+  protected emitTraceTimelineUpdate() {
+    const entries = this.getTraceTimeline()
+    this.ctx.onTraceTimelineUpdate?.(entries)
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_TRACE_TIMELINE__',
+          value: JSON.stringify(entries),
+        },
+      ])
+    }
+  }
+
+  protected clearLiveTraceTimelineBroadcast() {
+    if (this.ctx.step.id) {
+      broadcastLivePatches([
+        {
+          nodeId: this.ctx.step.id,
+          key: '__LIVE_TRACE_TIMELINE__',
+          value: '[]',
+        },
+      ])
+    }
+  }
+
+  protected finalizeActiveThinkingEntry() {
+    if (!this.activeThinkingEntryId) return
+    const entry = this.traceTimeline.find((e) => e.id === this.activeThinkingEntryId)
+    if (entry && entry.status === 'running') {
+      entry.status = 'done'
+      entry.endedAt = Date.now()
+    }
+    this.activeThinkingEntryId = ''
+  }
+
   public getReasoning(): string {
     const parts = [...this.reasoningSegments]
     if (this.currentTurnReasoning.trim()) {
@@ -2107,6 +2150,24 @@ export class ReactAgentRunner {
 
   protected emitReasoningUpdate(turnReasoning: string) {
     this.currentTurnReasoning = turnReasoning
+    const trimmed = turnReasoning.trim()
+    if (trimmed) {
+      if (!this.activeThinkingEntryId) {
+        const id = `think-${this.traceTimeline.length + 1}-${Date.now().toString(36)}`
+        this.activeThinkingEntryId = id
+        this.traceTimeline.push({
+          id,
+          kind: 'thinking',
+          text: trimmed,
+          status: 'running',
+          startedAt: Date.now(),
+        })
+      } else {
+        const cur = this.traceTimeline.find((e) => e.id === this.activeThinkingEntryId)
+        if (cur) cur.text = trimmed
+      }
+      this.emitTraceTimelineUpdate()
+    }
     const combined = this.getReasoning()
     this.ctx.onReasoningUpdate?.(combined)
     if (this.ctx.step.id) {
@@ -2259,6 +2320,8 @@ export class ReactAgentRunner {
     this.isFinished = false
     this.stepLog.length = 0
     this.toolCalls.length = 0
+    this.traceTimeline.length = 0
+    this.activeThinkingEntryId = ''
     this.reasoningSegments.length = 0
     this.currentTurnReasoning = ''
     this.pendingParentReports.length = 0
@@ -2289,40 +2352,71 @@ export class ReactAgentRunner {
         },
         onEvent: (ev) => {
           if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+            this.finalizeActiveThinkingEntry()
             if (this.currentTurnReasoning.trim()) {
               this.reasoningSegments.push(this.currentTurnReasoning.trim())
               this.currentTurnReasoning = ''
             }
+            if (this.traceTimeline.length > 0) this.emitTraceTimelineUpdate()
           } else if (ev.type === 'tool_execution_start') {
+            this.finalizeActiveThinkingEntry()
             const id = String(ev.toolCallId || `tc-${this.toolCalls.length + 1}`)
             const argsText = formatToolPayloadText(ev.args, 4000)
+            const startedAt = Date.now()
             this.toolCalls.push({
               id,
               toolName: ev.toolName,
               ...(argsText ? { args: argsText } : {}),
               status: 'running',
-              startedAt: Date.now(),
+              startedAt,
+            })
+            this.traceTimeline.push({
+              id: `tl-${id}`,
+              kind: 'tool',
+              toolName: ev.toolName,
+              ...(argsText ? { args: argsText } : {}),
+              status: 'running',
+              startedAt,
             })
             this.emitToolCallsUpdate()
+            this.emitTraceTimelineUpdate()
           } else if (ev.type === 'tool_execution_end') {
             const id = String(ev.toolCallId || '')
             const resultText = extractPiToolResultText(ev.result, 8000)
+            const endedAt = Date.now()
             const target = this.toolCalls.find((t) => t.id === id)
             if (target) {
               target.result = resultText || undefined
               target.status = ev.isError ? 'error' : 'done'
-              target.endedAt = Date.now()
+              target.endedAt = endedAt
             } else {
               this.toolCalls.push({
                 id: id || `tc-${this.toolCalls.length + 1}`,
                 toolName: ev.toolName,
                 ...(resultText ? { result: resultText } : {}),
                 status: ev.isError ? 'error' : 'done',
-                startedAt: Date.now(),
-                endedAt: Date.now(),
+                startedAt: endedAt,
+                endedAt,
+              })
+            }
+            const tlTarget = this.traceTimeline.find((e) => e.id === `tl-${id}`)
+            if (tlTarget) {
+              tlTarget.result = resultText || undefined
+              tlTarget.status = ev.isError ? 'error' : 'done'
+              tlTarget.endedAt = endedAt
+            } else {
+              this.traceTimeline.push({
+                id: `tl-${id || this.traceTimeline.length + 1}`,
+                kind: 'tool',
+                toolName: ev.toolName,
+                ...(resultText ? { result: resultText } : {}),
+                status: ev.isError ? 'error' : 'done',
+                startedAt: endedAt,
+                endedAt,
               })
             }
             this.emitToolCallsUpdate()
+            this.emitTraceTimelineUpdate()
           }
         },
         onRetry: (attempt, maxAttempts, delayMs, errMsg) => {
@@ -2332,8 +2426,10 @@ export class ReactAgentRunner {
         ...sessionOpts,
       })
     } finally {
+      this.finalizeActiveThinkingEntry()
       this.clearLiveToolCallsBroadcast()
       this.clearLiveReasoningBroadcast()
+      this.clearLiveTraceTimelineBroadcast()
     }
 
     this.flushPendingParentReports()

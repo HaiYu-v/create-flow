@@ -461,6 +461,19 @@ export interface ChatToolCallRecord {
   endedAt?: number
 }
 
+/** 思维链与工具调用按真实发生顺序排列的统一时间线条目 */
+export interface ChatTraceEntry {
+  id: string
+  kind: 'thinking' | 'tool'
+  text?: string
+  toolName?: string
+  args?: string
+  result?: string
+  status?: 'running' | 'done' | 'error'
+  startedAt: number
+  endedAt?: number
+}
+
 export function formatToolPayloadText(raw: unknown, maxChars = 4000): string {
   if (raw === undefined || raw === null) return ''
   let text = ''
@@ -541,6 +554,7 @@ export interface ReactAgentContext {
   onStreamText?: (fullText: string) => void
   onToolCallsUpdate?: (toolCalls: ChatToolCallRecord[]) => void
   onReasoningUpdate?: (reasoning: string) => void
+  onTraceTimelineUpdate?: (entries: ChatTraceEntry[]) => void
   onStepOutputs?: (outputs: Record<string, string>) => void
   abortSignal?: AbortSignal
 }

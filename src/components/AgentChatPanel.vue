@@ -1,12 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
 import {
-  AlertCircle,
   ArrowDown,
   Bot,
-  Brain,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -24,12 +20,11 @@ import {
   Send,
   Square,
   Trash2,
-  Wrench,
   X,
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard from '@/components/AgentQuestionCard.vue'
-import { resolveToolDisplay } from '@/data/agentToolCatalog'
+import AgentTraceTimeline from '@/components/AgentTraceTimeline.vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   useAgentChat,
@@ -104,11 +99,10 @@ const {
   liveStepRows,
   liveToolCalls,
   liveReasoning,
+  liveTraceTimeline,
   summaryExpanded,
   expandedSteps,
-  expandedToolCalls,
   copiedMsgId,
-  copiedToolKey,
   chatBodyRef,
   isNearBottom,
   editingMsgId,
@@ -124,8 +118,6 @@ const {
   onChatScroll,
   scrollToBottom,
   toggleStepTrace,
-  toggleToolCallDetail,
-  copyToolText,
   parseStepLine,
   copyMessage,
   removeDraftAttachment,
@@ -144,64 +136,6 @@ const {
   submitEditMessage,
   onInputKeydown,
 } = useAgentChat(props)
-
-const expandedReasoning = reactive<Record<string, boolean>>({})
-const liveReasoningExpanded = ref(true)
-
-function toggleReasoning(msgId: string) {
-  expandedReasoning[msgId] = !expandedReasoning[msgId]
-}
-
-function formatToolDuration(startedAt: number, endedAt?: number): string {
-  if (!endedAt || endedAt < startedAt) return ''
-  const ms = endedAt - startedAt
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
-}
-
-const TOOL_ARG_SUMMARY_KEYS = [
-  'summary',
-  'message',
-  'command',
-  'query',
-  'path',
-  'file_path',
-  'pattern',
-  'url',
-  'prompt',
-  'title',
-  'scriptName',
-  'content',
-  'code',
-]
-
-function summarizeToolCall(tc: { toolName: string; args?: string }): string {
-  const raw = (tc.args ?? '').trim()
-  if (!raw) return ''
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const obj = parsed as Record<string, unknown>
-      for (const k of TOOL_ARG_SUMMARY_KEYS) {
-        const val = obj[k]
-        if (typeof val === 'string' && val.trim()) {
-          const clean = val.trim().replace(/\s+/g, ' ')
-          return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
-        }
-      }
-      for (const val of Object.values(obj)) {
-        if (typeof val === 'string' && val.trim()) {
-          const clean = val.trim().replace(/\s+/g, ' ')
-          return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
-        }
-      }
-    }
-  } catch {
-    const clean = raw.replace(/\s+/g, ' ')
-    return clean.length > 64 ? `${clean.slice(0, 64)}…` : clean
-  }
-  return ''
-}
 </script>
 
 <template>
@@ -358,38 +292,27 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
           class="group/msg flex shrink-0 flex-col gap-1"
           :class="msg.role === 'user' ? 'items-end' : 'items-start'"
         >
-          <!-- 历史消息思考链（默认折叠，点击展开查看完整推理过程） -->
-          <div
-            v-if="msg.role === 'assistant' && msg.reasoning"
-            class="w-full max-w-[95%] rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
-          >
-            <button
-              type="button"
-              class="flex w-full items-center gap-1 transition hover:text-violet-100"
-              @click.stop="toggleReasoning(msg.id)"
-            >
-              <span class="flex items-center justify-center">
-                <ChevronDown v-if="expandedReasoning[msg.id]" :size="10" />
-                <ChevronRight v-else :size="10" />
-              </span>
-              <span class="flex items-center justify-center">
-                <Brain :size="9.5" class="text-violet-300" />
-              </span>
-              <span>思考过程（{{ msg.reasoning.length }} 字）</span>
-            </button>
-            <div
-              v-if="expandedReasoning[msg.id]"
-              data-step-scroll
-              class="mt-1.5 max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1.5 text-[9.5px] leading-relaxed text-ui-300 select-text"
-            >{{ msg.reasoning }}</div>
-          </div>
-
-          <!-- 结构化可折叠的工具调用与 ReAct 执行步骤 -->
+          <!-- 统一思维链 + 工具调用列表（按发生顺序混排展示，复用 AgentTraceTimeline） -->
           <div
             v-if="
               msg.role === 'assistant' &&
-                ((msg.toolCalls && msg.toolCalls.length > 0) || (msg.steps && msg.steps.length > 0))
+                ((msg.traceTimeline && msg.traceTimeline.length > 0) ||
+                  msg.reasoning ||
+                  (msg.toolCalls && msg.toolCalls.length > 0))
             "
+            class="w-full max-w-[95%]"
+          >
+            <AgentTraceTimeline
+              :entries="msg.traceTimeline"
+              :reasoning="msg.reasoning"
+              :tool-calls="msg.toolCalls"
+              :default-expanded="false"
+            />
+          </div>
+
+          <!-- 无思维链与工具调用时，回退展示纯步骤日志 -->
+          <div
+            v-else-if="msg.role === 'assistant' && msg.steps && msg.steps.length > 0"
             class="w-full max-w-[95%] rounded-lg bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400"
           >
             <button
@@ -402,149 +325,28 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
                 <ChevronRight v-else :size="10" />
               </span>
               <span class="flex items-center justify-center">
-                <Wrench v-if="msg.toolCalls?.length" :size="9.5" class="text-accent-hi" />
-                <Bot v-else :size="9.5" class="text-accent-hi" />
+                <Bot :size="9.5" class="text-accent-hi" />
               </span>
-              <span v-if="msg.toolCalls?.length">
-                工具调用（{{ msg.toolCalls.length }} 次）
-              </span>
-              <span v-else>ReAct 执行过程（{{ msg.steps?.length ?? 0 }} 步）</span>
+              <span>ReAct 执行过程（{{ msg.steps.length }} 步）</span>
             </button>
-
             <div
               v-if="expandedSteps[msg.id] !== false"
               data-step-scroll
-              class="mt-1.5 flex max-h-[260px] flex-col gap-1 overflow-y-auto"
+              class="mt-1.5 flex max-h-[200px] flex-col gap-1 overflow-y-auto"
             >
-              <!-- 统一工具调用列表：工具 · 具体工具 · 简短描述（点击展开详情） -->
               <div
-                v-for="(tc, tIdx) in msg.toolCalls ?? []"
-                :key="`${msg.id}-tc-${tc.id}-${tIdx}`"
-                class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1 transition hover:bg-[var(--overlay-soft)]"
+                v-for="(sLine, sIdx) in msg.steps"
+                :key="sIdx"
+                class="flex items-start gap-1.5 text-[9px] leading-snug"
               >
-                <button
-                  type="button"
-                  class="flex w-full items-center gap-1.5 text-left transition hover:text-ui-100"
-                  @click.stop="toggleToolCallDetail(`${msg.id}:${tc.id}:${tIdx}`)"
+                <span
+                  class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
+                  :class="parseStepLine(sLine).tone"
                 >
-                  <span class="flex shrink-0 items-center justify-center">
-                    <LoaderCircle
-                      v-if="tc.status === 'running'"
-                      :size="10"
-                      class="animate-spin-slow text-accent-hi"
-                    />
-                    <AlertCircle
-                      v-else-if="tc.status === 'error'"
-                      :size="10"
-                      class="text-danger"
-                    />
-                    <CheckCircle2 v-else :size="10" class="text-success" />
-                  </span>
-                  <span
-                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                    :class="resolveToolDisplay(tc.toolName).tone"
-                  >
-                    {{ resolveToolDisplay(tc.toolName).category }}
-                  </span>
-                  <span class="shrink-0 font-medium text-ui-200">
-                    {{ resolveToolDisplay(tc.toolName).label }}
-                  </span>
-                  <span
-                    v-if="summarizeToolCall(tc)"
-                    class="min-w-0 flex-1 truncate text-ui-400"
-                    :title="summarizeToolCall(tc)"
-                  >
-                    {{ summarizeToolCall(tc) }}
-                  </span>
-                  <span
-                    v-if="formatToolDuration(tc.startedAt, tc.endedAt)"
-                    class="mono ml-auto shrink-0 text-[8.5px] text-ui-500"
-                  >
-                    {{ formatToolDuration(tc.startedAt, tc.endedAt) }}
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center justify-center text-ui-500"
-                    :class="!formatToolDuration(tc.startedAt, tc.endedAt) ? 'ml-auto' : ''"
-                  >
-                    <ChevronDown
-                      v-if="expandedToolCalls[`${msg.id}:${tc.id}:${tIdx}`]"
-                      :size="10"
-                    />
-                    <ChevronRight v-else :size="10" />
-                  </span>
-                </button>
-
-                <!-- 展开：工具入参与执行结果 -->
-                <div
-                  v-if="expandedToolCalls[`${msg.id}:${tc.id}:${tIdx}`]"
-                  class="mt-1.5 flex flex-col gap-1.5 select-text"
-                >
-                  <div v-if="tc.args" class="flex flex-col gap-0.5">
-                    <div class="flex items-center justify-between text-[8.5px] text-ui-500">
-                      <span>参数</span>
-                      <button
-                        type="button"
-                        class="flex items-center justify-center gap-0.5 rounded px-1 py-[1px] hover:bg-[var(--overlay-hover)] hover:text-ui-200"
-                        @click.stop="copyToolText(tc.args, `${msg.id}:${tc.id}:${tIdx}:args`)"
-                      >
-                        <Check
-                          v-if="copiedToolKey === `${msg.id}:${tc.id}:${tIdx}:args`"
-                          :size="8.5"
-                          class="text-success"
-                        />
-                        <Copy v-else :size="8.5" />
-                      </button>
-                    </div>
-                    <pre
-                      class="mono max-h-[120px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] leading-snug text-ui-300"
-                    >{{ tc.args }}</pre>
-                  </div>
-
-                  <div class="flex flex-col gap-0.5">
-                    <div class="flex items-center justify-between text-[8.5px] text-ui-500">
-                      <span :class="tc.status === 'error' ? 'text-danger' : ''">结果</span>
-                      <button
-                        v-if="tc.result"
-                        type="button"
-                        class="flex items-center justify-center gap-0.5 rounded px-1 py-[1px] hover:bg-[var(--overlay-hover)] hover:text-ui-200"
-                        @click.stop="copyToolText(tc.result, `${msg.id}:${tc.id}:${tIdx}:res`)"
-                      >
-                        <Check
-                          v-if="copiedToolKey === `${msg.id}:${tc.id}:${tIdx}:res`"
-                          :size="8.5"
-                          class="text-success"
-                        />
-                        <Copy v-else :size="8.5" />
-                      </button>
-                    </div>
-                    <pre
-                      v-if="tc.result"
-                      class="mono max-h-[180px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] leading-snug"
-                      :class="tc.status === 'error' ? 'text-danger' : 'text-ui-200'"
-                    >{{ tc.result }}</pre>
-                    <div v-else class="text-[8.5px] text-ui-500">
-                      {{ tc.status === 'running' ? '执行中…' : '（无返回内容）' }}
-                    </div>
-                  </div>
-                </div>
+                  {{ parseStepLine(sLine).tag }}
+                </span>
+                <span class="break-all text-ui-300">{{ parseStepLine(sLine).text }}</span>
               </div>
-
-              <!-- 无工具调用时回退展示步骤日志 -->
-              <template v-if="!(msg.toolCalls && msg.toolCalls.length > 0)">
-                <div
-                  v-for="(sLine, sIdx) in msg.steps ?? []"
-                  :key="sIdx"
-                  class="flex items-start gap-1.5 text-[9px] leading-snug"
-                >
-                  <span
-                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                    :class="parseStepLine(sLine).tone"
-                  >
-                    {{ parseStepLine(sLine).tag }}
-                  </span>
-                  <span class="break-all text-ui-300">{{ parseStepLine(sLine).text }}</span>
-                </div>
-              </template>
             </div>
           </div>
 
@@ -727,139 +529,40 @@ function summarizeToolCall(tc: { toolName: string; args?: string }): string {
           </div>
         </div>
 
-        <!-- 实时执行中的结构化 ReAct 过程与工具调用 -->
-        <div v-if="sending || liveToolCalls.length > 0 || Boolean(liveReasoning)" class="flex shrink-0 flex-col items-start gap-1">
+        <!-- 实时执行中的统一思维链与工具调用列表 -->
+        <div
+          v-if="sending || liveTraceTimeline.length > 0 || liveToolCalls.length > 0 || Boolean(liveReasoning)"
+          class="flex shrink-0 flex-col items-start gap-1"
+        >
           <div class="w-full rounded-xl bg-ui-900/90 px-2.5 py-2">
-            <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-accent-hi">
-              <span class="flex items-center justify-center">
-                <LoaderCircle :size="10.5" class="animate-spin-slow" />
-              </span>
-              <span>
-                {{
-                  liveToolCalls.length > 0
-                    ? `执行中（已调用 ${liveToolCalls.length} 个工具）…`
-                    : liveReasoning
-                      ? '思考中…'
-                      : 'ReAct 循环执行中…'
-                }}
-              </span>
-            </div>
-
-            <!-- 实时思考链流式展示 -->
-            <div
-              v-if="liveReasoning"
-              class="mb-1.5 rounded-lg bg-violet-500/10 px-2 py-1 text-[9px] text-violet-200/90"
-            >
-              <button
-                type="button"
-                class="flex w-full items-center gap-1 transition hover:text-violet-100"
-                @click.stop="liveReasoningExpanded = !liveReasoningExpanded"
-              >
+            <AgentTraceTimeline
+              v-if="liveTraceTimeline.length > 0 || liveToolCalls.length > 0 || Boolean(liveReasoning)"
+              :entries="liveTraceTimeline"
+              :reasoning="liveReasoning"
+              :tool-calls="liveToolCalls"
+              live
+              default-expanded
+            />
+            <template v-else>
+              <div class="mb-1.5 flex items-center gap-1.5 text-[9.5px] font-medium text-accent-hi">
                 <span class="flex items-center justify-center">
-                  <ChevronDown v-if="liveReasoningExpanded" :size="10" />
-                  <ChevronRight v-else :size="10" />
+                  <LoaderCircle :size="10.5" class="animate-spin-slow" />
                 </span>
-                <span class="flex items-center justify-center">
-                  <Brain :size="9.5" class="text-violet-300" />
-                </span>
-                <span>思考过程（{{ liveReasoning.length }} 字）</span>
-              </button>
-              <div
-                v-if="liveReasoningExpanded"
-                data-step-scroll
-                class="mt-1 max-h-[160px] overflow-y-auto whitespace-pre-wrap break-words rounded bg-ui-950/60 px-2 py-1 text-[9.5px] leading-relaxed text-ui-300 select-text"
-              >{{ liveReasoning }}</div>
-            </div>
-
-            <!-- 实时统一工具调用列表 -->
-            <div
-              v-if="liveToolCalls.length > 0"
-              data-step-scroll
-              class="flex max-h-[200px] flex-col gap-1 overflow-y-auto"
-            >
-              <div
-                v-for="(tc, tIdx) in liveToolCalls"
-                :key="`live-tc-${tc.id}-${tIdx}`"
-                class="rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-[9px] transition hover:bg-[var(--overlay-soft)]"
-              >
-                <button
-                  type="button"
-                  class="flex w-full items-center gap-1.5 text-left transition hover:text-ui-100"
-                  @click.stop="toggleToolCallDetail(`live:${tc.id}:${tIdx}`)"
-                >
-                  <span class="flex shrink-0 items-center justify-center">
-                    <LoaderCircle
-                      v-if="tc.status === 'running'"
-                      :size="10"
-                      class="animate-spin-slow text-accent-hi"
-                    />
-                    <AlertCircle
-                      v-else-if="tc.status === 'error'"
-                      :size="10"
-                      class="text-danger"
-                    />
-                    <CheckCircle2 v-else :size="10" class="text-success" />
-                  </span>
-                  <span
-                    class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium"
-                    :class="resolveToolDisplay(tc.toolName).tone"
-                  >
-                    {{ resolveToolDisplay(tc.toolName).category }}
-                  </span>
-                  <span class="shrink-0 font-medium text-ui-200">
-                    {{ resolveToolDisplay(tc.toolName).label }}
-                  </span>
-                  <span
-                    v-if="summarizeToolCall(tc)"
-                    class="min-w-0 flex-1 truncate text-ui-400"
-                    :title="summarizeToolCall(tc)"
-                  >
-                    {{ summarizeToolCall(tc) }}
-                  </span>
-                  <span
-                    v-if="formatToolDuration(tc.startedAt, tc.endedAt)"
-                    class="mono ml-auto shrink-0 text-[8.5px] text-ui-500"
-                  >
-                    {{ formatToolDuration(tc.startedAt, tc.endedAt) }}
-                  </span>
-                  <span
-                    class="flex shrink-0 items-center justify-center text-ui-500"
-                    :class="!formatToolDuration(tc.startedAt, tc.endedAt) ? 'ml-auto' : ''"
-                  >
-                    <ChevronDown v-if="expandedToolCalls[`live:${tc.id}:${tIdx}`]" :size="10" />
-                    <ChevronRight v-else :size="10" />
-                  </span>
-                </button>
+                <span>ReAct 循环执行中…</span>
+              </div>
+              <div v-if="liveStepRows.length > 0" data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
                 <div
-                  v-if="expandedToolCalls[`live:${tc.id}:${tIdx}`]"
-                  class="mt-1.5 flex flex-col gap-1 select-text"
+                  v-for="(row, rIdx) in liveStepRows"
+                  :key="rIdx"
+                  class="flex items-start gap-1.5 text-[9px] leading-snug"
                 >
-                  <pre
-                    v-if="tc.args"
-                    class="mono max-h-[100px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] leading-snug text-ui-300"
-                  >{{ tc.args }}</pre>
-                  <pre
-                    v-if="tc.result"
-                    class="mono max-h-[140px] overflow-auto whitespace-pre-wrap break-all rounded bg-ui-900/90 px-1.5 py-1 text-[8.5px] leading-snug"
-                    :class="tc.status === 'error' ? 'text-danger' : 'text-ui-200'"
-                  >{{ tc.result }}</pre>
+                  <span class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium" :class="row.tone">
+                    {{ row.tag }}
+                  </span>
+                  <span class="break-all text-ui-300">{{ row.text }}</span>
                 </div>
               </div>
-            </div>
-
-            <!-- 尚无工具调用时回退展示步骤日志 -->
-            <div v-else-if="liveStepRows.length > 0" data-step-scroll class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
-              <div
-                v-for="(row, rIdx) in liveStepRows"
-                :key="rIdx"
-                class="flex items-start gap-1.5 text-[9px] leading-snug"
-              >
-                <span class="shrink-0 rounded px-1 py-[0.5px] text-[8.5px] font-medium" :class="row.tone">
-                  {{ row.tag }}
-                </span>
-                <span class="break-all text-ui-300">{{ row.text }}</span>
-              </div>
-            </div>
+            </template>
           </div>
         </div>
       </div>

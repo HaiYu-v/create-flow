@@ -252,6 +252,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         onProgress: (logText) => sendEvent({ type: 'progress', logText }),
         onToolCalls: (toolCalls) => sendEvent({ type: 'tool-calls', toolCalls }),
         onReasoning: (reasoning) => sendEvent({ type: 'reasoning', reasoning }),
+        onTraceTimeline: (traceTimeline) => sendEvent({ type: 'trace-timeline', traceTimeline }),
         onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
         abortSignal: abortController.signal,
       })

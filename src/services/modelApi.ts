@@ -119,6 +119,17 @@ export async function sendCliMessageStream(
         startedAt: number
         endedAt?: number
       }>
+      traceTimeline: Array<{
+        id: string
+        kind: 'thinking' | 'tool'
+        text?: string
+        toolName?: string
+        args?: string
+        result?: string
+        status?: 'running' | 'done' | 'error'
+        startedAt: number
+        endedAt?: number
+      }>
     }) => void
     signal?: AbortSignal
   },
@@ -132,6 +143,17 @@ export async function sendCliMessageStream(
     args?: string
     result?: string
     status: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }>
+  traceTimeline?: Array<{
+    id: string
+    kind: 'thinking' | 'tool'
+    text?: string
+    toolName?: string
+    args?: string
+    result?: string
+    status?: 'running' | 'done' | 'error'
     startedAt: number
     endedAt?: number
   }>
@@ -164,6 +186,17 @@ export async function sendCliMessageStream(
     startedAt: number
     endedAt?: number
   }> = []
+  let finalTraceTimeline: Array<{
+    id: string
+    kind: 'thinking' | 'tool'
+    text?: string
+    toolName?: string
+    args?: string
+    result?: string
+    status?: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }> = []
   let commandLabel = payload.cli.command || payload.cli.tool
 
   while (true) {
@@ -184,6 +217,7 @@ export async function sendCliMessageStream(
         text?: string
         reasoning?: string
         toolCalls?: typeof finalToolCalls
+        traceTimeline?: typeof finalTraceTimeline
         commandLabel?: string
         error?: string
       }
@@ -193,11 +227,17 @@ export async function sendCliMessageStream(
       } else if (evt.type === 'trace') {
         if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
         if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
-        options?.onTrace?.({ reasoning: finalReasoning, toolCalls: finalToolCalls })
+        if (Array.isArray(evt.traceTimeline)) finalTraceTimeline = evt.traceTimeline
+        options?.onTrace?.({
+          reasoning: finalReasoning,
+          toolCalls: finalToolCalls,
+          traceTimeline: finalTraceTimeline,
+        })
       } else if (evt.type === 'done') {
         finalText = evt.text ?? finalText
         if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
         if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
+        if (Array.isArray(evt.traceTimeline)) finalTraceTimeline = evt.traceTimeline
         if (evt.commandLabel) commandLabel = evt.commandLabel
       } else if (evt.type === 'error') {
         throw new Error(evt.error || 'CLI 执行失败')
@@ -210,6 +250,7 @@ export async function sendCliMessageStream(
     commandLabel,
     ...(finalReasoning ? { reasoning: finalReasoning } : {}),
     ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
+    ...(finalTraceTimeline.length > 0 ? { traceTimeline: finalTraceTimeline } : {}),
   }
 }
 

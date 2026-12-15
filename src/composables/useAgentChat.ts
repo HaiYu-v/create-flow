@@ -13,6 +13,7 @@ import {
   resetAgentSession,
   streamAgentChatTurn,
   type ChatToolCallRecord,
+  type ChatTraceEntry,
 } from '@/services/agentApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGoalTaskTreeStore } from '@/stores/useGoalTaskTreeStore'
@@ -32,13 +33,14 @@ export interface ChatAttachmentItem {
   textContent?: string
 }
 
-export type { ChatToolCallRecord }
+export type { ChatToolCallRecord, ChatTraceEntry }
 
 export interface ChatMessageVersion {
   content: string
   steps?: string[]
   toolCalls?: ChatToolCallRecord[]
   reasoning?: string
+  traceTimeline?: ChatTraceEntry[]
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   createdAt: number
@@ -53,6 +55,7 @@ export interface ChatMessageItem {
   steps?: string[]
   toolCalls?: ChatToolCallRecord[]
   reasoning?: string
+  traceTimeline?: ChatTraceEntry[]
   attachments?: Array<{ name: string; kind: 'image' | 'text' | 'file'; dataUrl?: string }>
   questionCard?: AgentQuestionCardData
   versions?: ChatMessageVersion[]
@@ -81,6 +84,7 @@ const agentIncomingMessageHandlers = new Map<
 >()
 const agentLiveToolCallsHandlers = new Map<string, (calls: ChatToolCallRecord[]) => void>()
 const agentLiveReasoningHandlers = new Map<string, (reasoning: string) => void>()
+const agentLiveTraceTimelineHandlers = new Map<string, (entries: ChatTraceEntry[]) => void>()
 /** 目标节点尚未挂载完成（或热更新重挂中）时暂存的外部消息，待挂载注册后立即补发 */
 const pendingIncomingMessages = new Map<
   string,
@@ -97,6 +101,12 @@ export function syncExternalLiveToolCalls(nodeId: string, calls: ChatToolCallRec
 export function syncExternalLiveReasoning(nodeId: string, reasoning: string): void {
   const handler = agentLiveReasoningHandlers.get(nodeId)
   if (handler) handler(reasoning)
+}
+
+/** 供全局 live-events 实时同步节点当前的统一思维链+工具调用时间线 */
+export function syncExternalLiveTraceTimeline(nodeId: string, entries: ChatTraceEntry[]): void {
+  const handler = agentLiveTraceTimelineHandlers.get(nodeId)
+  if (handler) handler(entries)
 }
 
 /** 中止画布上所有正在进行中的前端智能体流式对话 */
@@ -485,6 +495,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   const liveLog = ref('')
   const liveToolCalls = ref<ChatToolCallRecord[]>([])
   const liveReasoning = ref('')
+  const liveTraceTimeline = ref<ChatTraceEntry[]>([])
   const summaryExpanded = ref(false)
   const expandedSteps = ref<Record<string, boolean>>({})
   const expandedToolCalls = ref<Record<string, boolean>>({})
@@ -859,10 +870,16 @@ export function useAgentChat(props: UseAgentChatProps) {
     if (reasoning) scrollToBottom(true)
   }
 
+  const applyExternalLiveTraceTimeline = (entries: ChatTraceEntry[]) => {
+    liveTraceTimeline.value = entries
+    if (entries.length > 0) scrollToBottom(true)
+  }
+
   activeAgentStopFns.add(stopGeneration)
   agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
   agentLiveToolCallsHandlers.set(props.nodeId, applyExternalLiveToolCalls)
   agentLiveReasoningHandlers.set(props.nodeId, applyExternalLiveReasoning)
+  agentLiveTraceTimelineHandlers.set(props.nodeId, applyExternalLiveTraceTimeline)
   const buffered = pendingIncomingMessages.get(props.nodeId)
   if (buffered && buffered.length > 0) {
     pendingIncomingMessages.delete(props.nodeId)
@@ -881,6 +898,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
     if (agentLiveReasoningHandlers.get(props.nodeId) === applyExternalLiveReasoning) {
       agentLiveReasoningHandlers.delete(props.nodeId)
+    }
+    if (agentLiveTraceTimelineHandlers.get(props.nodeId) === applyExternalLiveTraceTimeline) {
+      agentLiveTraceTimelineHandlers.delete(props.nodeId)
     }
     stopGeneration()
   })
@@ -948,6 +968,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     liveLog.value = '[启动] 智能体思考中…'
     liveToolCalls.value = []
     liveReasoning.value = ''
+    liveTraceTimeline.value = []
     setSelfNodeState('running')
     const controller = new AbortController()
     activeAbortController = controller
@@ -985,6 +1006,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       let finalSteps: string[] = []
       let finalToolCalls: ChatToolCallRecord[] = []
       let finalReasoning = ''
+      let finalTraceTimeline: ChatTraceEntry[] = []
       let finalQuestionCard: AgentQuestionCardData | undefined
       let compactedState: { summary: string; keptCount: number } | undefined
       let streamError = ''
@@ -1042,6 +1064,9 @@ export function useAgentChat(props: UseAgentChatProps) {
             } else if (ev.type === 'reasoning' && typeof ev.reasoning === 'string') {
               liveReasoning.value = ev.reasoning
               scrollToBottom(true)
+            } else if (ev.type === 'trace-timeline' && Array.isArray(ev.traceTimeline)) {
+              liveTraceTimeline.value = ev.traceTimeline
+              scrollToBottom(true)
             } else if (ev.type === 'widget-sync' && Array.isArray(ev.patches)) {
               applyLivePatches(ev.patches)
             } else if (ev.type === 'done') {
@@ -1049,6 +1074,9 @@ export function useAgentChat(props: UseAgentChatProps) {
               finalSteps = Array.isArray(ev.stepsLog) ? ev.stepsLog : []
               finalToolCalls = Array.isArray(ev.toolCalls) ? ev.toolCalls : [...liveToolCalls.value]
               finalReasoning = (typeof ev.reasoning === 'string' ? ev.reasoning : liveReasoning.value).trim()
+              finalTraceTimeline = Array.isArray(ev.traceTimeline)
+                ? ev.traceTimeline
+                : [...liveTraceTimeline.value]
               if (ev.questionCard && Array.isArray(ev.questionCard.questions) && ev.questionCard.questions.length > 0) {
                 finalQuestionCard = ev.questionCard
               }
@@ -1072,6 +1100,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         steps: finalSteps.length > 0 ? finalSteps : undefined,
         toolCalls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
         reasoning: finalReasoning || undefined,
+        traceTimeline: finalTraceTimeline.length > 0 ? finalTraceTimeline : undefined,
         questionCard: finalQuestionCard,
         createdAt: Date.now(),
       }
@@ -1079,6 +1108,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       const hasAssistantPayload = Boolean(
         newVersion.content ||
           newVersion.reasoning ||
+          (newVersion.traceTimeline && newVersion.traceTimeline.length > 0) ||
           (newVersion.toolCalls && newVersion.toolCalls.length > 0) ||
           (newVersion.steps && newVersion.steps.length > 0) ||
           newVersion.questionCard,
@@ -1108,6 +1138,7 @@ export function useAgentChat(props: UseAgentChatProps) {
                         steps: m.steps,
                         toolCalls: m.toolCalls,
                         reasoning: m.reasoning,
+                        traceTimeline: m.traceTimeline,
                         questionCard: m.questionCard,
                         createdAt: m.createdAt,
                       },
@@ -1119,6 +1150,7 @@ export function useAgentChat(props: UseAgentChatProps) {
                 steps: newVersion.steps,
                 toolCalls: newVersion.toolCalls,
                 reasoning: newVersion.reasoning,
+                traceTimeline: newVersion.traceTimeline,
                 questionCard: newVersion.questionCard,
                 versions: prevVersions,
                 activeVersion: prevVersions.length - 1,
@@ -1132,6 +1164,7 @@ export function useAgentChat(props: UseAgentChatProps) {
               steps: newVersion.steps,
               toolCalls: newVersion.toolCalls,
               reasoning: newVersion.reasoning,
+              traceTimeline: newVersion.traceTimeline,
               questionCard: newVersion.questionCard,
               versions: [newVersion],
               activeVersion: 0,
@@ -1263,6 +1296,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       liveLog.value = ''
       liveToolCalls.value = []
       liveReasoning.value = ''
+      liveTraceTimeline.value = []
       if (queuedMessages.value.length > 0) {
         setTimeout(drainMessageQueue, 0)
       }
@@ -1525,6 +1559,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     liveStepRows,
     liveToolCalls,
     liveReasoning,
+    liveTraceTimeline,
     summaryExpanded,
     expandedSteps,
     expandedToolCalls,
