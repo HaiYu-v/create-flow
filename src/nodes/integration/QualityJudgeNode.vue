@@ -48,7 +48,6 @@ import type { GraphNodeData } from '@/types/graph'
 import {
   appendChildInTree,
   collectLeafCriteria,
-  countTreeNodes,
   flattenCriteriaTree,
   patchCriterionInTree,
   removeCriterionInTree,
@@ -205,6 +204,8 @@ function writeCriteriaBackup(list: QualityCriterionItem[]) {
   try {
     if (list.length > 0) {
       localStorage.setItem(criteriaStorageKey(), JSON.stringify(list))
+    } else {
+      localStorage.removeItem(criteriaStorageKey())
     }
   } catch {
     /* ignore storage quota */
@@ -435,15 +436,7 @@ function addChildCriterion(parentRow: FlatCriterionRow) {
 }
 
 function removeCriterion(item: QualityCriterionItem) {
-  if (countTreeNodes(localCriteria.value) <= 1) {
-    toast.push('warning', '至少需要保留一个评分项')
-    return
-  }
   const nextTree = removeCriterionInTree(localCriteria.value, item.id)
-  if (nextTree.length === 0) {
-    toast.push('warning', '至少需要保留一个评分项')
-    return
-  }
   pushUndoSnapshot(`已删除「${item.label}」`, localCriteria.value)
   if (expandedId.value === item.id) expandedId.value = null
   commitCriteria(nextTree, true)
@@ -1471,7 +1464,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
  * 只保留节点自身外框，避免卡片与分割线层层嵌套。
  */
 .vue-flow__node-quality-judge {
-  --node-select-max: 240px;
+  --node-select-max: 150px;
 }
 
 .vue-flow__node-quality-judge .ant-select:not(.ant-select-customize-input) .ant-select-selector {
