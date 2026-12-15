@@ -122,6 +122,30 @@ export class ReactAgentRunner {
     treeJson: string
     usageNote?: string
   }> = []
+  protected readonly textInputTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    text: string
+    itemsJson: string
+    usageNote?: string
+  }> = []
+  protected readonly imageInputTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    file: string
+    itemsJson: string
+    usageNote?: string
+  }> = []
+  protected readonly promptTemplateTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    template: string
+    upstreamVariables: string[]
+    usageNote?: string
+  }> = []
   protected readonly skillRefTools: Array<{
     nodeId: string
     name: string
@@ -548,6 +572,35 @@ export class ReactAgentRunner {
           treeJson: String(t.treeJson ?? '[]'),
           usageNote: t.usageNote?.trim() || undefined,
         })
+      } else if (t.toolKind === 'text-input') {
+        this.textInputTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true || t.readOnly === true,
+          text: String(t.content ?? ''),
+          itemsJson: String(t.items ?? ''),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'image-input') {
+        this.imageInputTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true || t.readOnly === true,
+          file: String(t.content ?? ''),
+          itemsJson: String(t.items ?? ''),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
+      } else if (t.toolKind === 'prompt-template') {
+        this.promptTemplateTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true || t.readOnly === true,
+          template: String(t.content ?? ''),
+          upstreamVariables: Array.isArray(t.upstreamVariables)
+            ? t.upstreamVariables.map(String).filter(Boolean)
+            : [],
+          usageNote: t.usageNote?.trim() || undefined,
+        })
       } else if (t.toolKind === 'skill-ref') {
         this.skillRefTools.push({
           nodeId: t.nodeId,
@@ -776,6 +829,9 @@ export class ReactAgentRunner {
       materialListTools: this.materialListTools,
       taskListTools: this.taskListTools,
       textTreeTools: this.textTreeTools,
+      textInputTools: this.textInputTools,
+      imageInputTools: this.imageInputTools,
+      promptTemplateTools: this.promptTemplateTools,
       skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
       mediaCaptureTools: this.mediaCaptureTools,
@@ -1468,6 +1524,61 @@ export class ReactAgentRunner {
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
+    for (const ti of this.textInputTools) {
+      let modeSummary = `单文本（当前 ${ti.text.length} 字符）`
+      try {
+        const parsed = ti.itemsJson ? (JSON.parse(ti.itemsJson) as unknown) : null
+        if (Array.isArray(parsed) && parsed.length >= 2) {
+          const keys = parsed
+            .map((it) => String((it as { key?: unknown })?.key ?? '').trim())
+            .filter(Boolean)
+          modeSummary = `多文本（共 ${parsed.length} 项${keys.length ? `，Key：${keys.join('、')}` : ''}）`
+        }
+      } catch {
+        /* ignore */
+      }
+      const details = [
+        `### 文本输入 · ${ti.name}`,
+        `- ${modeSummary}（${ti.locked ? '只读 · 仅可读取' : '可读取并实时修改，变更同步到画布'}）。`,
+        ti.usageNote ? `- **使用备注**：${ti.usageNote}` : '',
+        `- **调用**：\`read_text_input({ nodeName: "${ti.name}" })\`${ti.locked ? '' : ` / \`write_text_input({ nodeName: "${ti.name}", text?, key?, items?, mode? })\``}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const ii of this.imageInputTools) {
+      let modeSummary = ii.file.trim() ? '单图片（已选 1 张）' : '单图片（未选择）'
+      try {
+        const parsed = ii.itemsJson ? (JSON.parse(ii.itemsJson) as unknown) : null
+        if (Array.isArray(parsed) && parsed.length >= 2) {
+          const keys = parsed
+            .map((it) => String((it as { key?: unknown })?.key ?? '').trim())
+            .filter(Boolean)
+          modeSummary = `多图片（共 ${parsed.length} 项${keys.length ? `，Key：${keys.join('、')}` : ''}）`
+        }
+      } catch {
+        /* ignore */
+      }
+      const details = [
+        `### 图片输入 · ${ii.name}`,
+        `- ${modeSummary}（${ii.locked ? '只读 · 仅可读取' : '可读取并实时修改，支持图片 URL 或本机路径'}）。`,
+        ii.usageNote ? `- **使用备注**：${ii.usageNote}` : '',
+        `- **调用**：\`read_image_input({ nodeName: "${ii.name}" })\`${ii.locked ? '' : ` / \`write_image_input({ nodeName: "${ii.name}", imageUrl?, key?, items? })\``}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const pt of this.promptTemplateTools) {
+      const varHint =
+        pt.upstreamVariables.length > 0
+          ? `；可用变量：${pt.upstreamVariables.map((v) => `\`{{${v}}}\``).join('、')}`
+          : ''
+      const details = [
+        `### 提示词模板 · ${pt.name}`,
+        `- 当前模板 ${pt.template.length} 字符${varHint}（${pt.locked ? '只读 · 仅可读取' : '可读取并实时修改模板内容'}）。`,
+        pt.usageNote ? `- **使用备注**：${pt.usageNote}` : '',
+        `- **调用**：\`read_prompt_template({ nodeName: "${pt.name}" })\`${pt.locked ? '' : ` / \`write_prompt_template({ nodeName: "${pt.name}", template?, mode?, search?, replaceWith? })\``}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
     for (const asr of this.subtitleAsrTools) {
       const m = String(asr.step.params?.model ?? 'small')
       const lang = String(asr.step.params?.language ?? 'auto')
@@ -1882,6 +1993,9 @@ export class ReactAgentRunner {
         tools: ['batch_query_tasks', 'batch_create_tasks', 'batch_update_tasks', 'batch_delete_tasks'],
       },
       { label: '文本树', tools: ['get_text_tree', 'upsert_tree_node', 'set_text_tree', 'delete_tree_node'] },
+      { label: '文本输入', tools: ['read_text_input', 'write_text_input'] },
+      { label: '图片输入', tools: ['read_image_input', 'write_image_input'] },
+      { label: '提示词模板', tools: ['read_prompt_template', 'write_prompt_template'] },
       { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
       {
         label: 'Python 脚本',

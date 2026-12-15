@@ -106,6 +106,9 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'cli-client') return 'Cli端'
   if (kind === 'web-search') return '联网'
   if (kind === 'ego-skill') return 'Ego'
+  if (kind === 'text-input') return '文本输入'
+  if (kind === 'image-input') return '图片输入'
+  if (kind === 'prompt-template') return '提示词模板'
   if (kind === 'json-preview') return 'JSON 预览'
   if (kind === 'task-list') return '任务列表'
   if (kind === 'vector-kb') return '知识库'
@@ -119,7 +122,14 @@ function kindLabel(kind: NodeKind): string {
 }
 
 function supportsReadOnlyToggle(kind: NodeKind): boolean {
-  return kind === 'json-preview' || kind === 'task-list' || kind === 'agent-memory'
+  return (
+    kind === 'json-preview' ||
+    kind === 'task-list' ||
+    kind === 'agent-memory' ||
+    kind === 'text-input' ||
+    kind === 'image-input' ||
+    kind === 'prompt-template'
+  )
 }
 
 function onNoteUpdate(toolId: string, value: string) {
@@ -329,7 +339,7 @@ function onNoteUpdate(toolId: string, value: string) {
     <button
       ref="triggerRef"
       type="button"
-      class="nodrag nopan relative flex size-5 items-center justify-center rounded-md transition"
+      class="nodrag nopan flex h-5 items-center justify-center gap-0.5 rounded-md px-1 transition"
       :class="
         open || tools.length > 0
           ? 'bg-violet/15 text-violet hover:bg-violet/25'
@@ -339,10 +349,10 @@ function onNoteUpdate(toolId: string, value: string) {
       aria-label="已连接工具"
       @mousedown.stop
     >
-      <Wrench :size="11" />
+      <Wrench :size="11" class="shrink-0" />
       <span
         v-if="tools.length > 0"
-        class="mono pointer-events-none absolute -right-1 -top-1 flex h-[12px] min-w-[12px] items-center justify-center rounded-full bg-violet px-0.5 text-[7.5px] font-semibold leading-none text-white"
+        class="mono shrink-0 text-[9px] font-semibold leading-none"
       >
         {{ tools.length }}
       </span>

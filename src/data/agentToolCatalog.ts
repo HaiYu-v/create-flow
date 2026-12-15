@@ -159,6 +159,27 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'clear_json_preview', label: '清空预览数据' },
     ],
   },
+  'text-input': {
+    label: '文本输入',
+    tools: [
+      { name: 'read_text_input', label: '读取文本输入' },
+      { name: 'write_text_input', label: '修改文本输入' },
+    ],
+  },
+  'image-input': {
+    label: '图片输入',
+    tools: [
+      { name: 'read_image_input', label: '读取图片输入' },
+      { name: 'write_image_input', label: '修改图片输入' },
+    ],
+  },
+  'prompt-template': {
+    label: '提示词模板',
+    tools: [
+      { name: 'read_prompt_template', label: '读取提示词模板' },
+      { name: 'write_prompt_template', label: '修改提示词模板' },
+    ],
+  },
   'api-request': {
     label: 'API 请求',
     tools: [{ name: 'call_api', label: '调用 HTTP 接口' }],

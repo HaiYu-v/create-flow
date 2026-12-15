@@ -18,7 +18,10 @@ export const CORE_NODE_DEFS = {
     description: '手动写一段文本，作为提示词或文案。',
     width: 264,
     inputs: [],
-    outputs: [{ id: 'TEXT', label: '文本', type: 'TEXT' }],
+    outputs: [
+      { id: 'TEXT', label: '文本', type: 'TEXT' },
+      { id: 'TEXT_INPUT_TOOL', label: '文本工具', type: 'TOOL', placement: 'top' },
+    ],
     widgets: [
       {
         key: 'text',
@@ -40,7 +43,10 @@ export const CORE_NODE_DEFS = {
     description: '选择一张本地图片，作为后续节点的输入。',
     width: 248,
     inputs: [],
-    outputs: [{ id: 'IMAGE', label: '图片', type: 'IMAGE' }],
+    outputs: [
+      { id: 'IMAGE', label: '图片', type: 'IMAGE' },
+      { id: 'IMAGE_INPUT_TOOL', label: '图片工具', type: 'TOOL', placement: 'top' },
+    ],
     widgets: [
       { key: 'file', label: '图片', kind: 'file', default: '', hint: '支持 png / jpg / webp' },
       {
@@ -63,7 +69,10 @@ export const CORE_NODE_DEFS = {
     description: '支持接入多个上游文本，用 {{节点名}} 引用对应节点的输出。',
     width: 280,
     inputs: [{ id: 'text', label: '文本', type: 'TEXT', optional: true, multiple: true }],
-    outputs: [{ id: 'TEXT', label: '文本', type: 'TEXT' }],
+    outputs: [
+      { id: 'TEXT', label: '文本', type: 'TEXT' },
+      { id: 'PROMPT_TEMPLATE_TOOL', label: '模板工具', type: 'TOOL', placement: 'top' },
+    ],
     widgets: [
       {
         key: 'template',

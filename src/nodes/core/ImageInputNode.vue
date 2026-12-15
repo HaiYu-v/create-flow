@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { ImagePlus, Plus, Upload, X } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { parseMultiInputItems, type MultiInputItem } from '@/utils/multiInputHelper'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -13,9 +14,16 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
 const file = computed(() => String(props.data.widgets.file ?? ''))
 const items = computed<MultiInputItem[]>(() => parseMultiInputItems(props.data.widgets.items))
 const isMulti = computed(() => items.value.length >= 2)
+
+function resolveImgSrc(raw: string): string {
+  const s = raw.trim()
+  if (!s) return ''
+  return s.startsWith('/api/') ? `${settings.normalizedUrl}${s}` : s
+}
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const pickingIdx = ref<number | null>(null)
@@ -98,7 +106,7 @@ function onFileChange(event: Event) {
           class="group/img relative min-h-[60px] flex-1 overflow-hidden rounded-lg border border-line bg-ui-950"
           :class="!data.height && 'aspect-square'"
         >
-          <img :src="file" alt="输入图片" class="block size-full object-cover" />
+          <img :src="resolveImgSrc(file)" alt="输入图片" class="block size-full object-cover" />
           <div class="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition group-hover/img:opacity-100">
             <button
               type="button"
@@ -197,7 +205,7 @@ function onFileChange(event: Event) {
               class="overflow-hidden rounded border border-line bg-ui-950"
             >
               <img
-                :src="item.value"
+                :src="resolveImgSrc(item.value)"
                 :alt="item.key || `图片${idx + 1}`"
                 class="block max-h-[88px] w-full cursor-pointer object-cover"
                 @mousedown.stop

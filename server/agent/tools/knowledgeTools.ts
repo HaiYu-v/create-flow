@@ -1,6 +1,9 @@
+import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { broadcastLivePatches } from '../livePatchBus'
+import { saveStructuredMaterial } from '../../storage/mediaCache'
 import { getSkillDetail, readSkillFile } from '../../storage/skillStore'
 import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
@@ -680,6 +683,425 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         return { ok: true, deletedId: id }
       },
     })
+  }
+
+  // 2.10b Text Input (文本输入) read/write tools
+  if (host.textInputTools.length > 0) {
+    type MultiItem = { id: string; key: string; value: string }
+    const parseItems = (raw: string): MultiItem[] => {
+      if (!raw.trim()) return []
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (!Array.isArray(parsed)) return []
+        return parsed
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((x, idx) => ({
+            id: String(x.id ?? `t-${Date.now()}-${idx + 1}`),
+            key: String(x.key ?? ''),
+            value: String(x.value ?? ''),
+          }))
+      } catch {
+        return []
+      }
+    }
+    const resolveTextInput = (nodeName?: string) =>
+      (nodeName ? host.textInputTools.find((t) => t.name === nodeName) : undefined) ??
+      host.textInputTools[0]
+
+    tools.read_text_input = tool({
+      description: '读取已连入「文本输入」节点的当前内容（支持单文本和多文本 Key-Value 模式）。',
+      inputSchema: z.object({
+        nodeName: z.string().optional().describe('文本输入节点名称；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ nodeName }) => {
+        const target = resolveTextInput(nodeName)
+        if (!target) return { ok: false, error: '未找到已连入的文本输入节点' }
+        const items = parseItems(target.itemsJson)
+        if (items.length >= 2) {
+          return {
+            ok: true,
+            nodeName: target.name,
+            locked: target.locked,
+            mode: 'multi',
+            items: items.map((it) => ({ key: it.key, value: it.value })),
+          }
+        }
+        return {
+          ok: true,
+          nodeName: target.name,
+          locked: target.locked,
+          mode: 'single',
+          text: target.text,
+        }
+      },
+    })
+
+    if (host.textInputTools.some((t) => !t.locked)) {
+      tools.write_text_input = tool({
+        description:
+          '修改已连入「文本输入」节点的内容并实时同步到画布。支持单文本覆盖/追加、按 key 修改或新增多文本项，或传入 items 数组批量设置。',
+        inputSchema: z.object({
+          nodeName: z.string().optional().describe('文本输入节点名称；仅连接 1 个时可省略'),
+          text: z.string().optional().describe('写入的文本内容（单文本模式，或配合 key 修改指定项）'),
+          key: z.string().optional().describe('多文本模式下指定要修改或新增的 Key'),
+          mode: z.enum(['replace', 'append']).optional().describe('写入模式：replace 覆盖（默认），append 追加'),
+          items: z
+            .array(z.object({ key: z.string(), value: z.string() }))
+            .optional()
+            .describe('批量覆盖所有项（>=2 项自动切换多文本模式，1 项切回单文本模式，空数组清空）'),
+        }),
+        execute: async ({ nodeName, text, key, mode, items }) => {
+          const target = resolveTextInput(nodeName)
+          if (!target) return { ok: false, error: '未找到已连入的文本输入节点' }
+          if (target.locked) {
+            return { ok: false, error: `文本输入「${target.name}」为只读或已锁定，不可修改` }
+          }
+          const writeMode = mode ?? 'replace'
+
+          if (items !== undefined) {
+            if (items.length <= 1) {
+              const only = items[0]?.value ?? ''
+              target.itemsJson = ''
+              target.text = only
+            } else {
+              const next: MultiItem[] = items.map((it, idx) => ({
+                id: `t-${Date.now()}-${idx + 1}`,
+                key: it.key.trim() || `文本${idx + 1}`,
+                value: it.value,
+              }))
+              target.itemsJson = JSON.stringify(next)
+              target.text = next[0]?.value ?? ''
+            }
+            host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+            host.emitWidgetSync(target.nodeId, 'text', target.text)
+            host.pushLog(`[文本输入] 已更新「${target.name}」（共 ${items.length} 项）`)
+            return { ok: true, nodeName: target.name, mode: items.length >= 2 ? 'multi' : 'single', count: items.length }
+          }
+
+          const incomingText = text ?? ''
+          const existingItems = parseItems(target.itemsJson)
+          const cleanKey = key?.trim()
+
+          if (cleanKey) {
+            if (existingItems.length >= 2) {
+              const idx = existingItems.findIndex((it) => it.key.trim() === cleanKey)
+              if (idx >= 0) {
+                existingItems[idx].value =
+                  writeMode === 'append' && existingItems[idx].value
+                    ? `${existingItems[idx].value}\n${incomingText}`
+                    : incomingText
+              } else {
+                existingItems.push({
+                  id: `t-${Date.now()}-${existingItems.length + 1}`,
+                  key: cleanKey,
+                  value: incomingText,
+                })
+              }
+              target.itemsJson = JSON.stringify(existingItems)
+              target.text = existingItems[0]?.value ?? ''
+            } else {
+              const baseTitle = target.name || '文本'
+              if (target.text.trim() && cleanKey !== baseTitle) {
+                const next: MultiItem[] = [
+                  { id: `t-${Date.now()}-1`, key: baseTitle, value: target.text },
+                  { id: `t-${Date.now()}-2`, key: cleanKey, value: incomingText },
+                ]
+                target.itemsJson = JSON.stringify(next)
+                target.text = next[0].value
+              } else {
+                target.itemsJson = ''
+                target.text =
+                  writeMode === 'append' && target.text ? `${target.text}\n${incomingText}` : incomingText
+              }
+            }
+            host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+            host.emitWidgetSync(target.nodeId, 'text', target.text)
+            host.pushLog(`[文本输入] 已更新「${target.name}」Key=${cleanKey}`)
+            return { ok: true, nodeName: target.name, key: cleanKey }
+          }
+
+          // No key specified: update single text (or first item if in multi mode)
+          if (existingItems.length >= 2) {
+            existingItems[0].value =
+              writeMode === 'append' && existingItems[0].value
+                ? `${existingItems[0].value}\n${incomingText}`
+                : incomingText
+            target.itemsJson = JSON.stringify(existingItems)
+            target.text = existingItems[0].value
+          } else {
+            target.itemsJson = ''
+            target.text =
+              writeMode === 'append' && target.text ? `${target.text}\n${incomingText}` : incomingText
+          }
+          host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+          host.emitWidgetSync(target.nodeId, 'text', target.text)
+          host.pushLog(`[文本输入] 已更新「${target.name}」（${target.text.length} 字符）`)
+          return { ok: true, nodeName: target.name, length: target.text.length }
+        },
+      })
+    }
+  }
+
+  // 2.10c Image Input (图片输入) read/write tools
+  if (host.imageInputTools.length > 0) {
+    type MultiItem = { id: string; key: string; value: string }
+    const parseItems = (raw: string): MultiItem[] => {
+      if (!raw.trim()) return []
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (!Array.isArray(parsed)) return []
+        return parsed
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((x, idx) => ({
+            id: String(x.id ?? `img-${Date.now()}-${idx + 1}`),
+            key: String(x.key ?? ''),
+            value: String(x.value ?? ''),
+          }))
+      } catch {
+        return []
+      }
+    }
+    const summarizeImageRef = (raw: string): string => {
+      const s = raw.trim()
+      if (!s) return ''
+      if (s.startsWith('data:')) {
+        const mimeMatch = /^data:([^;,]+)/i.exec(s)
+        const kb = Math.max(1, Math.round((s.length * 0.75) / 1024))
+        return `[data-url: ${mimeMatch?.[1] ?? 'image'}, ~${kb}KB]`
+      }
+      return s
+    }
+    const normalizeImageSource = async (
+      raw: string,
+      target: { nodeId: string; name: string },
+    ): Promise<string> => {
+      const s = raw.trim()
+      if (!s) return ''
+      if (
+        s.startsWith('/api/media/') ||
+        s.startsWith('http://') ||
+        s.startsWith('https://') ||
+        s.startsWith('data:')
+      ) {
+        return s
+      }
+      const unquoted = s.replace(/^["']|["']$/g, '')
+      if (existsSync(unquoted)) {
+        try {
+          const saved = await saveStructuredMaterial({
+            filename: basename(unquoted) || 'image.png',
+            source: unquoted,
+            componentName: target.name,
+            componentId: target.nodeId,
+          })
+          if (saved.mediaUrl) return saved.mediaUrl
+        } catch {
+          /* fall back to raw string */
+        }
+      }
+      return s
+    }
+    const resolveImageInput = (nodeName?: string) =>
+      (nodeName ? host.imageInputTools.find((t) => t.name === nodeName) : undefined) ??
+      host.imageInputTools[0]
+
+    tools.read_image_input = tool({
+      description: '读取已连入「图片输入」节点的当前图片信息（支持单图和多图 Key-Value 模式）。',
+      inputSchema: z.object({
+        nodeName: z.string().optional().describe('图片输入节点名称；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ nodeName }) => {
+        const target = resolveImageInput(nodeName)
+        if (!target) return { ok: false, error: '未找到已连入的图片输入节点' }
+        const items = parseItems(target.itemsJson)
+        if (items.length >= 2) {
+          return {
+            ok: true,
+            nodeName: target.name,
+            locked: target.locked,
+            mode: 'multi',
+            items: items.map((it) => ({
+              key: it.key,
+              imageUrl: summarizeImageRef(it.value),
+              hasImage: Boolean(it.value.trim()),
+            })),
+          }
+        }
+        return {
+          ok: true,
+          nodeName: target.name,
+          locked: target.locked,
+          mode: 'single',
+          imageUrl: summarizeImageRef(target.file),
+          hasImage: Boolean(target.file.trim()),
+        }
+      },
+    })
+
+    if (host.imageInputTools.some((t) => !t.locked)) {
+      tools.write_image_input = tool({
+        description:
+          '修改已连入「图片输入」节点的图片并实时同步到画布。支持传入 /api/media/...、http(s) URL 或本机图片路径（自动归档到素材目录）；传空字符串可清空。',
+        inputSchema: z.object({
+          nodeName: z.string().optional().describe('图片输入节点名称；仅连接 1 个时可省略'),
+          imageUrl: z.string().optional().describe('图片 URL 或本机路径（单图模式，或配合 key 修改指定项；空字符串表示清空）'),
+          key: z.string().optional().describe('多图模式下指定要修改或新增的 Key'),
+          items: z
+            .array(z.object({ key: z.string(), imageUrl: z.string() }))
+            .optional()
+            .describe('批量覆盖所有图片项（>=2 项切换多图模式，1 项切回单图模式，空数组清空）'),
+        }),
+        execute: async ({ nodeName, imageUrl, key, items }) => {
+          const target = resolveImageInput(nodeName)
+          if (!target) return { ok: false, error: '未找到已连入的图片输入节点' }
+          if (target.locked) {
+            return { ok: false, error: `图片输入「${target.name}」为只读或已锁定，不可修改` }
+          }
+
+          if (items !== undefined) {
+            if (items.length <= 1) {
+              const only = items[0] ? await normalizeImageSource(items[0].imageUrl, target) : ''
+              target.itemsJson = ''
+              target.file = only
+            } else {
+              const next: MultiItem[] = []
+              for (let idx = 0; idx < items.length; idx++) {
+                const normalized = await normalizeImageSource(items[idx].imageUrl, target)
+                next.push({
+                  id: `img-${Date.now()}-${idx + 1}`,
+                  key: items[idx].key.trim() || `图片${idx + 1}`,
+                  value: normalized,
+                })
+              }
+              target.itemsJson = JSON.stringify(next)
+              target.file = next.find((it) => it.value.trim())?.value ?? ''
+            }
+            host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+            host.emitWidgetSync(target.nodeId, 'file', target.file)
+            host.pushLog(`[图片输入] 已更新「${target.name}」（共 ${items.length} 张）`)
+            return { ok: true, nodeName: target.name, mode: items.length >= 2 ? 'multi' : 'single', count: items.length }
+          }
+
+          const normalized = await normalizeImageSource(imageUrl ?? '', target)
+          const existingItems = parseItems(target.itemsJson)
+          const cleanKey = key?.trim()
+
+          if (cleanKey) {
+            if (existingItems.length >= 2) {
+              const idx = existingItems.findIndex((it) => it.key.trim() === cleanKey)
+              if (idx >= 0) {
+                existingItems[idx].value = normalized
+              } else {
+                existingItems.push({
+                  id: `img-${Date.now()}-${existingItems.length + 1}`,
+                  key: cleanKey,
+                  value: normalized,
+                })
+              }
+              target.itemsJson = JSON.stringify(existingItems)
+              target.file = existingItems.find((it) => it.value.trim())?.value ?? ''
+            } else {
+              const baseTitle = target.name || '图片'
+              if (target.file.trim() && cleanKey !== baseTitle) {
+                const next: MultiItem[] = [
+                  { id: `img-${Date.now()}-1`, key: baseTitle, value: target.file },
+                  { id: `img-${Date.now()}-2`, key: cleanKey, value: normalized },
+                ]
+                target.itemsJson = JSON.stringify(next)
+                target.file = next.find((it) => it.value.trim())?.value ?? ''
+              } else {
+                target.itemsJson = ''
+                target.file = normalized
+              }
+            }
+            host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+            host.emitWidgetSync(target.nodeId, 'file', target.file)
+            host.pushLog(`[图片输入] 已更新「${target.name}」Key=${cleanKey}`)
+            return { ok: true, nodeName: target.name, key: cleanKey, imageUrl: summarizeImageRef(normalized) }
+          }
+
+          if (existingItems.length >= 2) {
+            existingItems[0].value = normalized
+            target.itemsJson = JSON.stringify(existingItems)
+            target.file = existingItems.find((it) => it.value.trim())?.value ?? ''
+          } else {
+            target.itemsJson = ''
+            target.file = normalized
+          }
+          host.emitWidgetSync(target.nodeId, 'items', target.itemsJson)
+          host.emitWidgetSync(target.nodeId, 'file', target.file)
+          host.pushLog(`[图片输入] 已更新「${target.name}」`)
+          return { ok: true, nodeName: target.name, imageUrl: summarizeImageRef(normalized) }
+        },
+      })
+    }
+  }
+
+  // 2.10d Prompt Template (提示词模板) read/write tools
+  if (host.promptTemplateTools.length > 0) {
+    const resolvePromptTemplate = (nodeName?: string) =>
+      (nodeName ? host.promptTemplateTools.find((t) => t.name === nodeName) : undefined) ??
+      host.promptTemplateTools[0]
+
+    tools.read_prompt_template = tool({
+      description: '读取已连入「提示词模板」节点的当前模板文本及可用上游变量列表。',
+      inputSchema: z.object({
+        nodeName: z.string().optional().describe('提示词模板节点名称；仅连接 1 个时可省略'),
+      }),
+      execute: async ({ nodeName }) => {
+        const target = resolvePromptTemplate(nodeName)
+        if (!target) return { ok: false, error: '未找到已连入的提示词模板节点' }
+        return {
+          ok: true,
+          nodeName: target.name,
+          locked: target.locked,
+          template: target.template,
+          upstreamVariables: target.upstreamVariables,
+        }
+      },
+    })
+
+    if (host.promptTemplateTools.some((t) => !t.locked)) {
+      tools.write_prompt_template = tool({
+        description:
+          '修改已连入「提示词模板」节点的模板内容并实时同步到画布。支持全量覆盖（replace）、末尾追加（append）或局部文本替换（patch）。',
+        inputSchema: z.object({
+          nodeName: z.string().optional().describe('提示词模板节点名称；仅连接 1 个时可省略'),
+          mode: z
+            .enum(['replace', 'append', 'patch'])
+            .optional()
+            .describe('修改模式：replace 全量覆盖（默认），append 末尾追加，patch 局部替换'),
+          template: z.string().optional().describe('replace/append 模式下要写入的模板文本'),
+          search: z.string().optional().describe('patch 模式下要查找替换的原片段'),
+          replaceWith: z.string().optional().describe('patch 模式下替换后的新片段'),
+        }),
+        execute: async ({ nodeName, mode, template, search, replaceWith }) => {
+          const target = resolvePromptTemplate(nodeName)
+          if (!target) return { ok: false, error: '未找到已连入的提示词模板节点' }
+          if (target.locked) {
+            return { ok: false, error: `提示词模板「${target.name}」为只读或已锁定，不可修改` }
+          }
+          const writeMode = mode ?? 'replace'
+          if (writeMode === 'patch') {
+            if (!search) {
+              return { ok: false, error: 'patch 模式必须提供 search 参数' }
+            }
+            if (!target.template.includes(search)) {
+              return { ok: false, error: '未在当前模板中找到指定的 search 文本' }
+            }
+            target.template = target.template.replace(search, replaceWith ?? '')
+          } else if (writeMode === 'append') {
+            const extra = template ?? ''
+            target.template = target.template ? `${target.template}\n${extra}` : extra
+          } else {
+            target.template = template ?? ''
+          }
+          host.emitWidgetSync(target.nodeId, 'template', target.template)
+          host.pushLog(`[提示词模板] 已更新「${target.name}」（${target.template.length} 字符）`)
+          return { ok: true, nodeName: target.name, mode: writeMode, length: target.template.length }
+        },
+      })
+    }
   }
 
 

@@ -4,12 +4,6 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import type { GraphNodeData, NodeKind, PortType } from '@/types/graph'
 
-const PURE_DATA_KINDS = new Set<NodeKind>([
-  'text-input',
-  'image-input',
-  'prompt-template',
-])
-
 export interface ConnectedReactTool {
   id: string
   name: string
@@ -94,7 +88,7 @@ export function useReactNode(
     const seen = new Set<string>()
 
     const pushTool = (node: (typeof graph.nodes)[number], relation?: 'peer' | 'child') => {
-      if (PURE_DATA_KINDS.has(node.data.kind) || seen.has(node.id)) return
+      if (seen.has(node.id)) return
       seen.add(node.id)
       let isLocked = node.data.locked === true
       if (!isLocked && node.data.kind === 'json-preview') {
@@ -206,6 +200,9 @@ export function useReactNode(
     if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {
       return 'bg-orange-500/15 text-orange-300'
     }
+    if (kind === 'text-input') return 'bg-sky-500/15 text-sky-300'
+    if (kind === 'image-input') return 'bg-fuchsia-500/15 text-fuchsia-300'
+    if (kind === 'prompt-template') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'task-list') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'text-tree') return 'bg-teal-500/15 text-teal-300'
     if (kind === 'skill-ref') return 'bg-violet-500/15 text-violet-300'

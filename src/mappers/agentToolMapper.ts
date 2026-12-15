@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -53,6 +53,7 @@ export interface AgentToolEntry {
   selectedAssets?: string
   taskTableName?: string
   treeJson?: string
+  upstreamVariables?: string[]
   skillIds?: string[]
   skillsDir?: string
   kbId?: string
@@ -69,12 +70,6 @@ export interface AgentToolExtraction {
   agentToolOwnedNodeIds: Set<string>
   toolsByAgent: Map<string, AgentToolEntry[]>
 }
-
-const PURE_DATA_KINDS = new Set<NodeKind>([
-  'text-input',
-  'image-input',
-  'prompt-template',
-])
 
 /**
  * 动态获取节点的工具输入口集合：
@@ -242,7 +237,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       const src = peerEdge
         ? byId.get(edge.source === agentNode.id ? edge.target : edge.source)
         : byId.get(edge.source)
-      if (!src || PURE_DATA_KINDS.has(src.data.kind) || seenToolNodeIds.has(src.id)) continue
+      if (!src || seenToolNodeIds.has(src.id)) continue
       seenToolNodeIds.add(src.id)
       const agentRelation: 'peer' | 'child' | undefined = peerEdge
         ? 'peer'
@@ -600,6 +595,70 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true,
           treeJson: String(src.data.widgets?.treeJson ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'text-input') {
+        entries.push({
+          toolKind: 'text-input',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
+          content: String(src.data.widgets?.text ?? ''),
+          items: String(src.data.widgets?.items ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'image-input') {
+        entries.push({
+          toolKind: 'image-input',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
+          content: String(src.data.widgets?.file ?? ''),
+          items: String(src.data.widgets?.items ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'prompt-template') {
+        const defaultTemplate = String(
+          NODE_DEFS['prompt-template'].widgets.find((w) => w.key === 'template')?.default ?? '',
+        )
+        const upstreamVariables: string[] = []
+        const seenVars = new Set<string>()
+        for (const e of edges) {
+          if (e.target !== src.id) continue
+          const up = byId.get(e.source)
+          if (!up) continue
+          for (const key of exposedInputKeysOfNode(up)) {
+            if (!seenVars.has(key)) {
+              seenVars.add(key)
+              upstreamVariables.push(key)
+            }
+          }
+        }
+        entries.push({
+          toolKind: 'prompt-template',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
+          content: String(src.data.widgets?.template ?? defaultTemplate),
+          ...(upstreamVariables.length > 0 ? { upstreamVariables } : {}),
           forwardedInputs: {},
         })
         continue
