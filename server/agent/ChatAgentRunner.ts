@@ -5,6 +5,7 @@ import {
   listGoalTreeNodes,
 } from './goalTaskTree'
 import { generateSynthSfx } from '../runners/audioSynthRunner'
+import { exportCardsAsImages, exportCardsAsVideos } from '../runners/cardExportRunner'
 import { gitCommitCanvas, gitLogRepo, gitRestoreCanvas } from '../runners/gitRunner'
 import { renderMotionCanvasHtmlToMp4 } from '../runners/headlessVideoRenderer'
 import {
@@ -647,6 +648,144 @@ export class ChatAgentRunner extends ReactAgentRunner {
             ok: true,
             cardId: card.id,
             annotatedCount: annotations.length,
+          }
+        },
+      })
+
+      const resolveTargetCards = (cardIds?: string[], chapterId?: string) => {
+        const cur = this.workingCardList!
+        if (Array.isArray(cardIds) && cardIds.length > 0) {
+          const wanted = new Set(cardIds.map((id) => id.trim()).filter(Boolean))
+          const matched = cur.cards.filter((c) => wanted.has(c.id))
+          const missing = [...wanted].filter((id) => !cur.cards.some((c) => c.id === id))
+          return { cards: matched, missing }
+        }
+        if (chapterId?.trim()) {
+          const chId = chapterId.trim()
+          return { cards: cur.cards.filter((c) => c.chapterId === chId), missing: [] as string[] }
+        }
+        return { cards: [...cur.cards], missing: [] as string[] }
+      }
+
+      tools.export_cards_images = tool({
+        description:
+          '批量导出多张卡片的静态预览图片（PNG），支持 Motion Canvas 网页卡与 Three.js 3D 卡。导出的图片统一保存到素材目录，返回每张卡片的 imageUrl（/api/media/...）、localPath 与宽高，可供视觉质检或后续流程使用。',
+        inputSchema: z.object({
+          cardIds: z
+            .array(z.string())
+            .optional()
+            .describe('要导出的卡片 ID 列表；不传或为空时默认导出当前全部卡片（或按 chapterId 筛选）'),
+          chapterId: z.string().optional().describe('可选：仅导出指定章节下的卡片（未传 cardIds 时生效）'),
+          captureAtSec: z
+            .number()
+            .min(0)
+            .optional()
+            .describe('可选：截取动画的第几秒画面；不传时默认取动画中后段（网页卡 65% 处，3D 卡 2.8s）以避开初始入场空白'),
+          width: z.number().int().min(320).max(1920).optional().describe('输出图片宽度，默认 1280'),
+          height: z.number().int().min(180).max(1080).optional().describe('输出图片高度，默认 720'),
+        }),
+        execute: async ({ cardIds, chapterId, captureAtSec, width, height }) => {
+          const { cards, missing } = resolveTargetCards(cardIds, chapterId)
+          if (cards.length === 0) {
+            return {
+              ok: false,
+              error: missing.length > 0 ? `未找到指定卡片：${missing.join(', ')}` : '当前没有可导出的卡片',
+            }
+          }
+          const host = process.env.CREATEFLOW_HOST || '127.0.0.1'
+          const port = Number(process.env.CREATEFLOW_PORT || 8188)
+          const serverOrigin = `http://${host}:${port}`
+          this.pushLog(`[导出卡片图片] 准备导出 ${cards.length} 张卡片预览图…`)
+          try {
+            const items = await exportCardsAsImages({
+              cards,
+              serverOrigin,
+              nodeTitle: this.ctx.step.title || '卡片列表',
+              width,
+              height,
+              captureAtSec,
+              signal: this.ctx.abortSignal,
+              onProgress: (msg) => this.updateLastLog(`[导出卡片图片] ${msg}`),
+            })
+            const exportedCount = items.filter((it) => it.ok).length
+            const failedCount = items.length - exportedCount
+            this.updateLastLog(
+              `[导出卡片图片] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
+            )
+            return {
+              ok: exportedCount > 0,
+              exportedCount,
+              failedCount,
+              ...(missing.length > 0 ? { missingCardIds: missing } : {}),
+              items,
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            this.updateLastLog(`[导出卡片图片] 导出失败：${msg}`)
+            return { ok: false, error: msg }
+          }
+        },
+      })
+
+      tools.export_cards_videos = tool({
+        description:
+          '批量导出多张卡片的预览视频（MP4），支持 Motion Canvas 网页卡与 Three.js 3D 卡。导出的视频统一保存到素材目录，返回每张卡片的 videoUrl（/api/media/...）、localPath、时长与帧数，可供读视频或质检工具查看动效。',
+        inputSchema: z.object({
+          cardIds: z
+            .array(z.string())
+            .optional()
+            .describe('要导出的卡片 ID 列表；不传或为空时默认导出当前全部卡片（或按 chapterId 筛选）'),
+          chapterId: z.string().optional().describe('可选：仅导出指定章节下的卡片（未传 cardIds 时生效）'),
+          fps: z.number().int().min(10).max(60).optional().describe('输出视频帧率，默认 30'),
+          durationSec: z
+            .number()
+            .min(0.5)
+            .max(30)
+            .optional()
+            .describe('可选：覆盖每张卡片的录制时长（秒）；不传时网页卡沿用卡片 durationSec（默认 4s），3D 卡默认 4.5s'),
+          width: z.number().int().min(320).max(1920).optional().describe('输出视频宽度，默认 1280'),
+          height: z.number().int().min(180).max(1080).optional().describe('输出视频高度，默认 720'),
+        }),
+        execute: async ({ cardIds, chapterId, fps, durationSec, width, height }) => {
+          const { cards, missing } = resolveTargetCards(cardIds, chapterId)
+          if (cards.length === 0) {
+            return {
+              ok: false,
+              error: missing.length > 0 ? `未找到指定卡片：${missing.join(', ')}` : '当前没有可导出的卡片',
+            }
+          }
+          const host = process.env.CREATEFLOW_HOST || '127.0.0.1'
+          const port = Number(process.env.CREATEFLOW_PORT || 8188)
+          const serverOrigin = `http://${host}:${port}`
+          this.pushLog(`[导出卡片视频] 准备导出 ${cards.length} 张卡片预览视频…`)
+          try {
+            const items = await exportCardsAsVideos({
+              cards,
+              serverOrigin,
+              nodeTitle: this.ctx.step.title || '卡片列表',
+              width,
+              height,
+              fps,
+              durationSec,
+              signal: this.ctx.abortSignal,
+              onProgress: (msg) => this.updateLastLog(`[导出卡片视频] ${msg}`),
+            })
+            const exportedCount = items.filter((it) => it.ok).length
+            const failedCount = items.length - exportedCount
+            this.updateLastLog(
+              `[导出卡片视频] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
+            )
+            return {
+              ok: exportedCount > 0,
+              exportedCount,
+              failedCount,
+              ...(missing.length > 0 ? { missingCardIds: missing } : {}),
+              items,
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            this.updateLastLog(`[导出卡片视频] 导出失败：${msg}`)
+            return { ok: false, error: msg }
           }
         },
       })
@@ -2779,7 +2918,7 @@ export default makeScene2D(function* (view) {
       cl && this.workingCardList
         ? `<card_list_workbench>\n${[
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
-            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状，通过 `get_card_code` 查看卡片带行号源码，通过 `annotate_card_animations` 在源码中标注动效位置、层级与时间。',
+            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状，通过 `get_card_code` 查看卡片带行号源码，通过 `annotate_card_animations` 在源码中标注动效位置、层级与时间；还可以调用 `export_cards_images` 批量导出多张卡片的静态预览图（PNG），或调用 `export_cards_videos` 批量导出多张卡片的预览视频（MP4）用于画面检查与质检。',
             '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让底座乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
             '- **上区 / 下区内容**：`title`（上区）和 `conclusion`（下区）均支持直接写纯文本或 HTML，系统会自动识别并渲染。',
             '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',

@@ -318,6 +318,17 @@ export function buildManagedToolTreeForAgent(
       { name: 'git_log_canvas', label: '查看 Git 历史' },
       { name: 'git_restore_canvas', label: '回滚 Git 版本' },
     ])
+  } else if (agent.data.kind === 'card-list') {
+    pushCat('card-list', '卡片列表', [
+      { name: 'list_cards', label: '查看卡片列表' },
+      { name: 'set_chapters', label: '设置章节' },
+      { name: 'upsert_card', label: '新增或更新卡片' },
+      { name: 'delete_card', label: '删除卡片' },
+      { name: 'get_card_code', label: '读取卡片源码' },
+      { name: 'annotate_card_animations', label: '标注卡片动效' },
+      { name: 'export_cards_images', label: '导出多张卡片图片' },
+      { name: 'export_cards_videos', label: '导出多张卡片预览视频' },
+    ])
   }
 
   // 3. 扫描接入该智能体 tools 端口的所有工具节点

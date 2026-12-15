@@ -1986,6 +1986,19 @@ export class ReactAgentRunner {
           'git_restore_canvas',
         ],
       },
+      {
+        label: '卡片列表',
+        tools: [
+          'list_cards',
+          'set_chapters',
+          'upsert_card',
+          'delete_card',
+          'get_card_code',
+          'annotate_card_animations',
+          'export_cards_images',
+          'export_cards_videos',
+        ],
+      },
       { label: '记忆管理', tools: ['add_memory', 'update_memory', 'delete_memory'] },
       { label: '向量知识库', tools: ['search_knowledge', 'add_knowledge', 'delete_knowledge'] },
       {
