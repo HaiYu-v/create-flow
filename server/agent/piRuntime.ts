@@ -735,11 +735,30 @@ export async function piRunAgent(opts: {
       : Number.POSITIVE_INFINITY
   const stopNames = new Set(opts.stopOnToolNames ?? [])
 
+  const isNonEmptyUserMsg = (m: AgentMessage): boolean => {
+    if (m.role !== 'user') return false
+    if (typeof m.content === 'string') return m.content.trim().length > 0
+    if (Array.isArray(m.content)) {
+      return m.content.some((part) => {
+        if (!part || typeof part !== 'object') return false
+        if (part.type === 'image') return true
+        if (part.type === 'text') return String(part.text ?? '').trim().length > 0
+        return false
+      })
+    }
+    return false
+  }
+
   // Stateful Pi session management: reuse Pi's Agent transcript (including prior tool calls/results)
   const sessionId = opts.sessionId?.trim() || ''
   const sessionAgent = sessionId ? getOrCreatePiAgent(sessionId) : null
   let baseMessages: AgentMessage[] = history
   if (sessionAgent) {
+    // 清理可能因异常中断残留的空 user 消息（如 content === ""）
+    sessionAgent.state.messages = sessionAgent.state.messages.filter(
+      (m) => m.role !== 'user' || isNonEmptyUserMsg(m),
+    )
+
     if (typeof opts.truncateToUserTurns === 'number' && opts.truncateToUserTurns >= 0) {
       const truncated = truncatePiSessionToUserTurns(sessionId, opts.truncateToUserTurns)
       if (!truncated && opts.resetHistory) {
@@ -747,9 +766,14 @@ export async function piRunAgent(opts: {
       }
     } else if (opts.resetHistory) {
       sessionAgent.state.messages = [...history]
-    } else if (sessionAgent.state.messages.length === 0 && history.length > 0) {
-      // Cold-start migration or initial memory/upstream seed messages
-      sessionAgent.state.messages = [...history]
+    } else if (history.length > 0) {
+      // 若 Pi 会话为空，或界面可见的聊天轮数多于后端 pi_sessions（例如刷新/中断/切换 ACP 后后端缺历史），
+      // 立即以界面可见的 history 重新对齐，保证智能体永远能看到界面上的完整聊天记录
+      const piUserTurns = sessionAgent.state.messages.filter(isNonEmptyUserMsg).length
+      const uiUserTurns = history.filter(isNonEmptyUserMsg).length
+      if (sessionAgent.state.messages.length === 0 || uiUserTurns > piUserTurns) {
+        sessionAgent.state.messages = [...history]
+      }
     }
     sessionAgent.state.systemPrompt = opts.system
     sessionAgent.state.model = opts.bundle.model
@@ -914,7 +938,9 @@ export async function piRunAgent(opts: {
   }
 
   stripTrailingErrorAssistant(accumulatedNewMessages)
-  const newMessages = accumulatedNewMessages
+  const newMessages = accumulatedNewMessages.filter(
+    (m) => m.role !== 'user' || isNonEmptyUserMsg(m),
+  )
 
   if (sessionAgent && sessionId && newMessages.length > 0) {
     sessionAgent.state.messages = [...baseMessages, ...newMessages]
