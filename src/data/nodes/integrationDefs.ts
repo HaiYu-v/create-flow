@@ -445,6 +445,7 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'concurrency', label: '批量并发', kind: 'number', default: 3, min: 1, max: 8, step: 1 },
       { key: 'timeoutSec', label: '超时(秒)', kind: 'number', default: 30, min: 5, max: 300, step: 5 },
       { key: 'versionsJson', label: '评分表版本', kind: 'text', default: '[]' },
+      { key: 'resultHistoryJson', label: '判断结果历史', kind: 'text', default: '[]' },
     ],
   }),
 } satisfies Record<string, NodeDefinition>

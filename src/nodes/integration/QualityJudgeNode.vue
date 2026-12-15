@@ -71,12 +71,26 @@ interface BranchPort {
 interface ResultVerdictPreview {
   criterionId: string
   label: string
+  evaluator?: CriterionEvaluator | string
+  judgeType?: string
   passed: boolean
   score?: number
   maxScore?: number
   score100?: number
   winner: string
+  reason?: string
   isGroup?: boolean
+}
+
+interface ResultItemPreview {
+  index: number
+  title?: string
+  passed: boolean
+  score100?: number
+  winner?: string
+  reason?: string
+  verdicts?: ResultVerdictPreview[]
+  groupVerdicts?: ResultVerdictPreview[]
 }
 
 interface ResultPreview {
@@ -89,8 +103,16 @@ interface ResultPreview {
   total?: number
   passedCount?: number
   failedCount?: number
+  items?: ResultItemPreview[]
   verdicts?: ResultVerdictPreview[]
   groupVerdicts?: ResultVerdictPreview[]
+}
+
+interface ResultHistoryEntry {
+  id: string
+  at: number
+  raw: string
+  result: ResultPreview
 }
 
 const DEFAULT_PY_CODE = `import json, sys
@@ -792,10 +814,152 @@ function toggleCriteriaLocked() {
   )
 }
 
-const activeView = ref<'main' | 'versions'>('main')
+const activeView = ref<'main' | 'results' | 'versions'>('main')
 const versionExpandedKeys = ref<string[]>([])
 const committingVersion = ref(false)
 const commitVersionDesc = ref('')
+
+// 判断结果历史记录（持久化最近 15 次判断，支持逐条逐项完整预览）
+const MAX_RESULT_HISTORY = 15
+const selectedResultId = ref<string>('')
+const resultBatchFilter = ref<'all' | 'failed' | 'passed'>('all')
+const expandedResultItems = ref<Record<number, boolean>>({})
+
+const resultHistory = computed<ResultHistoryEntry[]>(() => {
+  const raw = props.data.widgets?.resultHistoryJson
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((x) => {
+        const resObj = x.result as ResultPreview | undefined
+        return {
+          id: String(x.id ?? ''),
+          at: typeof x.at === 'number' ? x.at : 0,
+          raw: typeof x.raw === 'string' ? x.raw : JSON.stringify(resObj ?? {}),
+          result: resObj ?? {},
+        }
+      })
+      .filter((x) => x.id)
+  } catch {
+    return []
+  }
+})
+
+function saveResultHistory(next: ResultHistoryEntry[]) {
+  graph.updateWidget(props.id, 'resultHistoryJson', JSON.stringify(next.slice(0, MAX_RESULT_HISTORY)))
+}
+
+const currentRawResult = computed(() => {
+  const fromWidget =
+    typeof props.data.widgets?.lastResultJson === 'string'
+      ? props.data.widgets.lastResultJson.trim()
+      : ''
+  return fromWidget || (typeof props.data.outputs?.RESULT === 'string' ? props.data.outputs.RESULT.trim() : '')
+})
+
+watch(
+  currentRawResult,
+  (raw) => {
+    if (!raw) return
+    let parsed: ResultPreview | null = null
+    try {
+      parsed = JSON.parse(raw) as ResultPreview
+    } catch {
+      return
+    }
+    if (!parsed) return
+    const list = resultHistory.value
+    if (list.length > 0 && list[0].raw === raw) {
+      if (!selectedResultId.value) selectedResultId.value = list[0].id
+      return
+    }
+    const entry: ResultHistoryEntry = {
+      id: `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      at: Date.now(),
+      raw,
+      result: parsed,
+    }
+    saveResultHistory([entry, ...list])
+    selectedResultId.value = entry.id
+    // 默认展开：条目较少时全部展开，较多时展开未通过项方便排查
+    const nextExpanded: Record<number, boolean> = {}
+    if (parsed.batch && Array.isArray(parsed.items)) {
+      const expandAll = parsed.items.length <= 6
+      for (const it of parsed.items) {
+        nextExpanded[it.index] = expandAll || !it.passed
+      }
+    }
+    expandedResultItems.value = nextExpanded
+  },
+  { immediate: true },
+)
+
+const activeResultEntry = computed<ResultHistoryEntry | null>(() => {
+  const list = resultHistory.value
+  if (list.length > 0) {
+    return list.find((e) => e.id === selectedResultId.value) ?? list[0]
+  }
+  if (lastResult.value) {
+    return {
+      id: 'latest',
+      at: Date.now(),
+      raw: currentRawResult.value,
+      result: lastResult.value,
+    }
+  }
+  return null
+})
+
+const filteredBatchItems = computed<ResultItemPreview[]>(() => {
+  const items = activeResultEntry.value?.result.items ?? []
+  if (resultBatchFilter.value === 'failed') return items.filter((i) => !i.passed)
+  if (resultBatchFilter.value === 'passed') return items.filter((i) => i.passed)
+  return items
+})
+
+function toggleResultItem(idx: number) {
+  expandedResultItems.value = {
+    ...expandedResultItems.value,
+    [idx]: !expandedResultItems.value[idx],
+  }
+}
+
+function setAllResultItemsExpanded(expanded: boolean) {
+  const items = activeResultEntry.value?.result.items ?? []
+  const next: Record<number, boolean> = {}
+  for (const it of items) next[it.index] = expanded
+  expandedResultItems.value = next
+}
+
+async function clearResultHistory() {
+  const ok = await confirm.ask({
+    title: '清空历史判断记录？',
+    message: `将清空已保存的 ${resultHistory.value.length} 条判断结果记录。`,
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  saveResultHistory([])
+  selectedResultId.value = ''
+  toast.push('success', '已清空判断结果记录')
+}
+
+function openResultDetail() {
+  if (resultHistory.value.length > 0 && !selectedResultId.value) {
+    selectedResultId.value = resultHistory.value[0].id
+  }
+  activeView.value = 'results'
+}
+
+function verdictScoreLabel(v: ResultVerdictPreview): string {
+  if (v.score !== undefined && v.maxScore !== undefined) return `${v.score}/${v.maxScore}`
+  if (v.score !== undefined) return `${v.score}分`
+  if (v.score100 !== undefined && v.isGroup) return `${v.score100}%`
+  return v.winner || (v.passed ? '通过' : '未通过')
+}
 
 const versions = computed<QualityJudgeVersion[]>(() =>
   parseQualityJudgeVersions(props.data.widgets?.versionsJson),
@@ -1059,7 +1223,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     <!-- 主体：视图切换（工作台 / 版本管理） -->
     <template #default="{ model }">
       <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
-        <!-- 顶部视图切换：工作台 / 版本管理 -->
+        <!-- 顶部视图切换：工作台 / 结果 / 版本 -->
         <a-segmented
           v-model:value="activeView"
           size="small"
@@ -1068,10 +1232,14 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           :options="[
             { label: '工作台', value: 'main' },
             {
+              label: resultHistory.length > 0 ? `结果 (${resultHistory.length})` : '结果',
+              value: 'results',
+            },
+            {
               label:
                 versions.length > 0
-                  ? `版本管理 (${versions.length})${isVersionDirty ? ' *' : ''}`
-                  : '版本管理',
+                  ? `版本 (${versions.length})${isVersionDirty ? ' *' : ''}`
+                  : '版本',
               value: 'versions',
             },
           ]"
@@ -1612,22 +1780,307 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           @submit="handleSubmitReview"
         />
 
-        <!-- 最终结果摘要条 -->
-        <div
+        <!-- 最终结果摘要条（点击直接进入完整结果预览） -->
+        <button
           v-else-if="lastResult"
-          class="flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
+          type="button"
+          class="flex w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] transition hover:brightness-110"
           :class="resultBarClass"
+          title="点击查看完整判断结果"
+          @click="openResultDetail"
         >
           <span class="truncate font-medium">{{ lastResult.label || lastResult.winner }}</span>
-          <span class="mono shrink-0 font-semibold">
-            <template v-if="lastResult.batch">
-              {{ lastResult.passedCount ?? 0 }}/{{ lastResult.total ?? 0 }}
-            </template>
-            <template v-else-if="lastResult.score100 !== undefined">
-              {{ lastResult.score100 }}%
-            </template>
+          <span class="flex shrink-0 items-center gap-1.5">
+            <span class="mono font-semibold">
+              <template v-if="lastResult.batch">
+                {{ lastResult.passedCount ?? 0 }}/{{ lastResult.total ?? 0 }}
+              </template>
+              <template v-else-if="lastResult.score100 !== undefined">
+                {{ lastResult.score100 }}%
+              </template>
+            </span>
+            <span class="flex items-center gap-0.5 text-[10px] opacity-80">
+              <Eye :size="11" />
+              详情
+            </span>
           </span>
+        </button>
         </div>
+
+        <!-- 完整结果预览视图：支持切换每次判断记录，完整展示逐条逐项得分与评语 -->
+        <div v-show="activeView === 'results'" class="flex min-h-0 flex-1 flex-col gap-1.5" @wheel.stop>
+          <!-- 空状态 -->
+          <div
+            v-if="!activeResultEntry"
+            class="flex flex-1 flex-col items-center justify-center gap-1 rounded-lg bg-ui-950/60 py-10 text-center text-[11px] text-ui-500"
+          >
+            <span>暂无判断结果</span>
+            <span class="text-[10px] text-ui-500/80">运行工作流或在对话中执行评分后，每次完整结果会保留在这里</span>
+          </div>
+
+          <template v-else>
+            <!-- 历史批次切换栏 -->
+            <div class="flex shrink-0 items-center gap-1">
+              <a-select
+                v-if="resultHistory.length > 0"
+                :value="activeResultEntry.id"
+                size="small"
+                class="min-w-0 flex-1"
+                @change="(v: unknown) => { selectedResultId = String(v ?? '') }"
+              >
+                <a-select-option
+                  v-for="(entry, idx) in resultHistory"
+                  :key="entry.id"
+                  :value="entry.id"
+                >
+                  第 {{ resultHistory.length - idx }} 次 · {{ fmtVersionTime(entry.at) }} ·
+                  {{ entry.result.label || entry.result.winner || '完成' }}
+                </a-select-option>
+              </a-select>
+              <span v-else class="flex-1 truncate text-[11px] text-ui-400">最新一次判断结果</span>
+              <a-tooltip v-if="resultHistory.length > 0" title="清空历史记录">
+                <a-button
+                  type="text"
+                  danger
+                  size="small"
+                  class="flex shrink-0 items-center justify-center"
+                  @click="clearResultHistory"
+                >
+                  <Trash2 :size="12" />
+                </a-button>
+              </a-tooltip>
+            </div>
+
+            <!-- 本次判断总览条 -->
+            <div
+              class="flex shrink-0 flex-col gap-1 rounded-lg px-2.5 py-1.5 text-[11px]"
+              :class="
+                activeResultEntry.result.passed === false
+                  ? 'bg-danger/15 text-danger'
+                  : activeResultEntry.result.passed === true
+                    ? 'bg-success/15 text-success'
+                    : 'bg-accent/15 text-accent-hi'
+              "
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium">
+                  {{ activeResultEntry.result.label || activeResultEntry.result.winner }}
+                </span>
+                <span class="mono shrink-0 text-[10.5px] font-semibold">
+                  <template v-if="activeResultEntry.result.batch">
+                    通过 {{ activeResultEntry.result.passedCount ?? 0 }} / 未通过 {{ activeResultEntry.result.failedCount ?? 0 }} / 共 {{ activeResultEntry.result.total ?? 0 }}
+                  </template>
+                  <template v-else-if="activeResultEntry.result.score100 !== undefined">
+                    综合 {{ activeResultEntry.result.score100 }}%
+                  </template>
+                </span>
+              </div>
+              <div
+                v-if="activeResultEntry.result.reason"
+                class="whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-ui-200"
+              >
+                {{ activeResultEntry.result.reason }}
+              </div>
+            </div>
+
+            <!-- 批量结果筛选与展开控制 -->
+            <div
+              v-if="activeResultEntry.result.batch && (activeResultEntry.result.items?.length ?? 0) > 0"
+              class="flex shrink-0 items-center justify-between gap-1 text-[10.5px]"
+            >
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 transition"
+                  :class="
+                    resultBatchFilter === 'all'
+                      ? 'bg-accent/25 text-accent-hi'
+                      : 'bg-ui-950/60 text-ui-400 hover:text-ui-200'
+                  "
+                  @click="resultBatchFilter = 'all'"
+                >
+                  全部 ({{ activeResultEntry.result.items?.length ?? 0 }})
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 transition"
+                  :class="
+                    resultBatchFilter === 'failed'
+                      ? 'bg-danger/25 text-danger'
+                      : 'bg-ui-950/60 text-ui-400 hover:text-ui-200'
+                  "
+                  @click="resultBatchFilter = 'failed'"
+                >
+                  未通过 ({{ activeResultEntry.result.failedCount ?? 0 }})
+                </button>
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 transition"
+                  :class="
+                    resultBatchFilter === 'passed'
+                      ? 'bg-success/25 text-success'
+                      : 'bg-ui-950/60 text-ui-400 hover:text-ui-200'
+                  "
+                  @click="resultBatchFilter = 'passed'"
+                >
+                  通过 ({{ activeResultEntry.result.passedCount ?? 0 }})
+                </button>
+              </div>
+              <div class="flex items-center gap-1 text-[10px] text-ui-400">
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+                  @click="setAllResultItemsExpanded(true)"
+                >
+                  全展开
+                </button>
+                <button
+                  type="button"
+                  class="rounded px-1.5 py-0.5 hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+                  @click="setAllResultItemsExpanded(false)"
+                >
+                  全收起
+                </button>
+              </div>
+            </div>
+
+            <!-- 可滚动结果明细列表 -->
+            <div class="min-h-[160px] flex-1 space-y-1.5 overflow-y-auto rounded-lg bg-ui-950/60 p-1.5">
+              <!-- 批量模式：逐条展示 -->
+              <template v-if="activeResultEntry.result.batch && (activeResultEntry.result.items?.length ?? 0) > 0">
+                <div
+                  v-if="filteredBatchItems.length === 0"
+                  class="py-6 text-center text-[11px] text-ui-500"
+                >
+                  该筛选条件下没有条目
+                </div>
+                <div
+                  v-for="item in filteredBatchItems"
+                  :key="item.index"
+                  class="rounded-lg bg-ui-900/75 p-1.5 text-[11px]"
+                >
+                  <!-- 条目头 -->
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-1.5 text-left"
+                    @click="toggleResultItem(item.index)"
+                  >
+                    <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                      <ChevronDown
+                        v-if="expandedResultItems[item.index]"
+                        :size="12"
+                        class="shrink-0 text-ui-400"
+                      />
+                      <ChevronRight v-else :size="12" class="shrink-0 text-ui-400" />
+                      <span class="mono shrink-0 text-[10px] text-ui-500">#{{ item.index + 1 }}</span>
+                      <span class="min-w-0 flex-1 truncate font-medium text-ui-100">
+                        {{ item.title || `条目 ${item.index + 1}` }}
+                      </span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1.5">
+                      <span
+                        v-if="item.score100 !== undefined"
+                        class="mono text-[10.5px] text-ui-300"
+                      >
+                        {{ item.score100 }}%
+                      </span>
+                      <span
+                        class="rounded px-1.5 py-0.5 text-[9.5px] font-medium"
+                        :class="
+                          item.passed
+                            ? 'bg-success/15 text-success'
+                            : 'bg-danger/15 text-danger'
+                        "
+                      >
+                        {{ item.passed ? '通过' : '未通过' }}
+                      </span>
+                    </div>
+                  </button>
+
+                  <!-- 条目展开详情：总评 + 各评分项得分与完整说明 -->
+                  <div
+                    v-if="expandedResultItems[item.index]"
+                    class="mt-1.5 space-y-1 pl-4"
+                  >
+                    <div
+                      v-if="item.reason"
+                      class="whitespace-pre-wrap break-words rounded bg-ui-950/70 px-2 py-1 text-[10.5px] leading-relaxed text-ui-300"
+                    >
+                      {{ item.reason }}
+                    </div>
+                    <div
+                      v-for="v in item.verdicts ?? []"
+                      :key="v.criterionId"
+                      class="rounded bg-ui-950/80 px-2 py-1 text-[10.5px]"
+                    >
+                      <div class="flex items-center justify-between gap-1.5">
+                        <span class="min-w-0 flex-1 truncate font-medium text-ui-200">
+                          {{ v.label }}
+                          <span
+                            v-if="v.evaluator"
+                            class="ml-1 text-[9.5px] font-normal text-ui-500"
+                          >
+                            {{ evaluatorMeta(v.evaluator as CriterionEvaluator).label }}
+                          </span>
+                        </span>
+                        <span
+                          class="mono shrink-0 font-semibold"
+                          :class="v.passed ? 'text-success' : 'text-danger'"
+                        >
+                          {{ verdictScoreLabel(v) }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="v.reason"
+                        class="mt-0.5 whitespace-pre-wrap break-words text-[10px] leading-relaxed text-ui-400"
+                      >
+                        {{ v.reason }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 单条模式：直接完整展示所有分组与评分项明细 -->
+              <template v-else>
+                <div
+                  v-for="v in activeResultEntry.result.verdicts ?? []"
+                  :key="v.criterionId"
+                  class="rounded-lg bg-ui-900/75 px-2 py-1.5 text-[10.5px]"
+                >
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="min-w-0 flex-1 truncate font-medium text-ui-100">
+                      {{ v.label }}
+                      <span
+                        v-if="v.evaluator"
+                        class="ml-1 text-[9.5px] font-normal text-ui-500"
+                      >
+                        {{ evaluatorMeta(v.evaluator as CriterionEvaluator).label }}
+                      </span>
+                    </span>
+                    <span
+                      class="mono shrink-0 font-semibold"
+                      :class="v.passed ? 'text-success' : 'text-danger'"
+                    >
+                      {{ verdictScoreLabel(v) }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="v.reason"
+                    class="mt-1 whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-ui-300"
+                  >
+                    {{ v.reason }}
+                  </div>
+                </div>
+                <div
+                  v-if="(activeResultEntry.result.verdicts?.length ?? 0) === 0"
+                  class="whitespace-pre-wrap break-words rounded bg-ui-900/60 p-2 font-mono text-[10px] text-ui-300"
+                >
+                  {{ activeResultEntry.raw }}
+                </div>
+              </template>
+            </div>
+          </template>
         </div>
 
         <!-- 版本管理视图：参考提示词优化，树形展示版本历史与快照预览 -->
