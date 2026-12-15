@@ -148,6 +148,14 @@ export interface ChatAgentOptions {
       model?: string
       apiKeyEnv?: string
     }
+    /** 评分表历史版本（参考提示词优化） */
+    versions?: Array<{
+      id: string
+      desc: string
+      criteria: Array<Record<string, unknown>>
+      passThreshold: number
+      at: number
+    }>
     criteria: Array<{
       id: string
       label: string
@@ -2663,6 +2671,95 @@ export default makeScene2D(function* (view) {
         JSON.stringify(qjm.criteria ?? []),
       ) as QjCriterion[]
       let workingThreshold = Number(qjm.passThreshold ?? 70)
+      type QjVersion = {
+        id: string
+        desc: string
+        criteria: QjCriterion[]
+        passThreshold: number
+        at: number
+      }
+      const workingVersions: QjVersion[] = JSON.parse(
+        JSON.stringify(qjm.versions ?? []),
+      ) as QjVersion[]
+      const snapshotKey = (criteria: unknown, threshold: number) =>
+        JSON.stringify({
+          criteria: Array.isArray(criteria) ? criteria : [],
+          passThreshold: Math.max(0, Math.min(100, Math.round(Number(threshold) || 70))),
+        })
+      const saveQualityVersions = () => {
+        this.emitWidgetSync(this.ctx.step.id, 'versionsJson', JSON.stringify(workingVersions))
+      }
+      const applyQualitySnapshot = (criteria: QjCriterion[], threshold: number) => {
+        workingCriteria = JSON.parse(JSON.stringify(criteria)) as QjCriterion[]
+        workingThreshold = Math.max(0, Math.min(100, Math.round(Number(threshold) || 70)))
+        this.emitWidgetSync(this.ctx.step.id, 'criteriaItemsJson', JSON.stringify(workingCriteria))
+        this.emitWidgetSync(this.ctx.step.id, 'passThreshold', String(workingThreshold))
+      }
+
+      tools.list_quality_versions = tool({
+        description:
+          '查看当前「质量判断」节点的全部评分表历史版本，并标明当前是否有未提交的修改。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          const curSnap = snapshotKey(workingCriteria, workingThreshold)
+          const uncommitted =
+            workingVersions.length > 0 &&
+            snapshotKey(
+              workingVersions[workingVersions.length - 1].criteria,
+              workingVersions[workingVersions.length - 1].passThreshold,
+            ) !== curSnap
+          return {
+            ok: true,
+            uncommitted,
+            versions: workingVersions.map((v, i) => ({
+              versionId: v.id,
+              versionNo: i + 1,
+              description: v.desc,
+              criteriaCount: v.criteria.length,
+              passThreshold: v.passThreshold,
+              at: new Date(v.at).toLocaleString('zh-CN'),
+            })),
+          }
+        },
+      })
+
+      tools.commit_quality_version = tool({
+        description:
+          '为当前「质量判断」节点的评分项树与综合及格线提交一个快照版本。没有版本时先提交基线再修改；每次修改后提交新版本，description 用一句话说明改动内容。',
+        inputSchema: z.object({
+          description: z.string().describe('一句话描述本版本的评分标准改动'),
+        }),
+        execute: async ({ description }) => {
+          const desc = description.trim().replace(/\s+/g, ' ')
+          if (!desc) return { ok: false, error: 'description 不能为空' }
+          const curSnap = snapshotKey(workingCriteria, workingThreshold)
+          if (
+            workingVersions.length > 0 &&
+            snapshotKey(
+              workingVersions[workingVersions.length - 1].criteria,
+              workingVersions[workingVersions.length - 1].passThreshold,
+            ) === curSnap
+          ) {
+            return { ok: false, error: '当前评分表与最新版本一致，无需重复提交' }
+          }
+          const ver: QjVersion = {
+            id: `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+            desc,
+            criteria: JSON.parse(JSON.stringify(workingCriteria)) as QjCriterion[],
+            passThreshold: workingThreshold,
+            at: Date.now(),
+          }
+          workingVersions.push(ver)
+          saveQualityVersions()
+          this.pushLog(`[评分项版本] 提交版本 v${workingVersions.length}：${desc}`)
+          return {
+            ok: true,
+            versionId: ver.id,
+            versionNo: workingVersions.length,
+            description: desc,
+          }
+        },
+      })
 
       tools.run_quality_judge = tool({
         description:
@@ -2995,6 +3092,85 @@ export default makeScene2D(function* (view) {
           return { ok: true, passThreshold: workingThreshold }
         },
       })
+
+      tools.restore_quality_version = tool({
+        description:
+          '选中某个历史版本，用它覆盖「质量判断」当前的评分项树与综合及格线。当前有未提交修改时会拒绝，需先调用 commit_quality_version 提交。',
+        inputSchema: z.object({
+          versionId: z.string().describe('版本 ID（可先调用 list_quality_versions 查看）'),
+        }),
+        execute: async ({ versionId }) => {
+          const ver = workingVersions.find((v) => v.id === versionId.trim())
+          if (!ver) {
+            return { ok: false, error: `未找到版本「${versionId}」，请先调用 list_quality_versions` }
+          }
+          const curSnap = snapshotKey(workingCriteria, workingThreshold)
+          if (
+            workingVersions.length > 0 &&
+            snapshotKey(
+              workingVersions[workingVersions.length - 1].criteria,
+              workingVersions[workingVersions.length - 1].passThreshold,
+            ) !== curSnap
+          ) {
+            return {
+              ok: false,
+              error: '当前有未提交的修改，覆盖会丢失，请先调用 commit_quality_version 提交当前评分表',
+            }
+          }
+          applyQualitySnapshot(ver.criteria, ver.passThreshold)
+          this.pushLog(`[评分项版本] 恢复到版本：${ver.desc}`)
+          return {
+            ok: true,
+            restoredVersionId: ver.id,
+            description: ver.desc,
+            passThreshold: workingThreshold,
+            criteriaCount: workingCriteria.length,
+          }
+        },
+      })
+
+      tools.rollback_quality_version = tool({
+        description:
+          '一键回退到上一版评分表：若当前有未提交的修改，则撤销修改回到最新已提交版本；否则回到当前版本的前一个历史版本。',
+        inputSchema: z.object({}),
+        execute: async () => {
+          if (workingVersions.length === 0) {
+            return { ok: false, error: '当前还没有任何已提交版本，无法回退' }
+          }
+          const curSnap = snapshotKey(workingCriteria, workingThreshold)
+          const latestSnap = snapshotKey(
+            workingVersions[workingVersions.length - 1].criteria,
+            workingVersions[workingVersions.length - 1].passThreshold,
+          )
+          let targetIdx = -1
+          if (curSnap !== latestSnap) {
+            let matchedIdx = -1
+            for (let i = workingVersions.length - 1; i >= 0; i -= 1) {
+              if (snapshotKey(workingVersions[i].criteria, workingVersions[i].passThreshold) === curSnap) {
+                matchedIdx = i
+                break
+              }
+            }
+            targetIdx = matchedIdx >= 0 ? matchedIdx - 1 : workingVersions.length - 1
+          } else {
+            targetIdx = workingVersions.length - 2
+          }
+          if (targetIdx < 0) {
+            return { ok: false, error: '当前已经是最初版本（v1），没有更早的上一版可回退' }
+          }
+          const prev = workingVersions[targetIdx]
+          applyQualitySnapshot(prev.criteria, prev.passThreshold)
+          this.pushLog(`[评分项版本] 回退到 v${targetIdx + 1}：${prev.desc}`)
+          return {
+            ok: true,
+            rolledBackToVersionId: prev.id,
+            versionNo: targetIdx + 1,
+            description: prev.desc,
+            passThreshold: workingThreshold,
+            criteriaCount: workingCriteria.length,
+          }
+        },
+      })
       }
     }
 
@@ -3097,8 +3273,9 @@ export default makeScene2D(function* (view) {
           `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
           `- **执行评分工具**：你已内置 \`run_quality_judge\` 工具，可直接对文本、图片/视频 URL 或本地路径、批量条目列表发起质检（支持 Jev 视觉/多维模型${qjm.jevConfig?.model ? `，全局已配置：\`${qjm.jevConfig.model}\`` : ''}、Python 脚本与 AI 评分），无需等待人工或外部手动触发。`,
           qjm.criteriaLocked
-            ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线，但仍可调用 `run_quality_judge` 执行评分）'
-            : '- **评分项编辑权限**：已解锁（可调用 `upsert_quality_criterion` / `delete_quality_criterion` / `set_quality_pass_threshold` 新增、修改或删除评分项、脚本与及格线）',
+            ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线，但仍可调用 `run_quality_judge` 执行评分、`list_quality_versions` / `commit_quality_version` 管理快照）'
+            : '- **评分项编辑权限**：已解锁（可调用 `upsert_quality_criterion` / `delete_quality_criterion` / `set_quality_pass_threshold` 修改评分项与及格线；支持版本控制：`list_quality_versions` / `commit_quality_version` / `restore_quality_version` / `rollback_quality_version`，建议重大修改前后先提交版本）',
+          `- **版本历史**：当前已保存 ${qjm.versions?.length ?? 0} 个评分表版本`,
           qjm.pendingReviewCount && qjm.pendingReviewCount > 0
             ? `- **当前状态**：有 ${qjm.pendingReviewCount} 条数据正在组件内等待人工评分`
             : '',

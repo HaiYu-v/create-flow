@@ -10,6 +10,7 @@ import {
   Code2,
   Eye,
   FolderPlus,
+  GitCommitHorizontal,
   Layers,
   Lock,
   Plus,
@@ -32,6 +33,7 @@ import {
   submitQualityJudgeReview,
   type QualityJudgeHumanDecision,
 } from '@/services/workflowApi'
+import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -49,11 +51,14 @@ import {
   appendChildInTree,
   collectLeafCriteria,
   flattenCriteriaTree,
+  parseQualityJudgeVersions,
   patchCriterionInTree,
   removeCriterionInTree,
+  serializeQualityJudgeSnapshot,
   type CriterionEvaluator,
   type FlatCriterionRow,
   type QualityCriterionItem,
+  type QualityJudgeVersion,
 } from '@/types/qualityJudge'
 
 interface BranchPort {
@@ -119,6 +124,7 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const confirm = useConfirmStore()
 const models = useModelStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
@@ -786,12 +792,148 @@ function toggleCriteriaLocked() {
   )
 }
 
+const activeView = ref<'main' | 'versions'>('main')
+const versionExpandedKeys = ref<string[]>([])
+const committingVersion = ref(false)
+const commitVersionDesc = ref('')
+
+const versions = computed<QualityJudgeVersion[]>(() =>
+  parseQualityJudgeVersions(props.data.widgets?.versionsJson),
+)
+
+function saveVersions(next: QualityJudgeVersion[]) {
+  graph.updateWidget(props.id, 'versionsJson', JSON.stringify(next))
+}
+
+const isVersionDirty = computed(() => {
+  const list = versions.value
+  if (list.length === 0) return false
+  const latest = list[list.length - 1]
+  return (
+    serializeQualityJudgeSnapshot(latest.criteria, latest.passThreshold) !==
+    serializeQualityJudgeSnapshot(localCriteria.value, passThreshold.value)
+  )
+})
+
+function fmtVersionTime(at: number): string {
+  const d = new Date(at)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+interface VersionTreeItem {
+  key: string
+  kind: 'version' | 'preview'
+  title: string
+  versionId?: string
+  no?: number
+  at?: number
+  isLatest?: boolean
+  passThreshold?: number
+  criteria?: QualityCriterionItem[]
+  children?: VersionTreeItem[]
+  isLeaf?: boolean
+  selectable: boolean
+}
+
+const versionTreeData = computed<VersionTreeItem[]>(() =>
+  versions.value
+    .map((v, i) => ({
+      key: `v:${v.id}`,
+      kind: 'version' as const,
+      title: v.desc,
+      versionId: v.id,
+      no: i + 1,
+      at: v.at,
+      isLatest: i === versions.value.length - 1,
+      selectable: false,
+      children: [
+        {
+          key: `p:${v.id}`,
+          kind: 'preview' as const,
+          title: '',
+          versionId: v.id,
+          passThreshold: v.passThreshold,
+          criteria: v.criteria,
+          isLeaf: true,
+          selectable: false,
+        },
+      ],
+    }))
+    .reverse(),
+)
+
+function startCommitVersion() {
+  committingVersion.value = true
+  commitVersionDesc.value = versions.value.length === 0 ? '初始版本' : ''
+}
+
+function submitCommitVersion() {
+  const desc = commitVersionDesc.value.trim().replace(/\s+/g, ' ')
+  if (!desc) return
+  const list = versions.value
+  const currentSnap = serializeQualityJudgeSnapshot(localCriteria.value, passThreshold.value)
+  if (
+    list.length > 0 &&
+    serializeQualityJudgeSnapshot(list[list.length - 1].criteria, list[list.length - 1].passThreshold) ===
+      currentSnap
+  ) {
+    toast.push('warning', '没有新的修改', '当前评分表与最新版本一致')
+    return
+  }
+  const ver: QualityJudgeVersion = {
+    id: `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    desc,
+    criteria: JSON.parse(JSON.stringify(localCriteria.value)) as QualityCriterionItem[],
+    passThreshold: passThreshold.value,
+    at: Date.now(),
+  }
+  saveVersions([...list, ver])
+  committingVersion.value = false
+  commitVersionDesc.value = ''
+  toast.push('success', `已提交版本 v${list.length + 1}`)
+}
+
+async function restoreVersion(versionId: string) {
+  const ver = versions.value.find((v) => v.id === versionId)
+  if (!ver) return
+  const ok = await confirm.ask({
+    title: '用此版本覆盖当前评分表？',
+    message: isVersionDirty.value
+      ? '当前有未提交的修改，覆盖后会丢失。'
+      : `将恢复为「${ver.desc}」（综合及格线 ${ver.passThreshold}%）。`,
+    confirmLabel: '覆盖',
+    danger: true,
+  })
+  if (!ok) return
+  const cloned = JSON.parse(JSON.stringify(ver.criteria)) as QualityCriterionItem[]
+  commitCriteria(cloned, true)
+  passThreshold.value = ver.passThreshold
+  toast.push('success', '已覆盖为所选版本')
+}
+
+async function deleteVersion(versionId: string) {
+  const list = versions.value
+  const ver = list.find((v) => v.id === versionId)
+  if (!ver) return
+  const ok = await confirm.ask({
+    title: '删除这个版本？',
+    message: ver.desc,
+    confirmLabel: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  saveVersions(list.filter((v) => v.id !== versionId))
+  toast.push('success', '已删除版本')
+}
+
 function buildQualityJudgeExtraPayload() {
   return {
     qualityJudgeMode: {
       passThreshold: passThreshold.value,
       criteriaLocked: criteriaLocked.value,
       criteria: localCriteria.value,
+      versions: versions.value,
       lastResult: lastResult.value ?? undefined,
       pendingReviewCount: pendingReview.value?.items?.length ?? 0,
       jevConfig: settings.jevConfig
@@ -914,9 +1056,30 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
       </div>
     </template>
 
-    <!-- 主体：上方智能体多轮对话面板 + 下方树形评分项清单 -->
+    <!-- 主体：视图切换（工作台 / 版本管理） -->
     <template #default="{ model }">
       <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
+        <!-- 顶部视图切换：工作台 / 版本管理 -->
+        <a-segmented
+          v-model:value="activeView"
+          size="small"
+          block
+          class="shrink-0"
+          :options="[
+            { label: '工作台', value: 'main' },
+            {
+              label:
+                versions.length > 0
+                  ? `版本管理 (${versions.length})${isVersionDirty ? ' *' : ''}`
+                  : '版本管理',
+              value: 'versions',
+            },
+          ]"
+          @mousedown.stop
+        />
+
+        <!-- 工作台视图：智能体对话 + 树形评分项清单 + 结果条 -->
+        <div v-show="activeView === 'main'" class="flex min-h-0 flex-1 flex-col gap-1.5">
         <!-- 智能体多轮对话面板 -->
         <AgentChatPanel
           :node-id="id"
@@ -1464,6 +1627,140 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
               {{ lastResult.score100 }}%
             </template>
           </span>
+        </div>
+        </div>
+
+        <!-- 版本管理视图：参考提示词优化，树形展示版本历史与快照预览 -->
+        <div v-show="activeView === 'versions'" class="flex min-h-0 flex-1 flex-col gap-1.5" @wheel.stop>
+          <!-- 版本操作栏：状态与提交按钮 -->
+          <div class="flex shrink-0 items-center justify-between gap-1.5 rounded-lg bg-ui-950/60 px-2.5 py-1 text-[11px]">
+            <span class="min-w-0 truncate text-ui-300">
+              共 {{ versions.length }} 个版本
+              <span v-if="isVersionDirty" class="ml-1 text-[10px] text-warn">有未提交修改</span>
+            </span>
+            <a-button
+              type="text"
+              size="small"
+              class="flex shrink-0 items-center justify-center gap-1"
+              @click.stop="startCommitVersion"
+            >
+              <GitCommitHorizontal :size="12" />
+              提交版本
+            </a-button>
+          </div>
+
+          <!-- 提交版本：一句话描述本次修改 -->
+          <div v-if="committingVersion" class="flex shrink-0 items-center gap-1.5">
+            <a-input
+              v-model:value="commitVersionDesc"
+              size="small"
+              placeholder="用一句话说明本版本的评分标准改动"
+              @press-enter="submitCommitVersion"
+            />
+            <a-button
+              size="small"
+              type="primary"
+              :disabled="!commitVersionDesc.trim()"
+              @click="submitCommitVersion"
+            >
+              确定
+            </a-button>
+            <a-button size="small" @click="committingVersion = false">取消</a-button>
+          </div>
+
+          <!-- 空状态 -->
+          <div
+            v-if="versions.length === 0"
+            class="flex flex-1 flex-col items-center justify-center gap-1 rounded-lg bg-ui-950/60 py-8 text-center text-[11px] text-ui-500"
+          >
+            <span>还没有提交过评分表版本</span>
+            <span class="text-[10px] text-ui-500/80">点击上方「提交版本」或让智能体自动打基线版本</span>
+          </div>
+
+          <!-- 版本列表树：版本节点 → 评分项快照预览 -->
+          <a-tree
+            v-else
+            v-model:expanded-keys="versionExpandedKeys"
+            class="min-h-[160px] flex-1 overflow-y-auto overflow-x-hidden rounded-lg bg-ui-950/60 p-1 text-[11px] [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:w-full [&_.ant-tree-title]:min-w-0 [&_.ant-tree-treenode]:w-full [&_.ant-tree-treenode]:min-w-0"
+            block-node
+            :selectable="false"
+            :tree-data="versionTreeData"
+          >
+            <template #title="item">
+              <!-- 版本一级节点 -->
+              <div
+                v-if="item.kind === 'version'"
+                class="flex w-full min-w-0 items-center justify-between gap-1"
+              >
+                <span
+                  class="min-w-0 flex-1 truncate"
+                  :title="`v${item.no} ${item.title} (${fmtVersionTime(item.at ?? 0)})`"
+                >
+                  <span class="mono text-ui-400">v{{ item.no }}</span>
+                  {{ item.title }}
+                  <span class="ml-1 text-[10px] text-ui-500">{{ fmtVersionTime(item.at ?? 0) }}</span>
+                </span>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  <a-tooltip title="用此版本覆盖">
+                    <a-button
+                      type="text"
+                      size="small"
+                      class="flex items-center justify-center"
+                      @click.stop="restoreVersion(item.versionId ?? '')"
+                    >
+                      <RotateCcw :size="12" />
+                    </a-button>
+                  </a-tooltip>
+                  <a-tooltip title="删除版本">
+                    <a-button
+                      type="text"
+                      danger
+                      size="small"
+                      class="flex items-center justify-center"
+                      @click.stop="deleteVersion(item.versionId ?? '')"
+                    >
+                      <Trash2 :size="12" />
+                    </a-button>
+                  </a-tooltip>
+                </div>
+              </div>
+
+              <!-- 版本内容预览（评分项树 + 综合及格线摘要） -->
+              <div
+                v-else
+                class="max-h-[220px] w-full min-w-0 space-y-1 overflow-y-auto break-words rounded-lg bg-ui-950/80 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-ui-200"
+              >
+                <div class="text-[10px] text-ui-400">
+                  综合及格线：<span class="mono text-ui-200">{{ item.passThreshold }}%</span>
+                  · 共 {{ (item.criteria ?? []).length }} 组
+                </div>
+                <div
+                  v-for="(g, idx) in (item.criteria ?? [])"
+                  :key="g.id || idx"
+                  class="rounded bg-ui-900/70 px-2 py-1"
+                >
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="truncate font-medium text-ui-100">{{ g.label }}</span>
+                    <span class="shrink-0 text-[9.5px] text-ui-400">
+                      {{ evaluatorMeta(g.evaluator).label }}
+                      <template v-if="g.evaluator === 'python' && g.pythonCode?.trim()"> · 含脚本</template>
+                    </span>
+                  </div>
+                  <div
+                    v-if="g.children && g.children.length > 0"
+                    class="mt-0.5 space-y-0.5 pl-2 text-[10px] text-ui-400"
+                  >
+                    <div v-for="c in g.children" :key="c.id" class="truncate">
+                      · {{ c.label }}（{{ ruleShortTag(c) }}）
+                    </div>
+                  </div>
+                  <div v-else class="mt-0.5 truncate text-[10px] text-ui-400">
+                    {{ ruleShortTag(g) }}
+                  </div>
+                </div>
+              </div>
+            </template>
+          </a-tree>
         </div>
       </div>
 
