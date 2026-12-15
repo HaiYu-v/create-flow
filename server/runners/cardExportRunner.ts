@@ -320,7 +320,10 @@ export async function exportCardsAsImages(opts: {
           })
 
           const nonce = `cfimg_${Date.now()}_${i}`
-          const targetUrl = `${opts.serverOrigin}${bundled.url}${bundled.url.includes('?') ? '&' : '?'}export=1&__cf_nonce=${nonce}`
+          const baseUrl = /^https?:\/\//i.test(bundled.url)
+            ? bundled.url
+            : `${opts.serverOrigin}${bundled.url.startsWith('/') ? '' : '/'}${bundled.url}`
+          const targetUrl = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}export=1&__cf_nonce=${nonce}`
           const sess = await ensureSession()
           loadedThreeHost = false
           await sess.cdp.send('Page.navigate', { url: targetUrl })
