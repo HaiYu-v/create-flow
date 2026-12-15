@@ -234,16 +234,15 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
   if (typeof raw === 'string' && raw.trim()) {
     try {
       const parsed = JSON.parse(raw) as Partial<CardListWorkspaceData>
-      const chapters: CardChapterItem[] =
-        Array.isArray(parsed.chapters) && parsed.chapters.length > 0
-          ? parsed.chapters.map((c, idx) => ({
-              id: String(c.id || `ch-${idx + 1}`),
-              shortLabel: String(c.shortLabel || c.title || `0${idx + 1} 章节`),
-              title: String(c.title || c.shortLabel || `第 ${idx + 1} 章`),
-              gapGrids: typeof c.gapGrids === 'number' ? c.gapGrids : 4,
-            }))
-          : createDefaultCardListData().chapters
-      const fallbackChapterId = chapters[0]!.id
+      const chapters: CardChapterItem[] = Array.isArray(parsed.chapters)
+        ? parsed.chapters.map((c, idx) => ({
+            id: String(c.id || `ch-${idx + 1}`),
+            shortLabel: String(c.shortLabel || c.title || `0${idx + 1} 章节`),
+            title: String(c.title || c.shortLabel || `第 ${idx + 1} 章`),
+            gapGrids: typeof c.gapGrids === 'number' ? c.gapGrids : 4,
+          }))
+        : createDefaultCardListData().chapters
+      const fallbackChapterId = chapters[0]?.id ?? ''
       const chapterIds = new Set(chapters.map((c) => c.id))
       const cards: CardListItem[] = Array.isArray(parsed.cards)
         ? parsed.cards.map((item, idx) => ({

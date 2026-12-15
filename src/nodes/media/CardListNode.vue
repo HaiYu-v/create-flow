@@ -278,7 +278,7 @@ function setBoxColumns(position: CardBoardPosition, value: number) {
 }
 
 async function clearAllCards() {
-  if (workspace.value.cards.length === 0 && workspace.value.chapters.length <= 1) {
+  if (workspace.value.cards.length === 0 && workspace.value.chapters.length === 0) {
     toast.push('info', '当前卡片列表已为空')
     return
   }
@@ -289,21 +289,16 @@ async function clearAllCards() {
     danger: true,
   })
   if (!ok) return
-  const defaultChapter = { id: 'ch-1', shortLabel: '第一章', title: '第一章' }
   persistWorkspace({
     ...workspace.value,
-    chapters: [defaultChapter],
+    chapters: [],
     cards: [],
   })
-  activeChapterId.value = defaultChapter.id
+  activeChapterId.value = ''
   toast.push('success', '已清空卡片列表')
 }
 
 async function removeChapter(chId: string) {
-  if (workspace.value.chapters.length <= 1) {
-    toast.push('error', '至少保留一个章节')
-    return
-  }
   const ch = workspace.value.chapters.find((c) => c.id === chId)
   if (!ch) return
   const ok = await confirm.ask({
@@ -474,7 +469,6 @@ async function compileAllWebCards() {
               >
                 <span class="max-w-[110px] truncate">{{ ch.shortLabel }}</span>
                 <span
-                  v-if="workspace.chapters.length > 1"
                   role="button"
                   title="删除章节"
                   class="flex size-3.5 items-center justify-center rounded text-ui-400 transition hover:bg-danger/20 hover:text-danger"
@@ -502,7 +496,7 @@ async function compileAllWebCards() {
                 size="small"
                 type="text"
                 danger
-                :disabled="workspace.cards.length === 0 && workspace.chapters.length <= 1"
+                :disabled="workspace.cards.length === 0 && workspace.chapters.length === 0"
                 title="清空全部章节与卡片"
                 @click="clearAllCards"
               >
@@ -523,8 +517,20 @@ async function compileAllWebCards() {
             />
           </div>
 
+          <!-- 空章节状态 -->
+          <div
+            v-if="!activeChapter"
+            class="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--overlay-faint)] py-6 text-[11px] text-ui-400"
+          >
+            <span>暂无章节</span>
+            <a-button size="small" type="dashed" @click="addChapter">
+              <Plus :size="12" />
+              <span>新增章节</span>
+            </a-button>
+          </div>
+
           <!-- 上盒子 / 下盒子卡片分组 -->
-          <div class="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
+          <div v-else class="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto pr-0.5">
             <div
               v-for="box in cardBoxes"
               :key="box.position"
