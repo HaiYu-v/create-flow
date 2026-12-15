@@ -142,6 +142,12 @@ export interface ChatAgentOptions {
     passThreshold: number
     /** 为 true 时锁定评分项，不向智能体暴露修改/删除评分项与及格线的工具 */
     criteriaLocked?: boolean
+    /** 全局 Jev 模型配置（来自设置 → Jev） */
+    jevConfig?: {
+      endpoint?: string
+      model?: string
+      apiKeyEnv?: string
+    }
     criteria: Array<{
       id: string
       label: string
@@ -2648,15 +2654,156 @@ export default makeScene2D(function* (view) {
       })
     }
 
-    // 「质量判断」节点评分项编辑工具：仅在未锁定评分项（criteriaLocked !== true）时提供给智能体
-    if (this.chatOpts.qualityJudgeMode && !this.chatOpts.qualityJudgeMode.criteriaLocked) {
+    // 「质量判断」节点专属工具：执行评分（始终可用，支持 Jev / Python / AI）+ 编辑评分项（仅未锁定时可用）
+    if (this.chatOpts.qualityJudgeMode) {
+      const qjm = this.chatOpts.qualityJudgeMode
       type QjCriterion = NonNullable<ChatAgentOptions['qualityJudgeMode']>['criteria'][number]
       type QjChild = NonNullable<QjCriterion['children']>[number]
       let workingCriteria: QjCriterion[] = JSON.parse(
-        JSON.stringify(this.chatOpts.qualityJudgeMode.criteria ?? []),
+        JSON.stringify(qjm.criteria ?? []),
       ) as QjCriterion[]
-      let workingThreshold = Number(this.chatOpts.qualityJudgeMode.passThreshold ?? 70)
+      let workingThreshold = Number(qjm.passThreshold ?? 70)
 
+      tools.run_quality_judge = tool({
+        description:
+          '按本「质量判断」节点当前配置的评分项（支持 Jev 多维/视觉评分、Python 脚本质检、AI 评分）对输入内容或批量素材执行质检，返回逐条逐项得分与通过结果，并同步更新节点结果。支持单条文本/媒体或批量对象数组（对象中可含 mediaUrl / imageUrl / videoUrl / path / title / content 等字段）。',
+        inputSchema: z.object({
+          content: z
+            .string()
+            .optional()
+            .describe('单条待评内容（文本、图片/视频 URL 或本地路径，或 JSON 字符串/数组）'),
+          items: z
+            .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
+            .optional()
+            .describe('批量待评条目列表（每项可为字符串或包含 title/mediaUrl/imageUrl/videoUrl/path 等字段的对象）'),
+          mediaField: z
+            .string()
+            .optional()
+            .describe('可选：指定每条对象里存放图片/视频 URL 或路径的字段名（默认自动识别常见媒体字段）'),
+          skipHuman: z
+            .boolean()
+            .optional()
+            .default(true)
+            .describe('对话内执行时是否跳过人工判断项（默认 true，避免卡住等待人工审核）'),
+        }),
+        execute: async ({ content, items, mediaField, skipHuman }) => {
+          if (workingCriteria.length === 0) {
+            return { ok: false, error: '当前没有配置任何评分项，无法执行质量判断' }
+          }
+          const skippedHumanLabels: string[] = []
+          const effectiveCriteria =
+            skipHuman !== false
+              ? workingCriteria.filter((c) => {
+                  if (c.evaluator === 'human') {
+                    skippedHumanLabels.push(c.label)
+                    return false
+                  }
+                  return true
+                })
+              : workingCriteria
+          if (effectiveCriteria.length === 0) {
+            return {
+              ok: false,
+              error: `所有评分项均为「人工判断」（${skippedHumanLabels.join('、')}），无自动评分项可执行`,
+            }
+          }
+
+          let inputPayload = ''
+          if (Array.isArray(items) && items.length > 0) {
+            inputPayload = JSON.stringify(items)
+          } else if (typeof content === 'string' && content.trim()) {
+            inputPayload = content.trim()
+          } else {
+            return { ok: false, error: '请提供要评判的 content 或 items 数据' }
+          }
+
+          const jevCfg = qjm.jevConfig
+          const jevParams: Record<string, string> = {}
+          if (jevCfg) {
+            const m = (jevCfg.model ?? '').trim()
+            if (m) jevParams.jevModel = m
+            const ep = (jevCfg.endpoint ?? '').trim()
+            if (m.toLowerCase().startsWith('gemini-decision')) {
+              jevParams.jevEndpoint = ep.toLowerCase().includes('googleapis.com')
+                ? ep
+                : 'https://generativelanguage.googleapis.com/v1beta/decisions'
+            } else if (m.toLowerCase().startsWith('jev-')) {
+              jevParams.jevEndpoint = ep.toLowerCase().includes('typesafe.ai')
+                ? ep
+                : 'https://api.typesafe.ai/v1/systemone'
+            } else if (ep) {
+              jevParams.jevEndpoint = ep
+            }
+            if (jevCfg.apiKeyEnv?.trim()) jevParams.jevApiKeyEnv = jevCfg.apiKeyEnv.trim()
+          }
+
+          const judgeStep = {
+            ...this.ctx.step,
+            type: 'quality-judge' as const,
+            executor: 'auto' as const,
+            params: {
+              ...this.ctx.step.params,
+              ...jevParams,
+              criteriaItemsJson: JSON.stringify(effectiveCriteria),
+              passThreshold: workingThreshold,
+              ...(mediaField?.trim() ? { mediaField: mediaField.trim() } : {}),
+            },
+          }
+
+          this.pushLog(`[质量判断] 开始执行评分（${effectiveCriteria.length} 组标准）…`)
+          const res = await this.ctx.runSubStep(
+            judgeStep,
+            { in: inputPayload },
+            `${this.ctx.runId}-qj-${Date.now().toString(36)}`,
+            (txt) => this.pushLog(`[质量判断] ${txt}`),
+          )
+
+          const outputs = res.outputs ?? {}
+          if (outputs.__SYNC_WIDGETS__) {
+            try {
+              const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as Array<{
+                nodeId: string
+                key: string
+                value: string
+              }>
+              for (const p of patches) {
+                if (p.key === 'criteriaItemsJson') {
+                  try {
+                    workingCriteria = JSON.parse(p.value) as QjCriterion[]
+                  } catch {
+                    /* ignore */
+                  }
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+
+          const resultRaw = outputs.RESULT ?? outputs.TEXT ?? outputs.PASSED ?? outputs.FAILED ?? ''
+          if (outputs.RESULT) {
+            this.emitWidgetSync(this.ctx.step.id, 'lastResultJson', outputs.RESULT)
+          }
+
+          let parsedResult: unknown = resultRaw
+          if (resultRaw) {
+            try {
+              parsedResult = JSON.parse(resultRaw)
+            } catch {
+              /* keep raw */
+            }
+          }
+
+          return {
+            ok: true,
+            previewText: res.previewText || res.logMessage || '',
+            ...(skippedHumanLabels.length > 0 ? { skippedHumanCriteria: skippedHumanLabels } : {}),
+            result: parsedResult,
+          }
+        },
+      })
+
+      if (!qjm.criteriaLocked) {
       const syncCriteria = () => {
         this.emitWidgetSync(this.ctx.step.id, 'criteriaItemsJson', JSON.stringify(workingCriteria))
       }
@@ -2848,6 +2995,7 @@ export default makeScene2D(function* (view) {
           return { ok: true, passThreshold: workingThreshold }
         },
       })
+      }
     }
 
     return this.filterDisabledTools(tools)
@@ -2947,8 +3095,9 @@ export default makeScene2D(function* (view) {
       ? `<quality_judge>\n${[
           '你当前是「质量判断」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
           `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
+          `- **执行评分工具**：你已内置 \`run_quality_judge\` 工具，可直接对文本、图片/视频 URL 或本地路径、批量条目列表发起质检（支持 Jev 视觉/多维模型${qjm.jevConfig?.model ? `，全局已配置：\`${qjm.jevConfig.model}\`` : ''}、Python 脚本与 AI 评分），无需等待人工或外部手动触发。`,
           qjm.criteriaLocked
-            ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线）'
+            ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线，但仍可调用 `run_quality_judge` 执行评分）'
             : '- **评分项编辑权限**：已解锁（可调用 `upsert_quality_criterion` / `delete_quality_criterion` / `set_quality_pass_threshold` 新增、修改或删除评分项、脚本与及格线）',
           qjm.pendingReviewCount && qjm.pendingReviewCount > 0
             ? `- **当前状态**：有 ${qjm.pendingReviewCount} 条数据正在组件内等待人工评分`

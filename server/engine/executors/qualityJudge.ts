@@ -669,7 +669,7 @@ async function runJevMultiLeavesBatch(
     ...step,
     params: {
       ...step.params,
-      model: jevModel,
+      ...(jevModel ? { jevModel, model: jevModel } : {}),
       mode: isMulti ? 'multi' : singleLeaf.criterion.judgeType === 'choice' ? 'choice' : 'score',
       instructions: isMulti
         ? ''

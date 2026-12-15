@@ -728,7 +728,11 @@ const pendingReview = computed<InlineReviewPayload | null>(() => {
 })
 
 const lastResult = computed<ResultPreview | null>(() => {
-  const raw = props.data.outputs?.RESULT
+  const fromWidget =
+    typeof props.data.widgets?.lastResultJson === 'string'
+      ? props.data.widgets.lastResultJson.trim()
+      : ''
+  const raw = fromWidget || props.data.outputs?.RESULT
   if (!raw) return null
   try {
     return JSON.parse(raw) as ResultPreview
@@ -736,6 +740,15 @@ const lastResult = computed<ResultPreview | null>(() => {
     return null
   }
 })
+
+watch(
+  () => props.data.outputs?.RESULT,
+  (nextVal) => {
+    if (nextVal && props.data.widgets?.lastResultJson) {
+      graph.updateWidget(props.id, 'lastResultJson', '')
+    }
+  },
+)
 
 const resultBarClass = computed(() => {
   if (!lastResult.value) return ''
@@ -781,6 +794,13 @@ function buildQualityJudgeExtraPayload() {
       criteria: localCriteria.value,
       lastResult: lastResult.value ?? undefined,
       pendingReviewCount: pendingReview.value?.items?.length ?? 0,
+      jevConfig: settings.jevConfig
+        ? {
+            endpoint: settings.jevConfig.endpoint,
+            model: settings.jevConfig.model,
+            apiKeyEnv: settings.jevConfig.apiKeyEnv,
+          }
+        : undefined,
     },
   }
 }

@@ -428,9 +428,13 @@ export function useAgentChat(props: UseAgentChatProps) {
       }
     }
 
-    // 补全 Jev 判断 / 数据过滤 节点的全局 Jev 配置（endpoint / model / apiKeyEnv）
-    if ((step.type === 'jev-judge' || step.type === 'data-filter') && settings.jevConfig) {
-      const nodeModel = typeof step.params.model === 'string' ? step.params.model.trim() : ''
+    // 补全 Jev 判断 / 数据过滤 / 质量判断 节点的全局 Jev 配置（endpoint / model / apiKeyEnv）
+    if (
+      (step.type === 'jev-judge' || step.type === 'data-filter' || step.type === 'quality-judge') &&
+      settings.jevConfig
+    ) {
+      const rawNodeModel = step.type === 'quality-judge' ? step.params.jevModel : step.params.model
+      const nodeModel = typeof rawNodeModel === 'string' ? rawNodeModel.trim() : ''
       const effectiveModel = nodeModel || settings.jevConfig.model
       if (effectiveModel) extra.jevModel = effectiveModel
       if (effectiveModel.toLowerCase().startsWith('gemini-decision')) {
