@@ -578,10 +578,10 @@ async function compileAllWebCards() {
                 @mouseenter="onCardMouseEnter(card)"
                 @mouseleave="onCardMouseLeave(card)"
               >
-                <!-- 16:9 完整卡片预览：卡片占 9，下方间距(0.4)+文字(2.1)共占 2.5 -->
-                <div class="grid aspect-[32/23] w-full grid-rows-[9fr_0.4fr_2.1fr] rounded-lg bg-white px-2.5 pb-1.5 pt-2.5 text-slate-900">
-                  <!-- 卡片区：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
-                  <div class="relative h-full w-full overflow-hidden rounded-lg bg-slate-100">
+                <!-- 16:9 完整卡片预览：上/左/右内边距一致，下方文本区+下内边距视觉等距 -->
+                <div class="flex w-full flex-col rounded-lg bg-white px-2.5 pb-[2px] pt-2.5 text-slate-900">
+                  <!-- 卡片区（16:9）：默认定格静态画面，鼠标移入后自动播放动效/3D 旋转 -->
+                  <div class="relative aspect-video w-full overflow-hidden rounded-lg bg-slate-100">
                     <iframe
                       v-if="card.kind === 'web' && card.htmlUrl"
                       :ref="(el) => setWebIframeRef(card.id, el)"
@@ -605,10 +605,8 @@ async function compileAllWebCards() {
                     </button>
                   </div>
 
-                  <div aria-hidden="true" />
-
                   <!-- 下区 -->
-                  <div class="flex items-center justify-center overflow-hidden">
+                  <div class="flex h-[20px] items-center justify-center overflow-hidden">
                     <div v-if="isHtmlText(card.conclusion)" class="w-full text-center text-[11px] leading-tight" v-html="card.conclusion" />
                     <div v-else class="truncate text-[11px] font-bold text-slate-800">
                       {{ card.conclusion }}
