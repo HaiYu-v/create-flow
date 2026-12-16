@@ -4,6 +4,12 @@ import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, resolve } from 'node:path'
 import { dataLocalDir, type Database, type MediaKind, type MediaRecord } from './db'
+import {
+  extractArtifactId,
+  lookupTempArtifact,
+  readTempArtifactBuffer,
+  setArtifactMediaFallbackResolver,
+} from './artifactStore'
 
 interface MediaBridge {
   db: Database
@@ -262,12 +268,42 @@ export async function readCachedMedia(
   const record = db.getMedia(id)
   if (record) {
     const filePath = locateCachedFile(record.filename)
-    if (!filePath) return null
+    if (!filePath) {
+      // 文件已被用户手动删除：顺手清理数据库中的幽灵记录
+      try {
+        db.deleteMedia(id)
+      } catch {
+        /* ignore */
+      }
+      return null
+    }
     try {
       const data = await readFile(filePath)
       return { record, data }
     } catch {
       return null
+    }
+  }
+
+  // 兼容读取运行期临时文件（.runs/<runId>/）：让前端与工具可直接通过 /api/media/<tmpId> 预览
+  const tempHit = await readTempArtifactBuffer(id)
+  if (tempHit) {
+    const k = tempHit.entry.kind
+    const mediaKind: MediaKind =
+      k === 'video' || k === 'audio' || k === 'html' ? k : 'image'
+    return {
+      record: {
+        id: tempHit.entry.id,
+        kind: mediaKind,
+        filename: tempHit.entry.filename,
+        mime: tempHit.entry.mime,
+        size: tempHit.data.byteLength,
+        prompt: tempHit.entry.name,
+        model: 'run-temp-artifact',
+        nodeTitle: tempHit.entry.producer ?? tempHit.entry.name,
+        createdAt: tempHit.entry.createdAt,
+      },
+      data: tempHit.data,
     }
   }
 
@@ -297,19 +333,37 @@ export async function readCachedMedia(
   }
 }
 
-/** Resolves a local `/api/media/:id` URL back to its real absolute file path on disk (for Computer Use file upload). */
-export function resolveCachedMediaLocalPath(url: string): string | null {
-  if (!url) return null
-  const m = url.match(/\/api\/media\/([^/?#]+)/)
-  if (!m) return null
-  const id = decodeURIComponent(m[1])
+/** 仅查持久化 mediaCache（供 artifactStore 回退调用，避免循环） */
+function resolvePersistedMediaLocalPath(url: string): string | null {
+  const id = extractArtifactId(url)
+  if (!id) return null
   if (bridge) {
     const record = bridge.db.getMedia(id)
     if (record) {
-      return locateCachedFile(record.filename) ?? join(resolveMediaDir(), record.filename)
+      const found = locateCachedFile(record.filename)
+      if (found) return found
+      // 文件已被删除，不再返回幽灵路径
+      return null
     }
   }
   return locateDirectResourceFile(id)
+}
+
+setArtifactMediaFallbackResolver(resolvePersistedMediaLocalPath)
+
+/**
+ * Resolves a local `artifact://:id` or `/api/media/:id` URL back to its real existing absolute file path on disk.
+ * Always verifies the file still exists on disk; returns null if it was deleted.
+ */
+export function resolveCachedMediaLocalPath(url: string): string | null {
+  if (!url) return null
+  const id = extractArtifactId(url)
+  if (!id) return null
+  const tempHit = lookupTempArtifact(id)
+  if (tempHit && existsSync(tempHit.fullPath)) {
+    return tempHit.fullPath
+  }
+  return resolvePersistedMediaLocalPath(url)
 }
 
 export async function deleteCachedMedia(db: Database, id: string): Promise<boolean> {

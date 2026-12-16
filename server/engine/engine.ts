@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../../src/types/plan'
 import type { Database } from '../storage/db'
+import { cleanupExpiredRuns, findMissingOutputArtifacts } from '../storage/artifactStore'
 import { runAutoExecutor } from './executors/index'
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'cancelled'
@@ -117,6 +118,12 @@ export class WorkflowEngine {
     }
 
     this.runs.set(id, run)
+    // 顺手清理过期的历史运行临时目录（保护当前活跃运行）
+    const activeRunIds = new Set<string>()
+    for (const [rId, r] of this.runs.entries()) {
+      if (r.status === 'running' || r.status === 'waiting') activeRunIds.add(rId)
+    }
+    cleanupExpiredRuns({ activeRunIds })
     this.emit(run, {
       type: 'started',
       runId: id,
@@ -382,27 +389,41 @@ export class WorkflowEngine {
     for (const runtime of readySteps) {
       if (runtime.step.locked) {
         const cached = runtime.step.cachedOutputs ?? {}
-        runtime.outputs = { ...cached }
-        runtime.previewUrl = cached.IMAGE
-        runtime.previewText = cached.TEXT
-        runtime.state = 'done'
-        runtime.progress = 100
-        runtime.finishedAt = Date.now()
-        completedSync = true
-        this.emit(run, {
-          type: 'step',
-          runId: run.id,
-          nodeId: runtime.step.id,
-          state: 'done',
-          progress: 100,
-          overallProgress: this.computeProgress(run),
-          outputs: runtime.outputs,
-          previewUrl: runtime.previewUrl,
-          previewText: runtime.previewText,
-          level: 'info',
-          message: `🔒 已锁定「${runtime.step.title}」，复用固定输出`,
-        })
-        continue
+        const missingRefs = findMissingOutputArtifacts(cached)
+        if (missingRefs.length > 0) {
+          this.emit(run, {
+            type: 'step',
+            runId: run.id,
+            nodeId: runtime.step.id,
+            state: 'running',
+            progress: 5,
+            overallProgress: this.computeProgress(run),
+            level: 'warn',
+            message: `「${runtime.step.title}」缓存引用的文件已不存在，自动重新生成`,
+          })
+        } else {
+          runtime.outputs = { ...cached }
+          runtime.previewUrl = cached.IMAGE
+          runtime.previewText = cached.TEXT
+          runtime.state = 'done'
+          runtime.progress = 100
+          runtime.finishedAt = Date.now()
+          completedSync = true
+          this.emit(run, {
+            type: 'step',
+            runId: run.id,
+            nodeId: runtime.step.id,
+            state: 'done',
+            progress: 100,
+            overallProgress: this.computeProgress(run),
+            outputs: runtime.outputs,
+            previewUrl: runtime.previewUrl,
+            previewText: runtime.previewText,
+            level: 'info',
+            message: `🔒 已锁定「${runtime.step.title}」，复用固定输出`,
+          })
+          continue
+        }
       }
 
       if (this.shouldSkipStep(run, runtime.step)) {

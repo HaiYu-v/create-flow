@@ -18,21 +18,27 @@ import {
 import { runSandboxedFfmpeg, runSandboxedFfprobe } from '../../runners/ffmpegSandboxRunner'
 import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
+import {
+  artifactUriFor,
+  extractArtifactId,
+  listRunArtifacts,
+  putTempArtifact,
+} from '../../storage/artifactStore'
 import { saveStructuredMaterial } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
 
 export function registerMediaTools(host: AgentToolHost, tools: Record<string, Tool>) {
-  // 2.0 通用「保存素材」工具（所有智能体默认可用，自动按统一目录规则落盘）
+  // 2.0 通用「保存素材」工具（所有智能体默认可用，自动按统一目录规则落盘，支持将 artifact:// 临时文件晋升为正式素材）
   tools.save_material = tool({
     description:
-      '按统一规范将素材保存到设置里的素材目录：工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称。支持从本地路径、/api/media/ 缓存链接、远程 URL、DataURL 或文本内容保存。',
+      '将最终产出或需要保留的文件保存为正式素材（落盘到：工作流名称/数据流/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称）。支持从 artifact:// 临时文件句柄晋升、或从 /api/media/ 链接、本地路径、远程 URL、DataURL、文本/Base64 保存，返回统一 FileRef（uri + mediaUrl）。',
     inputSchema: z.object({
       filename: z.string().describe('素材名称（建议带扩展名，如 开场空镜.mp4、封面图.jpg、摘要.md）'),
       source: z
         .string()
         .optional()
-        .describe('可选：待保存的本地文件路径、/api/media/... 缓存 URL、data URL 或 http(s):// 远程素材链接'),
+        .describe('可选：待保存的 artifact://... 句柄、/api/media/... 链接、本地路径、data URL 或 http(s):// 链接'),
       content: z.string().optional().describe('可选：直接写入的 UTF-8 文本内容（如 JSON / Markdown / TXT / HTML）'),
       base64: z.string().optional().describe('可选：原始 Base64 编码二进制内容'),
       dataFlow: z.string().optional().describe('可选：所属数据流名称；如果没有数据流则不要传'),
@@ -62,11 +68,15 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           componentId: compId,
           timestamp: batchTimestamp?.trim() || undefined,
         })
+        const assetId = extractArtifactId(saved.mediaUrl) || ''
+        const uri = assetId ? artifactUriFor(assetId) : saved.mediaUrl
         host.updateLastLog(
           `[保存素材] 已保存：${saved.relativePath} (${(saved.sizeBytes / 1024).toFixed(1)} KB)`,
         )
         return {
           ok: true,
+          uri,
+          scope: 'asset' as const,
           fullPath: saved.fullPath,
           relativePath: saved.relativePath,
           dirPath: saved.dirPath,
@@ -77,6 +87,73 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       } catch (err) {
         host.updateLastLog(`[保存素材] 保存失败`)
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  // 2.0b 运行期临时文件保存工具（中间产物写入 .runs/<runId>/，不污染正式素材库，可自动过期清理）
+  tools.save_temp_file = tool({
+    description:
+      '将本次运行的中间产物/临时文件存入隔离临时区（素材目录/.runs/<runId>/），返回统一句柄 uri（artifact://...）和 mediaUrl（/api/media/...）。智能体之间传递临时文件请一律使用返回的 uri，不要传本机物理路径；流程结束或过期后会自动清理，不污染正式素材库。',
+    inputSchema: z.object({
+      filename: z.string().describe('临时文件名（建议带扩展名，如 draft.json、frame_01.png、clip.mp4）'),
+      source: z
+        .string()
+        .optional()
+        .describe('可选：来源 artifact://...、/api/media/...、本地路径、data URL 或 http(s):// 链接'),
+      content: z.string().optional().describe('可选：直接写入的 UTF-8 文本内容'),
+      base64: z.string().optional().describe('可选：原始 Base64 编码二进制内容'),
+      mime: z.string().optional().describe('可选：显式指定 MIME 类型'),
+    }),
+    execute: async ({ filename, source, content, base64, mime }) => {
+      const runId = host.ctx.runId || 'default-run'
+      const producer = host.ctx.step.title || host.ctx.step.id || '智能体'
+      host.pushLog(`[临时文件] 正在写入「${filename}」…`)
+      try {
+        const ref = await putTempArtifact({
+          runId,
+          filename,
+          source,
+          content,
+          base64,
+          mime,
+          producer,
+        })
+        host.updateLastLog(
+          `[临时文件] 已保存：${ref.name} -> ${ref.uri} (${(ref.sizeBytes / 1024).toFixed(1)} KB)`,
+        )
+        return {
+          ok: true,
+          uri: ref.uri,
+          mediaUrl: ref.mediaUrl,
+          id: ref.id,
+          name: ref.name,
+          kind: ref.kind,
+          scope: ref.scope,
+          mime: ref.mime,
+          sizeBytes: ref.sizeBytes,
+          runId: ref.runId,
+        }
+      } catch (err) {
+        host.updateLastLog(`[临时文件] 写入失败`)
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  // 2.0c 列出当前运行期产生的全部可用临时文件（防止找不到上游文件或猜路径）
+  tools.list_run_files = tool({
+    description:
+      '列出当前工作流运行期间（runId）所有仍然有效的临时文件（含 uri、mediaUrl、文件名、类型、大小），便于直接引用上游智能体产出的文件。',
+    inputSchema: z.object({}),
+    execute: async () => {
+      const runId = host.ctx.runId || 'default-run'
+      const items = listRunArtifacts(runId)
+      return {
+        ok: true,
+        runId,
+        count: items.length,
+        items,
       }
     },
   })

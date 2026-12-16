@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadMaterialWorkbenchSnapshot } from '../storage/materialWorkbench'
+import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
   cacheMediaBuffer,
   deleteCachedMedia,
@@ -87,6 +88,20 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
   if (req.method === 'GET' && pathname === '/api/materials/workbench') {
     const snap = loadMaterialWorkbenchSnapshot()
     sendJson(res, snap.ok ? 200 : 404, snap)
+    return true
+  }
+
+  // --- Run Temp Artifacts ---
+  if (req.method === 'POST' && pathname === '/api/artifacts/cleanup') {
+    const result = cleanupExpiredRuns()
+    sendJson(res, 200, { ok: true, ...result })
+    return true
+  }
+
+  const runArtifactsMatch = pathname.match(/^\/api\/artifacts\/run\/([^/]+)$/)
+  if (runArtifactsMatch && req.method === 'GET') {
+    const runId = decodeURIComponent(runArtifactsMatch[1])
+    sendJson(res, 200, { ok: true, runId, items: listRunArtifacts(runId) })
     return true
   }
 

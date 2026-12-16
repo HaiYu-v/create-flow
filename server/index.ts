@@ -15,6 +15,7 @@ import {
   setCustomResourcesDir,
   setMediaCacheBridge,
 } from './storage/mediaCache'
+import { cleanupExpiredRuns } from './storage/artifactStore'
 import {
   defaultPythonScriptsDir,
   resolvePythonScriptsDir,
@@ -95,6 +96,8 @@ if (initialSettings?.globalSystemPrompt !== undefined) {
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
   emitWorkspace({ type: 'media-updated' } as unknown as WorkspaceEvent)
 })
+// 启动时自动清理过期的运行期临时文件（默认保留 24 小时内 / 最近 20 次运行）
+cleanupExpiredRuns()
 
 const routeHandlers: RouteHandler[] = [
   handleStorageRoutes,

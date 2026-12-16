@@ -1835,12 +1835,14 @@ export class ReactAgentRunner {
     const compName = (this.ctx.step.title || this.ctx.step.id || '智能体').trim()
     const compId = (this.ctx.step.id || 'node').trim()
     return [
-      '【素材存储与命名规则（必须严格遵守）】',
-      `- 所有下载、抓取、生成、导出、缓存或中间产物文件（图片、视频、音频、HTML、JSON、分镜产物等），**必须统一保存到设置里配置的素材目录**：\`${dir}\`。`,
-      '- **目录与命名规则**：`工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称`',
-      `  - 当前节点默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（若存在数据流则在工作流名称后追加 \`/数据流名称\`，没有则省略该层级）。`,
-      '- **优先使用内置 `save_material` 工具保存素材**：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })` 会自动按上述规则落盘并返回 `/api/media/...` 直链；同一批次多个素材可复用首次返回的 `timestamp` 作为 `batchTimestamp` 存入同一时间目录。',
-      '- **避免重复保存**：`run_ffmpeg`、`generate_sfx`、`generate_bgm`、`clip_local_video`、`record_web_video` 的产出已自动按规范落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
+      '【素材存储、临时文件与跨智能体文件传输规范（必须严格遵守）】',
+      `- 所有下载、抓取、生成、导出、缓存或中间产物文件，**必须统一放在设置里配置的素材目录**：\`${dir}\`。`,
+      '- **跨智能体传文件统一用句柄，严禁手拼本地路径**：智能体之间交接文件一律使用工具返回的 `uri`（`artifact://<id>`）或 `mediaUrl`（`/api/media/<id>`）；不确定上游产出了哪些临时文件时，直接调用 `list_run_files` 查看。',
+      '- **临时文件 vs 正式素材分层**：',
+      '  - 仅本次运行用到的中间产物/草稿/临时片段：优先调用 `save_temp_file({ filename, source?, content?, base64? })`，落盘到 `.runs/<runId>/` 并返回 `artifact://...`，过期会自动清理，不污染正式素材库。',
+      '  - 需要长期保留的最终成果：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })`（可直接传 `source: "artifact://..."` 将临时文件晋升为正式素材），按 `工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称` 归档。',
+      `  - 当前节点正式素材默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（无数据流时省略数据流层级）。`,
+      '- **避免重复保存**：`run_ffmpeg`、`generate_sfx`、`generate_bgm`、`clip_local_video`、`record_web_video` 的产出已自动落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
       '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
     ].join('\n')
   }
