@@ -260,11 +260,12 @@ export function buildPiModel(
     }
   }
 
-  const resolvedMaxTokens = catalogHit?.maxTokens
-    ? Math.min(catalogHit.maxTokens, 32_768)
-    : isReasoningModel
-      ? 32_768
-      : 16_384
+  // 不限制输出上限：OpenAI / Gemini 等协议设 0 让 pi-ai 不发送 max_tokens；
+  // Anthropic Messages API 必填 max_tokens，沿用模型目录上限或默认 64000（不封顶 32768）。
+  const resolvedMaxTokens =
+    api === 'anthropic-messages'
+      ? (catalogHit?.maxTokens && catalogHit.maxTokens > 0 ? catalogHit.maxTokens : 64_000)
+      : 0
 
   const model: Model<Api> = {
     id: modelId,
@@ -417,6 +418,14 @@ function extractAssistantText(msg: AssistantMessage): { text: string; reasoning:
   return { text, reasoning }
 }
 
+function resolveRequestMaxTokens(model: Model<Api>, explicitMaxTokens?: number): number | undefined {
+  if (explicitMaxTokens !== undefined) return explicitMaxTokens
+  if (model.api === 'anthropic-messages' && model.maxTokens > 0) {
+    return model.maxTokens
+  }
+  return undefined
+}
+
 /** One-shot non-streaming text/vision completion via `@mariozechner/pi-ai`. */
 export async function piCompleteText(opts: {
   bundle: PiModelBundle
@@ -436,10 +445,11 @@ export async function piCompleteText(opts: {
     messages,
   }
   const runCall = async (bundle: PiModelBundle) => {
+    const reqMaxTokens = resolveRequestMaxTokens(bundle.model, opts.maxTokens)
     const res = await completeSimple(bundle.model, ctx, {
       apiKey: bundle.apiKey,
       ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
-      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      ...(reqMaxTokens !== undefined ? { maxTokens: reqMaxTokens } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
     })
     if (res.stopReason === 'error') {
@@ -484,10 +494,11 @@ export async function piStreamText(opts: {
     messages,
   }
   const runStream = async (bundle: PiModelBundle) => {
+    const reqMaxTokens = resolveRequestMaxTokens(bundle.model, opts.maxTokens)
     const stream = streamSimple(bundle.model, ctx, {
       apiKey: bundle.apiKey,
       ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
-      ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      ...(reqMaxTokens !== undefined ? { maxTokens: reqMaxTokens } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
     })
 
@@ -792,13 +803,14 @@ export async function piRunAgent(opts: {
   const accumulatedNewMessages: AgentMessage[] = []
   let isFirstRun = true
 
+  const reqMaxTokens = resolveRequestMaxTokens(opts.bundle.model, opts.maxTokens)
   const loopConfig = {
     model: opts.bundle.model,
     apiKey: opts.bundle.apiKey,
     toolExecution: (opts.parallelTools ? 'parallel' : 'sequential') as 'parallel' | 'sequential',
     ...(opts.bundle.model.reasoning ? { reasoning: 'medium' as const } : {}),
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
-    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    ...(reqMaxTokens !== undefined ? { maxTokens: reqMaxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>
       pruneStaleToolPayloadsForLlm(
         msgs.filter(
