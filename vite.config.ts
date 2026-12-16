@@ -28,5 +28,23 @@ export default defineConfig({
     target: 'chrome110',
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return
+          if (id.includes('ant-design-vue') || id.includes('@ant-design')) return 'vendor-antd'
+          if (id.includes('@vue-flow')) return 'vendor-vueflow'
+          if (id.includes('@lucide/vue')) return 'vendor-icons'
+          if (id.includes('three')) return 'vendor-three'
+          if (id.includes('@motion-canvas')) return 'vendor-motion-canvas'
+          if (id.includes('@webav')) return 'vendor-webav'
+          if (id.includes('wavesurfer')) return 'vendor-wavesurfer'
+          if (id.includes('katex') || id.includes('prismjs') || id.includes('mdast') || id.includes('micromark')) {
+            return 'vendor-markdown'
+          }
+          if (id.includes('vue') || id.includes('pinia')) return 'vendor-vue'
+        },
+      },
+    },
   },
 })

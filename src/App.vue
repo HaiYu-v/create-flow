@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { theme as antdThemeApi } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { ConnectionMode, VueFlow } from '@vue-flow/core'
@@ -24,21 +24,23 @@ import {
   X,
 } from '@lucide/vue'
 import ActionBar from '@/components/ActionBar.vue'
-import CommandPalette from '@/components/CommandPalette.vue'
 import LoadingBar from '@/components/LoadingBar.vue'
 import SideNav from '@/components/SideNav.vue'
 import Inspector from '@/components/Inspector.vue'
-import JsonDialog from '@/components/JsonDialog.vue'
-import LogDrawer from '@/components/LogDrawer.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import TabStrip from '@/components/TabStrip.vue'
-import SettingsModal from '@/components/SettingsModal.vue'
-import NodeLibraryView from '@/components/NodeLibraryView.vue'
-import SkillLibraryView from '@/components/SkillLibraryView.vue'
-import WelcomeDialog from '@/components/WelcomeDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+
+// 非首屏弹窗与独立视图按需异步加载，减少工作台首屏包体与解析耗时
+const CommandPalette = defineAsyncComponent(() => import('@/components/CommandPalette.vue'))
+const JsonDialog = defineAsyncComponent(() => import('@/components/JsonDialog.vue'))
+const LogDrawer = defineAsyncComponent(() => import('@/components/LogDrawer.vue'))
+const SettingsModal = defineAsyncComponent(() => import('@/components/SettingsModal.vue'))
+const NodeLibraryView = defineAsyncComponent(() => import('@/components/NodeLibraryView.vue'))
+const SkillLibraryView = defineAsyncComponent(() => import('@/components/SkillLibraryView.vue'))
+const WelcomeDialog = defineAsyncComponent(() => import('@/components/WelcomeDialog.vue'))
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { canvasNodeTypes as nodeTypes } from '@/data/nodeComponentRegistry'
 import { useCanvasActions } from '@/composables/useCanvasActions'
@@ -427,8 +429,13 @@ async function checkEngineStatus() {
     settings.serverDetail = res.detail
     if (res.ok) {
       if (res.dbPath) settings.dbPath = res.dbPath
-      await Promise.all([settings.hydrateFromDb(), plugins.refresh(), nodePrompts.refresh()])
-      await Promise.all([projects.hydrateFromDb(), media.refresh()])
+      // 首屏并行加载工作流与核心配置（插件已由 localStorage 同步预热，不阻塞画布渲染）
+      await Promise.all([
+        projects.hydrateFromDb(),
+        settings.hydrateFromDb(),
+        plugins.refresh(),
+        nodePrompts.refresh(),
+      ])
       if (engineStatusDisposed) return
       stopWorkspaceEvents?.()
       stopWorkspaceEvents = subscribeWorkspaceEvents(settings.normalizedUrl, (ev) => {
@@ -440,6 +447,10 @@ async function checkEngineStatus() {
           void nodePrompts.refresh()
         }
       })
+      // 媒体缓存列表延后到首屏画布就绪后再拉取，避免抢占首屏资源
+      window.setTimeout(() => {
+        if (!engineStatusDisposed) void media.refresh()
+      }, 600)
       return
     }
     attempt += 1
@@ -638,12 +649,12 @@ const antdTheme = computed(() => {
                 />
               </VueFlow>
 
-              <!-- 大型标签页重新加载遮罩 -->
+              <!-- 大型标签页或首屏项目加载遮罩 -->
               <div
-                v-if="projects.tabLoading"
+                v-if="projects.tabLoading || !projects.dbHydrated"
                 class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-ui-950/60 backdrop-blur-[1px]"
               >
-                <a-spin tip="正在加载画布…" />
+                <a-spin :tip="projects.dbHydrated ? '正在加载画布…' : '正在连接引擎并加载工作台…'" />
               </div>
 
               <!-- 右键框选区域 -->
@@ -788,7 +799,7 @@ const antdTheme = computed(() => {
 
               <!-- 无打开流水线空态 -->
               <div
-                v-if="tabs.tabs.length === 0"
+                v-if="projects.dbHydrated && tabs.tabs.length === 0"
                 class="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center"
               >
                 <div
@@ -808,7 +819,7 @@ const antdTheme = computed(() => {
 
               <!-- 空画布提示 -->
               <div
-                v-else-if="graph.nodes.length === 0"
+                v-else-if="projects.dbHydrated && graph.nodes.length === 0"
                 class="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
               >
                 <div
@@ -856,15 +867,16 @@ const antdTheme = computed(() => {
 
         <!-- 全局弹窗与浮层 -->
         <CommandPalette
+          v-if="paletteOpen"
           v-model:open="paletteOpen"
           @add-node="addNodeAtCenter"
           @tidy="tidy"
           @fit="fit"
           @open-settings="settingsOpen = true"
         />
-        <JsonDialog :open="jsonOpen" @close="jsonOpen = false" />
-        <SettingsModal v-model:open="settingsOpen" />
-        <WelcomeDialog v-model:open="welcomeOpen" />
+        <JsonDialog v-if="jsonOpen" :open="jsonOpen" @close="jsonOpen = false" />
+        <SettingsModal v-if="settingsOpen" v-model:open="settingsOpen" />
+        <WelcomeDialog v-if="welcomeOpen" v-model:open="welcomeOpen" />
         <ConfirmDialog />
         <ContextMenu
           :open="menu !== null"

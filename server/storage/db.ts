@@ -116,6 +116,10 @@ export class Database {
         node_title TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS idx_media_cache_created_at ON media_cache(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_media_cache_filename ON media_cache(filename);
+      CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
     `)
 
     // Migrate existing projects table if `locked` / `parent_id` columns do not yet exist
@@ -199,7 +203,7 @@ export class Database {
   }
 
   /** 读取单个项目（避免切换大型标签页时拉取全部工作流） */
-  loadProject(id: string): StoredProject | null {
+  loadProject(id: string): ProjectRecord | null {
     const row = this.db
       .prepare(
         `SELECT id, name, workflow_json, locked, parent_id, created_at, updated_at
@@ -220,7 +224,7 @@ export class Database {
     return {
       id: row.id,
       name: row.name,
-      workflow: safeJsonParse<unknown>(row.workflow_json, { version: 1, name: row.name, nodes: [], edges: [] }),
+      workflow: safeJsonParse<Record<string, unknown>>(row.workflow_json, { version: 1, name: row.name, nodes: [], edges: [] }),
       locked: row.locked === 1,
       ...(row.parent_id ? { parentId: row.parent_id } : {}),
       createdAt: row.created_at,
@@ -229,7 +233,7 @@ export class Database {
   }
 
   /** 增量保存单个项目（仅更新单行，避免全量删除重写全部工作流） */
-  saveProject(project: StoredProject, activeId?: string): void {
+  saveProject(project: ProjectRecord, activeId?: string): void {
     this.db.exec('BEGIN')
     try {
       const existing = this.db
@@ -447,6 +451,74 @@ export class Database {
       )
   }
 
+  insertMediaBatch(records: MediaRecord[]): void {
+    if (records.length === 0) return
+    const stmt = this.db.prepare(
+      `INSERT OR REPLACE INTO media_cache
+         (id, kind, filename, mime, size, prompt, model, node_title, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    this.db.exec('BEGIN')
+    try {
+      for (const record of records) {
+        stmt.run(
+          record.id,
+          record.kind,
+          record.filename,
+          record.mime,
+          record.size,
+          record.prompt,
+          record.model,
+          record.nodeTitle,
+          record.createdAt,
+        )
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  listMediaFilenames(): Set<string> {
+    const rows = this.db
+      .prepare(`SELECT DISTINCT filename FROM media_cache`)
+      .all() as Array<{ filename: string }>
+    return new Set(rows.map((r) => r.filename))
+  }
+
+  /** 清理历史 bug 导致的重复 html 缓存记录（同一 filename 仅保留最新一条） */
+  dedupeHtmlMediaCache(): number {
+    const info = this.db
+      .prepare(
+        `DELETE FROM media_cache
+         WHERE kind = 'html'
+           AND rowid NOT IN (
+             SELECT MAX(rowid) FROM media_cache WHERE kind = 'html' GROUP BY filename
+           )`,
+      )
+      .run()
+    return Number(info.changes ?? 0)
+  }
+
+  /** 清理过旧的历史运行记录（保留最近 keep 条，外键级联删除 run_steps） */
+  pruneOldRuns(keep = 100): number {
+    const info = this.db
+      .prepare(
+        `DELETE FROM runs
+         WHERE id NOT IN (
+           SELECT id FROM runs ORDER BY created_at DESC LIMIT ?
+         )`,
+      )
+      .run(keep)
+    return Number(info.changes ?? 0)
+  }
+
+  /** 收缩数据库空闲页并截断 WAL 文件 */
+  compact(): void {
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;')
+  }
+
   listMedia(limit = 300): MediaRecord[] {
     const rows = this.db
       .prepare(
@@ -468,7 +540,7 @@ export class Database {
     }>
     return rows.map((r) => ({
       id: r.id,
-      kind: (r.kind === 'audio' || r.kind === 'video' ? r.kind : 'image') as MediaKind,
+      kind: (r.kind === 'audio' || r.kind === 'video' || r.kind === 'html' ? r.kind : 'image') as MediaKind,
       filename: r.filename,
       mime: r.mime,
       size: Number(r.size),
@@ -502,7 +574,7 @@ export class Database {
     if (!r) return null
     return {
       id: r.id,
-      kind: (r.kind === 'audio' || r.kind === 'video' ? r.kind : 'image') as MediaKind,
+      kind: (r.kind === 'audio' || r.kind === 'video' || r.kind === 'html' ? r.kind : 'image') as MediaKind,
       filename: r.filename,
       mime: r.mime,
       size: Number(r.size),

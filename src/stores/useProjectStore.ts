@@ -498,6 +498,7 @@ export const useProjectStore = defineStore('projects', () => {
     activeId,
     active,
     ready,
+    dbHydrated,
     canvasReloadSeq,
     tabLoading,
     init,

@@ -382,6 +382,10 @@ export async function deleteCachedMedia(db: Database, id: string): Promise<boole
   return true
 }
 
+let lastHtmlSyncDir = ''
+let lastHtmlSyncDirMtime = -1
+let lastHtmlSyncAt = 0
+
 /**
  * Scan the active resources directory for `.html`/`.htm` files not yet indexed
  * in `media_cache` (e.g. HTML reports written by CLI/agent runs) and register them.
@@ -390,7 +394,19 @@ export function syncResourcesHtmlCache(db: Database): void {
   const dir = resolveMediaDir()
   if (!existsSync(dir)) return
   try {
-    const existingNames = new Set(db.listMedia(500).map((m) => m.filename))
+    const now = Date.now()
+    const dirStat = statSync(dir)
+    const dirMtime = Math.round(dirStat.mtimeMs)
+    // 目录未变化且刚扫描过时直接跳过，避免每次列表请求重复扫盘
+    if (dir === lastHtmlSyncDir && dirMtime === lastHtmlSyncDirMtime && now - lastHtmlSyncAt < 30_000) {
+      return
+    }
+    lastHtmlSyncDir = dir
+    lastHtmlSyncDirMtime = dirMtime
+    lastHtmlSyncAt = now
+
+    const existingNames = db.listMediaFilenames()
+    const toInsert: MediaRecord[] = []
     for (const entry of readdirSync(dir)) {
       if (!/\.(?:html|htm)$/i.test(entry)) continue
       if (existingNames.has(entry)) continue
@@ -398,7 +414,7 @@ export function syncResourcesHtmlCache(db: Database): void {
       try {
         const st = statSync(fullPath)
         if (!st.isFile()) continue
-        db.insertMedia({
+        toInsert.push({
           id: `htm-${randomUUID().slice(0, 12)}`,
           kind: 'html',
           filename: entry,
@@ -407,11 +423,14 @@ export function syncResourcesHtmlCache(db: Database): void {
           prompt: fullPath,
           model: 'html',
           nodeTitle: entry.replace(/\.(?:html|htm)$/i, ''),
-          createdAt: Math.round(st.mtimeMs || Date.now()),
+          createdAt: Math.round(st.mtimeMs || now),
         })
       } catch {
         /* ignore unreadable file */
       }
+    }
+    if (toInsert.length > 0) {
+      db.insertMediaBatch(toInsert)
     }
   } catch {
     /* ignore */

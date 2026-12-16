@@ -96,8 +96,22 @@ if (initialSettings?.globalSystemPrompt !== undefined) {
 setMediaCacheBridge(db, `http://${HOST}:${PORT}`, () => {
   emitWorkspace({ type: 'media-updated' } as unknown as WorkspaceEvent)
 })
-// 启动时自动清理过期的运行期临时文件（默认保留 24 小时内 / 最近 20 次运行）
-cleanupExpiredRuns()
+// 启动后延迟执行后台维护（清理过期临时文件、历史重复媒体记录与超量运行日志），不阻塞端口监听与首屏响应
+setTimeout(() => {
+  try {
+    cleanupExpiredRuns()
+    const deduped = db.dedupeHtmlMediaCache()
+    const prunedRuns = db.pruneOldRuns(100)
+    if (deduped > 0 || prunedRuns > 0) {
+      if (deduped > 500 || prunedRuns > 50) {
+        db.compact()
+      }
+      console.log(`[CreateFlow] 启动维护完成：清理重复 HTML 缓存 ${deduped} 条，归档旧运行记录 ${prunedRuns} 条`)
+    }
+  } catch (err) {
+    console.warn('[CreateFlow] 启动维护失败:', err)
+  }
+}, 2500).unref()
 
 const routeHandlers: RouteHandler[] = [
   handleStorageRoutes,
