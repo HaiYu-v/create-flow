@@ -174,27 +174,35 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
     {
       name: 'get_director_state',
       label: '查看编排状态',
-      description: '查看当前「3D 镜头编排」的轨道列表、已有片段（含起始帧与持续帧），以及所有可编排卡片和它们的子动效列表。',
+      description:
+        '查看当前「3D 镜头编排」的画幅/帧率/字幕样式、全部轨道列表（含静音/锁定/片段数）、已有镜头/动效/字幕/音频片段（含起始帧与持续帧），以及所有可编排卡片和它们的子动效树。',
     },
     {
       name: 'manage_director_track',
       label: '管理轨道',
-      description: '新增、重命名、静音或删除轨道（5 种轨道类型：camera 镜头 / effect 动效 / subtitle 字幕 / voice 音效 / bgm 背景音乐）。',
+      description:
+        '管理 5 种轨道（camera 镜头 / effect 动效 / subtitle 字幕 / voice 音效 / bgm 背景音乐）：支持新增(add)、重命名(rename)、静音/隐藏(mute)、锁定/解锁(lock)、调整顺序(reorder)、清空轨道片段(clear)与删除(delete)。',
     },
     {
       name: 'upsert_director_clip',
       label: '新增或更新片段',
-      description: '新增或按 id 更新一条镜头、卡片动效、字幕或音频片段。',
+      description:
+        '新增或按 ID 增量更新一条镜头、卡片动效（立起/进2D/回3D/子动效）、字幕或音频（音效/BGM）片段，自动防同轨重叠。',
     },
     {
       name: 'set_director_timeline',
       label: '批量编排时间轴',
-      description: '一次性全量编排全片镜头、动效与字幕时间轴。',
+      description: '一次性批量编排全片镜头、动效、字幕与音频时间轴，重叠动效自动分配多条动效轨。',
     },
     {
       name: 'delete_director_clip',
       label: '删除片段',
-      description: '按 ID 删除一个镜头、动效、字幕或音频片段。',
+      description: '按 ID 单个或批量删除镜头、动效、字幕或音频片段（已锁定轨道自动保护）。',
+    },
+    {
+      name: 'update_director_settings',
+      label: '更新编排设置',
+      description: '修改全局画幅比例、帧率、地面网格开关、字幕样式，或一键清空所有未锁定轨道的片段。',
     },
   ],
   storyboard: [

@@ -1729,11 +1729,16 @@ export class ReactAgentRunner {
           nt.nodeKind === 'card-list' && nt.agentRelation !== 'parent' && this.ctx.step.type !== 'card-list'
             ? `- **直连只读与增量导出**：你已直接拥有 \`list_cards({ toolName: "${nt.name}" })\`、\`export_cards_images({ toolName: "${nt.name}", cardIds?, chapterId?, force? })\` 与 \`export_cards_videos({ toolName: "${nt.name}", cardIds?, chapterId?, force? })\` 工具，可直接读取该卡片列表最新源码并导出图/视频（按源码内容 hash 自动缓存，未改动卡片秒级复用），质检前直接调用即可，无需发消息让子智能体重新导出。`
             : ''
+        const directorDirectHint =
+          nt.nodeKind === 'director-timeline' && nt.agentRelation !== 'parent' && this.ctx.step.type !== 'director-timeline'
+            ? `- **直连轨道与效果编排**：你已直接拥有 \`get_director_state({ toolName: "${nt.name}" })\`、\`manage_director_track\`、\`upsert_director_clip\`、\`set_director_timeline\`、\`delete_director_clip\` 与 \`update_director_settings\` 工具，可直接管理该节点的 5 类轨道（镜头/动效/字幕/音效/BGM）并编排轨道上的运镜、卡片动效、立起、进出 2D、字幕与音频效果，改动会实时同步到画布预览。`
+            : ''
         lines.push(
           [
             `### ${roleLabel} · ${nt.name}`,
             descBlock,
             cardListDirectHint,
+            directorDirectHint,
             nt.usageNote ? `- **备注**：${nt.usageNote}` : '',
           ]
             .filter(Boolean)
@@ -1767,6 +1772,11 @@ export class ReactAgentRunner {
       if (nt.nodeKind === 'card-list' && this.ctx.step.type !== 'card-list') {
         details.push(
           `- **直连只读与增量导出**：可直接调用 \`list_cards({ toolName: "${nt.name}" })\` 查看最新卡片清单，或调用 \`export_cards_images\` / \`export_cards_videos\` 直接读取最新源码导出图/视频（按源码内容 hash 自动缓存，未改动卡片秒级复用）。`,
+        )
+      }
+      if (nt.nodeKind === 'director-timeline' && this.ctx.step.type !== 'director-timeline') {
+        details.push(
+          `- **直连轨道与效果编排**：可直接调用 \`get_director_state({ toolName: "${nt.name}" })\`、\`manage_director_track\`、\`upsert_director_clip\`、\`set_director_timeline\`、\`delete_director_clip\` 与 \`update_director_settings\` 管理轨道并编排镜头/动效/字幕/音频效果。`,
         )
       }
       if (nt.nodeKind === 'text-to-image') {

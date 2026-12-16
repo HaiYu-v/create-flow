@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import { parseCardListData } from '../../../src/utils/cardListSchema'
+import { extractSchemaCards, parseDirectorTimeline } from '../../../src/utils/directorTimeline'
 import { exportCardsAsImages, exportCardsAsVideos } from '../../runners/cardExportRunner'
+import { registerDirectorTimelineTools } from './directorTimelineTools'
 import { artifactUriFor, extractArtifactId, normalizeArtifactRefsInJson } from '../../storage/artifactStore'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
@@ -1652,4 +1654,50 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     })
   }
 
+  // 4d. Direct track & effect arrangement tools for connected `director-timeline` nodes
+  // (Exposed to parent/peer agents so they can directly manage tracks and arrange camera/effect/subtitle/audio clips.)
+  const directorNodeTools =
+    host.ctx.step.type === 'director-timeline'
+      ? []
+      : host.nodeTools.filter((t) => t.nodeKind === 'director-timeline' && t.agentRelation !== 'parent')
+  if (directorNodeTools.length > 0) {
+    const resolveDirectorNode = (toolName?: string) =>
+      (toolName ? directorNodeTools.find((t) => t.name === toolName || t.nodeId === toolName) : undefined) ??
+      directorNodeTools[0]
+
+    const readCachedSchema = (target: (typeof directorNodeTools)[number]): string => {
+      const rawCached = String(target.step.params?.__cachedInputsJson ?? '').trim()
+      if (!rawCached) return ''
+      try {
+        const parsed = JSON.parse(rawCached) as Record<string, unknown>
+        return typeof parsed.schema === 'string' ? parsed.schema : ''
+      } catch {
+        return ''
+      }
+    }
+
+    registerDirectorTimelineTools(tools, {
+      allowTargetSelection: true,
+      resolveTarget: (toolName) => {
+        const target = resolveDirectorNode(toolName)
+        if (!target) return null
+        return {
+          nodeId: target.nodeId,
+          nodeName: target.name,
+          getTimeline: () => {
+            const raw = String(target.step.params?.timelineJson ?? '')
+            return parseDirectorTimeline(raw)
+          },
+          syncTimeline: (next) => {
+            const serialized = JSON.stringify(next)
+            target.step.params = { ...target.step.params, timelineJson: serialized }
+            host.emitWidgetSync(target.nodeId, 'timelineJson', serialized)
+          },
+          getCards: () => extractSchemaCards(readCachedSchema(target)),
+          getCardPanMap: () => ({}),
+        }
+      },
+      onLog: (msg) => host.pushLog(msg),
+    })
+  }
 }

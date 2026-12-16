@@ -2039,6 +2039,7 @@ watch(
     if (internalSyncing) return
     timeline.value = parseDirectorTimeline(raw)
     ensureWaveformsLoaded()
+    applyFrameToIframe(currentTimeMs.value)
   },
 )
 
