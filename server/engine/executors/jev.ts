@@ -517,7 +517,12 @@ async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | nul
     if (isLikelyVideoRef(localPath)) {
       return await extractVideoPreviewFrame(localPath)
     }
-    if (isLikelyImageRef(localPath) || trimmed.startsWith('/api/media/') || trimmed.includes('/api/local-file')) {
+    if (
+      isLikelyImageRef(localPath) ||
+      trimmed.startsWith('artifact://') ||
+      trimmed.startsWith('/api/media/') ||
+      trimmed.includes('/api/local-file')
+    ) {
       if (stat.size > MAX_MEDIA_BYTES) {
         throw new Error(`图片文件过大（${Math.round(stat.size / 1024 / 1024)}MB > 15MB）：${localPath}`)
       }
@@ -573,6 +578,7 @@ function collectMediaRefsFromPayload(
     if (
       isLikelyImageRef(s) ||
       isLikelyVideoRef(s) ||
+      s.startsWith('artifact://') ||
       s.startsWith('/api/media/') ||
       s.includes('/api/local-file?path=') ||
       /^file:\/\//i.test(s) ||
@@ -1294,7 +1300,7 @@ export function extractJevMatchKeys(item: unknown, extraMediaRefs?: string[]): s
   }
   if (typeof item === 'string') {
     addMedia(item)
-    const fileMatches = item.match(/(?:[A-Za-z]:[\\/][^\s"'`<>|]+|https?:\/\/[^\s"'`<>|]+|\/api\/[^\s"'`<>|]+)/g)
+    const fileMatches = item.match(/(?:artifact:\/\/[^\s"'`<>|]+|[A-Za-z]:[\\/][^\s"'`<>|]+|https?:\/\/[^\s"'`<>|]+|\/api\/[^\s"'`<>|]+)/g)
     if (fileMatches) {
       for (const m of fileMatches) addMedia(m)
     }
@@ -1311,6 +1317,7 @@ export function extractJevMatchKeys(item: unknown, extraMediaRefs?: string[]): s
           DEFAULT_MEDIA_KEYS.some((mk) => mk.toLowerCase() === lowerK) ||
           isLikelyImageRef(trimmed) ||
           isLikelyVideoRef(trimmed) ||
+          /^artifact:\/\//i.test(trimmed) ||
           /^https?:\/\//i.test(trimmed) ||
           /^[A-Za-z]:[\\/]/.test(trimmed)
         ) {

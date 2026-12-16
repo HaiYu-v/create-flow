@@ -141,6 +141,45 @@ export function normalizeArtifactRefsInJson<T>(value: T): T {
   return value
 }
 
+const ARTIFACT_URI_RE = /artifact:\/\/([^/?#\s"'`<>\]\)]+)/gi
+
+/**
+ * 外部工具隔离层：将 `artifact://<id>` 具象化为真实存在的本机磁盘绝对路径
+ * （供 Python 脚本、FFmpeg、CLI 等不认识 `artifact://` 协议的外部进程直接读取）。
+ */
+export function materializeArtifactRefsForExternal<T>(value: T): T {
+  if (typeof value === 'string') {
+    if (!value.includes('artifact://')) return value
+    const trimmed = value.trim()
+    if (/^artifact:\/\/[^/?#\s"'`<>\]\)]+$/i.test(trimmed)) {
+      const localPath = resolveArtifactPath(trimmed)
+      if (localPath) return localPath as T
+      const id = extractArtifactId(trimmed)
+      return (id ? mediaUrlFor(id) : value) as T
+    }
+    return value.replace(ARTIFACT_URI_RE, (full, rawId: string) => {
+      const localPath = resolveArtifactPath(full)
+      if (localPath) return localPath
+      try {
+        return mediaUrlFor(decodeURIComponent(rawId))
+      } catch {
+        return full
+      }
+    }) as T
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => materializeArtifactRefsForExternal(item)) as T
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = materializeArtifactRefsForExternal(v)
+    }
+    return out as T
+  }
+  return value
+}
+
 export function extractArtifactId(raw: string): string | null {
   const trimmed = String(raw ?? '').trim().replace(/^["'`]+|["'`]+$/g, '')
   if (!trimmed) return null

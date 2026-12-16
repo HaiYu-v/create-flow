@@ -1,5 +1,6 @@
 import { extractStrictJson, parseBoundAgentTools } from '../../agent/index'
 import { runPythonScript } from '../../runners/pythonScriptRunner'
+import { materializeArtifactRefsForExternal, resolveArtifactPath } from '../../storage/artifactStore'
 import {
   collectStepMultimodalInputs,
   paramStr,
@@ -171,6 +172,17 @@ function detectMediaType(url: string): 'image' | 'video' | 'audio' | 'text' {
   if (s.startsWith('data:image/') || IMAGE_EXT_RE.test(s)) return 'image'
   if (s.startsWith('data:video/') || VIDEO_EXT_RE.test(s)) return 'video'
   if (s.startsWith('data:audio/') || AUDIO_EXT_RE.test(s)) return 'audio'
+  if (/(?:^artifact:\/\/|\/api\/media\/)(img|ima)-/i.test(s)) return 'image'
+  if (/(?:^artifact:\/\/|\/api\/media\/)(vid|video)-/i.test(s)) return 'video'
+  if (/(?:^artifact:\/\/|\/api\/media\/)(aud|audio)-/i.test(s)) return 'audio'
+  if (/^artifact:\/\//i.test(s) || /\/api\/media\//i.test(s)) {
+    const localPath = resolveArtifactPath(s)
+    if (localPath) {
+      if (IMAGE_EXT_RE.test(localPath)) return 'image'
+      if (VIDEO_EXT_RE.test(localPath)) return 'video'
+      if (AUDIO_EXT_RE.test(localPath)) return 'audio'
+    }
+  }
   if (/^\/api\/media\/file\?/i.test(s)) {
     const decoded = decodeURIComponent(s)
     if (IMAGE_EXT_RE.test(decoded)) return 'image'
@@ -558,9 +570,11 @@ async function runPythonLeavesBatch(
     throw new Error(`Python 评分项「${batchLabel}」脚本代码为空`)
   }
   const leafById = new Map(leaves.map((l) => [l.criterion.id, l]))
+  // 外部 Python 脚本不认识 artifact:// 逻辑句柄，传入前统一转为真实本地文件路径
+  const externalItems = materializeArtifactRefsForExternal(items)
   const stdinPayload = JSON.stringify({
-    batch: items.length > 1,
-    items,
+    batch: externalItems.length > 1,
+    items: externalItems,
     criteria: leaves.map((l) => ({
       id: l.criterion.id,
       label: l.criterion.label,

@@ -878,6 +878,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
       const s = raw.trim()
       if (!s) return ''
       if (
+        s.startsWith('artifact://') ||
         s.startsWith('/api/media/') ||
         s.startsWith('http://') ||
         s.startsWith('https://') ||

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import { materializeArtifactRefsForExternal } from '../storage/artifactStore'
 import { basename, dirname, join, resolve } from 'node:path'
 
 export interface PythonRunResult {
@@ -292,7 +293,8 @@ async function spawnPythonFile(
   filePath: string,
   opts: { stdin?: string; args?: string[]; timeoutMs?: number; cwd?: string } = {},
 ): Promise<PythonRunResult> {
-  return await spawnPythonArgs([filePath, ...(opts.args ?? [])], {
+  const safeArgs = opts.args ? materializeArtifactRefsForExternal(opts.args) : []
+  return await spawnPythonArgs([filePath, ...safeArgs], {
     stdin: opts.stdin,
     timeoutMs: opts.timeoutMs,
     cwd: opts.cwd || dirname(filePath),
@@ -317,9 +319,11 @@ export async function runPythonScript(
     cwdToUse = process.cwd()
   }
 
+  const safeArgs = opts.args ? materializeArtifactRefsForExternal(opts.args) : []
+
   // 短/中等长度代码直接 `python -c` 执行，零落盘
   if (code.length <= 20_000 && !code.includes('\0')) {
-    return await spawnPythonArgs(['-c', code, ...(opts.args ?? [])], {
+    return await spawnPythonArgs(['-c', code, ...safeArgs], {
       stdin: opts.stdin,
       timeoutMs: opts.timeoutMs,
       cwd: cwdToUse,
