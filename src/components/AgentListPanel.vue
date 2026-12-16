@@ -10,10 +10,10 @@ const graph = useGraphStore()
 
 const agentNodes = computed(() =>
   graph.nodes
-    .filter((node) => NODE_DEFS[node.data.kind]?.isAgentBased === true)
+    .filter((node) => NODE_DEFS[node.data?.kind]?.isAgentBased === true)
     .map((node) => {
       const def = NODE_DEFS[node.data.kind]!
-      const category = CATEGORY_META[def.category]
+      const category = CATEGORY_META[def.category] ?? CATEGORY_META.generate
       return {
         id: node.id,
         title: node.data.title,
@@ -26,6 +26,14 @@ const agentNodes = computed(() =>
 
 // 展开状态集合
 const expandedIds = reactive<Record<string, boolean>>({})
+
+// 名称编辑草稿（与画布节点名称双向同步）
+const nameDrafts = reactive<Record<string, string>>({})
+
+// 身份和职责：Markdown 预览，双击当前鼠标所在行进入编辑，失焦保存
+const editingDescId = ref<string | null>(null)
+const descDraft = ref('')
+const descEditorRefs = new Map<string, unknown>()
 
 const allExpanded = computed(
   () => agentNodes.value.length > 0 && agentNodes.value.every((item) => expandedIds[item.id]),
@@ -51,9 +59,6 @@ function toggleExpand(id: string) {
     expandedIds[id] = true
   }
 }
-
-// 名称编辑草稿（与画布节点名称双向同步）
-const nameDrafts = reactive<Record<string, string>>({})
 
 watch(
   agentNodes,
@@ -97,11 +102,6 @@ function commitName(id: string) {
     nameDrafts[id] = target.data.title
   }
 }
-
-// 身份和职责：Markdown 预览，双击当前鼠标所在行进入编辑，失焦保存
-const editingDescId = ref<string | null>(null)
-const descDraft = ref('')
-const descEditorRefs = new Map<string, unknown>()
 
 function setDescEditorRef(id: string, el: unknown) {
   if (el) descEditorRefs.set(id, el)
