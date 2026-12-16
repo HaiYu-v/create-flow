@@ -11,6 +11,13 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
   const loading = ref(false)
   const savingKind = ref<string | null>(null)
 
+  /* ---- 节点库 Tab 持久化 UI 状态（切换 Tab / 视图不重置） ---- */
+  const selectedTreeId = ref<string>('__all__')
+  const expandedTreeIds = ref<Set<string>>(new Set(['group-agent', 'agent-core']))
+  const searchKeyword = ref('')
+  const onlyCustomized = ref(false)
+  const drafts = ref<Record<string, string>>({})
+
   function getDefaultPrompt(kind: NodeKind): string {
     if (Object.prototype.hasOwnProperty.call(defaults.value, kind)) {
       return defaults.value[kind] ?? ''
@@ -121,6 +128,11 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
     loaded,
     loading,
     savingKind,
+    selectedTreeId,
+    expandedTreeIds,
+    searchKeyword,
+    onlyCustomized,
+    drafts,
     getDefaultPrompt,
     getEffectivePrompt,
     isCustomized,

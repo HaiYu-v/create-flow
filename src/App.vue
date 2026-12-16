@@ -128,6 +128,9 @@ const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
 const activeView = ref<'canvas' | 'skills'>('canvas')
+const hasNodeLibraryTab = computed(() =>
+  tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY),
+)
 const isNodeLibraryTabActive = computed(
   () => activeView.value === 'canvas' && tabs.activeKey === NODE_LIBRARY_TAB_KEY,
 )
@@ -527,10 +530,10 @@ const antdTheme = computed(() => {
             <ActionBar v-if="!isNodeLibraryTabActive" @open-json="jsonOpen = true" />
           </div>
 
-          <!-- 节点库标签页内容 -->
-          <NodeLibraryView v-if="isNodeLibraryTabActive" />
+          <!-- 节点库标签页内容（保活，切换标签不重置状态与滚动位置） -->
+          <NodeLibraryView v-if="hasNodeLibraryTab" v-show="isNodeLibraryTabActive" />
 
-          <template v-else>
+          <div v-show="!isNodeLibraryTabActive" class="flex min-h-0 flex-1 flex-col">
           <div class="flex min-h-0 flex-1">
             <!-- 画布主容器 -->
             <main
@@ -807,7 +810,7 @@ const antdTheme = computed(() => {
 
           <LogDrawer v-if="task.logOpen" />
           <StatusBar />
-          </template>
+          </div>
         </div>
 
         <!-- 全局弹窗与浮层 -->

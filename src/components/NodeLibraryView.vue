@@ -56,17 +56,40 @@ function onSplitMouseDown(e: MouseEvent) {
   window.addEventListener('mouseup', onUp)
 }
 
-/* ---- 左侧菜单树（与工作台右键菜单同源） ---- */
+/* ---- 左侧菜单树（与工作台右键菜单同源，状态持久化在 store 中） ---- */
 const menuTree = computed<NodeMenuTreeItem[]>(() => buildNodeMenuTree())
 const allKinds = computed<NodeKind[]>(() => collectKindsFromTree(menuTree.value))
 
-const selectedId = ref<string>('__all__')
-const expandedIds = ref<Set<string>>(new Set(['group-agent', 'agent-core']))
-const keyword = ref('')
-const onlyCustomized = ref(false)
-
-/** 草稿编辑表：按 NodeKind 保存未落盘的编辑内容 */
-const drafts = ref<Record<string, string>>({})
+const selectedId = computed({
+  get: () => nodePrompts.selectedTreeId,
+  set: (v: string) => {
+    nodePrompts.selectedTreeId = v
+  },
+})
+const expandedIds = computed({
+  get: () => nodePrompts.expandedTreeIds,
+  set: (v: Set<string>) => {
+    nodePrompts.expandedTreeIds = v
+  },
+})
+const keyword = computed({
+  get: () => nodePrompts.searchKeyword,
+  set: (v: string) => {
+    nodePrompts.searchKeyword = v
+  },
+})
+const onlyCustomized = computed({
+  get: () => nodePrompts.onlyCustomized,
+  set: (v: boolean) => {
+    nodePrompts.onlyCustomized = v
+  },
+})
+const drafts = computed({
+  get: () => nodePrompts.drafts,
+  set: (v: Record<string, string>) => {
+    nodePrompts.drafts = v
+  },
+})
 
 const customizedKinds = computed<Set<string>>(() => {
   const set = new Set<string>()

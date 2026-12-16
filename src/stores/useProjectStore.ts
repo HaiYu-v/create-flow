@@ -10,7 +10,7 @@ import {
 import { bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { useTabsStore } from '@/stores/useTabsStore'
+import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import type { SerializedWorkflow } from '@/types/workflow'
 
 const STORAGE_KEY = 'createflow.projects.v1'
@@ -174,8 +174,14 @@ export const useProjectStore = defineStore('projects', () => {
             }
           }
           const tabs = useTabsStore()
+          const hadNodeLib = tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY)
+          const wasNodeLibActive = tabs.activeKey === NODE_LIBRARY_TAB_KEY
           tabs.reset()
           tabs.open(current.id, current.name)
+          if (hadNodeLib) {
+            tabs.openNodeLibrary()
+            if (!wasNodeLibActive) tabs.activate(current.id)
+          }
         }
         clearLegacyLocalStorage()
       } finally {
