@@ -54,7 +54,7 @@ import { useNodePromptStore } from '@/stores/useNodePromptStore'
 import { usePluginStore } from '@/stores/usePluginStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { useTabsStore } from '@/stores/useTabsStore'
+import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import { pingServer, subscribeWorkspaceEvents } from '@/services/workflowApi'
 import { computeLayout } from '@/utils/autoLayout'
 import type { NodeKind } from '@/types/graph'
@@ -127,7 +127,15 @@ const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
-const activeView = ref<'canvas' | 'skills' | 'nodes'>('canvas')
+const activeView = ref<'canvas' | 'skills'>('canvas')
+const isNodeLibraryTabActive = computed(
+  () => activeView.value === 'canvas' && tabs.activeKey === NODE_LIBRARY_TAB_KEY,
+)
+
+function openNodeLibraryTab() {
+  activeView.value = 'canvas'
+  tabs.openNodeLibrary()
+}
 /** 首运行：没确认过版本须知就先弹 */
 const welcomeOpen = ref(
   (() => {
@@ -308,6 +316,9 @@ useCanvasShortcuts({
 function addNodeAtCenter(kind: NodeKind) {
   if (!NODE_DEFS[kind]) return
   if (activeView.value !== 'canvas') activeView.value = 'canvas'
+  if (isNodeLibraryTabActive.value && projects.activeId) {
+    tabs.activate(projects.activeId)
+  }
   const rect = canvas.value?.getBoundingClientRect()
   const pos = projectPoint(
     (rect?.left ?? 0) + (rect?.width ?? 800) / 2,
@@ -503,21 +514,23 @@ const antdTheme = computed(() => {
           @toggle="settings.toggleCollapsed()"
           @open-settings="settingsOpen = true"
           @select-view="activeView = $event"
+          @open-nodes-tab="openNodeLibraryTab"
         />
 
         <!-- 技能库独立视图 -->
         <SkillLibraryView v-if="activeView === 'skills'" />
 
-        <!-- 节点库独立视图 -->
-        <NodeLibraryView v-else-if="activeView === 'nodes'" />
-
-        <!-- 主工作区：顶部标签栏 + 画布 + 属性检查器 -->
+        <!-- 主工作区：顶部标签栏 + 画布/节点库 + 属性检查器 -->
         <div v-else class="flex min-w-0 flex-1 flex-col">
           <div class="flex h-11 shrink-0 items-center bg-ui-900 pr-2">
             <TabStrip />
-            <ActionBar @open-json="jsonOpen = true" />
+            <ActionBar v-if="!isNodeLibraryTabActive" @open-json="jsonOpen = true" />
           </div>
 
+          <!-- 节点库标签页内容 -->
+          <NodeLibraryView v-if="isNodeLibraryTabActive" />
+
+          <template v-else>
           <div class="flex min-h-0 flex-1">
             <!-- 画布主容器 -->
             <main
@@ -794,6 +807,7 @@ const antdTheme = computed(() => {
 
           <LogDrawer v-if="task.logOpen" />
           <StatusBar />
+          </template>
         </div>
 
         <!-- 全局弹窗与浮层 -->

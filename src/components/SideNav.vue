@@ -26,25 +26,42 @@ import ContextMenu from '@/components/ContextMenu.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
 const props = withDefaults(
-  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' | 'nodes' }>(),
+  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' }>(),
   { collapsed: false, activeView: 'canvas' },
 )
 
 const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'open-settings'): void
-  (event: 'select-view', view: 'canvas' | 'skills' | 'nodes'): void
+  (event: 'select-view', view: 'canvas' | 'skills'): void
+  (event: 'open-nodes-tab'): void
 }>()
 
 const projects = useProjectStore()
 const settings = useSettingsStore()
+const tabs = useTabsStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
+
+function isMenuActive(key: string): boolean {
+  if (key === 'skills') return props.activeView === 'skills'
+  if (key === 'nodes') return props.activeView === 'canvas' && tabs.activeKey === NODE_LIBRARY_TAB_KEY
+  return false
+}
+
+function onMenuClick(key: string) {
+  if (key === 'skills') {
+    emit('select-view', 'skills')
+  } else if (key === 'nodes') {
+    emit('open-nodes-tab')
+  }
+}
 
 const menu = ref<{ x: number; y: number; id: string } | null>(null)
 const collapsedParents = ref<Record<string, boolean>>({})
@@ -170,6 +187,14 @@ function createProject() {
 
 function openProject(id: string) {
   if (editingId.value === id) return
+  const target = projects.projects.find((item) => item.id === id)
+  if (tabs.activeKey === NODE_LIBRARY_TAB_KEY && target) {
+    tabs.open(target.id, target.name)
+    if (projects.activeId !== id) {
+      projects.select(id)
+    }
+    return
+  }
   const hasChildren = projects.dataflowsOf(id).length > 0
   if (hasChildren) {
     if (projects.activeId === id) {
@@ -366,19 +391,19 @@ function toggleTheme() {
           props.collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
           item.disabled
             ? 'cursor-not-allowed text-ui-300 opacity-45'
-            : props.activeView === item.key
+            : isMenuActive(item.key)
               ? 'bg-[var(--overlay-hover)] text-ui-100'
               : 'text-ui-300 hover:bg-[var(--overlay-soft)] hover:text-ui-100',
         ]"
         :disabled="item.disabled"
         :title="props.collapsed ? item.title : item.disabled ? '暂未实现' : item.title"
-        @click="!item.disabled && (item.key === 'skills' || item.key === 'nodes') && emit('select-view', item.key)"
+        @click="!item.disabled && onMenuClick(item.key)"
       >
         <component
           :is="item.icon"
           :size="14"
           class="shrink-0"
-          :class="!item.disabled && props.activeView === item.key ? 'text-accent-hi' : ''"
+          :class="!item.disabled && isMenuActive(item.key) ? 'text-accent-hi' : ''"
         />
         <template v-if="!props.collapsed">
           <span class="flex-1 truncate text-left">{{ item.title }}</span>

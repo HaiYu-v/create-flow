@@ -1,11 +1,16 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { ref } from 'vue'
 
-/** One tab = one open pipeline. Locked tabs survive "close all" and cannot be dragged. */
+export const NODE_LIBRARY_TAB_KEY = '__node_library__'
+
+export type WorkbenchTabKind = 'workflow' | 'nodes'
+
+/** One tab = one open pipeline or tool view (e.g. Node Library). Locked tabs survive "close all" and cannot be dragged. */
 export interface WorkbenchTab {
   key: string
   title: string
   locked: boolean
+  kind?: WorkbenchTabKind
 }
 
 /**
@@ -17,15 +22,26 @@ export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<WorkbenchTab[]>([])
   const activeKey = ref('')
 
-  function open(key: string, title: string) {
+  function open(key: string, title: string, kind: WorkbenchTabKind = 'workflow') {
     const existing = tabs.value.find((tab) => tab.key === key)
     if (existing) {
       existing.title = title
+      existing.kind = kind
       activeKey.value = key
       return
     }
-    tabs.value = [...tabs.value, { key, title, locked: false }]
+    tabs.value = [...tabs.value, { key, title, locked: false, kind }]
     activeKey.value = key
+  }
+
+  function openNodeLibrary() {
+    open(NODE_LIBRARY_TAB_KEY, '节点库', 'nodes')
+  }
+
+  function activate(key: string) {
+    if (tabs.value.some((tab) => tab.key === key)) {
+      activeKey.value = key
+    }
   }
 
   function rename(key: string, title: string) {
@@ -93,7 +109,21 @@ export const useTabsStore = defineStore('tabs', () => {
     activeKey.value = ''
   }
 
-  return { tabs, activeKey, open, rename, close, closeOthers, closeRight, closeAll, toggleLock, move, reset }
+  return {
+    tabs,
+    activeKey,
+    open,
+    openNodeLibrary,
+    activate,
+    rename,
+    close,
+    closeOthers,
+    closeRight,
+    closeAll,
+    toggleLock,
+    move,
+    reset,
+  }
 })
 
 if (import.meta.hot) {

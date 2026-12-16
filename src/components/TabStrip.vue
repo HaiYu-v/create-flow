@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Sortable from 'sortablejs'
-import { Lock, Workflow, X } from '@lucide/vue'
+import { Boxes, Lock, Workflow, X } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useProjectStore } from '@/stores/useProjectStore'
-import { useTabsStore } from '@/stores/useTabsStore'
+import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 import type { WorkbenchTab } from '@/stores/useTabsStore'
@@ -22,9 +22,14 @@ let unlockAxis: (() => void) | null = null
 
 const menuItems = computed<MenuItem[]>(() => {
   const target = menu.value ? tabs.tabs.find((tab) => tab.key === menu.value!.key) : null
+  const isSpecial = target?.kind === 'nodes' || target?.key === NODE_LIBRARY_TAB_KEY
   return [
-    { id: 'rename', label: '重命名' },
-    { id: 'sep-a', separator: true },
+    ...(!isSpecial
+      ? [
+          { id: 'rename', label: '重命名' },
+          { id: 'sep-a', separator: true },
+        ]
+      : []),
     { id: 'others', label: '关闭其他' },
     { id: 'right', label: '关闭右侧' },
     { id: 'all', label: '全部关闭' },
@@ -33,14 +38,32 @@ const menuItems = computed<MenuItem[]>(() => {
   ]
 })
 
+function isSpecialTab(key: string): boolean {
+  const tab = tabs.tabs.find((item) => item.key === key)
+  return tab?.kind === 'nodes' || key === NODE_LIBRARY_TAB_KEY
+}
+
 function activate(key: string) {
-  if (projects.activeId === key) return
-  projects.select(key)
+  if (isSpecialTab(key)) {
+    tabs.activate(key)
+    return
+  }
+  tabs.activate(key)
+  if (projects.activeId !== key) {
+    projects.select(key)
+  }
 }
 
 function syncAfter(next: string) {
-  if (next) projects.select(next)
-  else projects.deactivate()
+  if (!next) {
+    projects.deactivate()
+    return
+  }
+  if (isSpecialTab(next)) {
+    tabs.activate(next)
+    return
+  }
+  projects.select(next)
 }
 
 function closeTab(key: string) {
@@ -50,6 +73,7 @@ function closeTab(key: string) {
 }
 
 async function startRename(tab: WorkbenchTab) {
+  if (tab.kind === 'nodes' || tab.key === NODE_LIBRARY_TAB_KEY) return
   renamingKey.value = tab.key
   renameValue.value = tab.title
   await nextTick()
@@ -166,7 +190,13 @@ onBeforeUnmount(() => {
       @contextmenu="onTabMenu($event, tab.key)"
     >
       <span class="flex size-3.5 shrink-0 items-center justify-center">
+        <Boxes
+          v-if="tab.kind === 'nodes' || tab.key === NODE_LIBRARY_TAB_KEY"
+          :size="11"
+          :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
+        />
         <Workflow
+          v-else
           :size="11"
           :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
         />
