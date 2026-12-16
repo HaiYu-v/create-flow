@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from './piRuntime'
-import { getEffectiveNodeBuiltinPrompt } from '../storage/nodePrompts'
 import { ReactAgentRunner } from './ReactAgentRunner'
 import type { ReactAgentContext, ReactSubStepResult } from './types'
 
@@ -172,12 +171,17 @@ export class StoryboardReactAgent extends ReactAgentRunner {
     const memoryBlock = this.buildMemoryContextBlock()
     const { script, sys } = this.sbOpts
     return [
-      getEffectiveNodeBuiltinPrompt('storyboard').trim(),
+      '你是一名基于 ReAct 架构的专业影视分镜导演。你的任务是根据用户文案与提示词要求，逐镜拆解并完善分镜列表（若连入了记忆、知识库、API 等工具，也可在拆解前先查询参考资料）。',
       profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的可用工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
       sys ? `\n【统一分镜提示词与属性要求】\n${sys}` : '',
       `\n【原始文案】\n${script}`,
+      '\n工作流程（ReAct）：',
+      '1. 完整覆盖文案中的所有章节、段落、情节或要点，严禁删减或压缩镜头数量，顺序与文案完全一致。',
+      '2. 每个分镜聚焦一个清晰可拍的具体画面；desc 用 50-100 字中文画面描述（直接用于生图）。',
+      '3. 根据提示词要求在 attrs 中生成结构化额外属性（例如 字幕/旁白、景别、运镜、时长、色调 等；若提示词指定了属性键名，必须严格按指定键名生成）。',
+      '4. 调用 set_shots 一次性写入所有分镜（已锁定文案的行会自动保留），必要时用 update_shot 微调；确认无误后调用 finish 结束。',
       this.egoSkillGuideBlock,
     ]
       .filter(Boolean)

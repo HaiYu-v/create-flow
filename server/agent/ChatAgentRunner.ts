@@ -14,7 +14,6 @@ import {
   type MotionCanvasSceneInput,
 } from '../runners/motionCanvasRunner'
 import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
-import { getEffectiveNodeBuiltinPrompt } from '../storage/nodePrompts'
 import {
   buildPiSystemPrompt,
   piCompleteText,
@@ -3192,7 +3191,12 @@ export default makeScene2D(function* (view) {
     const csbBlock = csb
       ? `<canvas_storyboard>\n${[
           `- 当前挂载在「分镜-canvas」节点（画布 ${csb.width}×${csb.height} @ ${csb.fps}fps，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
-          getEffectiveNodeBuiltinPrompt('canvas-storyboard').trim(),
+          '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
+          '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
+          '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
+          '- 可调用 `get_canvas_shots`（概要）/ `grep_canvas_shots`（跨帧搜索）/ `read_canvas_shot_code`（按行读取）查看分镜；修改已有代码时**优先用 `patch_canvas_shot_code`（单帧局部替换，支持原文或行号）或 `batch_patch_canvas_shots`（多帧批量替换）以大幅节省 token**，仅在新建或整帧重写时才调用 `set_canvas_shots` / `add_canvas_shot` / `update_canvas_shot`；可调用 `delete_canvas_shot` 删除分镜；可调用 `set_canvas_bgm` 挂载背景音乐（BGM）、调用 `generate_canvas_shot_sfx` 本地生成各分镜转场/强调音效；若已连入「生成语音」工具，可调用 `generate_canvas_shot_audio` 按字幕行逐条合成配音；若已连入「Git 版本管理」工具，可调用 `git_commit_canvas` / `git_log_canvas` / `git_restore_canvas` 进行版本提交、查看历史与回滚；可调用 `export_canvas_shot_video` 将指定单个分镜的预览渲染并导出为 MP4 视频（用于视觉质检或抽帧检查）。',
+          '- **先规划、按需生成画面代码**：如果用户只是让你拆解/规划分镜表（没有明确要求立刻生成动画或画面代码），调用 `set_canvas_shots` / `add_canvas_shot` 时只需填写 `name`、`shotType`、`subtitle`、`desc`、`durationSec`，**不要擅自生成动画 `code`**（留空即可）；等用户确认分镜或明确要求生成画面/动画时再补充 `code`。',
+          '- 编写规范：每个 `canvas` 分镜的画面 `code` 必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d`（含 `Gradient` 等）、`@motion-canvas/core` 与 `@createflow/timeline` 导入，画布中心为 `(0, 0)`；单轴缩放请用 `node().scale.x(...)` / `node().scale.y(...)`（不要用 `scaleX`/`scaleY`）；`useTime()` 返回 `number` 而不是信号函数，若需在属性回调里响应式读取当前时间请写 `const time = () => useTime()` 或直接调用 `useTime()`。',
           csb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${csb.prompt.trim()}` : '',
           csb.script?.trim() ? `### 已连入的原始文案\n\n${csb.script.trim()}` : '',
         ]
@@ -3205,7 +3209,11 @@ export default makeScene2D(function* (view) {
       (this.ctx.step.type === 'prompt-tuner' ? { targets: [], versions: {} } : undefined)
     const tunerBlock = tm
       ? `<prompt_tuner>\n${[
-          getEffectiveNodeBuiltinPrompt('prompt-tuner').trim(),
+          '你当前是「提示词调优」智能体：根据用户要求，查看并修改已连入的子智能体的内置记忆，不执行子智能体本身的业务任务。',
+          '1. 先调用 `list_child_prompts` 查看子智能体，再用 `get_child_prompt` 查看某个子智能体的提示词全文；',
+          '2. 【版本约束】子智能体没有任何版本时，必须先用 `commit_child_prompt_version` 为当前内置记忆提交基线版本，再修改；每次修改完成后必须再提交一个新版本，description 一句话说明改了什么；回退上一版直接用 `rollback_child_prompt`，回退指定版本用 `list_child_prompt_versions` + `restore_child_prompt_version`；',
+          '3. 按用户意图修改：整体重写用 `overwrite_child_prompt`（覆盖），补充约束用 `append_child_prompt`（追加），局部改字用 `replace_child_prompt`（替换），务必保留原有有效约束；',
+          '4. 修改后简要告知用户改了哪个子智能体、改了什么。',
           tm.targets.length === 0 ? '当前没有连入任何子智能体，请提示用户先把子智能体连到本组件的「工具」口。' : '',
         ]
           .filter(Boolean)
@@ -3214,7 +3222,7 @@ export default makeScene2D(function* (view) {
     const gm = this.chatOpts.goalMode
     const goalBlock = gm
       ? `<goal_supervisor>\n${[
-          getEffectiveNodeBuiltinPrompt('goal-agent').trim(),
+          '你当前是「目标监督」智能体（纯监工角色）。你**不做任何安排、拆解、决策或计划**，不擅自修改或补充计划内容，只负责如实传达与情况汇报。',
           gm.goalText?.trim() ? `### 当前目标 / 计划原文\n${gm.goalText.trim()}` : '### 当前目标 / 计划原文\n（用户尚未在目标框填写固定目标，请以用户最新对话原文为准）',
           `### 当前会话父子任务树快照\n${formatCompactGoalTree(180, String(this.ctx.step.params?.__goalSessionId ?? this.ctx.step.params?.__activeSessionId ?? '').trim() || undefined)}`,
           `### 当前画布实时正在运行的节点（不含监工自身）\n${
@@ -3225,6 +3233,11 @@ export default makeScene2D(function* (view) {
           gm.canvasNodes.length > 0
             ? `### 当前画布节点概览\n${gm.canvasNodes.map((n) => `- 「${n.title}」(${n.kind}, 状态:${n.state})${n.summary ? ` — ${n.summary}` : ''}`).join('\n')}`
             : '',
+          '### 监工职责（严格遵守，不得越权）',
+          '1. **首次派发只原样发计划内容**：当计划表为空时，把上述计划原文**一字不改**地通过 `call_node_tool` 的 `inputs` 传给对应子智能体（严禁空传 `inputs`，严禁改写或拆解计划）。',
+          '2. **后续巡检只发计划表中的未完成项**：计划表已有记录后，**不要重发原计划，不要发空催促**；仅当计划表存在失败、被打断或无回复的任务时，把计划表里这些未正常完成的任务情况告知对应子智能体并要求重新触发。',
+          '3. **禁止无故重复派发**：若计划表任务都在进行中，或全部任务已正常完成且有回复，**严禁**再向子智能体发消息。',
+          '4. **收尾与暂停**：全部任务正常完成且达成目标时，立即调用 `finish_goal({ summary })` 停止监工；若持续阻塞需人工介入，调用 `pause_goal({ reason })` 暂停监工并告知用户。',
         ]
           .filter(Boolean)
           .join('\n\n')}\n</goal_supervisor>`
@@ -3235,7 +3248,10 @@ export default makeScene2D(function* (view) {
       cl && this.workingCardList
         ? `<card_list_workbench>\n${[
             `- 当前挂载在「卡片列表」节点（当前共 **${this.workingCardList.chapters.length}** 个章节、**${this.workingCardList.cards.length}** 张卡片），输出将直连「3D 信息图工作台」。`,
-            getEffectiveNodeBuiltinPrompt('card-list').trim(),
+            '- 你可以通过 `set_chapters` 规划章节，通过 `upsert_card` 逐张新增或修改卡片，通过 `delete_card` 删除卡片，通过 `list_cards` 查看现状，通过 `get_card_code` 查看卡片带行号源码，通过 `annotate_card_animations` 在源码中标注动效位置、层级与时间；还可以调用 `export_cards_images` 批量导出多张卡片的静态预览图（PNG），或调用 `export_cards_videos` 批量导出多张卡片的预览视频（MP4）用于画面检查与质检。',
+            '- **两种卡片规范**：\n  1. **网页卡（`kind: "web"`）**：用 **Motion Canvas 2D** 编写（1280×720 画布，16:9 比例，必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d` 和 `@motion-canvas/core` 导入；画布中心为 `(0, 0)`，**默认背景色与盒子背景色一致（`#FFFFFF`）**，`darkFrame` 默认 `false`；适合流程图、数据演进、代码动效、图文动画；动效结尾请 `yield* waitFor(1.5)` 留出观看停顿）。\n  2. **3D 卡（`kind: "3d"`）**：用 **Three.js** 编写（填 `threeCode` 字段，**不要写 import 语句**）：\n     - **严格坐标系约定（以 2D 画板为 XY 平面，+Z 为高度轴）**：`x` 为画板左右，`y` 为画板上下，`z = 0` 紧贴画板表面，**`z > 0` 为垂直画板平面向上拔地而起的高度**（1 unit ≈ 100px，主体建议放在 `x ∈ [-2.2, 2.2]`、`y ∈ [-1.1, 1.1]`、`z ∈ [0, 2.4]`）。\n     - **禁止绘制地基或底色底板**：3D 卡**不需要地基、大底座或底色背景板**，背景保持透明与盒子融为一体，所有 3D 立体物体直接落在 `z = 0` 画板平面上（如需辅助对齐，最多用极细虚线网格，绝不铺实心底色板）。\n     - 运行环境已自动注入 `THREE`、`scene`、`camera`、`width`、`height` 与三点摄影棚灯光，且相机焦距与画板透视（`1450px`）精确匹配并自动随画板倾角 `tiltX` 俯仰，**不要手动改动相机或让主体乱转**。\n     - 用 `ExtrudeGeometry` 可直接沿 `+Z` 轴挤出带圆角倒角的柱体/建筑/分层板（无需 `rotateX`）；用 `PlaneGeometry` 放在 `z = height` 可直接贴顶面数值/标签；需要动画时在末尾 `return (t, dt) => { ... }`。',
+            '- **卡片版式（无上区）**：卡片为 16:9（1280×720）比例，**不需要生成上区内容**（`title` 可留空或仅作内部标识，不会显示）；只需生成卡片主体代码和下区说明（`conclusion`，显示在卡片下方 30px 文本区，建议精炼一句话，支持纯文本或轻量 HTML）。',
+            '- **排版建议**：每个章节可放上盒子（`position: "top"`）和下盒子（`position: "bottom"`），每个盒子建议放 2~4 张卡片，网页卡与 3D 卡搭配展示效果最佳。',
             cl.prompt?.trim() ? `### 已连入的生成要求\n\n${cl.prompt.trim()}` : '',
             cl.script?.trim() ? `### 已连入的原始文案/大纲\n\n${cl.script.trim()}` : '',
           ]
@@ -3248,7 +3264,8 @@ export default makeScene2D(function* (view) {
       dt && this.workingDirectorTimeline
         ? `<director_timeline_workbench>\n${[
             `- 当前挂载在「3D 镜头编排」节点（${this.workingDirectorTimeline.fps}fps，${this.workingDirectorTimeline.aspectRatio}，共 ${this.workingDirectorTimeline.tracks.length} 条轨道、${dt.cards.length} 张可编排卡片）。`,
-            getEffectiveNodeBuiltinPrompt('director-timeline').trim(),
+            '- 你可以通过 `get_director_state` 查看当前所有轨道、片段与卡片子动效树；通过 `set_director_timeline` 一键批量编排全片镜头/动效/字幕；通过 `upsert_director_clip`、`delete_director_clip`、`manage_director_track` 精调单条轨道与片段。',
+            '- 编排规则：镜头块（`camera`）的块宽即飞镜过渡时长，两块之间的留白即停留欣赏时间；同一轨道内片段不可重叠，需同时触发多个动效时会自动分配到多条动效轨；`card-anim` 拉长块宽会自动变慢播放。',
             dt.script?.trim() ? `### 已连入的参考文案\n\n${dt.script.trim()}` : '',
           ]
             .filter(Boolean)
@@ -3258,7 +3275,7 @@ export default makeScene2D(function* (view) {
     const qjm = this.chatOpts.qualityJudgeMode
     const qualityJudgeBlock = qjm
       ? `<quality_judge>\n${[
-          getEffectiveNodeBuiltinPrompt('quality-judge').trim(),
+          '你当前是「质量判断」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
           `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
           `- **执行评分工具**：你已内置 \`run_quality_judge\` 工具，可直接对文本、图片/视频 URL 或本地路径、批量条目列表发起质检（支持 Jev 视觉/多维模型${qjm.jevConfig?.model ? `，全局已配置：\`${qjm.jevConfig.model}\`` : ''}、Python 脚本与 AI 评分），无需等待人工或外部手动触发。`,
           qjm.criteriaLocked

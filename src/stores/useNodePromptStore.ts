@@ -5,7 +5,8 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import type { NodeKind } from '@/types/graph'
 
 export const useNodePromptStore = defineStore('nodePrompts', () => {
-  const defaults = ref<Record<string, string>>({})
+  /** 首次读取时记录每个节点原始的组件介绍，用于恢复默认与判断是否已修改 */
+  const defaultDescriptions: Record<string, string> = {}
   const overrides = ref<Record<string, string>>({})
   const loaded = ref(false)
   const loading = ref(false)
@@ -18,11 +19,29 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
   const onlyCustomized = ref(false)
   const drafts = ref<Record<string, string>>({})
 
-  function getDefaultPrompt(kind: NodeKind): string {
-    if (Object.prototype.hasOwnProperty.call(defaults.value, kind)) {
-      return defaults.value[kind] ?? ''
+  function ensureSnapshot(kind: string) {
+    if (!Object.prototype.hasOwnProperty.call(defaultDescriptions, kind)) {
+      const def = (NODE_DEFS as Record<string, { description?: string }>)[kind]
+      if (def) {
+        defaultDescriptions[kind] = def.description ?? ''
+      }
     }
-    return NODE_DEFS[kind]?.description ?? ''
+  }
+
+  function applyOverridesToNodeDefs() {
+    const defs = NODE_DEFS as Record<string, { description: string }>
+    for (const kind of Object.keys(defs)) {
+      ensureSnapshot(kind)
+      const hasOverride = Object.prototype.hasOwnProperty.call(overrides.value, kind)
+      defs[kind].description = hasOverride
+        ? overrides.value[kind] ?? ''
+        : defaultDescriptions[kind] ?? defs[kind].description
+    }
+  }
+
+  function getDefaultPrompt(kind: NodeKind): string {
+    ensureSnapshot(kind)
+    return defaultDescriptions[kind] ?? NODE_DEFS[kind]?.description ?? ''
   }
 
   function getEffectivePrompt(kind: NodeKind): string {
@@ -45,15 +64,12 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
       const resp = await fetch(`${url}/api/storage/node-prompts`)
       if (!resp.ok) return false
       const data = (await resp.json().catch(() => ({}))) as {
-        defaults?: Record<string, string>
         overrides?: Record<string, string>
-      }
-      if (data.defaults && typeof data.defaults === 'object') {
-        defaults.value = data.defaults
       }
       if (data.overrides && typeof data.overrides === 'object') {
         overrides.value = data.overrides
       }
+      applyOverridesToNodeDefs()
       loaded.value = true
       return true
     } catch {
@@ -64,6 +80,7 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
   }
 
   async function savePrompt(kind: NodeKind, prompt: string): Promise<boolean> {
+    ensureSnapshot(kind)
     const settings = useSettingsStore()
     const url = settings.normalizedUrl.replace(/\/+$/, '')
     savingKind.value = kind
@@ -86,6 +103,7 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
       } else {
         overrides.value = { ...overrides.value, [kind]: prompt }
       }
+      applyOverridesToNodeDefs()
       return true
     } finally {
       if (savingKind.value === kind) savingKind.value = null
@@ -93,6 +111,7 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
   }
 
   async function resetPrompt(kind: NodeKind): Promise<boolean> {
+    ensureSnapshot(kind)
     const settings = useSettingsStore()
     const url = settings.normalizedUrl.replace(/\/+$/, '')
     savingKind.value = kind
@@ -116,6 +135,7 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
         delete next[kind]
         overrides.value = next
       }
+      applyOverridesToNodeDefs()
       return true
     } finally {
       if (savingKind.value === kind) savingKind.value = null
@@ -123,7 +143,6 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
   }
 
   return {
-    defaults,
     overrides,
     loaded,
     loading,

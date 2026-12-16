@@ -187,7 +187,7 @@ async function handleReset(def: NodeDefinition) {
     const next = { ...drafts.value }
     delete next[def.kind]
     drafts.value = next
-    toast.push('info', `已恢复「${def.title}」默认提示词`)
+    toast.push('info', `已恢复「${def.title}」默认组件介绍`)
   } catch (err) {
     toast.push('error', '恢复默认失败', err instanceof Error ? err.message : String(err))
   }
@@ -389,11 +389,11 @@ onMounted(() => {
                 </div>
               </div>
 
-              <!-- 节点内置提示词编辑区 -->
+              <!-- 节点组件介绍（内置提示词）编辑区 -->
               <a-textarea
                 :value="getDraftValue(def.kind)"
                 :auto-size="visibleDefs.length === 1 ? { minRows: 8, maxRows: 24 } : { minRows: 4, maxRows: 10 }"
-                placeholder="输入该节点的内置提示词（保存后对所有工作流实时生效）"
+                placeholder="输入该节点的组件介绍（保存后所有工作流实时生效）"
                 class="text-[12px] leading-relaxed"
                 @update:value="setDraftValue(def.kind, $event)"
                 @keydown="onEditorKeydown($event, def)"

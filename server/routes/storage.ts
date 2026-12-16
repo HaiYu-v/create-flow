@@ -20,7 +20,6 @@ import {
 } from '../agent/piRuntime'
 import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import {
-  getDefaultNodeBuiltinPrompts,
   getNodeBuiltinPromptOverrides,
   resetNodeBuiltinPrompt,
   setNodeBuiltinPrompt,
@@ -113,11 +112,10 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
     }
   }
 
-  // --- Node Builtin Prompts ---
+  // --- Node Builtin Prompts (组件介绍) ---
   if (pathname === '/api/storage/node-prompts') {
     if (req.method === 'GET') {
       sendJson(res, 200, {
-        defaults: getDefaultNodeBuiltinPrompts(),
         overrides: getNodeBuiltinPromptOverrides(),
       })
       return true
