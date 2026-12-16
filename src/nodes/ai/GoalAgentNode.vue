@@ -55,11 +55,11 @@ const goalStatus = computed({
 const checkIntervalSec = computed({
   get: () => {
     const n = Number(props.data.widgets?.checkIntervalSec)
-    return Number.isFinite(n) && n >= 15 ? Math.round(n) : 60
+    return Number.isFinite(n) && n >= 15 ? Math.round(n) : 30
   },
   set: (v: number) => {
     const n = Number(v)
-    graph.updateWidget(props.id, 'checkIntervalSec', Number.isFinite(n) && n >= 15 ? Math.round(n) : 60)
+    graph.updateWidget(props.id, 'checkIntervalSec', Number.isFinite(n) && n >= 15 ? Math.round(n) : 30)
   },
 })
 
@@ -70,12 +70,14 @@ const maxStagnantChecks = computed(() => {
 
 const maxPatrolRounds = computed<number>({
   get: () => {
-    const n = Number(props.data.widgets?.maxPatrolRounds)
-    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 20
+    const raw = props.data.widgets?.maxPatrolRounds
+    if (raw === undefined || raw === null || raw === '') return 0
+    const n = Number(raw)
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0
   },
   set: (v: number) => {
     const n = Number(v)
-    graph.updateWidget(props.id, 'maxPatrolRounds', Number.isFinite(n) && n >= 0 ? Math.round(n) : 20)
+    graph.updateWidget(props.id, 'maxPatrolRounds', Number.isFinite(n) && n >= 0 ? Math.round(n) : 0)
   },
 })
 
