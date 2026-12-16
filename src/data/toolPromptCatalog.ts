@@ -6,7 +6,6 @@ import {
   FolderOpen,
   GitBranch,
   HardDriveDownload,
-  Images,
   MessageSquare,
   MessageSquareMore,
   Play,
@@ -117,14 +116,6 @@ export const SYSTEM_TOOLS_CATALOG: ToolPromptSpec[] = [
     icon: BellRing,
     description:
       '向父智能体汇报最终任务结果（仅在父节点委派的任务已有明确结果——如产出交付完成，或确认失败/阻塞时调用；严禁汇报“进行中 / 阶段进度 / 已收到”等过程消息）。调用后消息会先缓存，待本轮执行彻底结束后统一发送给父智能体。汇报务必简洁，重点说明任务情况与结论。',
-  },
-  {
-    name: 'batch_generate_images',
-    label: '批量并发生图',
-    group: '节点与多智能体',
-    icon: Images,
-    description:
-      '批量并发生图：一次提交多张图片的生成任务，按设定的并发数（默认 5 并发，可按节点配置或参数覆盖）同时生成。需要生成 2 张及以上图片时，优先使用本工具替代逐张串行调用。',
   },
 ]
 
@@ -701,6 +692,14 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       name: 'call_api',
       label: '调用 HTTP 接口',
       description: '调用已连入的「API 请求」节点对应的 HTTP 接口，支持按需覆盖查询参数与请求体并返回响应结果。',
+    },
+  ],
+  'text-to-image': [
+    {
+      name: 'batch_generate_images',
+      label: '批量并发生图',
+      description:
+        '批量并发生图：一次提交多张图片的生成任务，按设定的并发数（默认 5 并发，可按节点配置或参数覆盖）同时生成。需要生成 2 张及以上图片时，优先使用本工具替代逐张串行调用。',
     },
   ],
 }
