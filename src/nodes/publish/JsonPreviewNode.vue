@@ -12,6 +12,7 @@ import {
   collectFieldPaths,
   discoverDataSources,
   getByPath,
+  normalizeArtifactRefsInString,
 } from '@/utils/jsonPreviewHelper'
 import { extractEmbeddedJson } from '@/utils/extractJson'
 import type { GraphNodeData } from '@/types/graph'
@@ -49,13 +50,14 @@ const cacheMode = computed<boolean>({
 
 const panelRef = ref<InstanceType<typeof JsonPreviewPanel> | null>(null)
 
-const previewText = computed(
-  () =>
+const previewText = computed(() =>
+  normalizeArtifactRefsInString(
     props.data.previewText ??
-    props.data.outputs?.JSON ??
-    props.data.outputs?.OUT ??
-    props.data.outputs?.TEXT ??
-    '',
+      props.data.outputs?.JSON ??
+      props.data.outputs?.OUT ??
+      props.data.outputs?.TEXT ??
+      '',
+  ),
 )
 
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
@@ -88,15 +90,16 @@ function updateNodeJsonData(nextText: string) {
     }
     return
   }
+  const normalizedText = normalizeArtifactRefsInString(nextText)
   const prevOut = node.data.outputs ?? {}
   node.data = {
     ...node.data,
-    previewText: nextText,
+    previewText: normalizedText,
     outputs: {
       ...prevOut,
-      JSON: nextText,
-      OUT: nextText,
-      ...(prevOut.TEXT !== undefined ? { TEXT: nextText } : {}),
+      JSON: normalizedText,
+      OUT: normalizedText,
+      ...(prevOut.TEXT !== undefined ? { TEXT: normalizedText } : {}),
     },
   }
   graph.touch()

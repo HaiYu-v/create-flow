@@ -14,6 +14,8 @@ import { formatClock, formatDuration } from '@/utils/format'
 import { extractEmbeddedJson } from '@/utils/extractJson'
 import {
   dedupeJsonValueByUniqueKeys,
+  normalizeArtifactRefsInJson,
+  normalizeArtifactRefsInString,
   parseVisualConfigUniqueKeys,
 } from '@/utils/jsonPreviewHelper'
 import {
@@ -234,10 +236,11 @@ export const useTaskStore = defineStore('task', () => {
               )
               const ext = extractEmbeddedJson(event.previewText)
               if (ext.ok) {
-                const deduped = dedupeJsonValueByUniqueKeys(ext.value, uniqueKeys, sourcePath)
+                const normalized = normalizeArtifactRefsInJson(ext.value)
+                const deduped = dedupeJsonValueByUniqueKeys(normalized, uniqueKeys, sourcePath)
                 node.data.previewText = JSON.stringify(deduped.value, null, 2)
               } else {
-                node.data.previewText = event.previewText
+                node.data.previewText = normalizeArtifactRefsInString(event.previewText)
               }
             } else {
               node.data.previewText = event.previewText

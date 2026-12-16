@@ -21,6 +21,42 @@ const VIDEO_KEY_RE = /(video|play_?url|mp4|stream|movie|clip|预览视频|视频
 const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound|tts|speech|podcast|bgm|音频|配音|语音|音乐|音效)/i
 const MD_KEY_RE = /(markdown|md|content|desc|description|summary|body|article|note|text|prompt|answer|reply|message)/i
 
+const LOCAL_MEDIA_URL_RE =
+  /(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)?\/api\/media\/([^/?#\s"'`<>\]\)]+)/gi
+
+/**
+ * 将字符串中的本机 `/api/media/<id>`（含 `http://127.0.0.1:8188/api/media/<id>`）
+ * 统一转为 `artifact://<id>` 逻辑句柄（不影响外部 http(s) 链接）。
+ */
+export function normalizeArtifactRefsInString(input: string): string {
+  if (!input || !input.includes('/api/media/')) return input
+  return input.replace(LOCAL_MEDIA_URL_RE, (_full, rawId: string) => {
+    try {
+      return `artifact://${encodeURIComponent(decodeURIComponent(rawId))}`
+    } catch {
+      return `artifact://${rawId}`
+    }
+  })
+}
+
+/** 递归将任意 JSON 结构中的本机媒体 URL 统一转为 `artifact://<id>`。 */
+export function normalizeArtifactRefsInJson<T>(value: T): T {
+  if (typeof value === 'string') {
+    return normalizeArtifactRefsInString(value) as T
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeArtifactRefsInJson(item)) as T
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = normalizeArtifactRefsInJson(v)
+    }
+    return out as T
+  }
+  return value
+}
+
 export function isHttpUrl(val: unknown): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()

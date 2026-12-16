@@ -7,6 +7,8 @@ import { extractEmbeddedJson } from '@/utils/extractJson'
 import {
   dedupeJsonValueByUniqueKeys,
   mergeArraysWithUniqueKeys,
+  normalizeArtifactRefsInJson,
+  normalizeArtifactRefsInString,
   parseVisualConfigUniqueKeys,
 } from '@/utils/jsonPreviewHelper'
 import {
@@ -438,13 +440,11 @@ export function applyNodeWidgetPatches(
               const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(cfgRaw)
               if (uniqueKeys.length > 0) {
                 try {
-                  const parsedForDedup = JSON.parse(finalVal) as unknown
+                  const parsedForDedup = normalizeArtifactRefsInJson(JSON.parse(finalVal) as unknown)
                   const deduped = dedupeJsonValueByUniqueKeys(parsedForDedup, uniqueKeys, sourcePath)
-                  if (deduped.removed > 0) {
-                    finalVal = JSON.stringify(deduped.value, null, 2)
-                  }
+                  finalVal = JSON.stringify(deduped.value, null, 2)
                 } catch {
-                  /* ignore non-json */
+                  finalVal = normalizeArtifactRefsInString(finalVal)
                 }
               }
               // JSON 预览开启缓存模式时：保留已有缓存并增量追加去重，不覆盖清空旧数据
@@ -452,21 +452,24 @@ export function applyNodeWidgetPatches(
                 const existingRaw = String(down.data.previewText ?? '').trim()
                 if (existingRaw) {
                   try {
-                    const existingParsed = JSON.parse(existingRaw) as unknown
-                    const incomingParsed = JSON.parse(finalVal) as unknown
+                    const existingParsed = normalizeArtifactRefsInJson(JSON.parse(existingRaw) as unknown)
+                    const incomingParsed = normalizeArtifactRefsInJson(JSON.parse(finalVal) as unknown)
                     if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
                       const { items: merged } = mergeArraysWithUniqueKeys(
                         existingParsed,
                         incomingParsed,
                         uniqueKeys,
                       )
-                      finalVal = JSON.stringify(merged, null, 2)
+                      finalVal = JSON.stringify(normalizeArtifactRefsInJson(merged), null, 2)
                     }
                   } catch {
                     /* fallback to finalVal */
                   }
                 }
               }
+            }
+            if (down.data.kind === 'json-preview') {
+              finalVal = normalizeArtifactRefsInString(finalVal)
             }
             down.data.previewText = finalVal
             down.data.outputs = {
@@ -501,8 +504,11 @@ export function applyNodeWidgetPatches(
       if (target.data.kind === 'json-preview') {
         const extractedIncoming = extractEmbeddedJson(nextVal)
         if (extractedIncoming.ok) {
-          const deduped = dedupeJsonValueByUniqueKeys(extractedIncoming.value, uniqueKeys, sourcePath)
+          const normalizedIncoming = normalizeArtifactRefsInJson(extractedIncoming.value)
+          const deduped = dedupeJsonValueByUniqueKeys(normalizedIncoming, uniqueKeys, sourcePath)
           nextVal = JSON.stringify(deduped.value, null, 2)
+        } else {
+          nextVal = normalizeArtifactRefsInString(nextVal)
         }
       }
       // 开启缓存模式的 JSON 预览收到实时推送时，对数组数据做增量合并去重，防止并发子智能体互相覆盖或空数组冲掉旧数据
@@ -510,8 +516,8 @@ export function applyNodeWidgetPatches(
         const existingRaw = String(target.data.previewText ?? '').trim()
         if (existingRaw) {
           try {
-            const existingParsed = JSON.parse(existingRaw) as unknown
-            const incomingParsed = JSON.parse(nextVal) as unknown
+            const existingParsed = normalizeArtifactRefsInJson(JSON.parse(existingRaw) as unknown)
+            const incomingParsed = normalizeArtifactRefsInJson(JSON.parse(nextVal) as unknown)
             if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
               if (incomingParsed.length === 0 && existingParsed.length > 0) {
                 nextVal = JSON.stringify(existingParsed, null, 2)
@@ -521,7 +527,7 @@ export function applyNodeWidgetPatches(
                   incomingParsed,
                   uniqueKeys,
                 )
-                nextVal = JSON.stringify(merged, null, 2)
+                nextVal = JSON.stringify(normalizeArtifactRefsInJson(merged), null, 2)
               }
             }
           } catch {

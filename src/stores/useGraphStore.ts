@@ -13,6 +13,7 @@ import {
 import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
+import { normalizeArtifactRefsInString } from '@/utils/jsonPreviewHelper'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
@@ -116,6 +117,20 @@ export const useGraphStore = defineStore('graph', () => {
       const isGroup = node.type === 'group'
       const parentId =
         !isGroup && node.parentNode && validIds.has(node.parentNode) ? node.parentNode : undefined
+      const isJsonPreview = node.type === 'json-preview' || node.data?.kind === 'json-preview'
+      const normalizedPreviewText =
+        isJsonPreview && typeof node.data.previewText === 'string'
+          ? normalizeArtifactRefsInString(node.data.previewText)
+          : node.data.previewText
+      const normalizedOutputs =
+        isJsonPreview && node.data.outputs
+          ? Object.fromEntries(
+              Object.entries(node.data.outputs).map(([k, v]) => [
+                k,
+                typeof v === 'string' ? normalizeArtifactRefsInString(v) : v,
+              ]),
+            )
+          : node.data.outputs
       return {
         id: node.id,
         type: node.type,
@@ -131,6 +146,9 @@ export const useGraphStore = defineStore('graph', () => {
         draggable: isGroup ? true : !(parentId && lockedGroups.has(parentId)),
         data: {
           ...node.data,
+          ...(isJsonPreview
+            ? { previewText: normalizedPreviewText, outputs: normalizedOutputs }
+            : {}),
           widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
           state:
             !isGroup && node.data.outputs?.__HUMAN_REVIEW__ && !node.data.outputs?.RESULT
