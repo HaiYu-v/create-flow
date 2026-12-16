@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowRight,
+  Bot,
   Braces,
   Check,
   Copy,
@@ -12,6 +13,7 @@ import {
   Waypoints,
   Workflow,
 } from '@lucide/vue'
+import AgentListPanel from './AgentListPanel.vue'
 import MarkdownRenderer from './MarkdownRenderer.vue'
 import MediaCachePanel from './MediaCachePanel.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
@@ -29,7 +31,7 @@ const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const tab = ref<'node' | 'workflow' | 'cache'>('node')
+const tab = ref<'node' | 'workflow' | 'agents' | 'cache'>('node')
 
 const node = computed(() => graph.selectedNode)
 const def = computed(() => (node.value ? NODE_DEFS[node.value.data.kind] : null))
@@ -214,10 +216,10 @@ function setExecutor(executor: StepExecutor) {
     class="flex w-[318px] shrink-0 flex-col bg-ui-900"
   >
     <!-- 顶部页签与收起按钮 -->
-    <div class="flex h-10 shrink-0 items-center gap-1.5 px-2.5">
+    <div class="flex h-10 shrink-0 items-center gap-1 px-2">
       <div class="flex gap-0.5 rounded-lg bg-ui-950 p-0.5">
         <button
-          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
+          class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
           :class="tab === 'node' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'node'"
         >
@@ -225,7 +227,7 @@ function setExecutor(executor: StepExecutor) {
           节点
         </button>
         <button
-          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
+          class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
           :class="tab === 'workflow' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'workflow'"
         >
@@ -233,7 +235,15 @@ function setExecutor(executor: StepExecutor) {
           工作流
         </button>
         <button
-          class="flex h-6 items-center justify-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors"
+          class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
+          :class="tab === 'agents' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
+          @click="tab = 'agents'"
+        >
+          <Bot :size="11" />
+          智能体
+        </button>
+        <button
+          class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
           :class="tab === 'cache' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
           @click="tab = 'cache'"
         >
@@ -241,11 +251,12 @@ function setExecutor(executor: StepExecutor) {
           缓存
         </button>
       </div>
-      <span class="mono ml-auto text-[10px] text-ui-500">ID {{ node?.id ?? '—' }}</span>
+      <span v-if="tab === 'node'" class="mono ml-auto min-w-0 truncate text-[10px] text-ui-500">ID {{ node?.id ?? '—' }}</span>
       <a-tooltip title="收起属性栏">
         <button
           type="button"
           class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          :class="tab !== 'node' ? 'ml-auto' : ''"
           aria-label="收起属性栏"
           @click="settings.toggleInspector()"
         >
@@ -368,12 +379,13 @@ function setExecutor(executor: StepExecutor) {
                 />
                 <div
                   v-else
-                  class="min-h-[48px] cursor-text whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
+                  class="min-h-[48px] max-h-[220px] cursor-text overflow-y-auto rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
                   :class="agentDescription.trim() ? 'text-ui-200' : 'text-ui-500'"
                   title="双击编辑身份和职责"
                   @dblclick="startEditAgentDesc"
                 >
-                  {{ agentDescription.trim() ? agentDescription : '双击编辑身份和职责' }}
+                  <MarkdownRenderer v-if="agentDescription.trim()" :source="agentDescription" />
+                  <span v-else>双击编辑身份和职责</span>
                 </div>
               </section>
 
@@ -690,6 +702,9 @@ function setExecutor(executor: StepExecutor) {
           </div>
         </section>
       </template>
+
+      <!-- ---------- agents tab ---------- -->
+      <AgentListPanel v-else-if="tab === 'agents'" />
 
       <!-- ---------- cache tab ---------- -->
       <MediaCachePanel v-else />
