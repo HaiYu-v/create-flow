@@ -231,10 +231,11 @@ print(json.dumps({"results": results}, ensure_ascii=False))
 `
 
 /**
- * 网页(Motion Canvas 2D) / 3D(Three.js) 卡片代码与动效结构检测脚本（纯 Python 标准库，零外部依赖）
- * 一次返回分组内 2 个叶子项：c-card-motion-code / c-card-craft-code
+ * 网页(Motion Canvas 2D) / 3D(Three.js) 卡片代码与结构检测脚本（纯 Python 标准库，零外部依赖）
+ * 一次返回分组内 4 个叶子项：
+ *   c-card-motion-code / c-card-craft-code / c-card-text-density / c-card-real-assets
  */
-export const CARD_CODE_METRICS_PY = `import json, re, sys
+export const CARD_CODE_METRICS_PY = `import json, math, re, sys
 
 def extract_code_info(item):
     if isinstance(item, str):
@@ -260,7 +261,6 @@ def extract_code_info(item):
         return "web", mc
     if code:
         return ("web" if ("makeScene2D" in code or "@motion-canvas" in code) else "three"), code
-    # 兼容直接连入「卡片列表」输出的场景 JSON（提取首张有代码的卡）
     tnodes = item.get("timelineNodes")
     if isinstance(tnodes, list):
         for ch in tnodes:
@@ -275,6 +275,12 @@ def extract_code_info(item):
                             return k, v
     return "", ""
 
+def bell_utility(val, lo, hi, sigma):
+    if lo <= val <= hi:
+        return 1.0
+    dist = (lo - val) if val < lo else (val - hi)
+    return math.exp(-(dist * dist) / (2.0 * sigma * sigma))
+
 def eval_motion(kind, code):
     if not code:
         return 3.5, True, "输入未含卡片源码，跳过静态动效检测（中性放行）"
@@ -285,13 +291,9 @@ def eval_motion(kind, code):
         ambient_hits = len(re.findall(r"Math\\.sin\\s*\\(|Math\\.cos\\s*\\(|%\\s*1\\b", code))
         if not has_loop:
             return 1.5, False, "3D卡缺少帧更新回调 return (t, dt) => {...}，画面为静态死图"
-        score = 2.0
-        score += min(1.2, easing_hits * 0.45)
-        score += min(1.0, stagger_hits * 0.35)
-        score += 0.8 if ambient_hits >= 1 else 0.0
+        score = 2.0 + min(1.2, easing_hits * 0.45) + min(1.0, stagger_hits * 0.35) + (0.8 if ambient_hits >= 1 else 0.0)
         score = round(min(5.0, max(1.0, score)), 2)
-        reason = f"3D卡 · 缓动信号={easing_hits}, 错峰信号={stagger_hits}, 持续微动={'有' if ambient_hits else '无'}"
-        return score, score >= 3.5, reason
+        return score, score >= 3.5, f"3D卡 · 缓动信号={easing_hits}, 错峰信号={stagger_hits}, 持续微动={'有' if ambient_hits else '无'}"
     else:
         has_anim = bool(re.search(r"yield\\*\\s*(?:all|chain|waitFor|tween|loop)|\\.opacity\\(|\\.scale\\(|\\.position\\(", code))
         easing_hits = len(re.findall(r"easeOut\\w*|easeInOut\\w*|easeIn\\w*|spring", code))
@@ -299,69 +301,161 @@ def eval_motion(kind, code):
         ambient_hits = len(re.findall(r"loop\\s*\\(|pulse|Pulse|waitFor\\s*\\(", code))
         if not has_anim:
             return 1.5, False, "网页卡缺少 Motion Canvas 动画编排（yield* / 缓动插值）"
-        score = 2.0
-        score += min(1.2, easing_hits * 0.4)
-        score += min(1.2, stagger_hits * 0.25)
-        score += 0.6 if ambient_hits >= 1 else 0.0
+        score = 2.0 + min(1.2, easing_hits * 0.4) + min(1.2, stagger_hits * 0.25) + (0.6 if ambient_hits >= 1 else 0.0)
         score = round(min(5.0, max(1.0, score)), 2)
-        reason = f"网页卡 · 缓动={easing_hits}, 编排/错峰={stagger_hits}, 节奏停留={'有' if ambient_hits else '无'}"
-        return score, score >= 3.5, reason
+        return score, score >= 3.5, f"网页卡 · 缓动={easing_hits}, 编排/错峰={stagger_hits}, 节奏停留={'有' if ambient_hits else '无'}"
 
 def eval_craft(kind, code):
     if not code:
-        return 3.5, True, "输入未含卡片源码，跳过工艺规范检测（中性放行）"
+        return 3.5, True, "输入未含卡片源码，跳过建模与工艺检测（中性放行）"
     notes = []
+    code_no_comment = re.sub(r"//.*", "", code)
     if kind == "three":
-        rich_geo = len(re.findall(r"ExtrudeGeometry|TorusGeometry|TubeGeometry|LatheGeometry|CylinderGeometry|roundedRect", code))
-        box_cnt = len(re.findall(r"BoxGeometry", code))
-        has_aniso = bool(re.search(r"anisotropy|SRGBColorSpace|CanvasTexture", code))
-        # 检测违规实心大底板（忽略注释中“无底板/不铺底板”的声明）
-        code_no_comment = re.sub(r"//.*", "", code)
+        geo_types = set(re.findall(r"THREE\\.(Box|Cylinder|Sphere|Torus|Tube|Extrude|Lathe|Cone|Ring|Capsule|Dodecahedron|Octahedron|Icosahedron|Shape)Geometry", code_no_comment))
+        rich_geo = len(re.findall(r"ExtrudeGeometry|TorusGeometry|TubeGeometry|LatheGeometry|CylinderGeometry|SphereGeometry|ConeGeometry|CapsuleGeometry|roundedRect|bevelEnabled", code_no_comment))
+        group_cnt = len(re.findall(r"new\\s+THREE\\.Group\\s*\\(", code_no_comment))
+        mesh_cnt = len(re.findall(r"new\\s+THREE\\.Mesh\\s*\\(", code_no_comment))
+        box_cnt = len(re.findall(r"BoxGeometry", code_no_comment))
+        has_aniso = bool(re.search(r"anisotropy|SRGBColorSpace|CanvasTexture", code_no_comment))
         has_floor_var = bool(re.search(r"\\b(?:floor|ground|basePlate|baseBoard|platformMesh)\\b", code_no_comment, re.I))
         has_big_plane = bool(re.search(r"PlaneGeometry\\s*\\(\\s*(?:[6-9]|\\d{2,})", code_no_comment))
-        score = 2.8
-        if rich_geo >= 1:
-            score += min(1.2, rich_geo * 0.45)
-        elif box_cnt >= 4:
+        score = 2.2
+        # 实体部件组合度：多种几何原语 + Group 组装，避免简单方块+文字
+        score += min(1.0, len(geo_types) * 0.35)
+        score += min(0.8, rich_geo * 0.25)
+        score += 0.5 if group_cnt >= 2 else (0.2 if group_cnt == 1 else 0.0)
+        if len(geo_types) <= 1 and rich_geo == 0:
+            score -= 0.9
+            notes.append("疑似简单几何体+文字敷衍，缺少真实实体部件结构")
+        elif box_cnt >= 4 and rich_geo == 0:
             score -= 0.6
             notes.append("偏多裸BoxGeometry堆砌")
         if has_aniso:
-            score += 0.8
+            score += 0.5
         else:
             notes.append("缺少高清贴图/色彩空间设置")
         if has_floor_var or has_big_plane:
             score -= 1.2
             notes.append("疑似违规铺设大底板")
         score = round(min(5.0, max(1.0, score)), 2)
-        detail = f"3D工艺 · 精细几何={rich_geo}, 贴图高清={'是' if has_aniso else '否'}"
+        detail = f"3D实体工艺 · 几何种类={len(geo_types)}, 精细部件={rich_geo}, Group分组={group_cnt}, Mesh={mesh_cnt}"
         if notes:
             detail += "（" + "；".join(notes) + "）"
         return score, score >= 3.0, detail
     else:
-        fs_vals = set(re.findall(r"fontSize\\s*[=:]\\s*\\{?\\s*(\\d+)", code))
-        has_grid_or_line = bool(re.search(r"lineDash|<Line\\b", code))
-        has_radius = bool(re.search(r"radius\\s*[=:]", code))
-        has_palette = len(set(re.findall(r"#[0-9A-Fa-f]{6}\\b", code)))
-        score = 2.4
+        fs_vals = set(re.findall(r"fontSize\\s*[=:]\\s*\\{?\\s*(\\d+)", code_no_comment))
+        shape_cnt = len(re.findall(r"<(?:Rect|Circle|Line|Path|Spline|Polygon|Img|Icon)\\b", code_no_comment))
+        has_grid_or_line = bool(re.search(r"lineDash|<Line\\b|<Path\\b", code_no_comment))
+        has_radius = bool(re.search(r"radius\\s*[=:]", code_no_comment))
+        has_palette = len(set(re.findall(r"#[0-9A-Fa-f]{6}\\b", code_no_comment)))
+        score = 2.2
         if 2 <= len(fs_vals) <= 8:
-            score += 1.1
+            score += 1.0
         elif len(fs_vals) == 1:
             score -= 0.4
             notes.append("字号仅1档缺乏层级")
+        if shape_cnt >= 4:
+            score += 0.6
+        else:
+            notes.append("图形结构偏少")
         if has_grid_or_line:
-            score += 0.7
+            score += 0.6
         if has_radius:
-            score += 0.5
+            score += 0.4
         if 3 <= has_palette <= 18:
-            score += 0.3
+            score += 0.2
         elif has_palette > 24:
             score -= 0.5
             notes.append(f"色值过多({has_palette}种)")
         score = round(min(5.0, max(1.0, score)), 2)
-        detail = f"2D工艺 · 字号档位={len(fs_vals)}, 色值数={has_palette}, 辅助线/圆角={'有' if (has_grid_or_line or has_radius) else '无'}"
+        detail = f"2D结构工艺 · 图形元件={shape_cnt}, 字号档位={len(fs_vals)}, 色值数={has_palette}"
         if notes:
             detail += "（" + "；".join(notes) + "）"
         return score, score >= 3.0, detail
+
+def extract_visible_texts(kind, code):
+    code_no_comment = re.sub(r"//.*", "", code)
+    texts = []
+    if kind == "web":
+        for m in re.finditer(r"text\\s*=\\s*\\{\\s*['\\\"\\x60]([^'\\\"\\x60]{1,200})['\\\"\\x60]\\s*\\}|text\\s*=\\s*['\\\"]([^'\\\"]{1,200})['\\\"]", code_no_comment):
+            t = (m.group(1) or m.group(2) or "").strip()
+            if t:
+                texts.append(t)
+        # 兼容数组配置项中的 title/label/sub/desc 字符串
+        for m in re.finditer(r"\\b(?:title|label|sub|subtitle|desc|caption|badge|value|name)\\s*:\\s*['\\\"]([^'\\\"]{1,160})['\\\"]", code_no_comment):
+            t = m.group(1).strip()
+            if t and t not in texts:
+                texts.append(t)
+    else:
+        for m in re.finditer(r"makeLabelPlane\\s*\\(\\s*['\\\"]([^'\\\"]{1,160})['\\\"](?:\\s*,\\s*['\\\"]([^'\\\"]{0,160})['\\\"])?", code_no_comment):
+            if m.group(1) and m.group(1).strip():
+                texts.append(m.group(1).strip())
+            if m.group(2) and m.group(2).strip():
+                texts.append(m.group(2).strip())
+        for m in re.finditer(r"fillText\\s*\\(\\s*['\\\"]([^'\\\"]{1,160})['\\\"]", code_no_comment):
+            t = m.group(1).strip()
+            if t and t not in texts:
+                texts.append(t)
+        for m in re.finditer(r"\\b(?:title|label|sub|name|text)\\s*:\\s*['\\\"]([^'\\\"]{1,160})['\\\"]", code_no_comment):
+            t = m.group(1).strip()
+            if t and t not in texts:
+                texts.append(t)
+    return texts
+
+def eval_text_density(kind, code):
+    if not code:
+        return 3.5, True, "输入未含卡片源码，跳过文字密度检测（中性放行）"
+    texts = extract_visible_texts(kind, code)
+    block_cnt = len(texts)
+    total_chars = sum(len(t) for t in texts)
+    max_len = max((len(t) for t in texts), default=0)
+    # 检测无意义装饰符号/表情堆砌
+    junk_sym_cnt = sum(len(re.findall(r"[=\\-*#~_]{3,}|[★☆◆◇■□●○▲△▼▽✦✧⚡🔥🚀💡🎯👉👈]+", t)) for t in texts)
+    notes = []
+    if block_cnt == 0:
+        return 3.5, True, "未静态提取到显式文案字段（可能为动态拼接），中性放行"
+    # 倒U型：3D卡更克制(<=14块/160字)，2D对比卡允许稍多(<=22块/260字)
+    hi_blocks = 22 if kind == "web" else 14
+    hi_chars = 260 if kind == "web" else 160
+    hi_maxlen = 34 if kind == "web" else 24
+    u_blocks = bell_utility(block_cnt, 2, hi_blocks, 8.0)
+    u_chars = bell_utility(total_chars, 12, hi_chars, 110.0)
+    u_maxlen = bell_utility(max_len, 2, hi_maxlen, 20.0)
+    penalty = min(0.50, junk_sym_cnt * 0.08)
+    raw_u = max(0.0, 0.35 * u_blocks + 0.40 * u_chars + 0.25 * u_maxlen - penalty)
+    score = round(1.0 + 4.0 * raw_u, 2)
+    if total_chars > hi_chars + 40 or block_cnt > hi_blocks + 4:
+        notes.append("文案偏密集，建议精简突出核心重点")
+    if max_len > hi_maxlen + 8:
+        notes.append(f"存在长句段落({max_len}字)")
+    if junk_sym_cnt >= 3:
+        notes.append(f"冗余装饰符号较多({junk_sym_cnt}处)")
+    reason = f"文本块={block_cnt}个, 总字数={total_chars}字, 最长段={max_len}字, 冗余符号={junk_sym_cnt}处"
+    if notes:
+        reason += "（" + "；".join(notes) + "）"
+    return score, score >= 3.5, reason
+
+def eval_real_assets(kind, code):
+    if not code:
+        return 3.5, True, "输入未含卡片源码，跳过真实素材检测（中性放行）"
+    code_no_comment = re.sub(r"//.*", "", code)
+    # 真实图片/Logo/外部或内置贴图引用
+    img_refs = len(re.findall(
+        r"<Img\\b|TextureLoader|loadTexture|new\\s+Image\\s*\\(|drawImage\\s*\\(|/api/media/|data:image/|https?://[^'\\\"\\s]+\\.(?:png|jpg|jpeg|webp|svg)",
+        code_no_comment, re.I
+    ))
+    # 精细矢量图标/自定义路径（排除纯矩形框）
+    vector_icons = len(re.findall(
+        r"<Path\\b|SVGLoader|pathData|<svg\\b|bezierCurveTo|arc\\s*\\(|ellipse\\s*\\(",
+        code_no_comment, re.I
+    ))
+    if img_refs >= 2:
+        return 5.0, True, f"引用真实图片/Logo/贴图素材={img_refs}处，矢量图形={vector_icons}处"
+    if img_refs == 1:
+        return 4.5, True, f"引用真实图片/Logo/贴图素材=1处，矢量图形={vector_icons}处"
+    if vector_icons >= 2:
+        return 3.5, True, f"未引用外部真实图片/Logo，含自绘矢量图标/路径={vector_icons}处（建议补充真实素材提升质感）"
+    return 2.0, False, "缺乏真实图片、Logo 或图标素材，仅以纯几何色块与文字构成"
 
 payload = json.loads(sys.stdin.read() or "{}")
 items = payload.get("items", [{}])
@@ -370,11 +464,15 @@ for idx, item in enumerate(items):
     kind, code = extract_code_info(item)
     m_score, m_ok, m_reason = eval_motion(kind, code)
     c_score, c_ok, c_reason = eval_craft(kind, code)
+    t_score, t_ok, t_reason = eval_text_density(kind, code)
+    a_score, a_ok, a_reason = eval_real_assets(kind, code)
     results.append({
         "index": idx,
         "criteria": [
             {"criterionId": "c-card-motion-code", "passed": m_ok, "score": m_score, "reason": m_reason},
             {"criterionId": "c-card-craft-code", "passed": c_ok, "score": c_score, "reason": c_reason},
+            {"criterionId": "c-card-text-density", "passed": t_ok, "score": t_score, "reason": t_reason},
+            {"criterionId": "c-card-real-assets", "passed": a_ok, "score": a_score, "reason": a_reason},
         ],
     })
 print(json.dumps({"results": results}, ensure_ascii=False))
@@ -559,10 +657,20 @@ def analyze_image(im):
     mean_l = sum(lums) / total
     std_l = math.sqrt(sum((v - mean_l) ** 2 for v in lums) / total)
 
+    # 高频细碎边缘密度（辅助检测满屏密密麻麻文字/杂乱线条）
+    fine_edges = 0
+    for y in range(1, h - 1):
+        row_off = y * w
+        for x in range(1, w - 1):
+            c = lums[row_off + x]
+            if abs(c - lums[row_off + x - 1]) + abs(c - lums[row_off + x - w]) > 38:
+                fine_edges += 1
+    clutter_ratio = fine_edges / total
+
     # 显著主色簇（占比 >= 1.2%）
     sig_colors = sum(1 for c in buckets.values() if c / total >= 0.012)
 
-    # 1. 构图评分（倒U型占比 + 防裁切 + 重心平衡）
+    # 1. 构图评分（倒U型占比 + 防裁切 + 重心平衡 + 防细碎拥挤）
     if occ < 0.02 or std_l < 5.0:
         layout_score = 1.0
         layout_ok = False
@@ -571,9 +679,12 @@ def analyze_image(im):
         u_occ = bell_utility(occ, 0.28, 0.72, 0.16)
         u_clip = bell_utility(edge_clip, 0.0, 0.06, 0.12)
         u_bal = bell_utility(balance_offset, 0.0, 0.16, 0.15)
-        layout_score = round(1.0 + 4.0 * (0.48 * u_occ + 0.32 * u_clip + 0.20 * u_bal), 2)
+        u_clutter = bell_utility(clutter_ratio, 0.01, 0.16, 0.09)
+        layout_score = round(1.0 + 4.0 * (0.40 * u_occ + 0.28 * u_clip + 0.16 * u_bal + 0.16 * u_clutter), 2)
         layout_ok = layout_score >= 3.5
-        layout_reason = f"前景占比={occ*100:.1f}%, 边缘裁切={edge_clip*100:.1f}%, 重心偏移={balance_offset:.2f}"
+        layout_reason = f"前景占比={occ*100:.1f}%, 边缘裁切={edge_clip*100:.1f}%, 重心偏移={balance_offset:.2f}, 细碎密度={clutter_ratio*100:.1f}%"
+        if clutter_ratio > 0.22:
+            layout_reason += "（画面细碎边缘过密，疑似文字或元素塞满）"
 
     # 2. 色彩与对比度评分
     if std_l < 5.0:
@@ -671,22 +782,22 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
     id: 'tpl-card-data-driven-quality',
     name: '网页/3D 卡片数据驱动质检',
     tag: '数据驱动 · 脚本 + Jev',
-    description: '基于代码动效结构、渲染帧像素指标与时序变化曲线做确定性打分，再结合 Jev 期望分评判语义与信息图质感',
+    description: '基于代码结构（动效、实体建模、文字密度、真实素材）、渲染帧像素与动效曲线做确定性打分，再结合 Jev 评判实体还原度、文字克制与真实素材质感',
     passThreshold: 78,
     criteria: [
       {
         id: 'g-card-code-metrics',
-        label: '代码与动效结构指标',
+        label: '代码与结构数据指标',
         evaluator: 'python',
         judgeType: 'score',
-        instructions: '静态分析网页卡(Motion Canvas)与 3D 卡(Three.js)源码的缓动节奏、错峰编排与建模/排版工艺规范',
+        instructions: '静态分析网页卡(Motion Canvas)与 3D 卡(Three.js)源码的缓动节奏、实体部件复杂度、文字密度与真实图片/Logo素材引用',
         maxScore: 5,
         minScore: 3.5,
         levels: [],
         options: [],
         passOptions: [],
         pythonCode: CARD_CODE_METRICS_PY,
-        weight: 2.5,
+        weight: 3,
         required: true,
         children: [
           {
@@ -705,26 +816,64 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
             ],
             options: [],
             passOptions: [],
-            weight: 2,
+            weight: 1.5,
             required: true,
           },
           {
             id: 'c-card-craft-code',
-            label: '建模/排版工艺规范',
+            label: '建模部件与排版工艺',
             evaluator: 'python',
             inheritEvaluator: true,
             judgeType: 'score',
-            instructions: '3D卡检查精细几何占比、高清贴图设置与是否违规铺底板；2D卡检查字号层级、色值克制与辅助结构细节',
+            instructions: '3D卡检查几何原语种类、精细部件组合(Group)与违规底板，拒绝简单方块+文字敷衍；2D卡检查图形元件、字号层级与结构细节',
             maxScore: 5,
             minScore: 3,
             levels: [
-              '1分：裸方块堆砌/违规大底板，或单字号无排版层级',
-              '3分：基础规范达标但工艺细节偏少',
-              '5分：精细几何或清晰排版层级，无违规底板',
+              '1分：单一裸方块+文字敷衍、违规大底板，或单字号无排版层级',
+              '3分：基础结构达标但实体部件细节偏少',
+              '5分：多部件组合清晰还原实体，或排版层级利落规范',
             ],
             options: [],
             passOptions: [],
-            weight: 1,
+            weight: 1.5,
+            required: true,
+          },
+          {
+            id: 'c-card-text-density',
+            label: '文字密度与精简度',
+            evaluator: 'python',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '统计可见文本块数量、总字数、单段最长字数与冗余装饰符号，防止满屏塞满无效文字和杂乱符号',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [
+              '1分：文字严重过载（超长段落、大量无效文案或符号堆砌），画面混乱无重点',
+              '3分：文案略显偏多或个别段落偏长',
+              '5分：文案精炼克制（总字数与标签数处于理想区间），零冗余符号',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 1.5,
+            required: true,
+          },
+          {
+            id: 'c-card-real-assets',
+            label: '真实素材与图标引用',
+            evaluator: 'python',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '检测是否引入真实图片、品牌 Logo、外部/本地贴图素材（/api/media、Img、TextureLoader 等）或精细矢量路径图标，而非纯色块+文字干堆',
+            maxScore: 5,
+            minScore: 3,
+            levels: [
+              '1分：完全缺乏真实图片、Logo 或矢量图标，纯几何色块+文字堆砌',
+              '3分：无外部图片/Logo，但具备一定自绘矢量路径或图标',
+              '5分：恰当引用真实图片、Logo 或高清贴图素材',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 1.5,
             required: false,
           },
         ],
@@ -734,29 +883,29 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
         label: '渲染画面像素与时序指标',
         evaluator: 'python',
         judgeType: 'score',
-        instructions: '对导出卡片预览图/视频抽帧执行纯数学统计：倒U型前景占比、边缘裁切率、重心平衡、主色簇数、对比度与帧间动效曲线',
+        instructions: '对导出卡片预览图/视频抽帧执行纯数学统计：倒U型前景占比、边缘裁切率、重心平衡、细碎拥挤度、主色簇数、对比度与帧间动效曲线',
         maxScore: 5,
         minScore: 3.5,
         levels: [],
         options: [],
         passOptions: [],
         pythonCode: CARD_PIXEL_METRICS_PY,
-        weight: 4.5,
+        weight: 3.5,
         required: true,
         children: [
           {
             id: 'c-card-layout-pixel',
-            label: '有效占比与构图平衡',
+            label: '有效占比与防拥挤构图',
             evaluator: 'python',
             inheritEvaluator: true,
             judgeType: 'score',
-            instructions: '前景非背景占比落在 28%~72% 区间、四边无明显元素裁切、视觉重心居中平衡且非白屏/黑屏',
+            instructions: '前景非背景占比落在 28%~72% 区间、四边无明显元素裁切、重心平衡且画面无满屏细碎文字拥挤',
             maxScore: 5,
             minScore: 3.5,
             levels: [
-              '1分：白屏/黑屏，或严重裁切/构图极端偏斜',
-              '3分：占比偏空或偏满，存在轻微边缘贴边',
-              '5分：占比克制有留白、零裁切、重心平衡',
+              '1分：白屏/黑屏，或严重裁切/满屏塞满极其拥挤',
+              '3分：占比偏空或偏满，存在轻微贴边或局部偏密',
+              '5分：占比克制有留白、零裁切、重心平衡且疏密得当',
             ],
             options: [],
             passOptions: [],
@@ -805,18 +954,78 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
       },
       {
         id: 'g-card-jev-visual',
-        label: '视觉语义与基准对照',
+        label: '视觉语义与质感对照',
         evaluator: 'jev',
         judgeType: 'score',
-        instructions: '使用 Jev 概率期望打分，对照默认高质量信息图基准评判语义贴合度与视觉高级感',
+        instructions: '使用 Jev 概率期望打分，从人眼观感检验实体建模还原度、文字信息克制、真实素材运用与整体信息图高级感',
         maxScore: 5,
         minScore: 3.5,
         levels: [],
         options: [],
         passOptions: [],
-        weight: 3,
+        weight: 3.5,
         required: true,
         children: [
+          {
+            id: 'c-card-entity-fidelity',
+            label: '建模实体还原度',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '不要求影视级精细，但主体造型必须能一眼辨认出所表达的真实实体（具备清晰轮廓、关键部件与结构关系），严禁用简单方块/圆球+贴一段文字敷衍代替',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [
+              '1分：纯粹用简单几何体（方块/圆柱/卡片）加文字硬凑，完全看不出真实实体形态',
+              '3分：有基础造型示意，但结构过于简陋、辨识度一般',
+              '4分：具备清晰的实体轮廓与关键部件，能准确传达对象特征',
+              '5分：实体结构准确生动、比例协调，兼具极简美学与高辨识度',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 1.5,
+            required: true,
+          },
+          {
+            id: 'c-card-text-restraint',
+            label: '文字克制与重点突出',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '检查画面文字是否精炼、主次分明，是否存在把整个界面挤满、堆砌大量无效/重复文案或杂乱符号导致混乱无重点的问题',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [
+              '1分：满屏堆满密集文字、无意义说明或杂乱符号，界面混乱完全没有视觉重点',
+              '3分：文字略显冗长或标签偏多，信息层级不够聚焦',
+              '4分：文字精简清晰，核心标题与关键数据一眼可见',
+              '5分：极度克制精准，每个字都服务于核心结论，留白与重点节奏极佳',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 1.5,
+            required: true,
+          },
+          {
+            id: 'c-card-asset-richness',
+            label: '真实素材与视觉质感',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '检查是否恰当运用真实品牌 Logo、配图或精致图标素材增强真实感与辨识度（而非空洞纯色块），同时整体达到现代极简信息图的高级质感',
+            maxScore: 5,
+            minScore: 3,
+            levels: [
+              '1分：毫无真实图片/Logo/图标素材，全是廉价纯色块与粗糙默认样式',
+              '3分：缺少真实素材但整体配色与构图尚可，略显单调',
+              '4分：结合了真实 Logo/图片或精致图标，整体协调有专业质感',
+              '5分：真实素材与极简信息图风格无缝融合，达到顶级数据新闻/演示视觉水准',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 1.5,
+            required: false,
+          },
           {
             id: 'c-card-semantic-fit',
             label: '图文语义贴合度',
@@ -836,26 +1045,6 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
             passOptions: [],
             weight: 1.5,
             required: true,
-          },
-          {
-            id: 'c-card-aesthetic-ref',
-            label: '信息图高级感（基准对照）',
-            evaluator: 'jev',
-            inheritEvaluator: true,
-            judgeType: 'score',
-            instructions: '参照现代极简等轴测/数据新闻信息图基准（如暖灰浅底 + 深墨主体 + 克制强调色），评估视觉焦点、留白呼吸感与整体质感',
-            maxScore: 5,
-            minScore: 3.5,
-            levels: [
-              '1分：廉价粗糙、颜色刺眼或元素杂乱堆砌',
-              '3分：常规可用，像普通图表但缺乏设计感',
-              '4分：配色协调、结构利落，具备良好专业质感',
-              '5分：达到顶级咨询/数据新闻信息图水准，主次分明且极具呼吸感',
-            ],
-            options: [],
-            passOptions: [],
-            weight: 1.5,
-            required: false,
           },
         ],
       },
