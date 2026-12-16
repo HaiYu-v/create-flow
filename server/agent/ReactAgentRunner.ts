@@ -1854,6 +1854,7 @@ export class ReactAgentRunner {
       '【子智能体身份约束】',
       '你当前作为父节点「' + parentName + '」的子智能体执行任务。',
       '仅在父节点委派的任务已有明确最终结果（全部产出完成，或遇到无法自行解决的失败/阻塞）时，再调用 `report_to_parent` 或在最终回复中汇总交付结果；**严禁在任务进行中汇报进度、阶段状态或“已收到/正在执行”类消息**；严禁向其他平级智能体发起对话。',
+      '沟通与汇报务必简洁，重点说明任务情况、结果结论（或阻塞原因），不要展开冗长详情。',
     ].join('\n')
   }
 
@@ -2080,7 +2081,7 @@ export class ReactAgentRunner {
       { label: 'API 请求', tools: ['call_api'] },
       {
         label: '智能体与节点协作',
-        tools: ['call_node_tool', 'send_message_to_agent', 'report_to_parent', 'generate_image', 'generate_audio'],
+        tools: ['call_node_tool', 'send_agent_message', 'send_message_to_agent', 'report_to_parent', 'generate_image', 'generate_audio'],
       },
     ]
 

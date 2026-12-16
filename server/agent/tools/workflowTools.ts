@@ -682,10 +682,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   if (peerAgentTools.length > 0) {
     tools.send_agent_message = tool({
       description:
-        '向通过顶部「工具」口互联的平级智能体发送消息（双方可相互发送消息协同完成任务）。对聊天型智能体会直接进入对方消息队列并立即返回，对方处理完成后会自动把回复发回你的对话。',
+        '向通过顶部「工具」口互联的平级智能体发送消息（双方可相互发送消息协同完成任务）。对聊天型智能体会直接进入对方消息队列并立即返回，对方处理完成后会自动把回复发回你的对话。沟通务必简洁，重点汇报任务情况与结论，不要赘述冗余详情。',
       inputSchema: z.object({
         agentName: z.string().describe('目标互联智能体名称'),
-        message: z.string().describe('要发送给对方的消息内容或协作请求'),
+        message: z.string().describe('简洁的消息内容：重点说明任务情况、结论或所需协助，避免堆砌细节'),
       }),
       execute: async ({ agentName, message }) => {
         const target = peerAgentTools.find((t) => t.name === agentName) ?? peerAgentTools[0]
@@ -841,10 +841,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   if (parentTargets.length > 0) {
     tools.report_to_parent = tool({
       description:
-        '向父智能体汇报最终任务结果（仅在父节点委派的任务已有明确结果——如产出交付完成，或确认失败/阻塞时调用；严禁汇报“进行中 / 阶段进度 / 已收到”等过程消息）。调用后消息会先缓存，待本轮执行彻底结束后统一发送给父智能体。',
+        '向父智能体汇报最终任务结果（仅在父节点委派的任务已有明确结果——如产出交付完成，或确认失败/阻塞时调用；严禁汇报“进行中 / 阶段进度 / 已收到”等过程消息）。调用后消息会先缓存，待本轮执行彻底结束后统一发送给父智能体。汇报务必简洁，重点说明任务情况与结论（或阻塞原因），不要告知冗长详情。',
       inputSchema: z.object({
         parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父智能体时可省略）'),
-        message: z.string().describe('任务的最终交付结果或失败原因（不要填过程进度）'),
+        message: z.string().describe('简洁汇报任务最终情况、结论或失败原因（不要填过程进度与冗长详情）'),
         ok: z.boolean().optional().describe('任务是否正常产出结果（默认 true；遇失败/阻塞传 false）'),
       }),
       execute: async ({ parentName, message, ok }) => {
@@ -1087,7 +1087,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
 
     tools.call_node_tool = tool({
       description:
-        '调用已连入智能体的子智能体（通过「父节点」口挂入）或其他工作流节点（如搜索作品、发布作品、文生图等）。调用子智能体时相当于向对方发送任务消息并立即返回，子智能体完成后会自动把结果发回你的对话并排队处理；调用普通工作流节点则直接执行并返回结果。',
+        '调用已连入智能体的子智能体（通过「父节点」口挂入）或其他工作流节点（如搜索作品、发布作品、文生图等）。调用子智能体时相当于向对方发送任务消息并立即返回，子智能体完成后会自动把结果发回你的对话并排队处理；与子智能体沟通务必简洁，聚焦任务目标与情况同步，不要附带冗长详情。调用普通工作流节点则直接执行并返回结果。',
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
