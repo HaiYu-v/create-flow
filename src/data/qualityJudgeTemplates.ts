@@ -232,8 +232,8 @@ print(json.dumps({"results": results}, ensure_ascii=False))
 
 /**
  * 网页(Motion Canvas 2D) / 3D(Three.js) 卡片代码与结构检测脚本（纯 Python 标准库，零外部依赖）
- * 一次返回分组内 4 个叶子项：
- *   c-card-motion-code / c-card-craft-code / c-card-text-density / c-card-real-assets
+ * 一次返回分组内 5 个叶子项：
+ *   c-card-motion-code / c-card-craft-code / c-card-3d-spatial / c-card-text-density / c-card-real-assets
  */
 export const CARD_CODE_METRICS_PY = `import json, math, re, sys
 
@@ -457,6 +457,103 @@ def eval_real_assets(kind, code):
         return 3.5, True, f"未引用外部真实图片/Logo，含自绘矢量图标/路径={vector_icons}处（建议补充真实素材提升质感）"
     return 2.0, False, "缺乏真实图片、Logo 或图标素材，仅以纯几何色块与文字构成"
 
+def eval_spatial_layout(kind, code):
+    if not code:
+        return 3.5, True, "输入未含卡片源码，跳过空间尺度与防重叠检测（中性放行）"
+    code_no_comment = re.sub(r"//.*", "", code)
+    if kind != "three":
+        # 网页卡：检查明显越出 1280x960 画布的绝对坐标
+        oob = 0
+        for m in re.finditer(r"\\bx\\s*=\\s*\\{\\s*(-?\\d+(?:\\.\\d+)?)\\s*\\}", code_no_comment):
+            if abs(float(m.group(1))) > 620:
+                oob += 1
+        for m in re.finditer(r"\\by\\s*=\\s*\\{\\s*(-?\\d+(?:\\.\\d+)?)\\s*\\}", code_no_comment):
+            if abs(float(m.group(1))) > 460:
+                oob += 1
+        if oob >= 3:
+            return 2.5, False, f"网页卡存在 {oob} 处疑似超出画布安全区的定位坐标"
+        return 4.5, True, f"网页卡坐标范围正常（越界点={oob}）"
+
+    # 3D 卡：相机 fov=28, dist=6.6，z=0 可视视口宽约 4.4、高约 3.3（安全区 |x|<=2.05, |y|<=1.45）
+    oversized = []
+    severe_oversized = []
+
+    def check_dim(label, val, warn_th, err_th):
+        if val > err_th:
+            severe_oversized.append(f"{label}={val:.2f}")
+        elif val > warn_th:
+            oversized.append(f"{label}={val:.2f}")
+
+    # 1. 检测各类几何体尺寸是否过大
+    for m in re.finditer(r"BoxGeometry\\s*\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)", code_no_comment):
+        dims = [float(m.group(1)), float(m.group(2)), float(m.group(3))]
+        check_dim("Box", max(dims), 1.9, 2.8)
+    for m in re.finditer(r"(?:Sphere|Icosahedron|Octahedron|Dodecahedron)Geometry\\s*\\(\\s*([\\d.]+)", code_no_comment):
+        check_dim("SphereR", float(m.group(1)), 0.72, 1.15)
+    for m in re.finditer(r"CylinderGeometry\\s*\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*,\\s*([\\d.]+)", code_no_comment):
+        r = max(float(m.group(1)), float(m.group(2)))
+        h = float(m.group(3))
+        check_dim("CylR", r, 0.72, 1.15)
+        check_dim("CylH", h, 2.0, 2.9)
+    for m in re.finditer(r"(?:Cone|Torus)Geometry\\s*\\(\\s*([\\d.]+)", code_no_comment):
+        check_dim("GeoR", float(m.group(1)), 0.85, 1.35)
+    for m in re.finditer(r"roundedRectShape\\s*\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)", code_no_comment):
+        check_dim("Rect", max(float(m.group(1)), float(m.group(2))), 2.1, 3.0)
+    for m in re.finditer(r"\\.scale\\.setScalar\\s*\\(\\s*([\\d.]+)\\s*\\)", code_no_comment):
+        check_dim("Scale", float(m.group(1)), 1.8, 2.6)
+
+    # 2. 收集顶层世界坐标定位点（仅统计直接挂到 root/scene 的顶层对象，避免把 Group 内部子部件局部坐标误判为重叠）
+    top_vars = set()
+    for m in re.finditer(r"\\b(?:root|scene)\\.add\\s*\\(([^)]+)\\)", code_no_comment):
+        for tok in m.group(1).split(","):
+            name = tok.strip()
+            if re.match(r"^[A-Za-z_$][\\w$]*$", name):
+                top_vars.add(name)
+
+    pts = []
+    for m in re.finditer(r"([A-Za-z_$][\\w$]*)\\.position\\.set\\s*\\(\\s*(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)\\s*\\)", code_no_comment):
+        vname = m.group(1)
+        p = (float(m.group(2)), float(m.group(3)), float(m.group(4)))
+        if (not top_vars) or (vname in top_vars):
+            pts.append(p)
+    for m in re.finditer(r"\\{\\s*x\\s*:\\s*(-?[\\d.]+)\\s*,\\s*y\\s*:\\s*(-?[\\d.]+)(?:\\s*,\\s*z\\s*:\\s*(-?[\\d.]+))?", code_no_comment):
+        pts.append((float(m.group(1)), float(m.group(2)), float(m.group(3)) if m.group(3) else 0.0))
+
+    oob_pts = [p for p in pts if abs(p[0]) > 2.08 or abs(p[1]) > 1.48 or p[2] > 2.7 or p[2] < -1.2]
+
+    # 3. 检测顶层物体间距过近/重叠挤压（同高度层 XY 距离 < 0.24）
+    overlap_pairs = 0
+    for i in range(len(pts)):
+        for j in range(i + 1, len(pts)):
+            dx = pts[i][0] - pts[j][0]
+            dy = pts[i][1] - pts[j][1]
+            dz = abs(pts[i][2] - pts[j][2])
+            dxy = math.hypot(dx, dy)
+            if 0.001 < dxy < 0.24 and dz < 0.24:
+                overlap_pairs += 1
+
+    notes = []
+    score = 5.0
+    if severe_oversized:
+        score -= min(2.6, 1.4 + 0.5 * (len(severe_oversized) - 1))
+        notes.append("模型严重过大(" + ",".join(severe_oversized[:3]) + ")")
+    if oversized:
+        score -= min(1.4, 0.55 * len(oversized))
+        notes.append("模型偏大(" + ",".join(oversized[:3]) + ")")
+    if oob_pts:
+        score -= min(1.5, 0.45 * len(oob_pts))
+        notes.append(f"{len(oob_pts)}处坐标超出可视安全区")
+    if overlap_pairs >= 2:
+        score -= min(1.8, 0.4 * overlap_pairs)
+        notes.append(f"疑似{overlap_pairs}组近距重叠挤压")
+
+    score = round(min(5.0, max(1.0, score)), 2)
+    passed = score >= 3.5 and len(severe_oversized) == 0
+    detail = f"3D空间 · 超大几何={len(severe_oversized)+len(oversized)}, 越界点={len(oob_pts)}/{len(pts)}, 近距挤压={overlap_pairs}组"
+    if notes:
+        detail += "（" + "；".join(notes) + "）"
+    return score, passed, detail
+
 payload = json.loads(sys.stdin.read() or "{}")
 items = payload.get("items", [{}])
 results = []
@@ -464,6 +561,7 @@ for idx, item in enumerate(items):
     kind, code = extract_code_info(item)
     m_score, m_ok, m_reason = eval_motion(kind, code)
     c_score, c_ok, c_reason = eval_craft(kind, code)
+    s_score, s_ok, s_reason = eval_spatial_layout(kind, code)
     t_score, t_ok, t_reason = eval_text_density(kind, code)
     a_score, a_ok, a_reason = eval_real_assets(kind, code)
     results.append({
@@ -471,6 +569,7 @@ for idx, item in enumerate(items):
         "criteria": [
             {"criterionId": "c-card-motion-code", "passed": m_ok, "score": m_score, "reason": m_reason},
             {"criterionId": "c-card-craft-code", "passed": c_ok, "score": c_score, "reason": c_reason},
+            {"criterionId": "c-card-3d-spatial", "passed": s_ok, "score": s_score, "reason": s_reason},
             {"criterionId": "c-card-text-density", "passed": t_ok, "score": t_score, "reason": t_reason},
             {"criterionId": "c-card-real-assets", "passed": a_ok, "score": a_score, "reason": a_reason},
         ],
@@ -612,8 +711,8 @@ def analyze_image(im):
     lums = []
     buckets = {}
 
-    pad_x = max(2, int(w * 0.02))
-    pad_y = max(2, int(h * 0.02))
+    pad_x = max(3, int(w * 0.03))
+    pad_y = max(3, int(h * 0.03))
 
     for y in range(h):
         row_off = y * w
@@ -670,21 +769,30 @@ def analyze_image(im):
     # 显著主色簇（占比 >= 1.2%）
     sig_colors = sum(1 for c in buckets.values() if c / total >= 0.012)
 
-    # 1. 构图评分（倒U型占比 + 防裁切 + 重心平衡 + 防细碎拥挤）
+    # 1. 构图评分（收紧上限防模型过大爆框 + 严控边缘裁切 + 重心平衡 + 防细碎拥挤）
     if occ < 0.02 or std_l < 5.0:
         layout_score = 1.0
         layout_ok = False
         layout_reason = f"疑似白屏/黑屏或几乎无内容（前景占比={occ*100:.1f}%, 亮度标准差={std_l:.1f}）"
     else:
-        u_occ = bell_utility(occ, 0.28, 0.72, 0.16)
-        u_clip = bell_utility(edge_clip, 0.0, 0.06, 0.12)
+        u_occ = bell_utility(occ, 0.24, 0.62, 0.14)
+        u_clip = bell_utility(edge_clip, 0.0, 0.04, 0.07)
         u_bal = bell_utility(balance_offset, 0.0, 0.16, 0.15)
         u_clutter = bell_utility(clutter_ratio, 0.01, 0.16, 0.09)
-        layout_score = round(1.0 + 4.0 * (0.40 * u_occ + 0.28 * u_clip + 0.16 * u_bal + 0.16 * u_clutter), 2)
-        layout_ok = layout_score >= 3.5
-        layout_reason = f"前景占比={occ*100:.1f}%, 边缘裁切={edge_clip*100:.1f}%, 重心偏移={balance_offset:.2f}, 细碎密度={clutter_ratio*100:.1f}%"
+        layout_score = round(1.0 + 4.0 * (0.40 * u_occ + 0.32 * u_clip + 0.14 * u_bal + 0.14 * u_clutter), 2)
+        notes = []
+        if edge_clip > 0.14:
+            layout_score = min(layout_score, 2.4)
+            notes.append("模型过大顶到画框边缘，存在明显裁切")
+        if occ > 0.74:
+            layout_score = min(layout_score, 2.6)
+            notes.append("主体占满画面比例过高，缺乏留白且有压迫挤压感")
         if clutter_ratio > 0.22:
-            layout_reason += "（画面细碎边缘过密，疑似文字或元素塞满）"
+            notes.append("画面细碎边缘过密，疑似文字或元素塞满")
+        layout_ok = layout_score >= 3.5 and edge_clip <= 0.14 and occ <= 0.74
+        layout_reason = f"前景占比={occ*100:.1f}%, 边缘裁切={edge_clip*100:.1f}%, 重心偏移={balance_offset:.2f}, 细碎密度={clutter_ratio*100:.1f}%"
+        if notes:
+            layout_reason += "（" + "；".join(notes) + "）"
 
     # 2. 色彩与对比度评分
     if std_l < 5.0:
@@ -839,6 +947,25 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
             required: true,
           },
           {
+            id: 'c-card-3d-spatial',
+            label: '3D 空间尺度与防重叠',
+            evaluator: 'python',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '按 3D 视口安全区（宽约 4.4、高约 3.3）检测单个几何体是否过大爆框、定位坐标是否越界，以及相邻物体是否间距过近重叠挤压',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [
+              '1分：多个模型尺寸严重过大爆框，或物体坐标大量越界、重叠挤压',
+              '3分：个别模型偏大或局部间距偏挤',
+              '5分：模型比例克制适中、全部落在安全画框内且间距清晰无挤压',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 2,
+            required: true,
+          },
+          {
             id: 'c-card-text-density',
             label: '文字密度与精简度',
             evaluator: 'python',
@@ -966,6 +1093,26 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
         weight: 3.5,
         required: true,
         children: [
+          {
+            id: 'c-card-spatial-layout',
+            label: '空间比例与防重叠挤压',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '严格检查 3D/2D 场景的空间布局：模型尺寸是否克制适中（不能过大撑满画框、顶到边缘或产生压迫感），以及各物体与文字标签之间是否保持清晰的物理间距（严禁穿模、互相挤压、重叠遮挡）',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [
+              '1分：模型明显过大撑爆画面，或多个模型/文字标签互相穿模重叠、挤压成一团',
+              '3分：模型略显偏大或局部模块间距过窄，略有拥挤感',
+              '4分：模型比例合适、四周有留白，模块之间无明显重叠遮挡',
+              '5分：空间比例精致克制、四周呼吸感强，所有模型与标签错落有致、零穿模零挤压',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 2,
+            required: true,
+          },
           {
             id: 'c-card-entity-fidelity',
             label: '建模实体还原度',
