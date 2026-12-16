@@ -288,13 +288,14 @@ function setExecutor(executor: StepExecutor) {
           </div>
 
           <div class="flex flex-col gap-3 px-3 pb-4 pt-1">
-            <!-- 1. 组件介绍（只读，不可修改） -->
+            <!-- 1. 组件介绍（Markdown 只读预览，不可修改） -->
             <section>
               <div class="mb-1.5 flex items-center justify-between">
                 <span class="label-cap">组件介绍</span>
               </div>
-              <div class="whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed text-ui-400">
-                {{ def.description }}
+              <div class="max-h-[260px] overflow-y-auto rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed text-ui-300">
+                <MarkdownRenderer v-if="def.description?.trim()" :source="def.description" />
+                <span v-else class="text-ui-500">暂无组件介绍</span>
               </div>
             </section>
 

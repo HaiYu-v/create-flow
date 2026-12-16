@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { Boxes, Check, RotateCcw, Search } from '@lucide/vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { Boxes, RotateCcw, Search } from '@lucide/vue'
+import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import NodeMenuTreeList from '@/components/nodeLibrary/NodeMenuTreeList.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import {
@@ -11,6 +12,7 @@ import {
 } from '@/data/nodeMenuTree'
 import { useNodePromptStore } from '@/stores/useNodePromptStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import type { NodeDefinition, NodeKind } from '@/types/graph'
 
 const nodePrompts = useNodePromptStore()
@@ -182,6 +184,7 @@ async function handleSave(def: NodeDefinition) {
 }
 
 async function handleReset(def: NodeDefinition) {
+  if (editingKind.value === def.kind) editingKind.value = null
   try {
     await nodePrompts.resetPrompt(def.kind)
     const next = { ...drafts.value }
@@ -193,10 +196,49 @@ async function handleReset(def: NodeDefinition) {
   }
 }
 
+const editingKind = ref<NodeKind | null>(null)
+const editorRefs = new Map<string, unknown>()
+
+function setEditorRef(kind: string, el: unknown) {
+  if (el) editorRefs.set(kind, el)
+  else editorRefs.delete(kind)
+}
+
+function startEdit(def: NodeDefinition, ev?: MouseEvent) {
+  const raw = getDraftValue(def.kind)
+  const offset = raw.trim() ? resolveDblClickOffset(ev, raw) : 0
+  setDraftValue(def.kind, raw)
+  editingKind.value = def.kind
+  void nextTick(() => focusTextareaAtOffset(editorRefs.get(def.kind), offset))
+}
+
+async function finishEdit(def: NodeDefinition) {
+  if (editingKind.value !== def.kind) return
+  editingKind.value = null
+  if (!isDirty(def.kind)) {
+    const next = { ...drafts.value }
+    delete next[def.kind]
+    drafts.value = next
+    return
+  }
+  await handleSave(def)
+}
+
+function cancelEdit(def: NodeDefinition) {
+  if (editingKind.value !== def.kind) return
+  editingKind.value = null
+  const next = { ...drafts.value }
+  delete next[def.kind]
+  drafts.value = next
+}
+
 function onEditorKeydown(e: KeyboardEvent, def: NodeDefinition) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (isDirty(def.kind)) void handleSave(def)
+    void finishEdit(def)
+  } else if (e.key === 'Escape') {
+    e.preventDefault()
+    cancelEdit(def)
   }
 }
 
@@ -358,11 +400,13 @@ onMounted(() => {
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1">
+                  <a-spin v-if="nodePrompts.savingKind === def.kind" size="small" />
                   <a-tooltip v-if="nodePrompts.isCustomized(def.kind)" title="恢复默认">
                     <a-button
                       size="small"
                       type="text"
-                      :loading="nodePrompts.savingKind === def.kind"
+                      :disabled="nodePrompts.savingKind === def.kind"
+                      @mousedown.prevent
                       @click="handleReset(def)"
                     >
                       <template #icon>
@@ -372,32 +416,37 @@ onMounted(() => {
                       </template>
                     </a-button>
                   </a-tooltip>
-                  <a-button
-                    v-if="isDirty(def.kind)"
-                    size="small"
-                    type="primary"
-                    :loading="nodePrompts.savingKind === def.kind"
-                    @click="handleSave(def)"
-                  >
-                    <template #icon>
-                      <span class="flex items-center justify-center">
-                        <Check :size="12" />
-                      </span>
-                    </template>
-                    保存
-                  </a-button>
                 </div>
               </div>
 
-              <!-- 节点组件介绍（内置提示词）编辑区 -->
+              <!-- 节点组件介绍：默认 Markdown 预览，双击进入编辑，失焦自动保存 -->
               <a-textarea
+                v-if="editingKind === def.kind"
+                :ref="(el: unknown) => setEditorRef(def.kind, el)"
                 :value="getDraftValue(def.kind)"
-                :auto-size="visibleDefs.length === 1 ? { minRows: 8, maxRows: 24 } : { minRows: 4, maxRows: 10 }"
-                placeholder="输入该节点的组件介绍（保存后所有工作流实时生效）"
+                :auto-size="visibleDefs.length === 1 ? { minRows: 8, maxRows: 24 } : { minRows: 4, maxRows: 12 }"
+                placeholder="输入该节点的组件介绍（失焦自动保存，所有工作流实时生效）"
                 class="text-[12px] leading-relaxed"
                 @update:value="setDraftValue(def.kind, $event)"
+                @blur="finishEdit(def)"
                 @keydown="onEditorKeydown($event, def)"
               />
+              <div
+                v-else
+                class="cursor-text overflow-y-auto rounded-lg bg-ui-950/60 px-3 py-2.5 text-[12px] leading-relaxed transition-colors hover:bg-ui-950/90"
+                :class="[
+                  visibleDefs.length === 1 ? 'min-h-[180px] max-h-[520px]' : 'min-h-[96px] max-h-[240px]',
+                  getDraftValue(def.kind).trim() ? 'text-ui-200' : 'text-ui-500',
+                ]"
+                title="双击编辑组件介绍"
+                @dblclick="startEdit(def, $event)"
+              >
+                <MarkdownRenderer
+                  v-if="getDraftValue(def.kind).trim()"
+                  :source="getDraftValue(def.kind)"
+                />
+                <span v-else>双击编辑组件介绍</span>
+              </div>
             </div>
           </div>
 
