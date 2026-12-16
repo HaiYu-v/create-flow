@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { Bot, ChevronRight, Crosshair } from '@lucide/vue'
+import { Bot, Check, ChevronRight, Copy, Crosshair, FileText, RefreshCw } from '@lucide/vue'
 import MarkdownRenderer from './MarkdownRenderer.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
+import { buildTunerModePayload } from '@/mappers/tunerPayload'
+import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { useToastStore } from '@/stores/useToastStore'
 import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
+const toast = useToastStore()
 
 const agentNodes = computed(() =>
   graph.nodes
@@ -143,7 +149,101 @@ onBeforeUnmount(() => {
   if (editingDescId.value) {
     saveDesc(editingDescId.value)
   }
+  if (copyTimer) clearTimeout(copyTimer)
 })
+
+// 系统提示词预览弹窗
+const previewOpen = ref(false)
+const previewLoading = ref(false)
+const previewTargetId = ref('')
+const previewTargetTitle = ref('')
+const previewContent = ref('')
+const previewError = ref('')
+const previewCopied = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | null = null
+
+async function loadSystemPromptPreview(nodeId: string) {
+  const target = graph.nodes.find((item) => item.id === nodeId)
+  if (!target) return
+
+  // 若正在编辑该智能体的身份和职责，先落盘以确保预览拿到最新内容
+  if (editingDescId.value === nodeId) {
+    saveDesc(nodeId)
+  }
+
+  previewTargetId.value = target.id
+  previewTargetTitle.value = target.data.title
+  previewError.value = ''
+  previewLoading.value = true
+
+  try {
+    const allBoundTools = extractBoundToolsForNode(graph.nodes, graph.edges, target.id)
+    const customPromptTool = allBoundTools.find(
+      (t) => t.toolKind === 'system-prompt' && String(t.content ?? '').trim().length > 0,
+    )
+    if (customPromptTool) {
+      previewContent.value = String(customPromptTool.content ?? '').trim()
+      return
+    }
+
+    const boundTools = allBoundTools.filter((t) => t.toolKind !== 'system-prompt')
+    const requireJsonOutput = graph.edges.some((e) => {
+      if (e.source !== target.id) return false
+      const dst = graph.nodes.find((n) => n.id === e.target)
+      return dst?.data.kind === 'json-preview' && e.targetHandle !== 'visualConfig'
+    })
+
+    const resp = await fetch(`${settings.normalizedUrl}/api/agent/system-prompt-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetKind: target.data.kind,
+        nodeId: target.id,
+        nodeTitle: target.data.title,
+        componentIntro: NODE_DEFS[target.data.kind]?.description ?? '',
+        agentDescription: String(target.data.widgets?.agentDescription ?? '').trim(),
+        builtinMemory: String(target.data.widgets?.builtinMemory ?? '').trim(),
+        boundTools,
+        requireJsonOutput,
+        ...(target.data.kind === 'prompt-tuner'
+          ? { tunerMode: buildTunerModePayload(graph.nodes, graph.edges, target.id) }
+          : {}),
+      }),
+    })
+    const data = (await resp.json().catch(() => ({}))) as { systemPrompt?: string; error?: string }
+    if (!resp.ok || typeof data.systemPrompt !== 'string') {
+      throw new Error(data.error || `获取系统提示词失败 (${resp.status})`)
+    }
+    previewContent.value = data.systemPrompt
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    previewError.value = msg
+    toast.push('error', '获取系统提示词失败', msg)
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function openSystemPromptPreview(nodeId: string) {
+  previewContent.value = ''
+  previewOpen.value = true
+  void loadSystemPromptPreview(nodeId)
+}
+
+async function copyPreviewPrompt() {
+  if (!previewContent.value.trim()) return
+  try {
+    await navigator.clipboard.writeText(previewContent.value)
+    previewCopied.value = true
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      previewCopied.value = false
+    }, 1400)
+    toast.push('success', '已复制系统提示词')
+  } catch {
+    toast.push('error', '复制失败')
+  }
+}
 </script>
 
 <template>
@@ -256,8 +356,89 @@ onBeforeUnmount(() => {
               <span v-else>双击编辑身份和职责</span>
             </div>
           </section>
+          <!-- 系统提示词 -->
+          <section>
+            <div class="mb-1 flex items-center justify-between">
+              <span class="label-cap">系统提示词</span>
+            </div>
+            <a-button
+              size="small"
+              block
+              :loading="previewLoading && previewTargetId === item.id"
+              class="flex items-center justify-center gap-1.5 rounded-lg text-[11px]"
+              @click="openSystemPromptPreview(item.id)"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <FileText :size="12" />
+                </span>
+              </template>
+              预览系统提示词
+            </a-button>
+          </section>
         </div>
       </div>
     </div>
+
+    <!-- 系统提示词预览弹窗 -->
+    <a-modal
+      :open="previewOpen"
+      :width="780"
+      centered
+      :footer="null"
+      destroy-on-close
+      :title="`系统提示词 — ${previewTargetTitle}`"
+      @cancel="previewOpen = false"
+    >
+      <div class="flex flex-col gap-2.5 pt-1">
+        <!-- 弹窗工具栏 -->
+        <div class="flex items-center justify-between gap-2">
+          <span class="mono text-[11px] text-ui-500">
+            {{ previewContent.trim() ? `${previewContent.trim().length} 字` : '—' }}
+          </span>
+          <div class="flex items-center gap-1.5">
+            <a-button
+              size="small"
+              :loading="previewLoading"
+              class="flex items-center justify-center gap-1 rounded-lg text-[11px]"
+              @click="previewTargetId && loadSystemPromptPreview(previewTargetId)"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <RefreshCw :size="12" />
+                </span>
+              </template>
+              刷新
+            </a-button>
+            <a-button
+              size="small"
+              type="primary"
+              :disabled="!previewContent.trim()"
+              class="flex items-center justify-center gap-1 rounded-lg text-[11px]"
+              @click="copyPreviewPrompt"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <Check v-if="previewCopied" :size="12" />
+                  <Copy v-else :size="12" />
+                </span>
+              </template>
+              {{ previewCopied ? '已复制' : '复制' }}
+            </a-button>
+          </div>
+        </div>
+
+        <!-- 系统提示词 Markdown 预览区 -->
+        <a-spin :spinning="previewLoading">
+          <div
+            class="min-h-[240px] max-h-[68vh] overflow-y-auto rounded-xl bg-ui-950/70 px-4 py-3 text-[12px] leading-relaxed text-ui-200"
+          >
+            <div v-if="previewError" class="text-danger">{{ previewError }}</div>
+            <MarkdownRenderer v-else-if="previewContent.trim()" :source="previewContent" />
+            <div v-else-if="!previewLoading" class="text-ui-500">暂无系统提示词</div>
+          </div>
+        </a-spin>
+      </div>
+    </a-modal>
   </div>
 </template>
