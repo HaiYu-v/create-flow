@@ -36,7 +36,49 @@ const def = computed(() => (node.value ? NODE_DEFS[node.value.data.kind] : null)
 const category = computed(() => (def.value ? CATEGORY_META[def.value.category] : null))
 const isAgentNode = computed(() => def.value?.isAgentBased === true)
 
-// 智能体描述（仅智能体及其派生组件可用，默认为空，双击进入编辑，失焦保存）
+// 智能体名称（仅智能体及其派生组件可用，与节点名称双向同步）
+const agentNameDraft = ref('')
+
+watch(
+  () => [node.value?.id, node.value?.data.title] as const,
+  ([id, title], prev) => {
+    const prevId = prev?.[0]
+    const nextTitle = title ?? ''
+    if (id !== prevId || nextTitle !== agentNameDraft.value.trim()) {
+      agentNameDraft.value = nextTitle
+    }
+  },
+  { immediate: true },
+)
+
+function onAgentNameInput() {
+  const id = node.value?.id
+  if (!id) return
+  const trimmed = agentNameDraft.value.trim()
+  if (trimmed) {
+    graph.renameNode(id, trimmed)
+  }
+}
+
+function commitAgentName(targetId?: string) {
+  const id = targetId ?? node.value?.id
+  if (!id) return
+  const targetNode = graph.nodes.find((item) => item.id === id)
+  if (!targetNode) return
+  const trimmed = agentNameDraft.value.trim()
+  if (trimmed) {
+    if (trimmed !== targetNode.data.title) {
+      graph.renameNode(id, trimmed)
+    }
+    if (id === node.value?.id) {
+      agentNameDraft.value = trimmed
+    }
+  } else if (id === node.value?.id) {
+    agentNameDraft.value = targetNode.data.title
+  }
+}
+
+// 身份和职责（仅智能体及其派生组件可用，默认为空，双击进入编辑，失焦保存）
 const editingAgentDesc = ref(false)
 const agentDescDraft = ref('')
 const agentDescInputRef = ref<{ focus?: () => void } | null>(null)
@@ -256,7 +298,7 @@ function setExecutor(executor: StepExecutor) {
               </div>
             </section>
 
-            <!-- 以下三项仅智能体及继承自智能体的组件展示 -->
+            <!-- 以下四项仅智能体及继承自智能体的组件展示 -->
             <template v-if="isAgentNode">
               <!-- 2. 执行方式 -->
               <section>
@@ -292,10 +334,26 @@ function setExecutor(executor: StepExecutor) {
                 </div>
               </section>
 
-              <!-- 3. 智能体描述（默认为空，双击编辑，失焦保存） -->
+              <!-- 3. 智能体名称（与节点名称保持同步） -->
               <section>
                 <div class="mb-1.5 flex items-center justify-between">
-                  <span class="label-cap">智能体描述</span>
+                  <span class="label-cap">智能体名称</span>
+                </div>
+                <a-input
+                  v-model:value="agentNameDraft"
+                  size="small"
+                  placeholder="输入智能体名称…"
+                  class="rounded-lg text-[11px]"
+                  @input="onAgentNameInput"
+                  @blur="commitAgentName()"
+                  @press-enter="($event.target as HTMLInputElement)?.blur()"
+                />
+              </section>
+
+              <!-- 4. 身份和职责（默认为空，双击编辑，失焦保存） -->
+              <section>
+                <div class="mb-1.5 flex items-center justify-between">
+                  <span class="label-cap">身份和职责</span>
                 </div>
                 <a-textarea
                   v-if="editingAgentDesc"
@@ -303,7 +361,7 @@ function setExecutor(executor: StepExecutor) {
                   v-model:value="agentDescDraft"
                   :auto-size="{ minRows: 2, maxRows: 5 }"
                   size="small"
-                  placeholder="输入该智能体的职责或能力描述…"
+                  placeholder="输入该智能体的身份和职责…"
                   class="rounded-lg text-[11px]"
                   @blur="saveAgentDesc()"
                 />
@@ -311,14 +369,14 @@ function setExecutor(executor: StepExecutor) {
                   v-else
                   class="min-h-[48px] cursor-text whitespace-pre-wrap rounded-lg bg-ui-950/60 px-2.5 py-2 text-[11px] leading-relaxed transition hover:bg-ui-950/90"
                   :class="agentDescription.trim() ? 'text-ui-200' : 'text-ui-500'"
-                  title="双击编辑智能体描述"
+                  title="双击编辑身份和职责"
                   @dblclick="startEditAgentDesc"
                 >
-                  {{ agentDescription.trim() ? agentDescription : '双击编辑智能体描述' }}
+                  {{ agentDescription.trim() ? agentDescription : '双击编辑身份和职责' }}
                 </div>
               </section>
 
-              <!-- 4. 内置记忆（默认八行，双击编辑，失焦保存） -->
+              <!-- 5. 内置记忆（默认八行，双击编辑，失焦保存） -->
               <section>
                 <div class="mb-1.5 flex items-center justify-between">
                   <span class="label-cap">内置记忆</span>

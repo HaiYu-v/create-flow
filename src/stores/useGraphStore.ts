@@ -601,7 +601,7 @@ export const useGraphStore = defineStore('graph', () => {
   function renameNode(id: string, title: string) {
     const node = nodes.value.find((item) => item.id === id)
     if (!node || node.data.title === title) return
-    captureHistorySnapshot()
+    captureHistorySnapshot(`rename:${id}`)
     node.data = { ...node.data, title }
     touch()
   }

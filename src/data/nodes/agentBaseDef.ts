@@ -22,7 +22,7 @@ export const AGENT_TOOL_OUTPUT_PORT: PortDef = {
 export const AGENT_BASE_WIDGETS: WidgetDef[] = [
   { key: 'model', label: '执行模型', kind: 'model', modelKind: 'text', default: '' },
   { key: 'parallelTools', label: '并发执行', kind: 'toggle', default: false },
-  { key: 'agentDescription', label: '智能体描述', kind: 'textarea', rows: 2, default: '' },
+  { key: 'agentDescription', label: '身份和职责', kind: 'textarea', rows: 2, default: '' },
   { key: 'builtinMemory', label: '内置记忆', kind: 'textarea', rows: 8, default: '' },
   { key: 'toolNotes', label: '工具备注', kind: 'text', default: '{}' },
   { key: 'toolReadOnly', label: '只读工具', kind: 'text', default: '{}' },

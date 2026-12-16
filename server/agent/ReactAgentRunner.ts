@@ -1891,10 +1891,12 @@ export class ReactAgentRunner {
 
   protected buildAgentProfileSection(): string {
     const demoteH1 = (raw: string) => raw.replace(/^#(\s+)/gm, '##$1')
+    const agentName = String(this.ctx.step.title ?? '').trim()
     const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
     const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
     const parts = [
-      agentDesc ? `# 智能体描述\n\n${demoteH1(agentDesc)}` : '',
+      agentName ? `# 智能体名称\n\n${agentName}` : '',
+      agentDesc ? `# 身份和职责\n\n${demoteH1(agentDesc)}` : '',
       builtinMem ? `# 内置记忆\n\n${demoteH1(builtinMem)}` : '',
     ].filter(Boolean)
     return parts.join('\n\n')
@@ -2145,7 +2147,7 @@ export class ReactAgentRunner {
       this.requireJsonOutput ? REQUIRE_JSON_SYSTEM_RULE : '',
     ].filter(Boolean)
 
-    // 3. 智能体描述 + 内置记忆
+    // 3. 智能体名称 + 身份和职责 + 内置记忆
     const profileSection = this.buildAgentProfileSection()
 
     // 4. 工具列表（两层树结构：工具分类 → 具体 tool + 对应说明融合在一起）
