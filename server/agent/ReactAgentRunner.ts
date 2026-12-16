@@ -1725,10 +1725,15 @@ export class ReactAgentRunner {
                 .join('\n')}`
             : `- **身份和职责**：${desc}`
           : ''
+        const cardListDirectHint =
+          nt.nodeKind === 'card-list' && nt.agentRelation !== 'parent' && this.ctx.step.type !== 'card-list'
+            ? `- **直连只读与增量导出**：你已直接拥有 \`list_cards({ toolName: "${nt.name}" })\`、\`export_cards_images({ toolName: "${nt.name}", cardIds?, chapterId?, force? })\` 与 \`export_cards_videos({ toolName: "${nt.name}", cardIds?, chapterId?, force? })\` 工具，可直接读取该卡片列表最新源码并导出图/视频（按源码内容 hash 自动缓存，未改动卡片秒级复用），质检前直接调用即可，无需发消息让子智能体重新导出。`
+            : ''
         lines.push(
           [
             `### ${roleLabel} · ${nt.name}`,
             descBlock,
+            cardListDirectHint,
             nt.usageNote ? `- **备注**：${nt.usageNote}` : '',
           ]
             .filter(Boolean)
@@ -1758,6 +1763,11 @@ export class ReactAgentRunner {
         .map(([k, v]) => `\`${k}=${JSON.stringify(v)}\``)
       if (keyParams.length > 0) {
         details.push(`- **当前参数**：${keyParams.join('、')}`)
+      }
+      if (nt.nodeKind === 'card-list' && this.ctx.step.type !== 'card-list') {
+        details.push(
+          `- **直连只读与增量导出**：可直接调用 \`list_cards({ toolName: "${nt.name}" })\` 查看最新卡片清单，或调用 \`export_cards_images\` / \`export_cards_videos\` 直接读取最新源码导出图/视频（按源码内容 hash 自动缓存，未改动卡片秒级复用）。`,
+        )
       }
       if (nt.nodeKind === 'text-to-image') {
         const conc = Math.max(1, Math.min(20, Math.round(Number(nt.step.params?.concurrency ?? 5) || 5)))

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
-import { normalizeArtifactRefsInJson } from '../../storage/artifactStore'
+import { parseCardListData } from '../../../src/utils/cardListSchema'
+import { exportCardsAsImages, exportCardsAsVideos } from '../../runners/cardExportRunner'
+import { artifactUriFor, extractArtifactId, normalizeArtifactRefsInJson } from '../../storage/artifactStore'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
   dedupeJsonValueByUniqueKeys,
@@ -992,7 +994,29 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (res.outputs && Object.keys(res.outputs).length > 0) {
           const cleanOutputs: Record<string, string> = {}
           for (const [k, v] of Object.entries(res.outputs)) {
-            if (k === '__SYNC_WIDGETS__') continue
+            if (k === '__SYNC_WIDGETS__') {
+              if (typeof v === 'string') {
+                try {
+                  const synced = JSON.parse(v) as Array<{ nodeId?: string; key?: string; value?: unknown }>
+                  if (Array.isArray(synced)) {
+                    for (const item of synced) {
+                      if (
+                        item?.nodeId === target.nodeId &&
+                        typeof item.key === 'string' &&
+                        (typeof item.value === 'string' ||
+                          typeof item.value === 'number' ||
+                          typeof item.value === 'boolean')
+                      ) {
+                        target.step.params[item.key] = item.value
+                      }
+                    }
+                  }
+                } catch {
+                  /* ignore */
+                }
+              }
+              continue
+            }
             if (typeof v === 'string') cleanOutputs[k] = v
           }
           if (Object.keys(cleanOutputs).length > 0) {
@@ -1392,6 +1416,240 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         },
       })
     }
+  }
+
+  // 4c. Direct read-only list & incremental export tools for connected `card-list` nodes
+  // (Exposed to parent/peer agents so they can inspect latest cards & export fresh images/videos without round-tripping through the child LLM.)
+  const cardListNodeTools =
+    host.ctx.step.type === 'card-list'
+      ? []
+      : host.nodeTools.filter((t) => t.nodeKind === 'card-list' && t.agentRelation !== 'parent')
+  if (cardListNodeTools.length > 0) {
+    const resolveCardListNode = (toolName?: string) =>
+      (toolName ? cardListNodeTools.find((t) => t.name === toolName || t.nodeId === toolName) : undefined) ??
+      cardListNodeTools[0]
+
+    const readCardListData = (target: (typeof cardListNodeTools)[number]) => {
+      const raw = String(target.step.params?.cardListJson ?? '')
+      return parseCardListData(raw)
+    }
+
+    const resolveCardsForExport = (
+      target: (typeof cardListNodeTools)[number],
+      cardIds?: string[],
+      chapterId?: string,
+    ) => {
+      const cur = readCardListData(target)
+      if (Array.isArray(cardIds) && cardIds.length > 0) {
+        const byId = new Map(cur.cards.map((c) => [c.id, c]))
+        const picked: typeof cur.cards = []
+        const missing: string[] = []
+        for (const rawId of cardIds) {
+          const id = rawId.trim()
+          if (!id) continue
+          const hit = byId.get(id)
+          if (hit) picked.push(hit)
+          else missing.push(id)
+        }
+        return { cards: picked, missing }
+      }
+      if (chapterId?.trim()) {
+        const cid = chapterId.trim()
+        return { cards: cur.cards.filter((c) => c.chapterId === cid), missing: [] as string[] }
+      }
+      return { cards: [...cur.cards], missing: [] as string[] }
+    }
+
+    tools.list_cards = tool({
+      description:
+        '只读查看已连入「卡片列表」节点当前的全部章节与卡片概要信息（ID、章节、上下盒子、类型、标题、结论、锁定状态、是否有代码），可直接获取最新状态用于精准导出或质检。',
+      inputSchema: z.object({
+        toolName: z
+          .string()
+          .optional()
+          .describe('可选：指定要查看的卡片列表节点名称；不填默认使用第一个连入的卡片列表节点'),
+      }),
+      execute: async ({ toolName }) => {
+        const target = resolveCardListNode(toolName)
+        if (!target) return { ok: false, error: `未找到卡片列表节点「${toolName ?? ''}」` }
+        const cur = readCardListData(target)
+        return {
+          ok: true,
+          nodeName: target.name,
+          name: cur.name,
+          chapters: cur.chapters,
+          cards: cur.cards.map((c, idx) => ({
+            index: idx + 1,
+            id: c.id,
+            chapterId: c.chapterId,
+            position: c.position,
+            kind: c.kind,
+            title: c.title,
+            conclusion: c.conclusion || '',
+            locked: Boolean(c.locked),
+            hasCode: c.kind === 'web' ? Boolean(c.motionCanvasCode?.trim()) : Boolean(c.threeCode?.trim() || c.css3dHtml?.trim()),
+            hasHtmlUrl: Boolean(c.htmlUrl),
+          })),
+        }
+      },
+    })
+
+    tools.export_cards_images = tool({
+      description:
+        '直接读取已连入「卡片列表」节点的最新源码，批量导出卡片静态预览图（PNG），支持 Motion Canvas 网页卡与 Three.js 3D 卡。默认按卡片源码内容 hash 自动缓存，未改动源码的卡片秒级复用，仅重渲改动卡片；结果可直接交给质检节点使用。',
+      inputSchema: z.object({
+        toolName: z
+          .string()
+          .optional()
+          .describe('可选：指定卡片列表节点名称；不填默认使用第一个连入的卡片列表节点'),
+        cardIds: z
+          .array(z.string())
+          .optional()
+          .describe('要导出的卡片 ID 列表；不传或为空时默认导出当前全部卡片（或按 chapterId 筛选）'),
+        chapterId: z.string().optional().describe('可选：仅导出指定章节下的卡片（未传 cardIds 时生效）'),
+        captureAtSec: z
+          .number()
+          .min(0)
+          .optional()
+          .describe('可选：截取动画的第几秒画面；不传时默认取动画中后段（网页卡 65% 处，3D 卡 2.8s）以避开初始入场空白'),
+        width: z.number().int().min(320).max(1920).optional().describe('输出图片宽度，默认 1280'),
+        height: z.number().int().min(180).max(1080).optional().describe('输出图片高度，默认 720'),
+        force: z.boolean().optional().describe('可选：是否忽略源码哈希缓存强制重新渲染，默认 false'),
+      }),
+      execute: async ({ toolName, cardIds, chapterId, captureAtSec, width, height, force }) => {
+        const target = resolveCardListNode(toolName)
+        if (!target) return { ok: false, error: `未找到卡片列表节点「${toolName ?? ''}」` }
+        const { cards, missing } = resolveCardsForExport(target, cardIds, chapterId)
+        if (cards.length === 0) {
+          return {
+            ok: false,
+            error: missing.length > 0 ? `未找到指定卡片：${missing.join(', ')}` : '当前没有可导出的卡片',
+          }
+        }
+        const hostAddr = process.env.CREATEFLOW_HOST || '127.0.0.1'
+        const port = Number(process.env.CREATEFLOW_PORT || 8188)
+        const serverOrigin = `http://${hostAddr}:${port}`
+        host.pushLog(`[导出卡片图片] 准备导出「${target.name}」的 ${cards.length} 张卡片预览图…`)
+        try {
+          const items = await exportCardsAsImages({
+            cards,
+            serverOrigin,
+            nodeTitle: target.name || '卡片列表',
+            width,
+            height,
+            captureAtSec,
+            force,
+            signal: host.ctx.abortSignal,
+            onProgress: (msg) => host.updateLastLog(`[导出卡片图片] ${msg}`),
+          })
+          const exportedCount = items.filter((it) => it.ok).length
+          const cachedCount = items.filter((it) => it.ok && it.cached).length
+          const renderedCount = exportedCount - cachedCount
+          const failedCount = items.length - exportedCount
+          host.updateLastLog(
+            `[导出卡片图片] 完成：成功 ${exportedCount} 张（新渲 ${renderedCount} / 缓存 ${cachedCount}）${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
+          )
+          const itemsWithUri = items.map((it) => {
+            const id = it.imageUrl ? extractArtifactId(it.imageUrl) : null
+            return { ...it, ...(id ? { uri: artifactUriFor(id) } : {}) }
+          })
+          return {
+            ok: exportedCount > 0,
+            nodeName: target.name,
+            exportedCount,
+            renderedCount,
+            cachedCount,
+            failedCount,
+            ...(missing.length > 0 ? { missingCardIds: missing } : {}),
+            items: itemsWithUri,
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          host.updateLastLog(`[导出卡片图片] 导出失败：${msg}`)
+          return { ok: false, error: msg }
+        }
+      },
+    })
+
+    tools.export_cards_videos = tool({
+      description:
+        '直接读取已连入「卡片列表」节点的最新源码，批量导出卡片预览视频（MP4），支持 Motion Canvas 网页卡与 Three.js 3D 卡。默认按卡片源码内容 hash 自动缓存，未改动源码的卡片秒级复用，仅重渲改动卡片；结果可直接交给读视频或质检节点使用。',
+      inputSchema: z.object({
+        toolName: z
+          .string()
+          .optional()
+          .describe('可选：指定卡片列表节点名称；不填默认使用第一个连入的卡片列表节点'),
+        cardIds: z
+          .array(z.string())
+          .optional()
+          .describe('要导出的卡片 ID 列表；不传或为空时默认导出当前全部卡片（或按 chapterId 筛选）'),
+        chapterId: z.string().optional().describe('可选：仅导出指定章节下的卡片（未传 cardIds 时生效）'),
+        width: z.number().int().min(320).max(1920).optional().describe('输出视频宽度，默认 1280'),
+        height: z.number().int().min(180).max(1080).optional().describe('输出视频高度，默认 720'),
+        fps: z.number().int().min(10).max(60).optional().describe('输出帧率，默认 30'),
+        durationSec: z
+          .number()
+          .min(1)
+          .max(30)
+          .optional()
+          .describe('可选：覆盖每张卡片的导出时长（秒）；不传时使用卡片自身 durationSec（网页卡默认 4s，3D 卡默认 4.5s）'),
+        force: z.boolean().optional().describe('可选：是否忽略源码哈希缓存强制重新渲染，默认 false'),
+      }),
+      execute: async ({ toolName, cardIds, chapterId, width, height, fps, durationSec, force }) => {
+        const target = resolveCardListNode(toolName)
+        if (!target) return { ok: false, error: `未找到卡片列表节点「${toolName ?? ''}」` }
+        const { cards, missing } = resolveCardsForExport(target, cardIds, chapterId)
+        if (cards.length === 0) {
+          return {
+            ok: false,
+            error: missing.length > 0 ? `未找到指定卡片：${missing.join(', ')}` : '当前没有可导出的卡片',
+          }
+        }
+        const hostAddr = process.env.CREATEFLOW_HOST || '127.0.0.1'
+        const port = Number(process.env.CREATEFLOW_PORT || 8188)
+        const serverOrigin = `http://${hostAddr}:${port}`
+        host.pushLog(`[导出卡片视频] 准备导出「${target.name}」的 ${cards.length} 张卡片预览视频…`)
+        try {
+          const items = await exportCardsAsVideos({
+            cards,
+            serverOrigin,
+            nodeTitle: target.name || '卡片列表',
+            width,
+            height,
+            fps,
+            durationSec,
+            force,
+            signal: host.ctx.abortSignal,
+            onProgress: (msg) => host.updateLastLog(`[导出卡片视频] ${msg}`),
+          })
+          const exportedCount = items.filter((it) => it.ok).length
+          const cachedCount = items.filter((it) => it.ok && it.cached).length
+          const renderedCount = exportedCount - cachedCount
+          const failedCount = items.length - exportedCount
+          host.updateLastLog(
+            `[导出卡片视频] 完成：成功 ${exportedCount} 个（新渲 ${renderedCount} / 缓存 ${cachedCount}）${failedCount > 0 ? `，失败 ${failedCount} 个` : ''}`,
+          )
+          const itemsWithUri = items.map((it) => {
+            const id = it.videoUrl ? extractArtifactId(it.videoUrl) : null
+            return { ...it, ...(id ? { uri: artifactUriFor(id) } : {}) }
+          })
+          return {
+            ok: exportedCount > 0,
+            nodeName: target.name,
+            exportedCount,
+            renderedCount,
+            cachedCount,
+            failedCount,
+            ...(missing.length > 0 ? { missingCardIds: missing } : {}),
+            items: itemsWithUri,
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          host.updateLastLog(`[导出卡片视频] 导出失败：${msg}`)
+          return { ok: false, error: msg }
+        }
+      },
+    })
   }
 
 }

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 import type { CardListItem } from '../../src/types/cardList'
 import { renderMotionCanvasHtmlToMp4, resolveHeadlessBrowserExe } from './headlessVideoRenderer'
 import { bundleMotionCanvasHtml } from './motionCanvasRunner'
@@ -229,6 +230,8 @@ export interface ExportedCardImageItem {
   width?: number
   height?: number
   capturedAtSec?: number
+  cached?: boolean
+  sourceHash?: string
   error?: string
 }
 
@@ -244,12 +247,97 @@ export interface ExportedCardVideoItem {
   frameCount?: number
   width?: number
   height?: number
+  cached?: boolean
+  sourceHash?: string
   error?: string
+}
+
+interface CardExportCacheEntry {
+  url: string
+  localPath: string
+  filename: string
+  width: number
+  height: number
+  capturedAtSec?: number
+  durationSec?: number
+  frameCount?: number
+  sourceHash: string
+  updatedAt: number
+}
+
+const CACHE_INDEX_FILENAME = '.card-export-cache.json'
+const MAX_CACHE_ENTRIES = 600
+
+function computeCardSourceHash(kind: 'web' | '3d', code: string): string {
+  return createHash('sha1').update(`${kind}\n${code}`).digest('hex').slice(0, 16)
+}
+
+function readExportCacheIndex(exportDir: string): Record<string, CardExportCacheEntry> {
+  const indexPath = join(exportDir, CACHE_INDEX_FILENAME)
+  try {
+    if (!existsSync(indexPath)) return {}
+    const raw = readFileSync(indexPath, 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, CardExportCacheEntry>
+    }
+  } catch {
+    /* ignore corrupt cache index */
+  }
+  return {}
+}
+
+function writeExportCacheIndex(exportDir: string, index: Record<string, CardExportCacheEntry>) {
+  const indexPath = join(exportDir, CACHE_INDEX_FILENAME)
+  try {
+    const entries = Object.entries(index)
+    if (entries.length > MAX_CACHE_ENTRIES) {
+      entries.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+      index = Object.fromEntries(entries.slice(0, MAX_CACHE_ENTRIES))
+    }
+    writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8')
+  } catch {
+    /* ignore write error */
+  }
+}
+
+function resolveCachedEntryUrl(
+  entry: CardExportCacheEntry | undefined,
+  mediaRoot: string,
+  meta: { prompt: string; model: string; nodeTitle: string },
+): { url: string; localPath: string; filename: string } | null {
+  if (!entry?.localPath || !existsSync(entry.localPath)) return null
+  const existingResolved = entry.url ? resolveCachedMediaLocalPath(entry.url) : null
+  if (existingResolved && existsSync(existingResolved)) {
+    return {
+      url: entry.url,
+      localPath: entry.localPath,
+      filename: entry.filename || basename(entry.localPath),
+    }
+  }
+  try {
+    const relPath = relative(mediaRoot, entry.localPath)
+    const reRegisteredUrl = registerExistingMediaFile({
+      fullPath: entry.localPath,
+      relativePath: relPath,
+      prompt: meta.prompt,
+      model: meta.model,
+      nodeTitle: meta.nodeTitle,
+    })
+    return {
+      url: reRegisteredUrl,
+      localPath: entry.localPath,
+      filename: entry.filename || basename(entry.localPath),
+    }
+  } catch {
+    return null
+  }
 }
 
 /**
  * 批量导出多张卡片（支持 Motion Canvas 网页卡与 Three.js 3D 卡）的静态预览图（PNG）。
  * 所有导出的图片统一保存到当前配置的素材目录（card-exports/）并注册到媒体缓存。
+ * 默认按卡片源码内容计算 hash 做增量缓存，未改动源码的卡片直接复用上次结果。
  */
 export async function exportCardsAsImages(opts: {
   cards: CardListItem[]
@@ -258,6 +346,7 @@ export async function exportCardsAsImages(opts: {
   width?: number
   height?: number
   captureAtSec?: number
+  force?: boolean
   signal?: AbortSignal
   onProgress?: (message: string) => void
 }): Promise<ExportedCardImageItem[]> {
@@ -266,6 +355,10 @@ export async function exportCardsAsImages(opts: {
   const mediaRoot = resolveMediaDir()
   const exportDir = join(mediaRoot, 'card-exports')
   mkdirSync(exportDir, { recursive: true })
+
+  const cacheIndex = readExportCacheIndex(exportDir)
+  let cacheDirty = false
+  const force = opts.force === true
 
   const results: ExportedCardImageItem[] = []
   let session: HeadlessSession | null = null
@@ -285,7 +378,6 @@ export async function exportCardsAsImages(opts: {
       }
       const card = opts.cards[i]!
       const label = cleanCardLabel(card)
-      opts.onProgress?.(`正在导出卡片图片 (${i + 1}/${opts.cards.length})：${label}`)
 
       try {
         if (card.kind === 'web') {
@@ -302,6 +394,39 @@ export async function exportCardsAsImages(opts: {
           }
 
           const durationSec = typeof card.durationSec === 'number' && card.durationSec > 0 ? card.durationSec : 4
+          const sourceHash = computeCardSourceHash('web', code)
+          const cacheKey = `img:web:${sourceHash}:${width}x${height}:${typeof opts.captureAtSec === 'number' ? opts.captureAtSec : 'auto'}`
+          if (!force) {
+            const hit = resolveCachedEntryUrl(cacheIndex[cacheKey], mediaRoot, {
+              prompt: `卡片预览图：${card.title || card.id}`,
+              model: 'card-export-image',
+              nodeTitle: opts.nodeTitle || '卡片列表',
+            })
+            if (hit) {
+              if (cacheIndex[cacheKey] && cacheIndex[cacheKey]!.url !== hit.url) {
+                cacheIndex[cacheKey]!.url = hit.url
+                cacheDirty = true
+              }
+              opts.onProgress?.(`命中缓存 (${i + 1}/${opts.cards.length})：${label}`)
+              results.push({
+                cardId: card.id,
+                title: card.title,
+                kind: 'web',
+                ok: true,
+                imageUrl: hit.url,
+                localPath: hit.localPath,
+                filename: hit.filename,
+                width: cacheIndex[cacheKey]?.width ?? width,
+                height: cacheIndex[cacheKey]?.height ?? height,
+                capturedAtSec: cacheIndex[cacheKey]?.capturedAtSec,
+                cached: true,
+                sourceHash,
+              })
+              continue
+            }
+          }
+
+          opts.onProgress?.(`正在导出卡片图片 (${i + 1}/${opts.cards.length})：${label}`)
           const bundled = await bundleMotionCanvasHtml({
             title: label,
             width,
@@ -357,7 +482,7 @@ export async function exportCardsAsImages(opts: {
           })()`)
 
           const buf = stripDataUrlPrefix(captured.dataUrl)
-          const fileName = `card-img-${label}-${Date.now()}-${i + 1}.png`
+          const fileName = `card-img-${label}-${sourceHash}.png`
           const fullPath = join(exportDir, fileName)
           writeFileSync(fullPath, buf)
           const relPath = relative(mediaRoot, fullPath)
@@ -368,6 +493,18 @@ export async function exportCardsAsImages(opts: {
             model: 'card-export-image',
             nodeTitle: opts.nodeTitle || '卡片列表',
           })
+
+          cacheIndex[cacheKey] = {
+            url: imageUrl,
+            localPath: fullPath,
+            filename: fileName,
+            width: captured.width,
+            height: captured.height,
+            capturedAtSec: captured.capturedAtSec,
+            sourceHash,
+            updatedAt: Date.now(),
+          }
+          cacheDirty = true
 
           results.push({
             cardId: card.id,
@@ -380,6 +517,8 @@ export async function exportCardsAsImages(opts: {
             width: captured.width,
             height: captured.height,
             capturedAtSec: captured.capturedAtSec,
+            cached: false,
+            sourceHash,
           })
         } else {
           const code = card.threeCode?.trim() || ''
@@ -394,6 +533,40 @@ export async function exportCardsAsImages(opts: {
             continue
           }
 
+          const captureSec = typeof opts.captureAtSec === 'number' ? opts.captureAtSec : 2.8
+          const sourceHash = computeCardSourceHash('3d', code)
+          const cacheKey = `img:3d:${sourceHash}:${width}x${height}:${captureSec}`
+          if (!force) {
+            const hit = resolveCachedEntryUrl(cacheIndex[cacheKey], mediaRoot, {
+              prompt: `3D 卡片预览图：${card.title || card.id}`,
+              model: 'card-export-image',
+              nodeTitle: opts.nodeTitle || '卡片列表',
+            })
+            if (hit) {
+              if (cacheIndex[cacheKey] && cacheIndex[cacheKey]!.url !== hit.url) {
+                cacheIndex[cacheKey]!.url = hit.url
+                cacheDirty = true
+              }
+              opts.onProgress?.(`命中缓存 (${i + 1}/${opts.cards.length})：${label}`)
+              results.push({
+                cardId: card.id,
+                title: card.title,
+                kind: '3d',
+                ok: true,
+                imageUrl: hit.url,
+                localPath: hit.localPath,
+                filename: hit.filename,
+                width: cacheIndex[cacheKey]?.width ?? width,
+                height: cacheIndex[cacheKey]?.height ?? height,
+                capturedAtSec: cacheIndex[cacheKey]?.capturedAtSec ?? Number(captureSec.toFixed(2)),
+                cached: true,
+                sourceHash,
+              })
+              continue
+            }
+          }
+
+          opts.onProgress?.(`正在导出卡片图片 (${i + 1}/${opts.cards.length})：${label}`)
           const hostUrl = `${opts.serverOrigin}/api/card-render/three-host`
           const sess = await ensureSession()
           if (!loadedThreeHost) {
@@ -407,7 +580,6 @@ export async function exportCardsAsImages(opts: {
             loadedThreeHost = true
           }
 
-          const captureSec = typeof opts.captureAtSec === 'number' ? opts.captureAtSec : 2.8
           const dataUrl = await sess.cdp.evalAsync<string>(`(() => {
             window.__cardThreeLoad(${JSON.stringify(code)}, ${width}, ${height});
             window.__cardThreeRenderAt(${captureSec}, 0);
@@ -415,7 +587,7 @@ export async function exportCardsAsImages(opts: {
           })()`)
 
           const buf = stripDataUrlPrefix(dataUrl)
-          const fileName = `card-img-${label}-${Date.now()}-${i + 1}.png`
+          const fileName = `card-img-${label}-${sourceHash}.png`
           const fullPath = join(exportDir, fileName)
           writeFileSync(fullPath, buf)
           const relPath = relative(mediaRoot, fullPath)
@@ -426,6 +598,18 @@ export async function exportCardsAsImages(opts: {
             model: 'card-export-image',
             nodeTitle: opts.nodeTitle || '卡片列表',
           })
+
+          cacheIndex[cacheKey] = {
+            url: imageUrl,
+            localPath: fullPath,
+            filename: fileName,
+            width,
+            height,
+            capturedAtSec: Number(captureSec.toFixed(2)),
+            sourceHash,
+            updatedAt: Date.now(),
+          }
+          cacheDirty = true
 
           results.push({
             cardId: card.id,
@@ -438,6 +622,8 @@ export async function exportCardsAsImages(opts: {
             width,
             height,
             capturedAtSec: Number(captureSec.toFixed(2)),
+            cached: false,
+            sourceHash,
           })
         }
       } catch (err) {
@@ -452,6 +638,7 @@ export async function exportCardsAsImages(opts: {
     }
   } finally {
     session?.close()
+    if (cacheDirty) writeExportCacheIndex(exportDir, cacheIndex)
   }
 
   return results
@@ -460,6 +647,7 @@ export async function exportCardsAsImages(opts: {
 /**
  * 批量导出多张卡片（支持 Motion Canvas 网页卡与 Three.js 3D 卡）的预览视频（MP4）。
  * 所有导出的视频统一保存到当前配置的素材目录并注册到媒体缓存。
+ * 默认按卡片源码内容计算 hash 做增量缓存，未改动源码的卡片直接复用上次结果。
  */
 export async function exportCardsAsVideos(opts: {
   cards: CardListItem[]
@@ -469,6 +657,7 @@ export async function exportCardsAsVideos(opts: {
   height?: number
   fps?: number
   durationSec?: number
+  force?: boolean
   signal?: AbortSignal
   onProgress?: (message: string) => void
 }): Promise<ExportedCardVideoItem[]> {
@@ -478,6 +667,10 @@ export async function exportCardsAsVideos(opts: {
   const mediaRoot = resolveMediaDir()
   const exportDir = join(mediaRoot, 'card-exports')
   mkdirSync(exportDir, { recursive: true })
+
+  const cacheIndex = readExportCacheIndex(exportDir)
+  let cacheDirty = false
+  const force = opts.force === true
 
   const results: ExportedCardVideoItem[] = []
   let threeSession: HeadlessSession | null = null
@@ -498,7 +691,6 @@ export async function exportCardsAsVideos(opts: {
       }
       const card = opts.cards[i]!
       const label = cleanCardLabel(card)
-      opts.onProgress?.(`正在导出卡片视频 (${i + 1}/${opts.cards.length})：${label}`)
 
       try {
         if (card.kind === 'web') {
@@ -521,6 +713,40 @@ export async function exportCardsAsVideos(opts: {
                 ? card.durationSec
                 : 4
 
+          const sourceHash = computeCardSourceHash('web', code)
+          const cacheKey = `vid:web:${sourceHash}:${width}x${height}:${fps}fps:${dur}s`
+          if (!force) {
+            const hit = resolveCachedEntryUrl(cacheIndex[cacheKey], mediaRoot, {
+              prompt: `卡片预览视频：${card.title || card.id}`,
+              model: 'card-export-video',
+              nodeTitle: opts.nodeTitle || '卡片列表',
+            })
+            if (hit) {
+              if (cacheIndex[cacheKey] && cacheIndex[cacheKey]!.url !== hit.url) {
+                cacheIndex[cacheKey]!.url = hit.url
+                cacheDirty = true
+              }
+              opts.onProgress?.(`命中缓存 (${i + 1}/${opts.cards.length})：${label}`)
+              results.push({
+                cardId: card.id,
+                title: card.title,
+                kind: 'web',
+                ok: true,
+                videoUrl: hit.url,
+                localPath: hit.localPath,
+                filename: hit.filename,
+                durationSec: cacheIndex[cacheKey]?.durationSec ?? dur,
+                frameCount: cacheIndex[cacheKey]?.frameCount,
+                width: cacheIndex[cacheKey]?.width ?? width,
+                height: cacheIndex[cacheKey]?.height ?? height,
+                cached: true,
+                sourceHash,
+              })
+              continue
+            }
+          }
+
+          opts.onProgress?.(`正在导出卡片视频 (${i + 1}/${opts.cards.length})：${label}`)
           const bundled = await bundleMotionCanvasHtml({
             title: `${opts.nodeTitle || '卡片列表'}-${label}`,
             width,
@@ -555,6 +781,21 @@ export async function exportCardsAsVideos(opts: {
 
           const videoUrl = rendered.url || ''
           const localPath = videoUrl ? resolveCachedMediaLocalPath(videoUrl) : null
+          if (videoUrl && localPath) {
+            cacheIndex[cacheKey] = {
+              url: videoUrl,
+              localPath,
+              filename: rendered.filename || basename(localPath),
+              width,
+              height,
+              durationSec: rendered.durationSec ?? dur,
+              frameCount: rendered.frameCount,
+              sourceHash,
+              updatedAt: Date.now(),
+            }
+            cacheDirty = true
+          }
+
           results.push({
             cardId: card.id,
             title: card.title,
@@ -567,6 +808,8 @@ export async function exportCardsAsVideos(opts: {
             frameCount: rendered.frameCount,
             width,
             height,
+            cached: false,
+            sourceHash,
           })
         } else {
           const code = card.threeCode?.trim() || ''
@@ -581,22 +824,56 @@ export async function exportCardsAsVideos(opts: {
             continue
           }
 
-          const ff = await resolveFfmpeg()
-          if (!ff) {
-            throw new Error('未检测到 FFmpeg，无法合成 3D 卡片预览视频')
-          }
-
           const dur =
             typeof opts.durationSec === 'number' && opts.durationSec > 0
               ? opts.durationSec
               : typeof card.durationSec === 'number' && card.durationSec > 0
                 ? card.durationSec
                 : 4.5
+          const sourceHash = computeCardSourceHash('3d', code)
+          const cacheKey = `vid:3d:${sourceHash}:${width}x${height}:${fps}fps:${dur}s`
+          if (!force) {
+            const hit = resolveCachedEntryUrl(cacheIndex[cacheKey], mediaRoot, {
+              prompt: `3D 卡片预览视频：${card.title || card.id}`,
+              model: 'card-export-video',
+              nodeTitle: opts.nodeTitle || '卡片列表',
+            })
+            if (hit) {
+              if (cacheIndex[cacheKey] && cacheIndex[cacheKey]!.url !== hit.url) {
+                cacheIndex[cacheKey]!.url = hit.url
+                cacheDirty = true
+              }
+              opts.onProgress?.(`命中缓存 (${i + 1}/${opts.cards.length})：${label}`)
+              results.push({
+                cardId: card.id,
+                title: card.title,
+                kind: '3d',
+                ok: true,
+                videoUrl: hit.url,
+                localPath: hit.localPath,
+                filename: hit.filename,
+                durationSec: cacheIndex[cacheKey]?.durationSec ?? dur,
+                frameCount: cacheIndex[cacheKey]?.frameCount,
+                width: cacheIndex[cacheKey]?.width ?? width,
+                height: cacheIndex[cacheKey]?.height ?? height,
+                cached: true,
+                sourceHash,
+              })
+              continue
+            }
+          }
+
+          opts.onProgress?.(`正在导出卡片视频 (${i + 1}/${opts.cards.length})：${label}`)
+          const ff = await resolveFfmpeg()
+          if (!ff) {
+            throw new Error('未检测到 FFmpeg，无法合成 3D 卡片预览视频')
+          }
+
           const totalFrames = Math.max(1, Math.round(dur * fps))
           const sess = await ensureThreeSession()
           await sess.cdp.evalAsync(`window.__cardThreeLoad(${JSON.stringify(code)}, ${width}, ${height})`)
 
-          const fileName = `card-vid-${label}-${Date.now()}-${i + 1}.mp4`
+          const fileName = `card-vid-${label}-${sourceHash}.mp4`
           const outputPath = join(exportDir, fileName)
           const ffArgs = [
             '-y',
@@ -682,6 +959,20 @@ export async function exportCardsAsVideos(opts: {
             nodeTitle: opts.nodeTitle || '卡片列表',
           })
 
+          const finalDurationSec = Number((totalFrames / fps).toFixed(2))
+          cacheIndex[cacheKey] = {
+            url: videoUrl,
+            localPath: outputPath,
+            filename: fileName,
+            width,
+            height,
+            durationSec: finalDurationSec,
+            frameCount: totalFrames,
+            sourceHash,
+            updatedAt: Date.now(),
+          }
+          cacheDirty = true
+
           results.push({
             cardId: card.id,
             title: card.title,
@@ -690,10 +981,12 @@ export async function exportCardsAsVideos(opts: {
             videoUrl,
             localPath: outputPath,
             filename: fileName,
-            durationSec: Number((totalFrames / fps).toFixed(2)),
+            durationSec: finalDurationSec,
             frameCount: totalFrames,
             width,
             height,
+            cached: false,
+            sourceHash,
           })
         }
       } catch (err) {
@@ -708,6 +1001,7 @@ export async function exportCardsAsVideos(opts: {
     }
   } finally {
     threeSession?.close()
+    if (cacheDirty) writeExportCacheIndex(exportDir, cacheIndex)
   }
 
   return results

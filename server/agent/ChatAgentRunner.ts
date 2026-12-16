@@ -399,7 +399,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
               title: c.title,
               conclusion: c.conclusion || '',
               locked: Boolean(c.locked),
-              hasCode: c.kind === 'web' ? Boolean(c.motionCanvasCode?.trim()) : Boolean(c.css3dHtml?.trim()),
+              hasCode: c.kind === 'web' ? Boolean(c.motionCanvasCode?.trim()) : Boolean(c.threeCode?.trim() || c.css3dHtml?.trim()),
               hasHtmlUrl: Boolean(c.htmlUrl),
             })),
           }
@@ -700,8 +700,9 @@ export class ChatAgentRunner extends ReactAgentRunner {
             .describe('可选：截取动画的第几秒画面；不传时默认取动画中后段（网页卡 65% 处，3D 卡 2.8s）以避开初始入场空白'),
           width: z.number().int().min(320).max(1920).optional().describe('输出图片宽度，默认 1280'),
           height: z.number().int().min(180).max(1080).optional().describe('输出图片高度，默认 720'),
+          force: z.boolean().optional().describe('可选：是否忽略源码哈希缓存强制重新渲染，默认 false'),
         }),
-        execute: async ({ cardIds, chapterId, captureAtSec, width, height }) => {
+        execute: async ({ cardIds, chapterId, captureAtSec, width, height, force }) => {
           const { cards, missing } = resolveTargetCards(cardIds, chapterId)
           if (cards.length === 0) {
             return {
@@ -721,13 +722,16 @@ export class ChatAgentRunner extends ReactAgentRunner {
               width,
               height,
               captureAtSec,
+              force,
               signal: this.ctx.abortSignal,
               onProgress: (msg) => this.updateLastLog(`[导出卡片图片] ${msg}`),
             })
             const exportedCount = items.filter((it) => it.ok).length
+            const cachedCount = items.filter((it) => it.ok && it.cached).length
+            const renderedCount = exportedCount - cachedCount
             const failedCount = items.length - exportedCount
             this.updateLastLog(
-              `[导出卡片图片] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
+              `[导出卡片图片] 完成：成功 ${exportedCount} 张（新渲 ${renderedCount} / 缓存 ${cachedCount}）${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
             )
             const itemsWithUri = items.map((it) => {
               const id = it.imageUrl ? extractArtifactId(it.imageUrl) : null
@@ -736,6 +740,8 @@ export class ChatAgentRunner extends ReactAgentRunner {
             return {
               ok: exportedCount > 0,
               exportedCount,
+              renderedCount,
+              cachedCount,
               failedCount,
               ...(missing.length > 0 ? { missingCardIds: missing } : {}),
               items: itemsWithUri,
@@ -766,8 +772,9 @@ export class ChatAgentRunner extends ReactAgentRunner {
             .describe('可选：覆盖每张卡片的录制时长（秒）；不传时网页卡沿用卡片 durationSec（默认 4s），3D 卡默认 4.5s'),
           width: z.number().int().min(320).max(1920).optional().describe('输出视频宽度，默认 1280'),
           height: z.number().int().min(180).max(1080).optional().describe('输出视频高度，默认 720'),
+          force: z.boolean().optional().describe('可选：是否忽略源码哈希缓存强制重新渲染，默认 false'),
         }),
-        execute: async ({ cardIds, chapterId, fps, durationSec, width, height }) => {
+        execute: async ({ cardIds, chapterId, fps, durationSec, width, height, force }) => {
           const { cards, missing } = resolveTargetCards(cardIds, chapterId)
           if (cards.length === 0) {
             return {
@@ -788,13 +795,16 @@ export class ChatAgentRunner extends ReactAgentRunner {
               height,
               fps,
               durationSec,
+              force,
               signal: this.ctx.abortSignal,
               onProgress: (msg) => this.updateLastLog(`[导出卡片视频] ${msg}`),
             })
             const exportedCount = items.filter((it) => it.ok).length
+            const cachedCount = items.filter((it) => it.ok && it.cached).length
+            const renderedCount = exportedCount - cachedCount
             const failedCount = items.length - exportedCount
             this.updateLastLog(
-              `[导出卡片视频] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
+              `[导出卡片视频] 完成：成功 ${exportedCount} 张（新渲 ${renderedCount} / 缓存 ${cachedCount}）${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
             )
             const itemsWithUri = items.map((it) => {
               const id = it.videoUrl ? extractArtifactId(it.videoUrl) : null
@@ -803,6 +813,8 @@ export class ChatAgentRunner extends ReactAgentRunner {
             return {
               ok: exportedCount > 0,
               exportedCount,
+              renderedCount,
+              cachedCount,
               failedCount,
               ...(missing.length > 0 ? { missingCardIds: missing } : {}),
               items: itemsWithUri,
