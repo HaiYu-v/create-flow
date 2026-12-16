@@ -362,12 +362,53 @@ watch(
   () => graph.focusRequest,
   (request) => {
     if (!request || !flow.value) return
-    const node = graph.nodes.find((item) => item.id === request.id)
-    if (!node) return
-    const width = node.dimensions?.width ?? 220
-    const height = node.dimensions?.height ?? 150
-    flow.value.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
-      zoom: 1,
+    const flowNode = flow.value.findNode(request.id)
+    const storeNode = graph.nodes.find((item) => item.id === request.id)
+    if (!flowNode && !storeNode) return
+
+    // 优先使用 VueFlow 内部计算好的绝对坐标与真实渲染尺寸，兼容分组内子节点与动态高度节点
+    let absX = flowNode?.computedPosition?.x
+    let absY = flowNode?.computedPosition?.y
+    if (typeof absX !== 'number' || !Number.isFinite(absX) || typeof absY !== 'number' || !Number.isFinite(absY)) {
+      absX = 0
+      absY = 0
+      let cur = storeNode
+      const visited = new Set<string>()
+      while (cur && !visited.has(cur.id)) {
+        visited.add(cur.id)
+        absX += cur.position.x
+        absY += cur.position.y
+        cur = cur.parentNode ? graph.nodes.find((item) => item.id === cur!.parentNode) : undefined
+      }
+    }
+
+    const styleObj =
+      storeNode?.style && typeof storeNode.style === 'object'
+        ? (storeNode.style as Record<string, unknown>)
+        : null
+    const width =
+      (flowNode?.dimensions?.width && flowNode.dimensions.width > 0 ? flowNode.dimensions.width : 0) ||
+      (storeNode?.dimensions?.width && storeNode.dimensions.width > 0 ? storeNode.dimensions.width : 0) ||
+      (styleObj?.width ? Number.parseFloat(String(styleObj.width)) : 0) ||
+      (storeNode ? NODE_DEFS[storeNode.data.kind]?.width : 0) ||
+      240
+    const height =
+      (flowNode?.dimensions?.height && flowNode.dimensions.height > 0 ? flowNode.dimensions.height : 0) ||
+      (storeNode?.dimensions?.height && storeNode.dimensions.height > 0 ? storeNode.dimensions.height : 0) ||
+      (styleObj?.height ? Number.parseFloat(String(styleObj.height)) : 0) ||
+      160
+
+    let zoom = 1
+    if (canvas.value) {
+      const rect = canvas.value.getBoundingClientRect()
+      if (rect.width > 120 && rect.height > 120) {
+        const fitZoom = Math.min((rect.width - 80) / Math.max(width, 1), (rect.height - 80) / Math.max(height, 1))
+        zoom = Math.max(0.45, Math.min(1, fitZoom))
+      }
+    }
+
+    flow.value.setCenter(absX + width / 2, absY + height / 2, {
+      zoom,
       duration: 320,
     })
   },
