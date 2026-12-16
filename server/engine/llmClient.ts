@@ -7,6 +7,7 @@ import { runAcpPrompt } from '../runners/acpRunner'
 import { runCliPrompt } from '../runners/cliRunner'
 import { resolveCredential } from '../storage/credentials'
 import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from '../storage/mediaCache'
+import { getNodeBuiltinPromptOverride } from '../storage/nodePrompts'
 import {
   buildPiModel,
   piCompleteText,
@@ -337,10 +338,15 @@ export async function callAiText(
     if (!text) onStreamText?.(`> 思考中…\n\n${full}`)
   }
 
+  const nodePromptOverride = getNodeBuiltinPromptOverride(step.type)?.trim() || ''
+  const combinedSystem = [nodePromptOverride, requireJson ? REQUIRE_JSON_SYSTEM_RULE : '']
+    .filter(Boolean)
+    .join('\n\n')
+
   if (tools && Object.keys(tools).length > 0) {
     const res = await piRunAgent({
       bundle: model,
-      system: requireJson ? REQUIRE_JSON_SYSTEM_RULE : '',
+      system: combinedSystem,
       ...inputPayload,
       tools,
       maxSteps: 12,
@@ -353,7 +359,7 @@ export async function callAiText(
   } else {
     const res = await piStreamText({
       bundle: model,
-      ...(requireJson ? { system: REQUIRE_JSON_SYSTEM_RULE } : {}),
+      ...(combinedSystem ? { system: combinedSystem } : {}),
       ...inputPayload,
       temperature,
       maxTokens: maxOutputTokens,

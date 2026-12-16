@@ -3,6 +3,7 @@ import { parseEditorProject } from '../../../src/types/videoEditor'
 import { withMaterialMcpTools } from '../../mcp/materialMcpClient'
 import { piCompleteText, piRunAgent, piStreamText } from '../../agent/piRuntime'
 import { parseBoundAgentTools, VideoDownloadReactAgent } from '../../agent/index'
+import { getEffectiveNodeBuiltinPrompt } from '../../storage/nodePrompts'
 import { renderVideoEditorProject } from '../../runners/videoEditorRenderer'
 import { extractFirstVideoUrl } from '../../runners/videoDownloadRunner'
 import {
@@ -331,15 +332,7 @@ async function execVideoRead(ctx: ExecutorContext): Promise<AutoExecuteResult> {
         (s, idx) =>
           `- 图 ${idx + 1}（${s.startLabel} ~ ${s.endLabel}，共 ${s.frameCount} 帧，按从左到右、从上到下顺序）：${s.frameLabels.join('、')}`,
       )
-      const systemPrompt = [
-        '你是一名专业的视频内容分析助手。用户提供了通过 dsh-see-now 自适应密度分级与 2D 装箱生成的视频宫格图：',
-        '- 每格画面左上角烧录了黄色描边编号（1, 2, 3…），与下方时间码索引 `#1, #2, #3…` 一一对应（大格表示慢镜头/停留较久，小格表示快切）；',
-        '- 宫格底部的细条为音轨响度波形条（青色柱=声音/人声强弱，深灰=静音段，顶部黄色短竖线=镜头切点刻度）。',
-        '请结合给定的精确时间码（MM:SS）准确回答用户需求：',
-        '- 尽量在关键事件、转场、画面文字或演示步骤旁标注对应时间码（如 `[00:12]`）；',
-        '- 只陈述画面中真实可见的信息，不编造未出现的细节；',
-        '- 如果某个细节在宫格中较小看不清，可以明确标注该时间码，便于后续单帧精看。',
-      ].join('\n')
+      const systemPrompt = getEffectiveNodeBuiltinPrompt('video-read').trim()
 
       const contentParts: Array<{ type: 'text'; text: string } | { type: 'image'; image: string }> = [
         {
@@ -482,12 +475,14 @@ async function execMaterialExtract(ctx: ExecutorContext): Promise<AutoExecuteRes
         }
       }
 
-      const extractPrompt = `你正在执行本地「素材工作台（Material Workbench）」的素材检索与提取任务请直接调用已注册\`mcp__material__*\` 系列 MCP 工具（本stdio MCP：\`material-workbench.exe --mcp\`，库内存储素材超链接与元数据，不存文件本体），不要自己写脚本或绕MCP
-【提取要求${userPrompt || '根据下方上游需求检索最匹配的相关素材'}
-${upstreamPrompt ? `\n【上游需/ 文案】\n${upstreamPrompt}\n` : ''}
-【数量限制- 最多返${limit} 条最相关的素材
-【极速执行约束（必须严格遵守，防止超时）1. **仅通过 \`mcp__material__*\` 查询素材库的元数据与超链接（1~2 次工具调用内完成*2. **严禁打开、读取或解析任何本地文件本体（如 \`.html\`、\`.pdf\`、\`.md\`、视图片等）或访问外部网址**（除非上方【提取要求】明确要求读取文件正文内容）3. 拿到 MCP 返回的素材元数据后，**立刻输出 Markdown 列表并结束任*，不要再执行额外的详情读取或扩展操作
-【输出要求- 直接输出清晰、结构化Markdown 列表（不要寒暄或工具调用过程废话），每条包含：素ID、名称、类型（image/video/audio 等）、标签、完整超链接/本地路径、简介及匹配理由- 若库中没有完全匹配的素材，请明确说明并给出最接近的候选或缺失提示。`
+      const extractPrompt = [
+        getEffectiveNodeBuiltinPrompt('material-extract').trim(),
+        `【提取要求】\n${userPrompt || '根据下方上游需求检索最匹配的相关素材'}`,
+        upstreamPrompt ? `【上游需求 / 文案】\n${upstreamPrompt}` : '',
+        `【数量限制】\n最多返回 ${limit} 条最相关的素材`,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
 
       const agentStep: PlanStep = {
         ...step,
@@ -547,13 +542,13 @@ async function execMaterialSave(ctx: ExecutorContext): Promise<AutoExecuteResult
         }
       }
 
-      const savePrompt = `你正在执行本地「素材工作台（Material Workbench）」的素材入库任务请直接调用已注册\`mcp__material__*\` 系列 MCP 工具（本stdio MCP：\`material-workbench.exe --mcp\`，库内只存超链接和元数据，不存文件本体），不要自己写脚本或直接改 SQLite
-【待存入素材- 素材超链/ 本机路径：${resolvedMedia || '（未单独接入，请从下方素材信息或提示词中提取链接/路径'}
-- 上游素材信息 / 文案${contentText || '（无）'}
-
-【存入提示词 / 归类规则${userPrompt || '将上述素材以合适的名称、类型、简洁描述及已有或新建的合适标签存入素材库'}
-
-【输出要求- 仅调\`mcp__material__*\` 完成存入（不要读取大文件本体或执行多余步骤），存入后立刻输出简洁的入库回执（包含存入的素材 ID、名称、超链接/路径、打上的标签）并结束任务。`
+      const savePrompt = [
+        getEffectiveNodeBuiltinPrompt('material-save').trim(),
+        `【待存入素材】\n- 素材超链接 / 本机路径：${resolvedMedia || '（未单独接入，请从下方素材信息或提示词中提取链接/路径）'}\n- 上游素材信息 / 文案：${contentText || '（无）'}`,
+        `【存入提示词 / 归类规则】\n${userPrompt || '将上述素材以合适的名称、类型、简洁描述及已有或新建的合适标签存入素材库'}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
 
       const agentStep: PlanStep = {
         ...step,

@@ -9,6 +9,7 @@ import {
   type DownloadedVideoResult,
 } from '../runners/videoDownloadRunner'
 import { ReactAgentRunner } from './ReactAgentRunner'
+import { getEffectiveNodeBuiltinPrompt } from '../storage/nodePrompts'
 import type { ReactAgentContext, ReactSubStepResult } from './types'
 
 export interface VideoDownloadAgentOptions {
@@ -183,18 +184,12 @@ export class VideoDownloadReactAgent extends ReactAgentRunner {
     const profileBlock = this.buildAgentProfileSection()
     const memoryBlock = this.buildMemoryContextBlock()
     return [
-      '你是基于 ReAct 架构的智能视频下载专家。你的目标是根据用户提供的链接，成功将视频下载并缓存到本地媒体库。',
+      getEffectiveNodeBuiltinPrompt('video-download').trim(),
       profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的额外工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
       `\n【目标视频链接】${this.dlOpts.sourceUrl}`,
       `【画质偏好】${this.dlOpts.quality}`,
-      '\n推荐执行策略（ReAct）：',
-      '1. 若链接是 B站（bilibili.com 或 b23.tv），优先直接调用 download_bilibili_video（内置免合并 MP4 解析，无需本机安装 yt-dlp 或 FFmpeg）。',
-      '2. 其他链接先调用 inspect_video_url 探测链接类型（直链 / HLS / 网页）以及本机 yt-dlp / ffmpeg 可用性。',
-      '3. 若是直链 MP4/WebM/MOV → 调用 download_direct_video；若是 .m3u8 → 调用 download_hls_ffmpeg；若是主流视频网站网页且 yt-dlp 可用 → 调用 download_with_ytdlp（遇登录校验可尝试带 cookiesFromBrowser: "edge" 或 "chrome"）。',
-      '4. 若 yt-dlp 失败或未安装，从 inspect_video_url 返回的 candidateUrls 中挑选真实视频流用 download_direct_video / download_hls_ffmpeg（带上原网页作为 referer）；如连入了 Ego 浏览器或 Python 脚本工具，也可利用外接工具提取真实视频地址后再下载。',
-      '5. 只要有一次下载成功拿到 mediaUrl，立即调用 finish 结束，不要重复下载。',
       this.egoSkillGuideBlock,
     ]
       .filter(Boolean)

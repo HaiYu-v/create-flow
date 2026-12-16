@@ -39,6 +39,7 @@ import { handleRunsRoutes } from './routes/runs'
 import { handleSkillRoutes } from './routes/skills'
 import { handlePluginRoutes } from './routes/plugins'
 import { handleStorageRoutes } from './routes/storage'
+import { initNodeBuiltinPrompts } from './storage/nodePrompts'
 import { defaultSkillsDir, resolveSkillsDir, setCustomSkillsDir } from './storage/skillStore'
 import {
   defaultPluginsDir,
@@ -79,6 +80,7 @@ if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileD
 if (initialSettings?.pythonScriptsDir) setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
 if (initialSettings?.skillsDir) setCustomSkillsDir(initialSettings.skillsDir)
 if (initialSettings?.pluginsDir) setCustomPluginsDir(initialSettings.pluginsDir)
+initNodeBuiltinPrompts(db)
 initPluginManager(db)
 if (initialSettings?.agentSubtaskConcurrency !== undefined) {
   setDefaultSubtaskConcurrency(initialSettings.agentSubtaskConcurrency)

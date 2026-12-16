@@ -31,14 +31,14 @@ import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
 const props = withDefaults(
-  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' }>(),
+  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' | 'nodes' }>(),
   { collapsed: false, activeView: 'canvas' },
 )
 
 const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'open-settings'): void
-  (event: 'select-view', view: 'canvas' | 'skills'): void
+  (event: 'select-view', view: 'canvas' | 'skills' | 'nodes'): void
 }>()
 
 const projects = useProjectStore()
@@ -104,9 +104,9 @@ onBeforeUnmount(() => {
 
 const MENU = [
   { key: 'skills', title: 'SKILL 库', icon: BookOpen, disabled: false },
-  { key: 'nodes', title: '节点库', icon: Boxes, disabled: true },
+  { key: 'nodes', title: '节点库', icon: Boxes, disabled: false },
   { key: 'runs', title: '运行状态', icon: Gauge, disabled: true },
-]
+] as const
 
 const menuItems = computed<MenuItem[]>(() => {
   const target = menu.value
@@ -372,7 +372,7 @@ function toggleTheme() {
         ]"
         :disabled="item.disabled"
         :title="props.collapsed ? item.title : item.disabled ? '暂未实现' : item.title"
-        @click="!item.disabled && item.key === 'skills' && emit('select-view', 'skills')"
+        @click="!item.disabled && (item.key === 'skills' || item.key === 'nodes') && emit('select-view', item.key)"
       >
         <component
           :is="item.icon"

@@ -12,6 +12,11 @@ import {
 import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
 import { broadcastLivePatches } from './livePatchBus'
 import { resolveMediaDir } from '../storage/mediaCache'
+import {
+  DEFAULT_NODE_BUILTIN_PROMPTS,
+  getEffectiveNodeBuiltinPrompt,
+  getNodeBuiltinPromptOverride,
+} from '../storage/nodePrompts'
 import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
 import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
@@ -2137,8 +2142,15 @@ export class ReactAgentRunner {
     // 1. 全局系统提示词：完全与全局设置保持一致（未填写则为空，不塞额外默认文案）
     const globalText = getGlobalSystemPrompt().trim()
 
-    // 2. 组件介绍（每个组件的默认描述 + 附加组件级约束/外接系统提示词）
-    const componentIntro = String(this.ctx.step.params?.__componentIntro ?? '').trim()
+    // 2. 组件介绍（每个组件的默认描述 + 节点库内置提示词实时覆盖 + 附加组件级约束/外接系统提示词）
+    const rawComponentIntro = String(this.ctx.step.params?.__componentIntro ?? '').trim()
+    const hasDedicatedBuiltin = Object.prototype.hasOwnProperty.call(
+      DEFAULT_NODE_BUILTIN_PROMPTS,
+      this.ctx.step.type,
+    )
+    const componentIntro = hasDedicatedBuiltin
+      ? rawComponentIntro
+      : getEffectiveNodeBuiltinPrompt(this.ctx.step.type, rawComponentIntro).trim()
     const introParts = [
       componentIntro,
       ...this.systemPromptTools.map((sp) => sp.content.trim()).filter(Boolean),
@@ -2154,6 +2166,16 @@ export class ReactAgentRunner {
     const rawInventory = this.buildToolInventoryLines()
       .map((block) => this.sanitizeToolDocByManager(block))
       .filter(Boolean)
+    const seenToolPromptKinds = new Set<string>()
+    for (const t of this.ctx.boundTools) {
+      const tk = t.nodeKind || t.toolKind
+      if (!tk || seenToolPromptKinds.has(tk)) continue
+      seenToolPromptKinds.add(tk)
+      const toolOverride = getNodeBuiltinPromptOverride(tk)?.trim()
+      if (toolOverride) {
+        rawInventory.push(`### ${t.name || tk}（节点内置提示词）\n${toolOverride}`)
+      }
+    }
     const egoEnabled =
       !this.disabledToolNames.has('read_ego_guide') || !this.disabledToolNames.has('run_ego_script')
     if (egoEnabled && this.egoSkillGuideBlock.trim()) {

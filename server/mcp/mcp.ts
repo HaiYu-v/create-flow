@@ -7,7 +7,7 @@ import type { Database, ProjectRecord, ProjectsPayload } from '../storage/db'
 import type { WorkflowEngine } from '../engine/engine'
 
 export interface WorkspaceEvent {
-  type: 'workspace_updated' | 'run_started'
+  type: 'workspace_updated' | 'run_started' | 'media-updated' | 'node_prompts_updated'
   reason?: string
   projectId?: string
   runId?: string

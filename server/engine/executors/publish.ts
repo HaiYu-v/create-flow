@@ -9,6 +9,7 @@ import type { PlanStep } from '../../../src/types/plan'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runEgoNodeScript } from '../../runners/egoBrowserRunner'
 import { cacheGeneratedMedia, resolveCachedMediaLocalPath } from '../../storage/mediaCache'
+import { getEffectiveNodeBuiltinPrompt } from '../../storage/nodePrompts'
 import { compactChatHistory, parseBoundAgentTools, ReactAgentRunner } from '../../agent/index'
 import { launchSiteSession } from '../../runners/siteSessionRunner'
 import {
@@ -277,12 +278,15 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
             })
           }
 
-          const publishSystemExtra = [
-            `你是 CreateFlow 内置的「${platform.platformName}」自动发布 Agent，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器（及已连入的任意工作流工具）完成作品上传与发布。`,
-            '核心要求：',
-            '1. 上传本地视频/封面文件时，使用 ego-browser 的文件选择器（FileChooser）API 传入本机绝对路径，等待上传进度条或预览就绪后再填写标题、简介、话题标签。',
-            '2. 严格遵守【发布策略】：若为「存草稿」绝不可误点正式发布；若遇到登录/验证码拦截立即停止并说明。',
-          ].join('\n')
+          const publishSystemExtra = getEffectiveNodeBuiltinPrompt(
+            step.type,
+            [
+              `你是 CreateFlow 内置的「${platform.platformName}」自动发布 Agent，通过 ReAct 工具循环操控用户本机已登录的 Ego 浏览器（及已连入的任意工作流工具）完成作品上传与发布。`,
+              '核心要求：',
+              '1. 上传本地视频/封面文件时，使用 ego-browser 的文件选择器（FileChooser）API 传入本机绝对路径，等待上传进度条或预览就绪后再填写标题、简介、话题标签。',
+              '2. 严格遵守【发布策略】：若为「存草稿」绝不可误点正式发布；若遇到登录/验证码拦截立即停止并说明。',
+            ].join('\n'),
+          ).trim()
 
           if (agentProtocol === 'acp') {
             const acp = parseAcpConfig(paramStr(agentStep, 'acpConfig'))

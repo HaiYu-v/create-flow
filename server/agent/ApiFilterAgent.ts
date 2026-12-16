@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from './piRuntime'
+import { getEffectiveNodeBuiltinPrompt } from '../storage/nodePrompts'
 import { ReactAgentRunner } from './ReactAgentRunner'
 import {
   extractStrictJson,
@@ -293,7 +294,7 @@ export class ApiFilterReactAgent extends ReactAgentRunner {
     const memoryBlock = this.buildMemoryContextBlock()
     const { apiDoc, criteria, maxKeep } = this.filterOpts
     return [
-      '你是一个基于 ReAct 工具循环的 API 数据采集与筛选 Agent。你可以自主多次调用已连入的 API 请求组件（如翻页/游标分页），逐批审查返回的数据，只保留符合用户筛选条件的条目；若同时连入了记忆、Python 脚本或 Ego 技能等工具，也可按需辅助使用。',
+      getEffectiveNodeBuiltinPrompt('api-filter').trim(),
       profileBlock,
       inventoryLines.length > 0 ? `\n【已接入的可用工具】\n${inventoryLines.join('\n')}` : '',
       memoryBlock,
@@ -302,11 +303,6 @@ export class ApiFilterReactAgent extends ReactAgentRunner {
       maxKeep > 0
         ? `\n【数量上限】最多保留 ${maxKeep} 条；一旦 keptTotal 达到 ${maxKeep} 条请立即调用 finish_filter 结束。`
         : '',
-      '\n工作流程（ReAct）：',
-      '1. 调用 call_api 获取第 1 页（或按 API 调用说明传入初始参数）。',
-      '2. 仔细审查本页返回的 items，将所有符合筛选要求的 _idx 通过 keep_items 保留。',
-      '3. 根据 paginationMeta（如 has_more、cursor、next_cursor、total、page）以及用户的 API 调用说明与数量要求，决定是否继续调用 call_api 拉取下一页；若没有更多数据、本页返回 0 条、或已达保留数量上限，则立即调用 finish_filter 结束。',
-      '4. 严禁编造数据；所有保留的数据均由 keep_items 直接取自原始 API 响应。',
       this.egoSkillGuideBlock,
     ]
       .filter(Boolean)

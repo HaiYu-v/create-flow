@@ -88,7 +88,7 @@ export function subscribeRunEvents(
 }
 
 export interface WorkspaceSyncEvent {
-  type: 'workspace_updated' | 'run_started' | 'media-updated'
+  type: 'workspace_updated' | 'run_started' | 'media-updated' | 'node_prompts_updated'
   reason?: string
   projectId?: string
   runId?: string

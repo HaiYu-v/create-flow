@@ -1,38 +1,23 @@
 import { computed, ref, type Ref, type ShallowRef } from 'vue'
 import type { EdgeMouseEvent, NodeMouseEvent, VueFlowStore } from '@vue-flow/core'
 import {
-  Bot,
-  Brain,
-  Clapperboard,
   ClipboardPaste,
   Copy,
   Crosshair,
   Eraser,
-  Eye,
-  FolderKanban,
   Group,
   LayoutGrid,
   Lock,
   Map,
   Maximize2,
-  Puzzle,
-  Search,
-  Send,
-  Sparkles,
   Trash,
-  Type,
   Ungroup,
   Unlock,
   Unplug,
-  Wand2,
-  Webhook,
-  Wrench,
   X,
 } from '@lucide/vue'
-import { NODE_DEFS, NODE_LIST } from '@/data/nodeDefs'
-import { PREVIEW_WORK_PLATFORMS } from '@/data/previewWorkPlatforms'
-import { PUBLISH_PLATFORMS } from '@/data/publishPlatforms'
-import { SEARCH_PLATFORMS } from '@/data/searchPlatforms'
+import { NODE_DEFS } from '@/data/nodeDefs'
+import { buildNodeMenuTree, nodeMenuTreeToContextItems } from '@/data/nodeMenuTree'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -322,97 +307,7 @@ export function useCanvasContextMenu(opts: {
     }
 
     if (state.kind === 'pane') {
-      const inputKinds: NodeKind[] = ['text-input', 'image-input']
-      const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
-      // 智能体：三级菜单（智能体 → 分类 → 组件）
-      const agentCoreKinds: NodeKind[] = ['chat-agent', 'goal-agent', 'agent', 'quality-judge', 'data-filter', 'prompt-tuner']
-      const agentMemoryKinds: NodeKind[] = ['system-prompt', 'agent-memory', 'vector-kb', 'text-tree', 'skill-ref']
-      const agentMediaKinds: NodeKind[] = ['video-read', 'media-capture', 'ffmpeg-skill', 'sfx-skill', 'subtitle-asr']
-      const agentToolKinds: NodeKind[] = [
-        'tool-manager',
-        'python-scripts',
-        'shell-cli',
-        'git-repo',
-        'project-read',
-        'ego-skill',
-        'web-search',
-        'jev-judge',
-      ]
-      const agentKinds: NodeKind[] = [
-        ...agentCoreKinds,
-        ...agentMemoryKinds,
-        ...agentMediaKinds,
-        ...agentToolKinds,
-      ]
-      const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
-      const previewKinds: NodeKind[] = ['preview', 'json-preview']
-      const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
-      const specialKinds = new Set<NodeKind>([
-        'storyboard',
-        'canvas-storyboard',
-        'card-list',
-        'director-timeline',
-        'video-editor',
-        'video-download',
-        'douyin-cli',
-      ])
-      const publishKinds = new Set<NodeKind>(PUBLISH_PLATFORMS.map((p) => p.kind))
-      const searchKinds = new Set<NodeKind>(SEARCH_PLATFORMS.map((p) => p.kind))
-      const previewWorkKinds = new Set<NodeKind>(PREVIEW_WORK_PLATFORMS.map((p) => p.kind))
-
-      const groupedKinds = new Set<NodeKind>([
-        ...inputKinds,
-        ...aiGenKinds,
-        ...agentKinds,
-        ...apiKinds,
-        ...previewKinds,
-        ...materialKinds,
-        ...specialKinds,
-        ...publishKinds,
-        ...searchKinds,
-        ...previewWorkKinds,
-      ])
-
-      const remainingDefs = NODE_LIST.filter(
-        (def) => !groupedKinds.has(def.kind) && !def.kind.startsWith('plugin:'),
-      )
-      const pluginDefs = NODE_LIST.filter((def) => def.kind.startsWith('plugin:'))
-      const pluginGroups: Record<string, typeof pluginDefs> = {}
-      for (const def of pluginDefs) {
-        const groupName = def.pluginName || def.typeName || '插件'
-        if (!pluginGroups[groupName]) pluginGroups[groupName] = []
-        pluginGroups[groupName]!.push(def)
-      }
-      const pluginMenuItem: MenuItem[] =
-        pluginDefs.length > 0
-          ? [
-              {
-                id: 'group-plugins',
-                label: '插件组件',
-                icon: Puzzle,
-                children: Object.entries(pluginGroups).map(([pluginName, defs]) => ({
-                  id: `plugin-group:${pluginName}`,
-                  label: pluginName,
-                  icon: Puzzle,
-                  children: defs.map((def) => ({
-                    id: `add:${def.kind}`,
-                    label: def.title,
-                    icon: def.icon,
-                  })),
-                })),
-              },
-            ]
-          : []
-      const toMenuDefs = (kinds: NodeKind[]) =>
-        kinds.map((k) => NODE_DEFS[k]).map((def) => ({
-          id: `add:${def.kind}`,
-          label: def.title,
-          icon: def.icon,
-        }))
-      const specialDefs = NODE_LIST.filter((def) => specialKinds.has(def.kind))
-      const publishDefs = PUBLISH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
-      const searchDefs = SEARCH_PLATFORMS.map((p) => NODE_DEFS[p.kind])
-      const previewWorkDefs = PREVIEW_WORK_PLATFORMS.map((p) => NODE_DEFS[p.kind])
+      const addNodeItems = nodeMenuTreeToContextItems(buildNodeMenuTree())
 
       return [
         ...(graph.hasClipboard
@@ -427,51 +322,7 @@ export function useCanvasContextMenu(opts: {
             ]
           : []),
         { id: 'add-header', header: '添加节点' },
-        { id: 'group-inputs', label: '输入组件', icon: Type, children: toMenuDefs(inputKinds) },
-        { id: 'group-ai-gen', label: 'AI 生成', icon: Wand2, children: toMenuDefs(aiGenKinds) },
-        { id: 'group-agent', label: '智能体', icon: Bot, children: [
-            { id: 'agent-core', label: '智能体核心', icon: Bot, children: toMenuDefs(agentCoreKinds) },
-            { id: 'agent-memory-group', label: '记忆与知识', icon: Brain, children: toMenuDefs(agentMemoryKinds) },
-            { id: 'agent-media-group', label: '视频与媒体', icon: Clapperboard, children: toMenuDefs(agentMediaKinds) },
-            { id: 'agent-tool-group', label: '工具与执行', icon: Wrench, children: toMenuDefs(agentToolKinds) },
-          ],
-        },
-        { id: 'group-api', label: 'API', icon: Webhook, children: toMenuDefs(apiKinds) },
-        { id: 'group-preview', label: '预览', icon: Eye, children: toMenuDefs(previewKinds) },
-        ...remainingDefs.map((def) => ({
-          id: `add:${def.kind}`,
-          label: def.title,
-          icon: def.icon,
-        })),
-        { id: 'material-management', label: '素材管理', icon: FolderKanban, children: toMenuDefs(materialKinds) },
-        ...pluginMenuItem,
-        {
-          id: 'special-components',
-          label: '特殊组件',
-          icon: Sparkles,
-          searchable: true,
-          children: [
-            ...specialDefs.map((def) => ({ id: `add:${def.kind}`, label: def.title, icon: def.icon })),
-            {
-              id: 'special-search',
-              label: '搜索作品',
-              icon: Search,
-              children: searchDefs.map((def) => ({ id: `add:${def.kind}`, label: def.title, icon: def.icon })),
-            },
-            {
-              id: 'special-publish',
-              label: '发布作品',
-              icon: Send,
-              children: publishDefs.map((def) => ({ id: `add:${def.kind}`, label: def.title, icon: def.icon })),
-            },
-            {
-              id: 'special-preview-work',
-              label: '作品预览',
-              icon: Eye,
-              children: previewWorkDefs.map((def) => ({ id: `add:${def.kind}`, label: def.title, icon: def.icon })),
-            },
-          ],
-        },
+        ...addNodeItems,
         { id: 'sep-1', divider: true },
         { id: 'tidy', label: '整理布局', icon: LayoutGrid },
         { id: 'fit', label: '适应视图', icon: Maximize2 },

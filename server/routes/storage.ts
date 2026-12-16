@@ -19,6 +19,12 @@ import {
   setGlobalSystemPrompt,
 } from '../agent/piRuntime'
 import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
+import {
+  getDefaultNodeBuiltinPrompts,
+  getNodeBuiltinPromptOverrides,
+  resetNodeBuiltinPrompt,
+  setNodeBuiltinPrompt,
+} from '../storage/nodePrompts'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
@@ -103,6 +109,57 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
         autoCompactTokens: getAutoCompactTokens(),
         globalSystemPrompt: getGlobalSystemPrompt(),
       })
+      return true
+    }
+  }
+
+  // --- Node Builtin Prompts ---
+  if (pathname === '/api/storage/node-prompts') {
+    if (req.method === 'GET') {
+      sendJson(res, 200, {
+        defaults: getDefaultNodeBuiltinPrompts(),
+        overrides: getNodeBuiltinPromptOverrides(),
+      })
+      return true
+    }
+    if (req.method === 'PUT') {
+      const body = (await readJsonBody(req)) as { kind?: string; prompt?: string } | undefined
+      const kind = typeof body?.kind === 'string' ? body.kind.trim() : ''
+      if (!kind || typeof body?.prompt !== 'string') {
+        sendJson(res, 400, { error: '缺少节点类型或提示词内容' })
+        return true
+      }
+      const next = setNodeBuiltinPrompt(kind, body.prompt)
+      for (const listener of workspaceListeners) {
+        try {
+          listener({ type: 'node_prompts_updated' } as unknown as WorkspaceEvent)
+        } catch {
+          /* ignore */
+        }
+      }
+      sendJson(res, 200, { ok: true, overrides: next })
+      return true
+    }
+    if (req.method === 'DELETE') {
+      const kindFromQuery = url.searchParams.get('kind')?.trim() ?? ''
+      let kind = kindFromQuery
+      if (!kind) {
+        const body = (await readJsonBody(req).catch(() => undefined)) as { kind?: string } | undefined
+        kind = typeof body?.kind === 'string' ? body.kind.trim() : ''
+      }
+      if (!kind) {
+        sendJson(res, 400, { error: '缺少节点类型' })
+        return true
+      }
+      const next = resetNodeBuiltinPrompt(kind)
+      for (const listener of workspaceListeners) {
+        try {
+          listener({ type: 'node_prompts_updated' } as unknown as WorkspaceEvent)
+        } catch {
+          /* ignore */
+        }
+      }
+      sendJson(res, 200, { ok: true, overrides: next })
       return true
     }
   }

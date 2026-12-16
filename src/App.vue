@@ -35,6 +35,7 @@ import ToastHost from '@/components/ToastHost.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
+import NodeLibraryView from '@/components/NodeLibraryView.vue'
 import SkillLibraryView from '@/components/SkillLibraryView.vue'
 import WelcomeDialog from '@/components/WelcomeDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -49,6 +50,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useMediaStore } from '@/stores/useMediaStore'
+import { useNodePromptStore } from '@/stores/useNodePromptStore'
 import { usePluginStore } from '@/stores/usePluginStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -62,6 +64,7 @@ const task = useTaskStore()
 const toast = useToastStore()
 const projects = useProjectStore()
 const media = useMediaStore()
+const nodePrompts = useNodePromptStore()
 const plugins = usePluginStore()
 const settings = useSettingsStore()
 const tabs = useTabsStore()
@@ -124,7 +127,7 @@ const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
-const activeView = ref<'canvas' | 'skills'>('canvas')
+const activeView = ref<'canvas' | 'skills' | 'nodes'>('canvas')
 /** 首运行：没确认过版本须知就先弹 */
 const welcomeOpen = ref(
   (() => {
@@ -369,7 +372,7 @@ async function checkEngineStatus() {
     settings.serverDetail = res.detail
     if (res.ok) {
       if (res.dbPath) settings.dbPath = res.dbPath
-      await Promise.all([settings.hydrateFromDb(), plugins.refresh()])
+      await Promise.all([settings.hydrateFromDb(), plugins.refresh(), nodePrompts.refresh()])
       await Promise.all([projects.hydrateFromDb(), media.refresh()])
       if (engineStatusDisposed) return
       stopWorkspaceEvents?.()
@@ -378,6 +381,8 @@ async function checkEngineStatus() {
           void projects.hydrateFromDb()
         } else if (ev.type === 'media-updated') {
           void media.refresh()
+        } else if (ev.type === 'node_prompts_updated') {
+          void nodePrompts.refresh()
         }
       })
       return
@@ -502,6 +507,9 @@ const antdTheme = computed(() => {
 
         <!-- 技能库独立视图 -->
         <SkillLibraryView v-if="activeView === 'skills'" />
+
+        <!-- 节点库独立视图 -->
+        <NodeLibraryView v-else-if="activeView === 'nodes'" />
 
         <!-- 主工作区：顶部标签栏 + 画布 + 属性检查器 -->
         <div v-else class="flex min-w-0 flex-1 flex-col">

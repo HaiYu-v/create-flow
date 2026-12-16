@@ -1,6 +1,7 @@
 import type { CliConfig } from '../../../src/types/model'
 import { resolveCredential } from '../../storage/credentials'
 import { cacheGeneratedMedia } from '../../storage/mediaCache'
+import { getNodeBuiltinPromptOverride } from '../../storage/nodePrompts'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { synthesizeEdgeTts, synthesizeOpenAiTts } from '../../runners/ttsRunner'
 import {
@@ -95,7 +96,8 @@ async function execTextToImage(ctx: ExecutorContext): Promise<AutoExecuteResult>
           /* ignore */
         }
       }
-      const basePrompt = paramStr(step, 'basePrompt').trim()
+      const builtinPrompt = getNodeBuiltinPromptOverride('text-to-image')?.trim() ?? ''
+      const basePrompt = [builtinPrompt, paramStr(step, 'basePrompt').trim()].filter(Boolean).join('\n')
       const dynPrompt = (resolvedInputs.prompt ?? '').trim()
       let finalPrompt = dynPrompt
       if (basePrompt) {
