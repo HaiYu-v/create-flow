@@ -34,6 +34,7 @@ import {
   DEFAULT_MOTION_CANVAS_CARD_CODE,
   DEFAULT_THREE_CARD_CODE,
   parseCardListData,
+  truncateCardConclusion,
 } from '@/utils/cardListSchema'
 
 const props = defineProps<{
@@ -605,11 +606,15 @@ async function compileAllWebCards() {
                     </button>
                   </div>
 
-                  <!-- 下区 -->
+                  <!-- 下区（最大 25 字，超出截断） -->
                   <div class="flex h-[20px] items-center justify-center overflow-hidden">
-                    <div v-if="isHtmlText(card.conclusion)" class="w-full text-center text-[11px] leading-tight" v-html="card.conclusion" />
+                    <div
+                      v-if="isHtmlText(card.conclusion)"
+                      class="w-full truncate text-center text-[11px] leading-tight"
+                      v-html="truncateCardConclusion(card.conclusion)"
+                    />
                     <div v-else class="truncate text-[11px] font-bold text-slate-800">
-                      {{ card.conclusion }}
+                      {{ truncateCardConclusion(card.conclusion) }}
                     </div>
                   </div>
                 </div>

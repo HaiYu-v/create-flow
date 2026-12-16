@@ -775,12 +775,74 @@ export function createDefaultCardListData(): CardListWorkspaceData {
   }
 }
 
+export const MAX_CARD_CONCLUSION_CHARS = 25
+
 function looksLikeHtml(raw: string): boolean {
   return /<[a-z][\s\S]*>/i.test(raw)
 }
 
+const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
+
+/** 将卡片下文本区内容限制在最大字数内（默认 25 字），超出直接截断；支持纯文本与轻量 HTML 安全截断 */
+export function truncateCardConclusion(raw: unknown, maxChars = MAX_CARD_CONCLUSION_CHARS): string {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed || maxChars <= 0) return ''
+  if (!looksLikeHtml(trimmed)) {
+    const chars = Array.from(trimmed)
+    return chars.length > maxChars ? chars.slice(0, maxChars).join('') : trimmed
+  }
+
+  const tokens = trimmed.match(/<[^>]+>|[^<]+/g)
+  if (!tokens) return ''
+  let remaining = maxChars
+  const out: string[] = []
+  const openTags: string[] = []
+
+  for (const token of tokens) {
+    if (token.startsWith('<')) {
+      const closeMatch = /^<\/\s*([a-zA-Z][a-zA-Z0-9-]*)\s*>$/.exec(token)
+      if (closeMatch) {
+        const tagName = closeMatch[1]!.toLowerCase()
+        const stackIdx = openTags.lastIndexOf(tagName)
+        if (stackIdx >= 0) {
+          for (let i = openTags.length - 1; i >= stackIdx; i--) {
+            out.push(`</${openTags[i]}>`)
+          }
+          openTags.length = stackIdx
+        }
+        continue
+      }
+      if (remaining <= 0) continue
+      const openMatch = /^<\s*([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^>]*)?(\/?)>$/.exec(token)
+      if (openMatch) {
+        const tagName = openMatch[1]!.toLowerCase()
+        const isSelfClosing = openMatch[2] === '/' || VOID_HTML_TAGS.has(tagName)
+        out.push(token)
+        if (!isSelfClosing) openTags.push(tagName)
+      }
+      continue
+    }
+
+    if (remaining <= 0) continue
+    const chars = Array.from(token)
+    if (chars.length <= remaining) {
+      out.push(token)
+      remaining -= chars.length
+    } else {
+      out.push(chars.slice(0, remaining).join(''))
+      remaining = 0
+    }
+  }
+
+  for (let i = openTags.length - 1; i >= 0; i--) {
+    out.push(`</${openTags[i]}>`)
+  }
+  return out.join('').trim()
+}
+
 function buildSlotOutput(raw: string, componentName: 'SlotTitle' | 'SlotConclusion') {
-  const trimmed = raw.trim()
+  const trimmed =
+    componentName === 'SlotConclusion' ? truncateCardConclusion(raw) : raw.trim()
   if (!trimmed) return undefined
   if (looksLikeHtml(trimmed)) {
     return { mode: 'html', html: trimmed }
@@ -819,7 +881,7 @@ export function parseCardListData(raw: unknown): CardListWorkspaceData {
                 item.title ||
                 `卡片 ${idx + 1}`,
             ),
-            conclusion: String(
+            conclusion: truncateCardConclusion(
               (item.bottomSlot?.mode === 'html' ? item.bottomSlot.html : item.bottomSlot?.text) ??
                 item.conclusion ??
                 '',
