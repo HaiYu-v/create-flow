@@ -16,9 +16,9 @@ const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|m3u8|mkv|avi|flv|ogv)(\?.*|#.*)?$/i
 const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac|opus|wma|aiff|weba|amr)(\?.*|#.*)?$/i
 const HTML_EXT_RE = /\.(html?|xhtml)(\?.*|#.*)?$/i
 
-const IMAGE_KEY_RE = /(img|image|cover|avatar|thumb|poster|pic|photo|icon|banner|logo)/i
-const VIDEO_KEY_RE = /(video|play_?url|mp4|stream|movie|clip)/i
-const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound|tts|speech|podcast|bgm)/i
+const IMAGE_KEY_RE = /(img|image|cover|avatar|thumb|poster|pic|photo|icon|banner|logo|预览图|图片|封面|截图|配图)/i
+const VIDEO_KEY_RE = /(video|play_?url|mp4|stream|movie|clip|预览视频|视频|录屏)/i
+const AUDIO_KEY_RE = /(audio|voice|music|mp3|sound|tts|speech|podcast|bgm|音频|配音|语音|音乐|音效)/i
 const MD_KEY_RE = /(markdown|md|content|desc|description|summary|body|article|note|text|prompt|answer|reply|message)/i
 
 export function isHttpUrl(val: unknown): val is string {
@@ -43,6 +43,7 @@ export function isMediaUrlLike(val: unknown): val is string {
   if (!s) return false
   return (
     /^https?:\/\/\S+$/i.test(s) ||
+    /^artifact:\/\/\S+$/i.test(s) ||
     /^\/api\/(?:media|local-file)\b\S*$/i.test(s) ||
     /^blob:\S+$/i.test(s) ||
     /^data:(image|video|audio)\//i.test(s) ||
@@ -56,8 +57,8 @@ export function isImageUrl(val: unknown, keyHint?: string): val is string {
   if (!s) return false
   if (s.startsWith('data:video/') || s.startsWith('data:audio/')) return false
   if (VIDEO_EXT_RE.test(s) || AUDIO_EXT_RE.test(s)) return false
-  if (/\/api\/media\/(vid|aud)-/i.test(s)) return false
-  if (s.startsWith('data:image/') || /\/api\/media\/(img|ima)-/i.test(s)) return true
+  if (/(?:\/api\/media\/|^artifact:\/\/)(vid|video|aud|audio)-/i.test(s)) return false
+  if (s.startsWith('data:image/') || /(?:\/api\/media\/|^artifact:\/\/)(img|ima)-/i.test(s)) return true
   if (!isMediaUrlLike(s)) return false
   if (IMAGE_EXT_RE.test(s)) return true
   if (keyHint && IMAGE_KEY_RE.test(keyHint) && !VIDEO_KEY_RE.test(keyHint) && !AUDIO_KEY_RE.test(keyHint)) {
@@ -78,7 +79,7 @@ export function isVideoUrl(val: unknown, keyHint?: string): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
-  if (s.startsWith('data:video/') || /\/api\/media\/(vid|video)-/i.test(s)) return true
+  if (s.startsWith('data:video/') || /(?:\/api\/media\/|^artifact:\/\/)(vid|video)-/i.test(s)) return true
   if (!isMediaUrlLike(s)) return false
   if (VIDEO_EXT_RE.test(s)) return true
   if (keyHint && VIDEO_KEY_RE.test(keyHint) && !IMAGE_EXT_RE.test(s) && !AUDIO_EXT_RE.test(s)) {
@@ -91,7 +92,7 @@ export function isAudioUrl(val: unknown, keyHint?: string): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
-  if (s.startsWith('data:audio/') || /\/api\/media\/(aud|audio)-/i.test(s)) return true
+  if (s.startsWith('data:audio/') || /(?:\/api\/media\/|^artifact:\/\/)(aud|audio)-/i.test(s)) return true
   if (!isMediaUrlLike(s)) return false
   if (AUDIO_EXT_RE.test(s)) return true
   if (keyHint && AUDIO_KEY_RE.test(keyHint) && !IMAGE_EXT_RE.test(s) && !VIDEO_EXT_RE.test(s)) {
@@ -204,7 +205,7 @@ export function isHtmlUrl(val: unknown): val is string {
   const s = val.trim()
   if (!s) return false
   if (s.startsWith('data:text/html')) return true
-  if (/\/api\/media\/htm-/i.test(s)) return true
+  if (/(?:\/api\/media\/|^artifact:\/\/)htm-/i.test(s)) return true
   if (isMediaUrlLike(s) && HTML_EXT_RE.test(s)) return true
   return false
 }

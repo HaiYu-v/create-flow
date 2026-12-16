@@ -14,6 +14,7 @@ import {
   type MotionCanvasSceneInput,
 } from '../runners/motionCanvasRunner'
 import { resolveCachedMediaLocalPath } from '../storage/mediaCache'
+import { artifactUriFor, extractArtifactId } from '../storage/artifactStore'
 import {
   buildPiSystemPrompt,
   piCompleteText,
@@ -724,12 +725,16 @@ export class ChatAgentRunner extends ReactAgentRunner {
             this.updateLastLog(
               `[导出卡片图片] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
             )
+            const itemsWithUri = items.map((it) => {
+              const id = it.imageUrl ? extractArtifactId(it.imageUrl) : null
+              return { ...it, ...(id ? { uri: artifactUriFor(id) } : {}) }
+            })
             return {
               ok: exportedCount > 0,
               exportedCount,
               failedCount,
               ...(missing.length > 0 ? { missingCardIds: missing } : {}),
-              items,
+              items: itemsWithUri,
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)
@@ -787,12 +792,16 @@ export class ChatAgentRunner extends ReactAgentRunner {
             this.updateLastLog(
               `[导出卡片视频] 完成：成功 ${exportedCount} 张${failedCount > 0 ? `，失败 ${failedCount} 张` : ''}`,
             )
+            const itemsWithUri = items.map((it) => {
+              const id = it.videoUrl ? extractArtifactId(it.videoUrl) : null
+              return { ...it, ...(id ? { uri: artifactUriFor(id) } : {}) }
+            })
             return {
               ok: exportedCount > 0,
               exportedCount,
               failedCount,
               ...(missing.length > 0 ? { missingCardIds: missing } : {}),
-              items,
+              items: itemsWithUri,
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err)

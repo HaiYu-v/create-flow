@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
+import { normalizeArtifactRefsInJson } from '../../storage/artifactStore'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import {
   dedupeJsonValueByUniqueKeys,
@@ -195,7 +196,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             : target.visualConfig
         const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(effectiveVisualCfg)
         const deduped = dedupeJsonValueByUniqueKeys(parsed.value, uniqueKeys, sourcePath)
-        const finalFormatted = JSON.stringify(deduped.value, null, 2)
+        const normalizedValue = normalizeArtifactRefsInJson(deduped.value)
+        const finalFormatted = JSON.stringify(normalizedValue, null, 2)
         target.content = finalFormatted
         host.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', finalFormatted)
 
@@ -350,7 +352,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       target: { nodeId: string; name: string; content: string },
       nextRoot: unknown,
     ): string => {
-      const formatted = JSON.stringify(nextRoot, null, 2)
+      const normalized = normalizeArtifactRefsInJson(nextRoot)
+      const formatted = JSON.stringify(normalized, null, 2)
       target.content = formatted
       host.emitWidgetSync(target.nodeId, '__PREVIEW_TEXT__', formatted)
       return formatted

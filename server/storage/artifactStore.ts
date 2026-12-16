@@ -70,11 +70,17 @@ interface IndexedTempArtifact {
 /** 内存热索引：artifactId -> 临时文件路径与元数据 */
 const tempIndex = new Map<string, IndexedTempArtifact>()
 
-/** 外部提供的 mediaCache 路径回退解析器（避免循环依赖） */
-let mediaCacheLocalPathResolver: ((ref: string) => string | null) | null = null
+/** 外部提供的 mediaCache 路径回退解析器（通过 hoisted 函数避免循环导入 TDZ） */
+function getFallbackSlot(): { resolver: ((ref: string) => string | null) | null } {
+  const g = globalThis as Record<string, unknown>
+  if (!g.__cfArtifactMediaFallback) {
+    g.__cfArtifactMediaFallback = { resolver: null }
+  }
+  return g.__cfArtifactMediaFallback as { resolver: ((ref: string) => string | null) | null }
+}
 
 export function setArtifactMediaFallbackResolver(fn: (ref: string) => string | null): void {
-  mediaCacheLocalPathResolver = fn
+  getFallbackSlot().resolver = fn
 }
 
 /** 统一运行期临时目录根路径：<素材目录>/.runs */
@@ -94,6 +100,45 @@ export function resolveRunDir(runId: string): string {
 
 export function artifactUriFor(id: string): string {
   return `artifact://${encodeURIComponent(id)}`
+}
+
+const LOCAL_MEDIA_URL_RE =
+  /(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)?\/api\/media\/([^/?#\s"'`<>\]\)]+)/gi
+
+/**
+ * 将字符串中的本机 `/api/media/<id>`（含 `http://127.0.0.1:8188/api/media/<id>`）
+ * 统一规范为 `artifact://<id>` 逻辑句柄，不影响外部 http(s) 链接。
+ */
+export function normalizeArtifactRefsInString(input: string): string {
+  if (!input || !input.includes('/api/media/')) return input
+  return input.replace(LOCAL_MEDIA_URL_RE, (_full, rawId: string) => {
+    try {
+      return artifactUriFor(decodeURIComponent(rawId))
+    } catch {
+      return `artifact://${rawId}`
+    }
+  })
+}
+
+/**
+ * 递归将任意 JSON 结构（对象、数组、字符串）中的本机媒体 URL 统一转为 `artifact://<id>`。
+ * 供 JSON 预览存取、卡片导出与智能体交接数据时使用。
+ */
+export function normalizeArtifactRefsInJson<T>(value: T): T {
+  if (typeof value === 'string') {
+    return normalizeArtifactRefsInString(value) as T
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeArtifactRefsInJson(item)) as T
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = normalizeArtifactRefsInJson(v)
+    }
+    return out as T
+  }
+  return value
 }
 
 export function extractArtifactId(raw: string): string | null {
@@ -487,8 +532,9 @@ export function resolveArtifactPath(raw: string): string | null {
       return tempHit.fullPath
     }
     // 1b. 再查正式媒体缓存（mediaCache）
-    if (mediaCacheLocalPathResolver) {
-      const resolved = mediaCacheLocalPathResolver(mediaUrlFor(id))
+    const fallbackResolver = getFallbackSlot().resolver
+    if (fallbackResolver) {
+      const resolved = fallbackResolver(mediaUrlFor(id))
       if (resolved && existsSync(resolved)) return resolved
     }
     return null

@@ -114,6 +114,11 @@ type ExtraNode = {
 
 function resolveMediaUrl(url: string, apiBaseUrl?: string): string {
   const trimmed = url.trim()
+  const artMatch = /^artifact:\/\/([^/?#\s]+)/i.exec(trimmed)
+  if (artMatch) {
+    const base = apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : ''
+    return `${base}/api/media/${artMatch[1]}`
+  }
   if (trimmed.startsWith('/api/') && apiBaseUrl) {
     return `${apiBaseUrl.replace(/\/+$/, '')}${trimmed}`
   }
@@ -123,7 +128,7 @@ function resolveMediaUrl(url: string, apiBaseUrl?: string): string {
 function isLikelyImageUrl(url: string): boolean {
   const clean = url.trim().split(/[?#]/)[0].toLowerCase()
   return (
-    /\/api\/media\/(?:ima|img)-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
+    /(?:\/api\/media\/|^artifact:\/\/)(?:ima|img)-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
     /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i.test(clean)
   )
 }
@@ -131,7 +136,7 @@ function isLikelyImageUrl(url: string): boolean {
 function isLikelyVideoUrl(url: string): boolean {
   const clean = url.trim().split(/[?#]/)[0].toLowerCase()
   return (
-    /\/api\/media\/vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
+    /(?:\/api\/media\/|^artifact:\/\/)vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?$/i.test(clean) ||
     /\.(?:mp4|webm|mov|m4v|ogv)$/i.test(clean)
   )
 }

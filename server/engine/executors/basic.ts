@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
+import { normalizeArtifactRefsInJson, normalizeArtifactRefsInString } from '../../storage/artifactStore'
 import {
   dedupeJsonValueByUniqueKeys,
   extractStrictJson,
@@ -302,21 +303,29 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
       const visualCfgOut = (resolvedInputs.visualConfig ?? '').trim() || paramStr(step, 'visualConfig')
 
       if (isCacheMode && !raw) {
+        const normalizedExisting = existingRaw
+          ? (() => {
+              const ex = extractStrictJson(existingRaw)
+              return ex.ok
+                ? JSON.stringify(normalizeArtifactRefsInJson(ex.value), null, 2)
+                : normalizeArtifactRefsInString(existingRaw)
+            })()
+          : ''
         return {
           handled: true,
           outputs: {
-            ...(existingRaw ? { OUT: existingRaw, JSON: existingRaw, TEXT: existingRaw } : {}),
+            ...(normalizedExisting ? { OUT: normalizedExisting, JSON: normalizedExisting, TEXT: normalizedExisting } : {}),
             ...(visualCfgOut ? { VISUAL_CONFIG: visualCfgOut } : {}),
           },
-          previewText: existingRaw || undefined,
-          logMessage: existingRaw ? '缓存模式：保留已有数据' : '缓存为空',
+          previewText: normalizedExisting || undefined,
+          logMessage: normalizedExisting ? '缓存模式：保留已有数据' : '缓存为空',
         }
       }
 
       const extracted = extractStrictJson(raw)
       const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(visualCfgOut)
       let nextValue: unknown = extracted.ok ? extracted.value : undefined
-      let formatted = extracted.ok ? extracted.formatted : raw
+      let formatted = extracted.ok ? extracted.formatted : normalizeArtifactRefsInString(raw)
       let dedupRemoved = 0
       if (extracted.ok) {
         const enforced = enforceLockedJsonPreviewFields(extracted.value, visualCfgOut, step.title || 'JSON 预览')
@@ -324,7 +333,7 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
           throw new Error(enforced.error)
         }
         const deduped = dedupeJsonValueByUniqueKeys(enforced.value, uniqueKeys, sourcePath)
-        nextValue = deduped.value
+        nextValue = normalizeArtifactRefsInJson(deduped.value)
         dedupRemoved = deduped.removed
         formatted = JSON.stringify(nextValue, null, 2)
       }
@@ -337,16 +346,17 @@ async function execJsonPreview(ctx: ExecutorContext): Promise<AutoExecuteResult>
       if (isCacheMode && existingRaw && extracted.ok) {
         const existingExtracted = extractStrictJson(existingRaw)
         if (existingExtracted.ok && Array.isArray(existingExtracted.value) && Array.isArray(nextValue)) {
+          const normalizedExistingList = normalizeArtifactRefsInJson(existingExtracted.value)
           if (nextValue.length === 0) {
-            formatted = JSON.stringify(existingExtracted.value, null, 2)
-            logMessage = `缓存模式：上游为空，已保留原有 ${existingExtracted.value.length} 条数据`
+            formatted = JSON.stringify(normalizedExistingList, null, 2)
+            logMessage = `缓存模式：上游为空，已保留原有 ${normalizedExistingList.length} 条数据`
           } else {
             const { items: merged, added, skipped } = mergeArraysWithUniqueKeys(
-              existingExtracted.value,
+              normalizedExistingList,
               nextValue,
               uniqueKeys,
             )
-            formatted = JSON.stringify(merged, null, 2)
+            formatted = JSON.stringify(normalizeArtifactRefsInJson(merged), null, 2)
             logMessage = `缓存模式：已追加 ${added} 条${skipped > 0 ? `（去重跳过 ${skipped} 条）` : ''}（共 ${merged.length} 条）`
           }
         }
