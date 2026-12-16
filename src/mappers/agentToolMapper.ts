@@ -906,7 +906,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         ...(agentRelation ? { agentRelation } : {}),
         ...(usageNote ? { usageNote } : {}),
         ...mediaCaptureExtra,
-        description: agentRelation
+        description: agentRelation || srcDef?.isAgentBased
           ? String(src.data.widgets?.agentDescription ?? '').trim()
           : String(src.data.widgets?.agentDescription ?? '').trim() || srcDef?.description,
         inputPorts: srcDef?.inputs

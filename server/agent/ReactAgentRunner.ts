@@ -1715,11 +1715,19 @@ export class ReactAgentRunner {
               ? '互联智能体'
               : '子智能体'
         const desc = nt.description?.trim()
+        const descBlock = desc
+          ? desc.includes('\n')
+            ? `- **身份和职责**：\n${desc
+                .split(/\r?\n/)
+                .map((l) => `  ${l}`)
+                .join('\n')}`
+            : `- **身份和职责**：${desc}`
+          : ''
         lines.push(
           [
-            `### ${roleLabel}-${nt.name}`,
-            desc || '',
-            nt.usageNote ? `备注：${nt.usageNote}` : '',
+            `### ${roleLabel} · ${nt.name}`,
+            descBlock,
+            nt.usageNote ? `- **备注**：${nt.usageNote}` : '',
           ]
             .filter(Boolean)
             .join('\n'),
@@ -1925,7 +1933,7 @@ export class ReactAgentRunner {
     if (/^###\s*Jev/i.test(firstLine)) return 'Jev 质检'
     if (/^###\s*向量知识库/.test(firstLine)) return '向量知识库'
     if (/^###\s*(?:API|HTTP)/i.test(firstLine)) return 'API 请求'
-    if (/^###\s*(?:子智能体|互联智能体|工作流节点)/.test(firstLine)) return '智能体与节点协作'
+    if (/^###\s*(?:父智能体|子智能体|互联智能体|工作流节点)/.test(firstLine)) return '智能体与节点协作'
     return '其他工具'
   }
 
@@ -2158,6 +2166,8 @@ export class ReactAgentRunner {
       .filter(Boolean)
     const seenToolPromptKinds = new Set<string>()
     for (const t of this.ctx.boundTools) {
+      // 其他智能体（父/子/互联）在系统提示词中仅介绍「智能体名称 + 身份和职责」，不注入其组件介绍
+      if (t.agentRelation === 'parent' || t.agentRelation === 'child' || t.agentRelation === 'peer') continue
       const tk = t.nodeKind || t.toolKind
       if (!tk || seenToolPromptKinds.has(tk)) continue
       seenToolPromptKinds.add(tk)
