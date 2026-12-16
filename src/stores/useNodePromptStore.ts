@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { getDefaultToolDescription, TOOL_PROMPT_PREFIX, toolPromptKey } from '@/data/toolPromptCatalog'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import type { NodeKind } from '@/types/graph'
 
@@ -39,21 +40,32 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
     }
   }
 
-  function getDefaultPrompt(kind: NodeKind): string {
-    ensureSnapshot(kind)
-    return defaultDescriptions[kind] ?? NODE_DEFS[kind]?.description ?? ''
-  }
-
-  function getEffectivePrompt(kind: NodeKind): string {
-    if (Object.prototype.hasOwnProperty.call(overrides.value, kind)) {
-      return overrides.value[kind] ?? ''
+  function getDefaultPrompt(key: string): string {
+    if (key.startsWith(TOOL_PROMPT_PREFIX)) {
+      return getDefaultToolDescription(key.slice(TOOL_PROMPT_PREFIX.length))
     }
-    return getDefaultPrompt(kind)
+    ensureSnapshot(key)
+    return defaultDescriptions[key] ?? (NODE_DEFS as Record<string, { description?: string }>)[key]?.description ?? ''
   }
 
-  function isCustomized(kind: NodeKind): boolean {
-    if (!Object.prototype.hasOwnProperty.call(overrides.value, kind)) return false
-    return overrides.value[kind] !== getDefaultPrompt(kind)
+  function getEffectivePrompt(key: string): string {
+    if (Object.prototype.hasOwnProperty.call(overrides.value, key)) {
+      return overrides.value[key] ?? ''
+    }
+    return getDefaultPrompt(key)
+  }
+
+  function isCustomized(key: string): boolean {
+    if (!Object.prototype.hasOwnProperty.call(overrides.value, key)) return false
+    return overrides.value[key] !== getDefaultPrompt(key)
+  }
+
+  function getToolPrompt(toolName: string): string {
+    return getEffectivePrompt(toolPromptKey(toolName))
+  }
+
+  function isToolCustomized(toolName: string): boolean {
+    return isCustomized(toolPromptKey(toolName))
   }
 
   async function refresh(baseUrl?: string): Promise<boolean> {
@@ -79,16 +91,16 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
     }
   }
 
-  async function savePrompt(kind: NodeKind, prompt: string): Promise<boolean> {
-    ensureSnapshot(kind)
+  async function savePrompt(key: NodeKind | string, prompt: string): Promise<boolean> {
+    if (!key.startsWith(TOOL_PROMPT_PREFIX)) ensureSnapshot(key)
     const settings = useSettingsStore()
     const url = settings.normalizedUrl.replace(/\/+$/, '')
-    savingKind.value = kind
+    savingKind.value = key
     try {
       const resp = await fetch(`${url}/api/storage/node-prompts`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, prompt }),
+        body: JSON.stringify({ kind: key, prompt }),
       })
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean
@@ -101,23 +113,23 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
       if (data.overrides && typeof data.overrides === 'object') {
         overrides.value = data.overrides
       } else {
-        overrides.value = { ...overrides.value, [kind]: prompt }
+        overrides.value = { ...overrides.value, [key]: prompt }
       }
       applyOverridesToNodeDefs()
       return true
     } finally {
-      if (savingKind.value === kind) savingKind.value = null
+      if (savingKind.value === key) savingKind.value = null
     }
   }
 
-  async function resetPrompt(kind: NodeKind): Promise<boolean> {
-    ensureSnapshot(kind)
+  async function resetPrompt(key: NodeKind | string): Promise<boolean> {
+    if (!key.startsWith(TOOL_PROMPT_PREFIX)) ensureSnapshot(key)
     const settings = useSettingsStore()
     const url = settings.normalizedUrl.replace(/\/+$/, '')
-    savingKind.value = kind
+    savingKind.value = key
     try {
       const resp = await fetch(
-        `${url}/api/storage/node-prompts?kind=${encodeURIComponent(kind)}`,
+        `${url}/api/storage/node-prompts?kind=${encodeURIComponent(key)}`,
         { method: 'DELETE' },
       )
       const data = (await resp.json().catch(() => ({}))) as {
@@ -132,14 +144,22 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
         overrides.value = data.overrides
       } else {
         const next = { ...overrides.value }
-        delete next[kind]
+        delete next[key]
         overrides.value = next
       }
       applyOverridesToNodeDefs()
       return true
     } finally {
-      if (savingKind.value === kind) savingKind.value = null
+      if (savingKind.value === key) savingKind.value = null
     }
+  }
+
+  async function saveToolPrompt(toolName: string, prompt: string): Promise<boolean> {
+    return savePrompt(toolPromptKey(toolName), prompt)
+  }
+
+  async function resetToolPrompt(toolName: string): Promise<boolean> {
+    return resetPrompt(toolPromptKey(toolName))
   }
 
   return {
@@ -155,8 +175,12 @@ export const useNodePromptStore = defineStore('nodePrompts', () => {
     getDefaultPrompt,
     getEffectivePrompt,
     isCustomized,
+    getToolPrompt,
+    isToolCustomized,
     refresh,
     savePrompt,
     resetPrompt,
+    saveToolPrompt,
+    resetToolPrompt,
   }
 })

@@ -1158,14 +1158,16 @@ export class ReactAgentRunner {
     return this.filterDisabledTools(tools)
   }
 
-  /** 根据「工具管理」节点的勾选状态过滤已禁用的 tool */
+  /** 根据「工具管理」节点的勾选状态过滤已禁用的 tool，并应用节点库自定义的工具使用介绍（键名 `tool:<name>`） */
   protected filterDisabledTools(tools: Record<string, Tool>): Record<string, Tool> {
-    if (this.disabledToolNames.size === 0) return tools
     const filtered: Record<string, Tool> = {}
     for (const [name, def] of Object.entries(tools)) {
-      if (!this.disabledToolNames.has(name)) {
-        filtered[name] = def
-      }
+      if (this.disabledToolNames.has(name)) continue
+      const customDesc = getNodeBuiltinPromptOverride(`tool:${name}`)
+      filtered[name] =
+        customDesc !== undefined
+          ? { ...def, description: customDesc }
+          : def
     }
     return filtered
   }
@@ -2120,7 +2122,7 @@ export class ReactAgentRunner {
       if (toolList.length === 0 && docs.length === 0) continue
       lines.push(`- **${label}**`)
       for (const [name, def] of toolList) {
-        const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 140)
+        const snippet = (def.description || '').replace(/\s+/g, ' ').trim().slice(0, 600)
         lines.push(snippet ? `  - \`${name}\`: ${snippet}` : `  - \`${name}\``)
       }
       for (const doc of docs) {
