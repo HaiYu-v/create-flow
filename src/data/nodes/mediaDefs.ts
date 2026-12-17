@@ -260,13 +260,15 @@ export const MEDIA_NODE_DEFS = {
     category: 'generate',
     icon: Music,
     description:
-      '连接智能体工具口，按秒或帧合成风雨、脚步、牛铃等声音，支持多事件叠加、转场和背景音乐，自动保存 WAV。',
-    width: 276,
-    inputs: [],
+      '输入音效代码或连接智能体，离线合成拟音、转场、配乐和自定义波形，生成 WAV。',
+    width: 336,
+    inputs: [{ id: 'code', label: '音效代码', type: 'TEXT', optional: true }],
     outputs: [
+      { id: 'AUDIO', label: '音频', type: 'AUDIO' },
       { id: 'SFX', label: '音效生成', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
+      { key: 'code', label: '音效代码', kind: 'textarea', rows: 4, default: '' },
       { key: 'latestAudio', label: '最近生成的声音', kind: 'text', default: '' },
       { key: 'defaultBgmSec', label: '默认 BGM 时长(秒)', kind: 'number', default: 30, min: 5, max: 120, step: 5 },
       { key: 'note', label: '风格偏好', kind: 'textarea', rows: 2, default: '' },

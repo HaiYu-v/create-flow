@@ -102,7 +102,7 @@ function normalizeStereo(left: Float32Array, right: Float32Array, targetPeak = 0
   }
 }
 
-function renderSfxWavBuffer(opts?: {
+export function renderSfxWavBuffer(opts?: {
   preset?: string
   durationSec?: number
   volume?: number
@@ -251,7 +251,7 @@ function renderSfxWavBuffer(opts?: {
 /**
  * 程序化合成纯离线背景音乐（BGM），纯 PCM 数学合成，零联网、零外部进程。
  */
-function renderBgmWavBuffer(opts?: {
+export function renderBgmWavBuffer(opts?: {
   style?: string
   durationSec?: number
   bpm?: number

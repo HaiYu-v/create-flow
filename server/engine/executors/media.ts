@@ -1,3 +1,4 @@
+import { generateAudio } from '../../runners/generateAudio'
 import type { PlanStep } from '../../../src/types/plan'
 import { parseEditorProject } from '../../../src/types/videoEditor'
 import { withMaterialMcpTools } from '../../mcp/materialMcpClient'
@@ -623,6 +624,23 @@ async function execFfmpegSkill(ctx: ExecutorContext): Promise<AutoExecuteResult>
 
 async function execSfxSkill(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const defaultBgmSec = Math.min(120, Math.max(5, Number(ctx.step.params?.defaultBgmSec) || 30))
+  const code = String(ctx.resolvedInputs.code || paramStr(ctx.step, 'code') || '').trim()
+  if (code) {
+    const result = await generateAudio({code}, {
+      workflowName: String(ctx.step.params?.__workflowName || '默认工作流'),
+      componentName: ctx.step.title || '音效生成',
+      componentId: ctx.step.id,
+      defaultBgmSec,
+    })
+    return {
+      handled: true,
+      outputs: { AUDIO: result.mediaUrl, __SYNC_WIDGETS__: JSON.stringify([
+        {nodeId:ctx.step.id,key:'latestAudio',value:result.mediaUrl},
+      ]) },
+      previewText: `音效 · ${result.durationSec} 秒`,
+      logMessage: `已保存音效 · ${result.relativePath}`,
+    }
+  }
   const summary = `音效生成工具已就绪（默认 BGM ${defaultBgmSec}s，零联网/零 Shell），请连入智能体工具端口使用`
   return {
     handled: true,

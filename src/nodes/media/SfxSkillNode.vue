@@ -40,6 +40,11 @@ function showLatest() {
 onBeforeUnmount(() => URL.revokeObjectURL(audition.value))
 
 
+const code = computed({
+  get: () => String(props.data.widgets.code ?? ''),
+  set: (v: string) => graph.updateWidget(props.id, 'code', v),
+})
+
 const defaultBgmSec = computed({
   get: () => {
     const n = Number(props.data.widgets.defaultBgmSec)
@@ -68,7 +73,7 @@ const note = computed({
             <span class="flex items-center justify-center">
               <Music :size="11" />
             </span>
-            <span>离线合成 · 18 种拟音</span>
+            <span>离线合成 · {{ presetNames.length }} 种拟音</span>
           </div>
           <div class="flex items-center gap-1 text-[10px] text-ui-400" title="默认 BGM 时长（上限 120 秒）">
             <span class="text-ui-500">BGM</span>
@@ -85,6 +90,13 @@ const note = computed({
           </div>
         </div>
 
+        <!-- 手动运行与智能体调用共用同一套音效语法 -->
+        <div class="flex items-center justify-between text-[11px] text-ui-300">
+          <span>音效代码</span>
+          <button v-if="!code" class="text-accent" @click="code = 'wind({duration: 5})\nfor (let i=0; i<3; i++) {\n  bell({start: i*1.5, pan: random(-1, 1)})\n}'">填入示例</button>
+        </div>
+        <a-textarea v-model:value="code" class="mono nowheel" :auto-size="{ minRows: 3, maxRows: 8 }"
+          placeholder="bell({ start: 0, frequency: 534 })" @keydown.stop @wheel.stop />
         <!-- 预设试听与智能体最新生成结果 -->
         <div class="flex items-center gap-2">
           <select class="field min-w-0 flex-1" v-model="preset" title="试听音效">
@@ -94,7 +106,7 @@ const note = computed({
         </div>
         <div v-if="audition || latest" class="flex flex-col gap-1">
           <div class="flex items-center justify-between text-[10px] text-ui-400">
-            <span>{{ audition ? '预设试听' : '智能体生成结果' }}</span>
+            <span>{{ audition ? '预设试听' : '生成结果' }}</span>
             <button v-if="audition && latest" class="text-accent" @click="showLatest">返回生成结果</button>
           </div>
           <audio ref="player" class="h-8 w-full" controls preload="none" :src="audition || latest" @wheel.stop />

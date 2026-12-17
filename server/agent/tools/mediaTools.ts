@@ -1,6 +1,4 @@
-import {randomUUID} from 'node:crypto'
-import {writeFile} from 'node:fs/promises'
-import {foleyPresets, presetNames, renderFoley, type Preset} from '../../../src/utils/foleySynth'
+import { audioHelp, audioSchema, generateAudio } from '../../runners/generateAudio'
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import {
@@ -12,12 +10,6 @@ import {
   type JevEvalOptions,
   type JevMode,
 } from '../../engine/executors/jev'
-import {
-  BGM_STYLES,
-  generateSandboxedBgm,
-  generateSandboxedSfx,
-  SFX_PRESETS,
-} from '../../runners/audioSynthRunner'
 import { runSandboxedFfmpeg, runSandboxedFfprobe } from '../../runners/ffmpegSandboxRunner'
 import { clipLocalVideo, isWebPageVideoUrl, recordWebVideo } from '../../runners/videoSegmentRunner'
 import { loadMaterialWorkbenchSnapshot } from '../../storage/materialWorkbench'
@@ -27,7 +19,7 @@ import {
   listRunArtifacts,
   putTempArtifact,
 } from '../../storage/artifactStore'
-import { saveStructuredMaterial, resolveStructuredMaterialPath, registerExistingMediaFile } from '../../storage/mediaCache'
+import { saveStructuredMaterial } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
 
@@ -808,160 +800,30 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
     })
   }
 
-  // 2.12d Sandboxed SFX & BGM offline synthesizer tools (zero shell, zero network, structured media-dir output)
-  if (host.sfxTools.length > 0) {
-    const resolveSfxTool = (toolName?: string) =>
-      (toolName ? host.sfxTools.find((t) => t.name === toolName) : undefined) ??
-      host.sfxTools[0]
-
-    tools.generate_foley = tool({
-      description: '离线合成环境声、动作音与多事件时间轴，返回立体声 WAV 的 mediaUrl。单音也传一个 events 元素。每个事件用 time 秒或 frame 帧定位，允许叠加。预设：' +
-        presetNames.map(name => name + '(' + foleyPresets[name][0] + ')').join('、'),
-      inputSchema: z.object({
-        toolName: z.string().optional().describe('音效生成节点名称'),
-        events: z.array(z.object({
-          preset: z.enum(presetNames as [Preset, ...Preset[]]),
-          time: z.number().min(0).max(120).optional().describe('起点秒数，默认 0，与 frame 二选一'),
-          frame: z.number().int().min(0).optional().describe('从 0 开始的绝对帧号'),
-          durationSec: z.number().min(.05).max(120).optional().describe('持续声长度或短音截断时长，秒'),
-          pan: z.number().min(-1).max(1).optional().describe('声像，-1 左，0 中，1 右'),
-          volume: z.number().min(0).max(1).optional().describe('相对音量，默认 1'),
-        }).strict()).min(1).max(512).describe('按时间排列的声音，累计时长不超过 480 秒'),
-        fps: z.number().min(1).max(120).optional().describe('帧率，默认 30'),
-        durationSec: z.number().min(.05).max(120).optional().describe('整轨时长，默认到最后一个声音结束，最多 120 秒'),
-        volume: z.number().min(0).max(1).optional().describe('总音量，默认 0.85'),
-        seed: z.number().int().min(0).max(4294967295).optional().describe('固定随机种子可复现声音'),
-        outputFilename: z.string().max(100).optional(),
-        dataFlow: z.string().optional(),
-        batchTimestamp: z.string().optional(),
-      }).strict(),
-      execute: async ({toolName, outputFilename, dataFlow, batchTimestamp, ...plan}) => {
-        const target = toolName ? host.sfxTools.find(t => t.name === toolName) : host.sfxTools[0]
+  // 仅在连接音效节点后注册一个代码入口。
+  if (host.sfxTools.length) {
+    tools.generate_audio = tool({
+      description: audioHelp,
+      inputSchema: audioSchema,
+      execute: async input => {
+        const target = input.toolName
+          ? host.sfxTools.find(t => t.name === input.toolName)
+          : host.sfxTools[0]
         if (!target) return {ok:false, error:'未找到已连接的音效生成节点'}
-        host.pushLog(`[音效生成] 正在合成 ${plan.events.length} 个声音…`)
+        host.pushLog('[音效生成] 正在合成声音…')
         try {
-          const {wav, ...info} = renderFoley(plan)
-          const name = outputFilename?.trim().replace(/\.wav$/i,'') || foleyPresets[plan.events[0].preset][0]
-          const path = resolveStructuredMaterialPath({
+          const result = await generateAudio(input, {
             workflowName: String(host.ctx.step.params?.__workflowName || '默认工作流'),
-            componentName: target.name, componentId: target.nodeId, dataFlow, timestamp: batchTimestamp,
-            filename: name + '-' + randomUUID().slice(0,8) + '.wav',
+            componentName: target.name,
+            componentId: target.nodeId,
+            defaultBgmSec: target.defaultBgmSec,
           })
-          await writeFile(path.fullPath, new Uint8Array(wav), {flag:'wx'})
-          const mediaUrl = registerExistingMediaFile({...path, model:'ts-foley', prompt:name, nodeTitle:target.name})
-          if (!mediaUrl) throw Error('音效已保存但未能登记素材：' + path.relativePath)
-          host.emitWidgetSync(target.nodeId,'latestAudio',mediaUrl)
-          host.updateLastLog(`[音效生成] 已生成 ${info.durationSec} 秒 · ${path.relativePath}`)
-          return {ok:true, ...path, ...info, sizeBytes:wav.byteLength, mediaUrl}
-        } catch (error) {
+          host.emitWidgetSync(target.nodeId, 'latestAudio', result.mediaUrl)
+          host.updateLastLog(`[音效生成] 已生成 ${result.durationSec} 秒 · ${result.relativePath}`)
+          return result
+        } catch (err) {
           host.updateLastLog('[音效生成] 合成失败')
-          return {ok:false,error:error instanceof Error ? error.message : String(error)}
-        }
-      },
-    })
-
-    tools.generate_sfx = tool({
-      description:
-        '【SFX 沙箱】纯离线程序化合成转场与强调音效 WAV（零联网、零 Shell），自动按统一素材命名规则落盘到素材目录。支持预设：whoosh(转场呼啸)、pop(弹出)、chime(重点叮声)、click(轻点)、riser(悬念推进)、success(完成)、impact(重音)、typing(打字)。',
-      inputSchema: z.object({
-        toolName: z.string().optional().describe('音效生成节点名称；仅连接 1 个时可省略'),
-        preset: z
-          .enum(SFX_PRESETS as unknown as [string, ...string[]])
-          .describe('音效预设：whoosh / pop / chime / click / riser / success / impact / typing'),
-        durationSec: z.number().min(0.1).optional().describe('可选时长（秒，上限 4 秒，超限直接报错）'),
-        volume: z.number().min(0.1).max(1).optional().describe('音量（0.1~1，默认 0.85）'),
-        outputFilename: z.string().optional().describe('输出文件名（如 转场呼啸.wav；自动规范化为 .wav）'),
-        dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
-        batchTimestamp: z.string().optional().describe('可选：yyyy-mm-dd~HH-mm-ss，同批次复用目录'),
-      }),
-      execute: async ({ toolName, preset, durationSec, volume, outputFilename, dataFlow, batchTimestamp }) => {
-        const target = resolveSfxTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「音效生成」节点' }
-        const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
-        const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
-        const compId = host.ctx.step.id || 'node'
-        host.pushLog(`[SFX] 正在合成音效（${preset}）…`)
-        try {
-          const res = await generateSandboxedSfx({
-            preset,
-            durationSec,
-            volume,
-            outputFilename,
-            workflowName: wf,
-            dataFlow: dataFlow?.trim() || undefined,
-            componentName: compName,
-            componentId: compId,
-            batchTimestamp: batchTimestamp?.trim() || undefined,
-          })
-          host.updateLastLog(
-            `[SFX] 音效已生成：${res.relativePath}（${res.durationSec}s / ${(res.sizeBytes / 1024).toFixed(1)} KB）`,
-          )
-          return { ok: true, ...res }
-        } catch (err) {
-          host.updateLastLog(`[SFX] 音效合成失败`)
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-        }
-      },
-    })
-
-    tools.generate_bgm = tool({
-      description:
-        '【SFX 沙箱】纯离线程序化合成背景音乐 BGM（WAV，零联网、零 Shell、自带淡入淡出），自动按统一素材命名规则落盘到素材目录。支持风格：lofi(柔和解说)、tech(科技感)、ambient(空灵氛围)、upbeat(轻快种草)、cinematic(大气史诗)、suspense(悬疑紧张)。',
-      inputSchema: z.object({
-        toolName: z.string().optional().describe('音效生成节点名称；仅连接 1 个时可省略'),
-        style: z
-          .enum(BGM_STYLES as unknown as [string, ...string[]])
-          .describe('BGM 风格：lofi / tech / ambient / upbeat / cinematic / suspense'),
-        durationSec: z.number().min(5).optional().describe('时长（秒，5~120 秒，超限直接报错；不传默认用节点配置）'),
-        bpm: z.number().min(60).max(160).optional().describe('可选节奏速度 BPM（60~160）'),
-        volume: z.number().min(0.1).max(1).optional().describe('音量（0.1~1，默认 0.75）'),
-        fadeInSec: z.number().min(0).max(10).optional().describe('淡入时长（秒，默认 1.2）'),
-        fadeOutSec: z.number().min(0).max(15).optional().describe('淡出时长（秒，默认 1.8）'),
-        outputFilename: z.string().optional().describe('输出文件名（如 背景音乐_lofi.wav；自动规范化为 .wav）'),
-        dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
-        batchTimestamp: z.string().optional().describe('可选：yyyy-mm-dd~HH-mm-ss，同批次复用目录'),
-      }),
-      execute: async ({
-        toolName,
-        style,
-        durationSec,
-        bpm,
-        volume,
-        fadeInSec,
-        fadeOutSec,
-        outputFilename,
-        dataFlow,
-        batchTimestamp,
-      }) => {
-        const target = resolveSfxTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「音效生成」节点' }
-        const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
-        const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
-        const compId = host.ctx.step.id || 'node'
-        const dur = durationSec ?? target.defaultBgmSec
-        host.pushLog(`[SFX] 正在合成 ${style} 风格 BGM（${dur}s）…`)
-        try {
-          const res = await generateSandboxedBgm({
-            style,
-            durationSec: dur,
-            bpm,
-            volume,
-            fadeInSec,
-            fadeOutSec,
-            outputFilename,
-            workflowName: wf,
-            dataFlow: dataFlow?.trim() || undefined,
-            componentName: compName,
-            componentId: compId,
-            batchTimestamp: batchTimestamp?.trim() || undefined,
-          })
-          host.updateLastLog(
-            `[SFX] BGM 已生成：${res.relativePath}（${res.durationSec}s / ${res.bpm} BPM / ${(res.sizeBytes / 1024 / 1024).toFixed(2)} MB）`,
-          )
-          return { ok: true, ...res }
-        } catch (err) {
-          host.updateLastLog(`[SFX] BGM 合成失败`)
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          return {ok:false, error:err instanceof Error ? err.message : String(err)}
         }
       },
     })

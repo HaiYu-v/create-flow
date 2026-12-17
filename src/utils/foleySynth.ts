@@ -16,6 +16,8 @@ export type Cue = {
   durationSec?: number
   volume?: number
   pan?: number
+  frequency?: number
+  decay?: number
 }
 export interface FoleyPlan {
   events: Cue[]
@@ -33,10 +35,10 @@ function checked(value:number,lo:number,hi:number,field:string) {
   return value
 }
 
-export function renderFoley(plan:FoleyPlan) {
+export function renderFoley(plan:FoleyPlan, mix?: (out:Float64Array)=>void) {
   const fps=checked(plan.fps??30,1,120,'帧率')
   const master=checked(plan.volume??.85,0,1,'总音量')
-  if (!plan.events.length||plan.events.length>512) throw Error('需要 1～512 个声音事件')
+  if ((!plan.events.length&&!mix)||plan.events.length>512) throw Error('需要 1～512 个声音事件')
   let work=0
   const cues=plan.events.map((e,i)=>{
     if (!Object.hasOwn(foleyPresets,e.preset)) throw Error('不支持的音效：'+e.preset)
@@ -136,7 +138,13 @@ export function renderFoley(plan:FoleyPlan) {
         put(at,t,.021,0,x=>sin(phase+=tau*f*(1+.195*sin(13*x)-x)/sr)*sin(PI*x/t)**2)
         break
       }
-      case 'bell':ring(at,534,.086,.44,0);ring(at+.094,704,.042,.23,.08,true);break
+      case 'bell':{
+        const f=plan.events[index].frequency??534
+        const decay=Math.min(1,plan.events[index].decay||.44)
+        ring(at,f,.086,decay,0)
+        ring(at+.094,f*704/534,.042,decay*.23/.44,.08,true)
+        break
+      }
       case 'bowl':ring(at,rand(1360,1570),.046,.136,0,true);impact(at+.02,268,.037,0,.055);break
       case 'hinge':air(at,Math.min(d,1.62),87,458,.025);break
       case 'door':impact(at,79,.154,0,.14);break
@@ -178,6 +186,7 @@ export function renderFoley(plan:FoleyPlan) {
         break
     }
   }
+  mix?.(stereo)
   const wet=stereo.slice()
   for(const [delay,g] of [[.033,.089],[.069,.06],[.102,.05],[.167,.037],[.302,.022]]){
     const n=2*round(delay*sr)
