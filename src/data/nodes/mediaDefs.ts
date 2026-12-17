@@ -144,7 +144,7 @@ export const MEDIA_NODE_DEFS = {
     description: '多轨编排视角、动画、文本与音效，实时预览画面与声音。',
     width: 960,
     inputs: [
-      { id: 'timeline', label: '编排', type: 'TEXT', optional: true },
+      { id: 'arrangement', label: '编排', type: 'TEXT', optional: true },
       { id: 'media', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [{ id: 'timeline', label: '时间轴 JSON', type: 'TEXT' }],

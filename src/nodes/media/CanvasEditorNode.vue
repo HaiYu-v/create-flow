@@ -80,7 +80,9 @@ const locationOf = (src:string)=>examples[src] ?? (/^(https?:|data:|blob:)/i.tes
 
 /* ── 上游「编排」口打通（实时接收分镜-canvas 或其它编排输出） ── */
 const upstreamTimelineSource = computed(() => {
-  const edge = graph.edges.find((e) => e.target === props.id && e.targetHandle === 'timeline')
+  const edge = graph.edges.find(
+    (e) => e.target === props.id && (e.targetHandle === 'arrangement' || e.targetHandle === 'timeline'),
+  )
   if (!edge) return null
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return null

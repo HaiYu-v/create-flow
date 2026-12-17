@@ -1205,7 +1205,7 @@ export const storyboardExecutors: Record<string, NodeExecutor> = {
   'canvas-storyboard': execCanvasStoryboard,
   'card-list': execCardList,
   'canvas-editor': async ({ step, resolvedInputs, onStepOutputs }) => {
-    const incoming = (resolvedInputs.timeline ?? '').trim()
+    const incoming = (resolvedInputs.arrangement ?? resolvedInputs.timeline ?? '').trim()
     const finalTimeline = incoming || paramStr(step, 'timelineJson') || '{"aspect":"16:9","tracks":[]}'
     if (incoming) {
       onStepOutputs?.({
