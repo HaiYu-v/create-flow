@@ -3,10 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser } from '@lucide/vue'
 import CanvasReview from './CanvasReview.vue'
 import { compactExampleAudio } from '@/utils/huozhe/sounds'
-import bank from '../../../resources/canvas-examples/huozhe/events.mp3?url'
 import { huozheBoard } from '@/utils/huozhe/example'
-import score from '../../../resources/canvas-examples/huozhe/score.mp3?url'
-import foley from '../../../resources/canvas-examples/huozhe/foley.mp3?url'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -112,7 +109,16 @@ const mcRenderers = new Map<
   string,
   { sig: string; renderer?: MotionCanvasClipRenderer; loading: boolean; error?: string }
 >()
-const examples: Record<string,string> = {'sample:huozhe/events':bank,'sample:huozhe/score':score,'sample:huozhe/foley':foley}
+const exampleAudioUrls = import.meta.glob('../../../resources/canvas-examples/huozhe/*.mp3', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+}) as Record<string, string>
+const examples: Record<string, string> = {
+  'sample:huozhe/events': exampleAudioUrls['../../../resources/canvas-examples/huozhe/events.mp3'] ?? '',
+  'sample:huozhe/score': exampleAudioUrls['../../../resources/canvas-examples/huozhe/score.mp3'] ?? '',
+  'sample:huozhe/foley': exampleAudioUrls['../../../resources/canvas-examples/huozhe/foley.mp3'] ?? '',
+}
 const locationOf = (src:string)=>examples[src] ?? (/^(https?:|data:|blob:)/i.test(src)?src:cleanBaseUrl(settings.normalizedUrl)+'/'+src.replace(/^\//,''))
 
 /* ── 上游「编排」口打通（实时接收分镜-canvas 或其它编排输出） ── */
@@ -620,7 +626,9 @@ function play() {
       let sound=sounds.get(c.id)
       const local=clock.value-c.start
       if(!sound){
-        sound=new Audio(locationOf(c.src))
+        const audioUrl = locationOf(c.src)
+        if (!audioUrl) continue
+        sound=new Audio(audioUrl)
         sounds.set(c.id,sound)
         sound.currentTime=local
         sound.play().catch(error=>{

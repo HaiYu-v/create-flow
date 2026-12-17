@@ -29,7 +29,7 @@ export class PreviewMixer {
     const ctx=this.ctx??=new AudioContext({sampleRate:24000})
     await ctx.resume()
     if(token!==this.generation)return false
-    const plan=clips.filter(c=>c.src && c.start<to && c.start+c.duration>from)
+    const plan=clips.filter(c=>c.src && url(c.src) && c.start<to && c.start+c.duration>from)
     const decoded=await Promise.all(plan.map(c=>{
       const key=url(c.src)
       if(!this.buffers.has(key)){

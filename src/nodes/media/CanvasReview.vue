@@ -185,7 +185,9 @@ function reset(){
   paint()
 }
 async function waveform(c:Clip){
-  const data=await loadAudioWaveform(props.url(c.src),2400)
+  const url=props.url(c.src)
+  if(!url)return
+  const data=await loadAudioWaveform(url,2400)
   if(data)peaks.value[c.id]=data.peaks.map((v,i)=>'M'+i+' '+(15-v*14)+'v'+v*28).join('')
 }
 watch(()=>props.board, board=>{
