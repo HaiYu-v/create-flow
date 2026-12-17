@@ -21,14 +21,13 @@ function camera(i:number): [number,number,number] {
 
 export function huozheBoard(): Board {
   const board=emptyBoard()
-  const [view,scene,subtitle,score]=board.tracks
+  const [view,scene,subtitle]=board.tracks
   const calls=newLane('text',board.tracks)
-  board.tracks=[view,scene,subtitle,calls,score,...soundTracks()]
+  board.tracks=[view,scene,subtitle,calls,...soundTracks(cuts[cuts.length-1]/30)]
   view.name='运镜'
   scene.name='故事分镜'
   subtitle.name='文字旁白'
   calls.name='家人姓名'
-  score.name='背景音乐'
   // 从绝对帧号换算每个切点，避免逐镜四舍五入产生累计误差。
   const times=cuts.map(f=>f/30)
   keys.forEach((key,i)=>{
@@ -52,8 +51,5 @@ export function huozheBoard(): Board {
       ...newClip('text',start),duration,type:'标题',typography:'names',text:names.join('、'),y:0,color:'#4c2722',
     })
   })
-  const duration=times[times.length-1]
-  score.clips.push({...newClip('audio',0),duration,type:'BGM',src:'sample:huozhe/score',text:'Hero · Meego'})
-
   return board
 }

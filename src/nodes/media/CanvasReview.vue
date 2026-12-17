@@ -286,7 +286,7 @@ onBeforeUnmount(()=>{
       <span v-if="solo" class="text-emerald-400">独听 · {{board.tracks.find(t=>t.id===solo)?.name}}</span>
       <label class="ml-auto flex items-center gap-2">缩放<input v-model.number="zoom" type="range" min="3" max="160" class="w-28"/></label>
     </div>
-    <div ref="rail" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="full?'h-[39vh]':'h-[235px]'">
+    <div ref="rail" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="full?'max-h-[39vh]':'max-h-[235px]'">
       <div class="relative" :style="{width:trackWidth+150+'px'}">
         <div class="sticky top-0 z-20 flex h-6 bg-ui-850">
           <span class="sticky left-0 z-10 w-[150px] shrink-0 bg-ui-850 px-2 font-mono text-accent">{{currentFrame}} F</span>
@@ -303,12 +303,13 @@ onBeforeUnmount(()=>{
             </button>
           </div>
           <div class="relative my-0.5 flex-1 cursor-crosshair touch-none overflow-hidden bg-[var(--overlay-faint)]" :class="!visible(t)&&'opacity-30'" @pointerdown="scrub">
-            <div v-for="c in t.clips" :key="c.id" class="absolute inset-y-0 overflow-hidden rounded-sm border-l border-current"
-              :style="{left:c.start*px+'px',width:Math.max(1,c.duration*px-1)+'px',background:'color-mix(in srgb,currentColor 16%,transparent)'}"
+            <div v-for="c in t.clips" :key="c.id" class="absolute inset-y-0 overflow-hidden"
+              :class="c.cueFrame===undefined ? 'rounded-sm border-l border-current' : ''"
+              :style="{left:c.start*px+'px',width:Math.max(1,c.duration*px-1)+'px',background:c.cueFrame===undefined?'color-mix(in srgb,currentColor 16%,transparent)':'transparent'}"
               :title="timing(c)+' · '+label(c)">
               <svg v-if="wave(c)" class="absolute inset-0 size-full opacity-70" :viewBox="c.offset===undefined?'0 0 2400 30':'0 0 64 30'" preserveAspectRatio="none"><path :d="wave(c)" stroke="currentColor"/></svg>
-              <i v-if="c.cueFrame!==undefined" class="absolute inset-y-0 w-px bg-current" :style="{left:(c.cueFrame/30-c.start)*px+'px'}"/>
-              <span v-if="c.duration*px>38" class="relative block truncate px-1 leading-7">{{label(c)}}</span>
+              <i v-if="c.cueFrame!==undefined" class="absolute top-0 h-1.5 w-px bg-current" :style="{left:(c.cueFrame/30-c.start)*px+'px'}"/>
+              <span v-if="c.cueFrame===undefined && c.duration*px>38" class="relative block truncate px-1 leading-7">{{label(c)}}</span>
             </div>
           </div>
         </div>

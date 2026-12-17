@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Upload, Volume2, VolumeX, Copy } from '@lucide/vue'
 import CanvasReview from './CanvasReview.vue'
-import { expandOriginalAudio } from '@/utils/huozhe/sounds'
+import { compactExampleAudio } from '@/utils/huozhe/sounds'
 import bank from '../../../resources/canvas-examples/huozhe/events.mp3?url'
 import { huozheBoard } from '@/utils/huozhe/example'
 import { titles } from '@/utils/huozhe/story'
@@ -120,7 +120,7 @@ watch(()=>props.data.widgets.timelineJson, value=>{
   try {
     const next:Board = value?JSON.parse(String(value)):emptyBoard()
     if (!Array.isArray(next.tracks)||!sizes[next.aspect]||next.tracks.some(t=>!lanes[t.kind]||!Array.isArray(t.clips))) throw Error()
-    expandOriginalAudio(next)
+    compactExampleAudio(next)
     board.value=next
     if (!track.value) select(next.tracks[0])
     clock.value=Math.min(clock.value,duration.value)
