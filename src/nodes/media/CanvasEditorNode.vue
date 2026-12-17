@@ -16,7 +16,7 @@ import { loadAudioWaveform } from '@/utils/audioWaveform'
 import type { GraphNodeData } from '@/types/graph'
 import { active, canvasId, emptyBoard, end, kinds, lanes, newClip, newLane, place, resize, round, type Board, type Clip, type Kind, type Lane } from '@/utils/canvasTimeline'
 import { drawStage } from '@/utils/canvasStage'
-import { shotsToCanvasBoard } from '@/utils/canvasBridge'
+import { canvasBoardToShots, shotsToCanvasBoard } from '@/utils/canvasBridge'
 import {
   createMotionCanvasClipRenderer,
   type CanvasShotItem,
@@ -91,34 +91,92 @@ const upstreamArrangementJson = computed(() => {
   const src = hit.node
   if (src.data.kind === 'canvas-storyboard') {
     const rawItems = String(src.data.widgets?.items ?? '').trim()
-    if (!rawItems) return ''
-    try {
-      const parsed = JSON.parse(rawItems) as CanvasShotItem[]
-      if (!Array.isArray(parsed) || parsed.length === 0) return ''
-      return JSON.stringify(
-        shotsToCanvasBoard({
-          title: src.data.title || '分镜-canvas',
-          sourceNodeId: src.id,
-          items: parsed,
-          resolution: String(src.data.widgets?.resolution ?? '1920x1080'),
-          fps: Number(src.data.widgets?.fps ?? 30) || 30,
-          background: String(src.data.widgets?.background ?? '') || undefined,
-          bgmUrl: String(src.data.widgets?.bgmUrl ?? '') || undefined,
-          bgmVolume: Number(src.data.widgets?.bgmVolume ?? 0.22),
-          sfxVolume: Number(src.data.widgets?.sfxVolume ?? 0.6),
-          subtitleGapMs: Number(src.data.widgets?.subtitleGapMs ?? 200),
-          apiBaseUrl: settings.normalizedUrl,
-        }),
-      )
-    } catch {
-      return ''
+    let parsed: CanvasShotItem[] = []
+    if (rawItems) {
+      try {
+        const arr = JSON.parse(rawItems) as CanvasShotItem[]
+        if (Array.isArray(arr)) parsed = arr
+      } catch {
+        parsed = []
+      }
     }
+    return JSON.stringify(
+      shotsToCanvasBoard({
+        title: src.data.title || '分镜-canvas',
+        sourceNodeId: src.id,
+        items: parsed,
+        resolution: String(src.data.widgets?.resolution ?? '1920x1080'),
+        fps: Number(src.data.widgets?.fps ?? 30) || 30,
+        background: String(src.data.widgets?.background ?? '') || undefined,
+        bgmUrl: String(src.data.widgets?.bgmUrl ?? '') || undefined,
+        bgmVolume: Number(src.data.widgets?.bgmVolume ?? 0.22),
+        sfxVolume: Number(src.data.widgets?.sfxVolume ?? 0.6),
+        subtitleGapMs: Number(src.data.widgets?.subtitleGapMs ?? 200),
+        apiBaseUrl: settings.normalizedUrl,
+      }),
+    )
   }
   const out = src.data.outputs?.timeline || src.data.outputs?.TEXT || ''
   return typeof out === 'string' ? out.trim() : ''
 })
 
 let lastAppliedUpstreamJson = ''
+let syncingFromUpstream = false
+
+function pushBoardToUpstreamStoryboard() {
+  if (syncingFromUpstream) return
+  const hit = upstreamTimelineSource.value
+  if (!hit || hit.node.data.kind !== 'canvas-storyboard') return
+  const src = hit.node
+  let existingItems: CanvasShotItem[] = []
+  try {
+    const raw = String(src.data.widgets?.items ?? '').trim()
+    if (raw) {
+      const arr = JSON.parse(raw) as CanvasShotItem[]
+      if (Array.isArray(arr)) existingItems = arr
+    }
+  } catch {
+    existingItems = []
+  }
+
+  const synced = canvasBoardToShots(board.value, existingItems)
+  const nextItemsJson = JSON.stringify(synced.items)
+  const prevItemsJson = String(src.data.widgets?.items ?? '')
+
+  // 预先计算写回后上游会生成的编排签名，避免触发回环覆盖
+  lastAppliedUpstreamJson = JSON.stringify(
+    shotsToCanvasBoard({
+      title: src.data.title || '分镜-canvas',
+      sourceNodeId: src.id,
+      items: synced.items,
+      resolution: synced.resolution,
+      fps: synced.fps,
+      background: String(src.data.widgets?.background ?? '') || undefined,
+      bgmUrl: synced.bgmUrl || undefined,
+      bgmVolume: synced.bgmVolume ?? Number(src.data.widgets?.bgmVolume ?? 0.22),
+      sfxVolume: Number(src.data.widgets?.sfxVolume ?? 0.6),
+      subtitleGapMs: Number(src.data.widgets?.subtitleGapMs ?? 200),
+      apiBaseUrl: settings.normalizedUrl,
+    }),
+  )
+
+  if (nextItemsJson !== prevItemsJson) {
+    graph.updateWidget(src.id, 'items', nextItemsJson)
+  }
+  if (synced.resolution !== String(src.data.widgets?.resolution ?? '1920x1080')) {
+    graph.updateWidget(src.id, 'resolution', synced.resolution)
+  }
+  if (synced.bgmUrl !== String(src.data.widgets?.bgmUrl ?? '')) {
+    graph.updateWidget(src.id, 'bgmUrl', synced.bgmUrl)
+  }
+  if (
+    synced.bgmVolume !== undefined &&
+    Math.abs(synced.bgmVolume - Number(src.data.widgets?.bgmVolume ?? 0.22)) > 0.005
+  ) {
+    graph.updateWidget(src.id, 'bgmVolume', synced.bgmVolume)
+  }
+}
+
 function applyUpstreamArrangement(rawJson: string, force = false) {
   if (!rawJson) return
   if (!force && rawJson === lastAppliedUpstreamJson) return
@@ -126,12 +184,29 @@ function applyUpstreamArrangement(rawJson: string, force = false) {
     const next = JSON.parse(rawJson) as Board
     if (!Array.isArray(next.tracks) || !sizes[next.aspect]) return
     lastAppliedUpstreamJson = rawJson
-    stop()
-    destroyMcRenderers()
-    board.value = next
-    select(next.tracks.find((t) => t.clips.length > 0) ?? next.tracks[0])
-    clock.value = Math.min(clock.value, duration.value)
-    save()
+
+    // 保留用户在编辑台中手动添加的视角轨道片段，避免上游改镜时丢失运镜编排
+    const existingCameraTracks = board.value.tracks.filter(
+      (t) => t.kind === 'camera' && t.clips.length > 0 && !scenes.value.length,
+    )
+    if (existingCameraTracks.length > 0) {
+      const nextCamIdx = next.tracks.findIndex((t) => t.kind === 'camera')
+      if (nextCamIdx >= 0 && next.tracks[nextCamIdx].clips.length === 0) {
+        next.tracks[nextCamIdx] = existingCameraTracks[0]
+      }
+    }
+
+    syncingFromUpstream = true
+    try {
+      stop()
+      destroyMcRenderers()
+      board.value = next
+      select(next.tracks.find((t) => t.clips.length > 0) ?? next.tracks[0])
+      clock.value = Math.min(clock.value, duration.value)
+      graph.updateWidget(props.id, 'timelineJson', JSON.stringify(board.value))
+    } finally {
+      syncingFromUpstream = false
+    }
   } catch {
     /* ignore malformed upstream JSON */
   }
@@ -140,7 +215,21 @@ function applyUpstreamArrangement(rawJson: string, force = false) {
 watch(
   upstreamArrangementJson,
   (raw) => {
-    if (raw) applyUpstreamArrangement(raw, false)
+    if (!raw) return
+    // 若上游分镜-canvas 为空，但当前编辑台已有非演示工程的自定义片段，则反向同步给上游
+    const hit = upstreamTimelineSource.value
+    if (hit?.node.data.kind === 'canvas-storyboard') {
+      const upstreamEmpty = !String(hit.node.data.widgets?.items ?? '').trim() ||
+        String(hit.node.data.widgets?.items ?? '').trim() === '[]'
+      const localHasUserClips =
+        !scenes.value.length &&
+        board.value.tracks.some((t) => t.kind === 'animation' && t.clips.length > 0)
+      if (upstreamEmpty && localHasUserClips) {
+        pushBoardToUpstreamStoryboard()
+        return
+      }
+    }
+    applyUpstreamArrangement(raw, false)
   },
   { immediate: true },
 )
@@ -348,7 +437,8 @@ function actions(row: Lane, i: number) {
   ]
 }
 function save() {
-  graph.updateWidget(props.id,'timelineJson',JSON.stringify(board.value))
+  graph.updateWidget(props.id, 'timelineJson', JSON.stringify(board.value))
+  pushBoardToUpstreamStoryboard()
 }
 watch(()=>props.data.widgets.timelineJson, value=>{
   if (value===JSON.stringify(board.value)) return

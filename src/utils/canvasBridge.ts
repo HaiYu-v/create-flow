@@ -38,6 +38,114 @@ export function aspectToDimensions(aspect?: string): [number, number] {
   return [1280, 720]
 }
 
+export function aspectToResolution(aspect?: string): string {
+  if (aspect === '9:16') return '1080x1920'
+  if (aspect === '1:1') return '1080x1080'
+  return '1920x1080'
+}
+
+function extractShotIdFromClip(clip: Clip): string {
+  if (clip.id.startsWith('sb-anim-')) return clip.id.slice('sb-anim-'.length)
+  return clip.id
+}
+
+/**
+ * 将「Canvas编辑台」的多轨编排 Board 反向同步回「分镜-canvas」的分镜列表与合成参数。
+ * 保留原分镜上的扩展属性（attrs / lineAudios / 锁定状态等），同时同步时长、顺序、字幕、配音、音效、BGM 与画幅。
+ */
+export function canvasBoardToShots(
+  board: Board,
+  existingItems: CanvasShotItem[] = [],
+): {
+  items: CanvasShotItem[]
+  resolution: string
+  fps: number
+  bgmUrl: string
+  bgmVolume?: number
+} {
+  const existingById = new Map<string, CanvasShotItem>()
+  for (const item of existingItems) {
+    if (item?.id) existingById.set(item.id, item)
+  }
+
+  const animClips = board.tracks
+    .filter((t) => t.kind === 'animation' && !t.muted)
+    .flatMap((t) => t.clips)
+    .filter((c) => c.type !== '故事分镜')
+    .sort((a, b) => a.start - b.start)
+
+  const textClips = board.tracks
+    .filter((t) => t.kind === 'text' && !t.muted)
+    .flatMap((t) => t.clips)
+    .sort((a, b) => a.start - b.start)
+
+  const audioClips = board.tracks
+    .filter((t) => t.kind === 'audio' && !t.muted)
+    .flatMap((t) => t.clips)
+    .sort((a, b) => a.start - b.start)
+
+  const overlap = (aStart: number, aDur: number, bStart: number, bDur: number) => {
+    const aEnd = aStart + aDur
+    const bEnd = bStart + bDur
+    return Math.min(aEnd, bEnd) - Math.max(aStart, bStart) > 0.05
+  }
+
+  const items: CanvasShotItem[] = animClips.map((c, idx) => {
+    const shotId = extractShotIdFromClip(c)
+    const prev = existingById.get(shotId)
+    const shotType: CanvasShotItem['shotType'] =
+      c.shotType ?? (c.type === '视频' ? 'video' : c.type === '图片' ? 'image' : 'canvas')
+
+    const matchedSubs = textClips
+      .filter((tc) => overlap(c.start, c.duration, tc.start, tc.duration))
+      .map((tc) => tc.text.trim())
+      .filter(Boolean)
+    const subtitle = matchedSubs.length > 0 ? matchedSubs.join('\n') : (prev?.subtitle ?? '')
+
+    const matchedVoice = audioClips.find(
+      (ac) => ac.type === '配音' && ac.src && overlap(c.start, c.duration, ac.start, ac.duration),
+    )
+    const matchedSfx = audioClips.find(
+      (ac) => ac.type === '音效' && ac.src && overlap(c.start, c.duration, ac.start, ac.duration),
+    )
+
+    return {
+      ...(prev ?? {}),
+      id: shotId || `mc-${idx + 1}`,
+      name: c.text?.trim() || prev?.name || `第 ${idx + 1} 镜`,
+      desc: prev?.desc ?? '',
+      shotType,
+      code: shotType === 'canvas' ? (c.code ?? prev?.code ?? '') : (prev?.code ?? c.code ?? ''),
+      mediaUrl: c.src?.trim() || prev?.mediaUrl || undefined,
+      imageEffect: c.imageEffect ?? prev?.imageEffect,
+      htmlCode: c.htmlCode ?? prev?.htmlCode,
+      keepAudio: c.keepAudio ?? prev?.keepAudio,
+      trimStartSec: c.trimStartSec ?? prev?.trimStartSec,
+      trimEndSec: c.trimEndSec ?? prev?.trimEndSec,
+      animated: c.animated ?? prev?.animated ?? true,
+      cues: c.cues ?? prev?.cues,
+      triggers: c.triggers ?? prev?.triggers,
+      durationSec: Math.max(0.5, round(c.duration)),
+      subtitle,
+      ...(matchedVoice?.src ? { audio: matchedVoice.src } : prev?.audio ? { audio: prev.audio } : {}),
+      ...(matchedSfx?.src
+        ? { sfx: matchedSfx.src, sfxVolume: Math.max(0, Math.min(1, matchedSfx.volume / 100)) }
+        : prev?.sfx
+          ? { sfx: prev.sfx, ...(prev.sfxVolume !== undefined ? { sfxVolume: prev.sfxVolume } : {}) }
+          : {}),
+    }
+  })
+
+  const bgmClip = audioClips.find((ac) => ac.type === 'BGM' && ac.src)
+  return {
+    items,
+    resolution: aspectToResolution(board.aspect),
+    fps: board.fps ?? 30,
+    bgmUrl: bgmClip?.src ?? '',
+    ...(bgmClip ? { bgmVolume: Math.max(0, Math.min(1, bgmClip.volume / 100)) } : {}),
+  }
+}
+
 /**
  * 将「分镜-canvas」的分镜列表与全局设置转换为「Canvas编辑台」可直接加载与渲染的多轨编排 Board。
  * 底层动画片段保留完整的 Motion Canvas code / shotType / mediaUrl / imageEffect，
