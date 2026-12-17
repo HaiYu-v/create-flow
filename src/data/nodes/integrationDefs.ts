@@ -187,7 +187,7 @@ export const INTEGRATION_NODE_DEFS = {
     category: 'transform',
     icon: Terminal,
     description: '选择本地 CLI 与会话，发送消息并接收返回值；也可连入智能体工具口供智能体收发消息。',
-    width: 360,
+    width: 400,
     inputs: [
       { id: 'message', label: '消息', type: 'TEXT', optional: true },
     ],

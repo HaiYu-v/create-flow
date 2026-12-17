@@ -458,6 +458,328 @@ export async function listCliSessions(tool: CliToolId): Promise<CliSessionInfo[]
   return []
 }
 
+export interface CliSessionMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  reasoning?: string
+  toolCalls?: CliToolCallTrace[]
+  traceTimeline?: ChatTraceEntry[]
+  at: number
+}
+
+function isSystemInjectedUserText(text: string): boolean {
+  const t = text.trim()
+  if (!t) return true
+  return (
+    /^<(environment_context|app-context|INSTRUCTIONS|AGENTS\.md|multi_agent_role|multi_agent_mode|command_sessions|turn_aborted|permissions instructions)[\s>]/i.test(
+      t,
+    ) || t.startsWith('# AGENTS.md instructions')
+  )
+}
+
+function extractTextFromBlocks(content: unknown): string {
+  if (typeof content === 'string') return content.trim()
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const item of content) {
+    if (typeof item === 'string') {
+      if (item.trim()) parts.push(item.trim())
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>
+      const type = String(rec.type ?? '').toLowerCase()
+      if (type === 'thinking' || type === 'reasoning' || type === 'tool_use' || type === 'tool_result') {
+        continue
+      }
+      const txt = typeof rec.text === 'string' ? rec.text : typeof rec.content === 'string' ? rec.content : ''
+      if (txt.trim()) parts.push(txt.trim())
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+async function readCodexSessionHistory(sessionId: string, limit: number): Promise<CliSessionMessage[]> {
+  const sessionsDir = join(homedir(), '.codex', 'sessions')
+  if (!existsSync(sessionsDir)) return []
+  let targetFile = ''
+  const walk = async (dir: string, depth: number) => {
+    if (depth > 4 || targetFile) return
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (targetFile) return
+      const fullPath = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1)
+      } else if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.includes(sessionId)) {
+        targetFile = fullPath
+        return
+      }
+    }
+  }
+  await walk(sessionsDir, 0)
+  if (!targetFile) return []
+
+  const buf = await readFile(targetFile).catch(() => null)
+  if (!buf) return []
+  const raw = targetFile.endsWith('.zst') ? zstdDecompressSync(buf).toString('utf-8') : buf.toString('utf-8')
+
+  const messages: CliSessionMessage[] = []
+  let pendingReasoning: string[] = []
+  let pendingTools: CliToolCallTrace[] = []
+  let pendingTimeline: ChatTraceEntry[] = []
+  const toolByCallId = new Map<string, { tc: CliToolCallTrace; tl: ChatTraceEntry }>()
+
+  const resetTrace = () => {
+    pendingReasoning = []
+    pendingTools = []
+    pendingTimeline = []
+    toolByCallId.clear()
+  }
+
+  let idx = 0
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (obj.type !== 'response_item') continue
+    const payload = (obj.payload && typeof obj.payload === 'object' ? obj.payload : null) as Record<string, unknown> | null
+    if (!payload) continue
+    const ts = typeof obj.timestamp === 'string' ? Date.parse(obj.timestamp) || Date.now() : Date.now()
+    const pType = String(payload.type ?? '')
+
+    if (pType === 'message') {
+      const role = String(payload.role ?? '')
+      if (role === 'user') {
+        const text = extractTextFromBlocks(payload.content)
+        if (!text || isSystemInjectedUserText(text)) continue
+        resetTrace()
+        messages.push({ id: `codex-u-${++idx}`, role: 'user', text, at: ts })
+      } else if (role === 'assistant') {
+        const text = extractTextFromBlocks(payload.content)
+        if (!text && pendingTools.length === 0) continue
+        messages.push({
+          id: `codex-a-${++idx}`,
+          role: 'assistant',
+          text: text || '（已执行操作）',
+          ...(pendingReasoning.length > 0 ? { reasoning: pendingReasoning.join('\n').slice(-12_000) } : {}),
+          ...(pendingTools.length > 0 ? { toolCalls: [...pendingTools] } : {}),
+          ...(pendingTimeline.length > 0 ? { traceTimeline: [...pendingTimeline] } : {}),
+          at: ts,
+        })
+        resetTrace()
+      }
+    } else if (pType === 'reasoning') {
+      const summary = Array.isArray(payload.summary)
+        ? (payload.summary as Array<{ text?: string }>)
+            .map((s) => String(s?.text ?? '').trim())
+            .filter(Boolean)
+            .join('\n')
+        : String(payload.text ?? '').trim()
+      if (summary) {
+        pendingReasoning.push(summary)
+        pendingTimeline.push({
+          id: `codex-th-${++idx}`,
+          kind: 'thinking',
+          text: summary.slice(-4000),
+          status: 'done',
+          startedAt: ts,
+          endedAt: ts,
+        })
+      }
+    } else if (pType === 'function_call' || pType === 'custom_tool_call') {
+      const callId = String(payload.call_id ?? `call-${++idx}`)
+      const name = String(payload.name ?? 'tool')
+      const argsRaw = payload.arguments ?? payload.input ?? ''
+      const args = (typeof argsRaw === 'string' ? argsRaw : JSON.stringify(argsRaw)).trim().slice(0, 600)
+      const tc: CliToolCallTrace = {
+        id: callId,
+        toolName: name,
+        ...(args ? { args } : {}),
+        status: 'done',
+        startedAt: ts,
+        endedAt: ts,
+      }
+      const tl: ChatTraceEntry = { ...tc, id: `tl-${callId}`, kind: 'tool' }
+      pendingTools.push(tc)
+      pendingTimeline.push(tl)
+      toolByCallId.set(callId, { tc, tl })
+    } else if (pType === 'function_call_output' || pType === 'custom_tool_call_output') {
+      const callId = String(payload.call_id ?? '')
+      const found = toolByCallId.get(callId)
+      if (found) {
+        const outRaw = payload.output ?? ''
+        const out = (typeof outRaw === 'string' ? outRaw : JSON.stringify(outRaw)).trim().slice(0, 1200)
+        if (out) {
+          found.tc.result = out
+          found.tl.result = out
+        }
+        found.tc.endedAt = ts
+        found.tl.endedAt = ts
+      }
+    }
+  }
+  return messages.slice(-limit)
+}
+
+async function readAgySessionHistory(sessionId: string, limit: number): Promise<CliSessionMessage[]> {
+  const transcriptPath = join(
+    homedir(),
+    '.gemini',
+    'antigravity',
+    'brain',
+    sessionId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  )
+  if (!existsSync(transcriptPath)) return []
+  const raw = await readFile(transcriptPath, 'utf-8').catch(() => '')
+  if (!raw) return []
+
+  const messages: CliSessionMessage[] = []
+  let pendingReasoning: string[] = []
+  let pendingTools: CliToolCallTrace[] = []
+  let pendingTimeline: ChatTraceEntry[] = []
+
+  const resetTrace = () => {
+    pendingReasoning = []
+    pendingTools = []
+    pendingTimeline = []
+  }
+
+  let idx = 0
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const ts = typeof obj.created_at === 'string' ? Date.parse(obj.created_at) || Date.now() : Date.now()
+    if (obj.type === 'USER_INPUT') {
+      const rawContent = String(obj.content ?? '')
+      const reqMatch = rawContent.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/)
+      const text = (reqMatch ? reqMatch[1] : rawContent).trim()
+      if (!text) continue
+      resetTrace()
+      messages.push({ id: `agy-u-${++idx}`, role: 'user', text, at: ts })
+    } else if (obj.type === 'PLANNER_RESPONSE') {
+      const thinking = String(obj.thinking ?? '').trim()
+      if (thinking) {
+        pendingReasoning.push(thinking)
+        pendingTimeline.push({
+          id: `agy-th-${++idx}`,
+          kind: 'thinking',
+          text: thinking.slice(-4000),
+          status: 'done',
+          startedAt: ts,
+          endedAt: ts,
+        })
+      }
+      if (Array.isArray(obj.tool_calls)) {
+        for (const rawTc of obj.tool_calls) {
+          if (!rawTc || typeof rawTc !== 'object') continue
+          const tObj = rawTc as Record<string, unknown>
+          const name = String(tObj.name ?? tObj.tool_name ?? 'tool')
+          const argsRaw = tObj.arguments ?? tObj.args ?? tObj.input ?? ''
+          const args = (typeof argsRaw === 'string' ? argsRaw : JSON.stringify(argsRaw)).trim().slice(0, 600)
+          const tcId = String(tObj.id ?? `agy-tc-${++idx}`)
+          const tc: CliToolCallTrace = {
+            id: tcId,
+            toolName: name,
+            ...(args ? { args } : {}),
+            status: 'done',
+            startedAt: ts,
+            endedAt: ts,
+          }
+          pendingTools.push(tc)
+          pendingTimeline.push({ ...tc, id: `tl-${tcId}`, kind: 'tool' })
+        }
+      }
+      const content = String(obj.content ?? obj.response ?? '').trim()
+      if (content) {
+        messages.push({
+          id: `agy-a-${++idx}`,
+          role: 'assistant',
+          text: content,
+          ...(pendingReasoning.length > 0 ? { reasoning: pendingReasoning.join('\n').slice(-12_000) } : {}),
+          ...(pendingTools.length > 0 ? { toolCalls: [...pendingTools] } : {}),
+          ...(pendingTimeline.length > 0 ? { traceTimeline: [...pendingTimeline] } : {}),
+          at: ts,
+        })
+        resetTrace()
+      }
+    }
+  }
+  return messages.slice(-limit)
+}
+
+async function readDshSessionHistory(sessionId: string, limit: number): Promise<CliSessionMessage[]> {
+  const sessionsDir = join(homedir(), '.dsh', 'sessions')
+  if (!existsSync(sessionsDir)) return []
+  let targetFile = ''
+  const wsDirs = await readdir(sessionsDir, { withFileTypes: true }).catch(() => [])
+  for (const ws of wsDirs) {
+    if (!ws.isDirectory() || targetFile) continue
+    const candidateDir = join(sessionsDir, ws.name, sessionId)
+    if (!existsSync(candidateDir)) continue
+    const files = await readdir(candidateDir).catch(() => [])
+    const dataFile = files.find((f) => f.endsWith('.jsonl.zstd') || f.endsWith('.jsonl'))
+    if (dataFile) {
+      targetFile = join(candidateDir, dataFile)
+      break
+    }
+  }
+  if (!targetFile) return []
+
+  const buf = await readFile(targetFile).catch(() => null)
+  if (!buf) return []
+  const raw = targetFile.endsWith('.zstd') ? zstdDecompressSync(buf).toString('utf-8') : buf.toString('utf-8')
+
+  const messages: CliSessionMessage[] = []
+  let idx = 0
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const msg = (obj.message && typeof obj.message === 'object' ? obj.message : obj) as Record<string, unknown>
+    const role = String(msg.role ?? '')
+    if (role !== 'user' && role !== 'assistant') continue
+    const ts = Number(obj.timestamp ?? obj.createdAt ?? msg.timestamp ?? Date.now()) || Date.now()
+    const text = extractTextFromBlocks(msg.content ?? msg.text)
+    if (!text) continue
+    messages.push({
+      id: `dsh-${role[0]}-${++idx}`,
+      role,
+      text,
+      at: ts,
+    })
+  }
+  return messages.slice(-limit)
+}
+
+export async function readCliSessionHistory(
+  tool: CliToolId,
+  sessionId: string,
+  limit = 80,
+): Promise<CliSessionMessage[]> {
+  const sid = sessionId.trim()
+  if (!sid) return []
+  if (tool === 'codex') return readCodexSessionHistory(sid, limit)
+  if (tool === 'agy') return readAgySessionHistory(sid, limit)
+  if (tool === 'dsh') return readDshSessionHistory(sid, limit)
+  return []
+}
+
 let inFlightAgyModels: Promise<CliModelInfo[]> | null = null
 
 async function listAgyModels(customCommand?: string): Promise<CliModelInfo[]> {
@@ -902,17 +1224,20 @@ export async function runCliPrompt(options: {
   prompt: string
   onStreamText?: (fullText: string) => void
   onTraceUpdate?: (trace: CliStreamTrace) => void
+  onSessionId?: (sessionId: string) => void
   timeoutMs?: number
   abortSignal?: AbortSignal
   nodeId?: string
 }): Promise<{
   text: string
   commandLabel: string
+  sessionId?: string
   reasoning?: string
   toolCalls?: CliToolCallTrace[]
   traceTimeline?: ChatTraceEntry[]
 }> {
-  const { cli, prompt, onStreamText, onTraceUpdate, timeoutMs = 300_000, nodeId } = options
+  const { cli, prompt, onStreamText, onTraceUpdate, onSessionId, timeoutMs = 300_000, nodeId } = options
+  const runStartedAt = Date.now()
   const nodeKey = String(nodeId ?? '').trim()
   const localCtrl = nodeKey ? new AbortController() : null
   const onExternalAbort = () => localCtrl?.abort()
@@ -947,11 +1272,18 @@ export async function runCliPrompt(options: {
   const chosenModel = cli.model?.trim() || ''
   let args: string[] = []
   let pipeStdin = true
+  let structuredJsonMode = false
   let tempPatchPath: string | null = null
 
   if (cli.tool === 'agy') {
     const hasModelOverride = extra.some((a) => a === '--model' || a.startsWith('--model='))
-    args = ['--output-format', 'text', '--dangerously-skip-permissions']
+    const hasFormatOverride = extra.some(
+      (a) => a === '--output-format' || a.startsWith('--output-format='),
+    )
+    args = hasFormatOverride
+      ? ['--dangerously-skip-permissions']
+      : ['--output-format', 'stream-json', '--dangerously-skip-permissions']
+    structuredJsonMode = !hasFormatOverride
     if (chosenModel && !hasModelOverride) {
       args.push('--model', chosenModel)
     }
@@ -976,20 +1308,24 @@ export async function runCliPrompt(options: {
     const hasModelOverride = extra.some(
       (a) => a === '-m' || a === '--model' || a.startsWith('--model='),
     )
+    const hasJsonOverride = extra.some((a) => a === '--json')
     const sandboxArgs = hasSandboxOverride ? [] : ['--dangerously-bypass-approvals-and-sandbox']
     const modelArgs = chosenModel && !hasModelOverride ? ['-m', chosenModel] : []
+    const jsonArgs = hasJsonOverride ? [] : ['--json']
+    structuredJsonMode = true
     if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
-      args = ['exec', 'resume', '--skip-git-repo-check', ...sandboxArgs, ...modelArgs, ...extra, cli.sessionId.trim(), '-']
+      args = ['exec', 'resume', '--skip-git-repo-check', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, cli.sessionId.trim(), '-']
     } else if (cli.sessionMode === 'continue') {
-      args = ['exec', 'resume', '--skip-git-repo-check', '--last', ...sandboxArgs, ...modelArgs, ...extra, '-']
+      args = ['exec', 'resume', '--skip-git-repo-check', '--last', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, '-']
     } else {
-      args = ['exec', '--skip-git-repo-check', ...sandboxArgs, ...modelArgs, ...extra, '-']
+      args = ['exec', '--skip-git-repo-check', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, '-']
     }
     pipeStdin = true
   } else if (cli.tool === 'dsh') {
     const hasPermissionOverride = extra.some(
       (a) => a === '--permission-mode' || a.startsWith('--permission-mode='),
     )
+    const hasJsonOverride = extra.some((a) => a === '--json')
     const patchBlocks: string[] = []
     if (chosenModel) {
       const sepIdx = chosenModel.indexOf('::')
@@ -1009,11 +1345,13 @@ export async function runCliPrompt(options: {
     args = [
       '--profile',
       'headless',
+      ...(hasJsonOverride ? [] : ['--json']),
       ...patchArgs,
       ...(hasPermissionOverride ? [] : ['--permission-mode', 'danger-full-access']),
       '--approval-policy',
       'never',
     ]
+    structuredJsonMode = true
     if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
       args.push('--session-id', cli.sessionId.trim())
     } else if (cli.sessionMode === 'continue') {
@@ -1075,13 +1413,36 @@ export async function runCliPrompt(options: {
 
     let stdout = ''
     let stderr = ''
+    let stdoutLineBuf = ''
     let stderrLineBuf = ''
+    let sawStructuredJson = false
+    let detectedSessionId = cli.sessionMode === 'specific' ? cli.sessionId.trim() : ''
+    let emittedSessionId = ''
+    let streamedAssistantText = ''
+    const assistantMsgById = new Map<string, string>()
+    let plainStdoutFallback = ''
     const traceToolCalls: CliToolCallTrace[] = []
     const traceReasoningLines: string[] = []
     const traceTimeline: ChatTraceEntry[] = []
     let lastEmit = 0
     let lastTraceEmit = 0
     let settled = false
+
+    const notifySessionId = (sid: string) => {
+      const clean = sid.trim()
+      if (!clean || clean === emittedSessionId) return
+      detectedSessionId = clean
+      emittedSessionId = clean
+      onSessionId?.(clean)
+    }
+
+    const emitStreamText = (text: string, force = false) => {
+      if (!onStreamText) return
+      const now = Date.now()
+      if (!force && now - lastEmit < 60) return
+      lastEmit = now
+      onStreamText(text)
+    }
 
     const buildTraceSnapshot = (): CliStreamTrace => ({
       reasoning: traceReasoningLines.join('\n').slice(-12_000),
@@ -1095,6 +1456,272 @@ export async function runCliPrompt(options: {
       if (!force && now - lastTraceEmit < 120) return
       lastTraceEmit = now
       onTraceUpdate(buildTraceSnapshot())
+    }
+
+    const upsertStructuredTool = (
+      id: string,
+      name: string,
+      argsText: string,
+      resultText: string,
+      done: boolean,
+      isError = false,
+    ) => {
+      const now = Date.now()
+      finalizeRunningTimelineThinking(traceTimeline)
+      const existing = traceToolCalls.find((t) => t.id === id)
+      const tlExisting = traceTimeline.find((e) => e.id === `tl-${id}`)
+      if (existing) {
+        if (name && existing.toolName === 'cli_tool') existing.toolName = name
+        if (argsText) existing.args = argsText.slice(0, 600)
+        if (resultText) existing.result = resultText.slice(0, 1200)
+        if (done) {
+          existing.status = isError ? 'error' : 'done'
+          existing.endedAt = now
+        }
+        if (tlExisting) {
+          if (name && tlExisting.toolName === 'cli_tool') tlExisting.toolName = name
+          if (argsText) tlExisting.args = argsText.slice(0, 600)
+          if (resultText) tlExisting.result = resultText.slice(0, 1200)
+          if (done) {
+            tlExisting.status = existing.status
+            tlExisting.endedAt = now
+          }
+        }
+      } else {
+        for (const prev of traceToolCalls) {
+          if (prev.status === 'running') {
+            prev.status = 'done'
+            prev.endedAt = now
+          }
+        }
+        for (const prev of traceTimeline) {
+          if (prev.status === 'running') {
+            prev.status = 'done'
+            prev.endedAt = now
+          }
+        }
+        const rec: CliToolCallTrace = {
+          id,
+          toolName: name || 'cli_tool',
+          ...(argsText ? { args: argsText.slice(0, 600) } : {}),
+          ...(resultText ? { result: resultText.slice(0, 1200) } : {}),
+          status: done ? (isError ? 'error' : 'done') : 'running',
+          startedAt: now,
+          ...(done ? { endedAt: now } : {}),
+        }
+        traceToolCalls.push(rec)
+        traceTimeline.push({ ...rec, id: `tl-${id}`, kind: 'tool' })
+      }
+      emitTrace()
+    }
+
+    const rebuildAssistantFromMap = () => {
+      streamedAssistantText = Array.from(assistantMsgById.values()).filter(Boolean).join('\n\n')
+      if (streamedAssistantText) emitStreamText(streamedAssistantText)
+    }
+
+    const processStructuredStdoutLine = (rawLine: string) => {
+      const clean = rawLine.replace(ANSI_STRIP_RE, '').trim()
+      if (!clean) return
+      if (!clean.startsWith('{') || !clean.endsWith('}')) {
+        plainStdoutFallback += (plainStdoutFallback ? '\n' : '') + clean
+        if (!sawStructuredJson) emitStreamText(plainStdoutFallback)
+        return
+      }
+      let ev: Record<string, unknown>
+      try {
+        ev = JSON.parse(clean) as Record<string, unknown>
+      } catch {
+        plainStdoutFallback += (plainStdoutFallback ? '\n' : '') + clean
+        if (!sawStructuredJson) emitStreamText(plainStdoutFallback)
+        return
+      }
+      sawStructuredJson = true
+
+      // 1) Session / Conversation / Thread ID capture
+      const sessionObj = ev.session && typeof ev.session === 'object' ? (ev.session as Record<string, unknown>) : null
+      const sidCandidate =
+        ev.thread_id ??
+        ev.conversation_id ??
+        ev.conversationId ??
+        ev.session_id ??
+        ev.sessionId ??
+        sessionObj?.id
+      if (typeof sidCandidate === 'string' && sidCandidate.trim()) {
+        notifySessionId(sidCandidate)
+      }
+
+      const evType = String(ev.type ?? '').toLowerCase()
+      const item = (ev.item && typeof ev.item === 'object' ? ev.item : null) as Record<string, unknown> | null
+      const itemType = String(item?.type ?? '').toLowerCase()
+
+      // 2) Codex exec --json events
+      if (item && (evType.startsWith('item.') || itemType)) {
+        if (itemType === 'agent_message' || itemType === 'assistant_message') {
+          const msgId = String(item.id ?? 'codex-msg-0')
+          const txt = typeof item.text === 'string' ? item.text : extractTextFromBlocks(item.content)
+          if (txt) {
+            assistantMsgById.set(msgId, txt)
+            rebuildAssistantFromMap()
+          }
+          return
+        }
+        if (itemType === 'reasoning') {
+          const txt = typeof item.text === 'string' ? item.text.trim() : ''
+          if (txt) {
+            pushCliThinking(txt, traceReasoningLines, traceTimeline)
+            emitTrace()
+          }
+          return
+        }
+        if (
+          itemType === 'command_execution' ||
+          itemType === 'mcp_tool_call' ||
+          itemType === 'file_change' ||
+          itemType.includes('tool') ||
+          itemType.includes('function')
+        ) {
+          const tcId = String(item.id ?? `cli-tc-${traceToolCalls.length + 1}`)
+          const name =
+            itemType === 'command_execution'
+              ? 'bash'
+              : itemType === 'file_change'
+                ? 'file_change'
+                : String(item.tool ?? item.name ?? item.toolName ?? 'cli_tool')
+          const argsRaw =
+            item.command ??
+            item.arguments ??
+            item.input ??
+            (Array.isArray(item.changes)
+              ? (item.changes as Array<{ path?: string; kind?: string }>)
+                  .map((c) => `${c.kind ?? 'edit'} ${c.path ?? ''}`.trim())
+                  .join(', ')
+              : '')
+          const argsText = typeof argsRaw === 'string' ? argsRaw : JSON.stringify(argsRaw ?? '')
+          const outRaw = item.aggregated_output ?? item.output ?? item.result ?? ''
+          const outText = typeof outRaw === 'string' ? outRaw : JSON.stringify(outRaw ?? '')
+          const statusStr = String(item.status ?? '').toLowerCase()
+          const done =
+            evType.includes('completed') ||
+            statusStr === 'completed' ||
+            statusStr === 'failed' ||
+            item.exit_code !== undefined
+          const isError =
+            statusStr === 'failed' ||
+            Boolean(item.error) ||
+            (typeof item.exit_code === 'number' && item.exit_code !== 0)
+          upsertStructuredTool(tcId, name, argsText, outText, done, isError)
+          return
+        }
+      }
+
+      // 3) Antigravity / Claude stream-json events
+      if (evType === 'assistant' && ev.message && typeof ev.message === 'object') {
+        const msg = ev.message as Record<string, unknown>
+        const blocks = Array.isArray(msg.content) ? msg.content : []
+        const textParts: string[] = []
+        for (const blk of blocks) {
+          if (!blk || typeof blk !== 'object') continue
+          const b = blk as Record<string, unknown>
+          const bType = String(b.type ?? '').toLowerCase()
+          if (bType === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+            pushCliThinking(b.thinking.trim(), traceReasoningLines, traceTimeline)
+            emitTrace()
+          } else if (bType === 'tool_use') {
+            const tcId = String(b.id ?? `cli-tc-${traceToolCalls.length + 1}`)
+            const name = String(b.name ?? 'tool')
+            const argsText = typeof b.input === 'string' ? b.input : JSON.stringify(b.input ?? {})
+            upsertStructuredTool(tcId, name, argsText, '', false)
+          } else if (bType === 'text' && typeof b.text === 'string') {
+            textParts.push(b.text)
+          }
+        }
+        if (textParts.length > 0) {
+          const msgId = String(msg.id ?? `agy-msg-${assistantMsgById.size + 1}`)
+          assistantMsgById.set(msgId, textParts.join('\n'))
+          rebuildAssistantFromMap()
+        }
+        return
+      }
+
+      if (evType === 'user' && ev.message && typeof ev.message === 'object') {
+        const msg = ev.message as Record<string, unknown>
+        const blocks = Array.isArray(msg.content) ? msg.content : []
+        for (const blk of blocks) {
+          if (!blk || typeof blk !== 'object') continue
+          const b = blk as Record<string, unknown>
+          if (String(b.type ?? '').toLowerCase() === 'tool_result') {
+            const tcId = String(b.tool_use_id ?? '')
+            const outText =
+              typeof b.content === 'string' ? b.content : extractTextFromBlocks(b.content) || JSON.stringify(b.content ?? '')
+            if (tcId) {
+              upsertStructuredTool(tcId, '', '', outText, true, Boolean(b.is_error))
+            }
+          }
+        }
+        return
+      }
+
+      if (evType === 'content_block_delta' && ev.delta && typeof ev.delta === 'object') {
+        const d = ev.delta as Record<string, unknown>
+        const dType = String(d.type ?? '').toLowerCase()
+        if (dType === 'text_delta' && typeof d.text === 'string') {
+          streamedAssistantText += d.text
+          emitStreamText(streamedAssistantText)
+        } else if (dType === 'thinking_delta' && typeof d.thinking === 'string') {
+          pushCliThinking(d.thinking, traceReasoningLines, traceTimeline)
+          emitTrace()
+        }
+        return
+      }
+
+      if (evType === 'result') {
+        const resTxt = typeof ev.result === 'string' ? ev.result.trim() : ''
+        if (resTxt && !streamedAssistantText.trim()) {
+          streamedAssistantText = resTxt
+          emitStreamText(streamedAssistantText, true)
+        }
+        return
+      }
+
+      // 4) DSH --json & generic JSONL delta/final events
+      if (
+        evType === 'text_delta' ||
+        evType === 'assistant_delta' ||
+        evType === 'message_delta' ||
+        evType === 'delta' ||
+        evType === 'agent_message_delta'
+      ) {
+        const piece = String(ev.delta ?? ev.text ?? ev.content ?? '')
+        if (piece) {
+          streamedAssistantText += piece
+          emitStreamText(streamedAssistantText)
+        }
+        return
+      }
+
+      if (
+        evType === 'assistant_message' ||
+        evType === 'final' ||
+        evType === 'turn_complete' ||
+        evType === 'run_complete' ||
+        evType === 'done'
+      ) {
+        const msgObj = ev.message && typeof ev.message === 'object' ? (ev.message as Record<string, unknown>) : null
+        const txt = String(
+          ev.text ?? ev.result ?? ev.output ?? (msgObj ? extractTextFromBlocks(msgObj.content ?? msgObj.text) : '') ?? '',
+        ).trim()
+        if (txt) {
+          streamedAssistantText = txt
+          emitStreamText(streamedAssistantText, true)
+        }
+        return
+      }
+
+      // 5) Fallback to generic trace parser (reasoning / tool lines)
+      if (parseCliTraceLine(clean, traceToolCalls, traceReasoningLines, traceTimeline)) {
+        emitTrace()
+      }
     }
     let exitGraceTimer: ReturnType<typeof setTimeout> | null = null
     let idleTimer: ReturnType<typeof setTimeout> | null = null
@@ -1149,10 +1776,16 @@ export async function runCliPrompt(options: {
       } catch {
         /* ignore */
       }
+      if (structuredJsonMode && stdoutLineBuf.trim()) {
+        processStructuredStdoutLine(stdoutLineBuf)
+        stdoutLineBuf = ''
+      }
       const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
       const cleanStdout = stripAnsi(stdout).trim()
       const cleanStderr = stripAnsi(stderr).trim()
-      const finalText = cleanStdout || (code === 0 ? cleanStderr : '')
+      const finalText = sawStructuredJson
+        ? (streamedAssistantText.trim() || plainStdoutFallback.trim() || (code === 0 ? cleanStderr : ''))
+        : (cleanStdout || (code === 0 ? cleanStderr : ''))
       if (code !== 0 && !finalText) {
         const detail = cleanStderr.slice(0, 300) || `退出码 ${code}`
         // If agy/dsh couldn't resume an IDE/standard-preset session in headless mode, retry cleanly in a fresh session.
@@ -1166,6 +1799,7 @@ export async function runCliPrompt(options: {
             prompt,
             onStreamText,
             onTraceUpdate,
+            onSessionId,
             timeoutMs,
             abortSignal,
             nodeId,
@@ -1201,13 +1835,29 @@ export async function runCliPrompt(options: {
       const finalTrace = buildTraceSnapshot()
       emitTrace(true)
       onStreamText?.(finalText)
-      resolve({
-        text: finalText,
-        commandLabel: command,
-        ...(finalTrace.reasoning ? { reasoning: finalTrace.reasoning } : {}),
-        ...(finalTrace.toolCalls.length > 0 ? { toolCalls: finalTrace.toolCalls } : {}),
-        ...(finalTrace.traceTimeline.length > 0 ? { traceTimeline: finalTrace.traceTimeline } : {}),
-      })
+
+      const resolveWithSession = (sid: string) => {
+        if (sid) notifySessionId(sid)
+        resolve({
+          text: finalText,
+          commandLabel: command,
+          ...(sid ? { sessionId: sid } : {}),
+          ...(finalTrace.reasoning ? { reasoning: finalTrace.reasoning } : {}),
+          ...(finalTrace.toolCalls.length > 0 ? { toolCalls: finalTrace.toolCalls } : {}),
+          ...(finalTrace.traceTimeline.length > 0 ? { traceTimeline: finalTrace.traceTimeline } : {}),
+        })
+      }
+
+      if (!detectedSessionId && cli.tool !== 'custom') {
+        void listCliSessions(cli.tool)
+          .then((list) => {
+            const fresh = list.find((s) => s.updatedAt >= runStartedAt - 5000) ?? list[0]
+            resolveWithSession(fresh?.id ?? '')
+          })
+          .catch(() => resolveWithSession(''))
+      } else {
+        resolveWithSession(detectedSessionId)
+      }
     }
 
     const onTimeout = (label: string) => {
@@ -1261,12 +1911,15 @@ export async function runCliPrompt(options: {
       armIdleTimer()
       const piece = chunk.toString('utf-8')
       stdout += piece
-      if (onStreamText) {
-        const now = Date.now()
-        if (now - lastEmit >= 60) {
-          lastEmit = now
-          onStreamText(stdout)
+      if (structuredJsonMode) {
+        stdoutLineBuf += piece
+        const lines = stdoutLineBuf.split(/\r?\n/)
+        stdoutLineBuf = lines.pop() ?? ''
+        for (const l of lines) {
+          processStructuredStdoutLine(l)
         }
+      } else if (onStreamText) {
+        emitStreamText(stdout)
       }
     })
 

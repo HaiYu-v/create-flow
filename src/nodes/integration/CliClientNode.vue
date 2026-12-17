@@ -1,17 +1,40 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Send, Settings2, Square, Terminal, Trash2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  ChevronDown,
+  FolderOpen,
+  History,
+  Maximize2,
+  Plus,
+  RefreshCw,
+  Send,
+  Settings2,
+  Sparkles,
+  Square,
+  Terminal,
+  Trash2,
+  X,
+} from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
-import { sendCliMessageStream } from '@/services/cloudApi'
+import {
+  detectLocalClis,
+  fetchCliModels,
+  fetchCliSessionHistory,
+  fetchCliSessions,
+  sendCliMessageStream,
+  type CliModelInfo,
+  type CliSessionInfo,
+  type DetectedCli,
+} from '@/services/cloudApi'
 import type { ChatToolCallRecord, ChatTraceEntry } from '@/services/agentApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
-import type { CliConfig } from '@/types/model'
+import type { CliConfig, CliToolId } from '@/types/model'
 
 interface CliChatItem {
   id: string
@@ -23,6 +46,18 @@ interface CliChatItem {
   traceTimeline?: ChatTraceEntry[]
   at: number
 }
+
+interface QueuedPrompt {
+  id: string
+  text: string
+}
+
+const TOOL_OPTIONS: Array<{ tool: CliToolId; shortLabel: string; label: string; command: string }> = [
+  { tool: 'agy', shortLabel: '反重力', label: 'Antigravity (agy)', command: 'agy' },
+  { tool: 'codex', shortLabel: 'Codex', label: 'OpenAI Codex (codex)', command: 'codex' },
+  { tool: 'dsh', shortLabel: 'DSH', label: 'DSH (dsh)', command: 'dsh' },
+  { tool: 'custom', shortLabel: '自定义', label: '自定义 CLI', command: '' },
+]
 
 const props = defineProps<{
   id: string
@@ -36,13 +71,33 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const configOpen = ref(false)
+const sessionPopoverOpen = ref(false)
+const expandModalOpen = ref(false)
 const sending = ref(false)
+const loadingSessions = ref(false)
+const loadingHistory = ref(false)
+const loadingModels = ref(false)
+const sessionSearch = ref('')
+
+const detectedClis = ref<DetectedCli[]>([])
+const localSessions = ref<CliSessionInfo[]>([])
+const localModels = ref<CliModelInfo[]>([])
+const queuedPrompts = ref<QueuedPrompt[]>([])
+
 const streamingText = ref('')
 const streamingReasoning = ref('')
 const streamingToolCalls = ref<ChatToolCallRecord[]>([])
 const streamingTraceTimeline = ref<ChatTraceEntry[]>([])
+
 const historyListRef = ref<InstanceType<typeof AgentChatHistoryList> | null>(null)
+const modalHistoryListRef = ref<InstanceType<typeof AgentChatHistoryList> | null>(null)
+const composerRef = ref<HTMLTextAreaElement | null>(null)
+const modalComposerRef = ref<HTMLTextAreaElement | null>(null)
+
 let abortCtrl: AbortController | null = null
+let sessionReqSeq = 0
+let modelReqSeq = 0
+let historyReqSeq = 0
 
 const externalLiveStream = computed<{
   running: boolean
@@ -102,8 +157,8 @@ function createDefaultCli(): CliConfig {
   const firstSaved = models.providers.find((p) => p.protocol === 'local-cli' && p.cli)?.cli
   if (firstSaved) return { ...firstSaved }
   return {
-    tool: 'agy',
-    command: 'agy',
+    tool: 'codex',
+    command: 'codex',
     model: '',
     sessionMode: 'new',
     sessionId: '',
@@ -141,25 +196,191 @@ const savedCliProviders = computed(() =>
   models.providers.filter((p) => p.protocol === 'local-cli' && p.cli),
 )
 
-const cliSummary = computed(() => {
-  const cmd = cliConfig.command.trim() || cliConfig.tool
-  const modeText =
-    cliConfig.sessionMode === 'continue'
-      ? '继续最近'
-      : cliConfig.sessionMode === 'specific'
-        ? cliConfig.sessionId.trim()
-          ? `会话 ${cliConfig.sessionId.trim().slice(0, 8)}`
-          : '指定会话'
-        : '新建会话'
-  return cliConfig.model?.trim()
-    ? `${cmd} · ${cliConfig.model.trim()} · ${modeText}`
-    : `${cmd} · ${modeText}`
+const currentToolMeta = computed(
+  () => TOOL_OPTIONS.find((t) => t.tool === cliConfig.tool) ?? TOOL_OPTIONS[0],
+)
+
+const currentToolAvailable = computed(() => {
+  if (cliConfig.tool === 'custom') return null
+  const found = detectedClis.value.find((d) => d.tool === cliConfig.tool)
+  return found ? found.available : null
 })
+
+function isToolAvailable(tool: CliToolId): boolean | null {
+  if (tool === 'custom') return null
+  const found = detectedClis.value.find((d) => d.tool === tool)
+  return found ? found.available : null
+}
+
+const activeSessionInfo = computed(() => {
+  const sid = cliConfig.sessionId.trim()
+  if (!sid) return null
+  return localSessions.value.find((s) => s.id === sid) ?? null
+})
+
+const activeSessionLabel = computed(() => {
+  if (cliConfig.sessionMode === 'specific' && cliConfig.sessionId.trim()) {
+    return activeSessionInfo.value?.title || `会话 ${cliConfig.sessionId.trim().slice(0, 8)}`
+  }
+  if (cliConfig.sessionMode === 'continue') {
+    return '继续最近会话'
+  }
+  return '新对话'
+})
+
+const filteredSessions = computed(() => {
+  const q = sessionSearch.value.trim().toLowerCase()
+  if (!q) return localSessions.value
+  return localSessions.value.filter(
+    (s) => s.title.toLowerCase().includes(q) || s.id.toLowerCase().includes(q),
+  )
+})
+
+const activeModelLabel = computed(() => {
+  const mId = cliConfig.model?.trim()
+  if (!mId) return '默认模型'
+  const found = localModels.value.find((m) => m.id === mId)
+  return found?.name || mId
+})
+
+const cwdShortName = computed(() => {
+  const raw = cliConfig.cwd?.trim()
+  if (!raw) return ''
+  const parts = raw.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] || raw
+})
+
+const emptyTitle = computed(() => `与本机 ${currentToolMeta.value.shortLabel} 对话`)
 
 function applySavedProvider(providerId: string) {
   const found = savedCliProviders.value.find((p) => p.id === providerId)
   if (!found?.cli) return
   Object.assign(cliConfig, { ...found.cli })
+  void refreshLocalSessions()
+  void refreshLocalModels()
+}
+
+function switchTool(tool: CliToolId) {
+  if (sending.value) {
+    toast.push('info', '正在等待回复，请先停止或等待完成后再切换')
+    return
+  }
+  const meta = TOOL_OPTIONS.find((t) => t.tool === tool)
+  cliConfig.tool = tool
+  if (meta && tool !== 'custom') {
+    cliConfig.command = meta.command
+  }
+  cliConfig.model = ''
+  cliConfig.sessionMode = 'new'
+  cliConfig.sessionId = ''
+  messages.value = []
+  saveMessagesToWidget()
+  void refreshLocalSessions()
+  void refreshLocalModels()
+}
+
+function startNewConversation() {
+  if (sending.value) {
+    toast.push('info', '当前正在回复中，请先停止再新建对话')
+    return
+  }
+  cliConfig.sessionMode = 'new'
+  cliConfig.sessionId = ''
+  messages.value = []
+  queuedPrompts.value = []
+  saveMessagesToWidget()
+  sessionPopoverOpen.value = false
+}
+
+async function selectLocalSession(session: CliSessionInfo) {
+  if (sending.value) {
+    toast.push('info', '正在等待回复，请先停止再切换会话')
+    return
+  }
+  cliConfig.sessionMode = 'specific'
+  cliConfig.sessionId = session.id
+  sessionPopoverOpen.value = false
+  await loadSessionHistory(session.id)
+}
+
+async function loadSessionHistory(sessionId: string) {
+  if (!sessionId.trim() || cliConfig.tool === 'custom') return
+  const reqId = ++historyReqSeq
+  loadingHistory.value = true
+  try {
+    const history = await fetchCliSessionHistory(settings.normalizedUrl, cliConfig.tool, sessionId, 80)
+    if (reqId !== historyReqSeq) return
+    messages.value = history.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      cliLabel: m.role === 'assistant' ? (cliConfig.command || cliConfig.tool) : undefined,
+      ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+      ...(m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}),
+      ...(m.traceTimeline?.length ? { traceTimeline: m.traceTimeline } : {}),
+      at: m.at,
+    }))
+    saveMessagesToWidget()
+    const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant')
+    if (lastAssistant?.text) syncResponseToOutput(lastAssistant.text)
+    await scrollToBottom(true)
+  } catch {
+    /* keep existing messages */
+  } finally {
+    if (reqId === historyReqSeq) {
+      loadingHistory.value = false
+    }
+  }
+}
+
+async function refreshLocalSessions() {
+  if (cliConfig.tool === 'custom') {
+    localSessions.value = []
+    return
+  }
+  const reqId = ++sessionReqSeq
+  loadingSessions.value = true
+  try {
+    const list = await fetchCliSessions(settings.normalizedUrl, cliConfig.tool)
+    if (reqId !== sessionReqSeq) return
+    localSessions.value = list
+  } catch {
+    /* ignore */
+  } finally {
+    if (reqId === sessionReqSeq) {
+      loadingSessions.value = false
+    }
+  }
+}
+
+async function refreshLocalModels() {
+  if (cliConfig.tool === 'custom') {
+    localModels.value = []
+    return
+  }
+  const reqId = ++modelReqSeq
+  loadingModels.value = true
+  try {
+    const list = await fetchCliModels(settings.normalizedUrl, cliConfig.tool, cliConfig.command)
+    if (reqId !== modelReqSeq) return
+    localModels.value = list
+  } catch {
+    /* ignore */
+  } finally {
+    if (reqId === modelReqSeq) {
+      loadingModels.value = false
+    }
+  }
+}
+
+function formatShortTime(ts: number): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}`
 }
 
 const messageInput = computed({
@@ -192,7 +413,7 @@ function loadMessagesFromWidget() {
 }
 
 function saveMessagesToWidget() {
-  graph.updateWidget(props.id, 'messagesJson', JSON.stringify(messages.value.slice(-40)))
+  graph.updateWidget(props.id, 'messagesJson', JSON.stringify(messages.value.slice(-60)))
 }
 
 function syncResponseToOutput(text: string) {
@@ -205,26 +426,50 @@ function syncResponseToOutput(text: string) {
   }
 }
 
-async function scrollToBottom() {
-  await historyListRef.value?.scrollToBottom()
+async function scrollToBottom(force = false) {
+  await historyListRef.value?.scrollToBottom(force)
+  if (expandModalOpen.value) {
+    await modalHistoryListRef.value?.scrollToBottom(force)
+  }
 }
 
-async function sendMessage() {
-  if (sending.value) return
+function adjustComposerHeight(el: HTMLTextAreaElement | null) {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 120)}px`
+}
+
+function removeQueuedPrompt(id: string) {
+  queuedPrompts.value = queuedPrompts.value.filter((q) => q.id !== id)
+}
+
+function handleSubmit() {
   const prompt = messageInput.value.trim()
   if (!prompt) {
     toast.push('info', '请输入要发送的消息')
     return
   }
+  if (sending.value) {
+    queuedPrompts.value.push({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: prompt })
+    messageInput.value = ''
+    void nextTick(() => {
+      adjustComposerHeight(composerRef.value)
+      adjustComposerHeight(modalComposerRef.value)
+    })
+    return
+  }
+  void sendPrompt(prompt)
+}
+
+async function sendPrompt(prompt: string) {
+  if (sending.value) return
   if (!cliConfig.command.trim() && cliConfig.tool === 'custom') {
     toast.push('info', '请先配置 CLI 命令')
     configOpen.value = true
     return
   }
   if (cliConfig.sessionMode === 'specific' && !cliConfig.sessionId.trim()) {
-    toast.push('info', '请先选择要使用的会话')
-    configOpen.value = true
-    return
+    cliConfig.sessionMode = 'new'
   }
 
   messages.value.push({
@@ -234,18 +479,35 @@ async function sendMessage() {
     at: Date.now(),
   })
   saveMessagesToWidget()
-  messageInput.value = ''
+  if (messageInput.value.trim() === prompt) {
+    messageInput.value = ''
+  }
+  void nextTick(() => {
+    adjustComposerHeight(composerRef.value)
+    adjustComposerHeight(modalComposerRef.value)
+  })
+
   streamingText.value = ''
   streamingReasoning.value = ''
   streamingToolCalls.value = []
   streamingTraceTimeline.value = []
   sending.value = true
+
   const selfNode = graph.nodes.find((n) => n.id === props.id)
   if (selfNode) {
     selfNode.data.state = 'running'
     selfNode.data.error = undefined
   }
-  void scrollToBottom()
+  void scrollToBottom(true)
+
+  const bindSessionId = (sid: string) => {
+    const clean = sid.trim()
+    if (!clean || cliConfig.tool === 'custom') return
+    if (cliConfig.sessionId !== clean || cliConfig.sessionMode !== 'specific') {
+      cliConfig.sessionMode = 'specific'
+      cliConfig.sessionId = clean
+    }
+  }
 
   abortCtrl = new AbortController()
   try {
@@ -254,9 +516,13 @@ async function sendMessage() {
       {
         cli: { ...cliConfig },
         prompt,
+        nodeId: props.id,
       },
       {
         signal: abortCtrl.signal,
+        onSessionId: (sid) => {
+          bindSessionId(sid)
+        },
         onDelta: (fullText) => {
           streamingText.value = fullText
           void scrollToBottom()
@@ -269,12 +535,18 @@ async function sendMessage() {
         },
       },
     )
+
+    if (res.sessionId) {
+      bindSessionId(res.sessionId)
+    }
+
     const replyText = (res.text || streamingText.value).trim()
     const finalReasoning = (res.reasoning || streamingReasoning.value).trim()
     const finalToolCalls = res.toolCalls?.length ? res.toolCalls : streamingToolCalls.value
     const finalTraceTimeline = res.traceTimeline?.length
       ? res.traceTimeline
       : streamingTraceTimeline.value
+
     messages.value.push({
       id: `a-${Date.now()}`,
       role: 'assistant',
@@ -287,6 +559,7 @@ async function sendMessage() {
     })
     saveMessagesToWidget()
     if (replyText) syncResponseToOutput(replyText)
+    void refreshLocalSessions()
   } catch (err) {
     if (abortCtrl?.signal.aborted) {
       if (streamingText.value.trim()) {
@@ -323,14 +596,23 @@ async function sendMessage() {
     streamingReasoning.value = ''
     streamingToolCalls.value = []
     streamingTraceTimeline.value = []
+    const wasAborted = Boolean(abortCtrl?.signal.aborted)
     abortCtrl = null
     void scrollToBottom()
+
+    if (!wasAborted && queuedPrompts.value.length > 0) {
+      const nextItem = queuedPrompts.value.shift()
+      if (nextItem) {
+        void sendPrompt(nextItem.text)
+      }
+    }
   }
 }
 
 const isRunning = computed(() => sending.value || props.data.state === 'running')
 
 async function stopSending() {
+  queuedPrompts.value = []
   abortCtrl?.abort()
   const selfNode = graph.nodes.find((n) => n.id === props.id)
   if (selfNode && selfNode.data.state === 'running') {
@@ -345,7 +627,7 @@ async function stopSending() {
   } catch {
     /* ignore */
   }
-  toast.push('info', '已打断 CLI 执行')
+  toast.push('info', '已停止回复')
 }
 
 function clearHistory() {
@@ -356,7 +638,7 @@ function clearHistory() {
 function onTextareaKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
-    void sendMessage()
+    handleSubmit()
   }
 }
 
@@ -375,7 +657,7 @@ watch(
   () => props.data.widgets.messagesJson,
   (raw) => {
     if (sending.value) return
-    const currentSerialized = JSON.stringify(messages.value.slice(-40))
+    const currentSerialized = JSON.stringify(messages.value.slice(-60))
     if (typeof raw === 'string' && raw !== currentSerialized) {
       loadMessagesFromWidget()
       void scrollToBottom()
@@ -402,9 +684,32 @@ watch(
   },
 )
 
-onMounted(() => {
+watch(sessionPopoverOpen, (open) => {
+  if (open) {
+    sessionSearch.value = ''
+    void refreshLocalSessions()
+  }
+})
+
+watch(expandModalOpen, (open) => {
+  if (open) {
+    void nextTick(() => {
+      void scrollToBottom(true)
+      modalComposerRef.value?.focus()
+    })
+  }
+})
+
+onMounted(async () => {
   loadMessagesFromWidget()
-  void scrollToBottom()
+  detectedClis.value = await detectLocalClis(settings.normalizedUrl).catch(() => [])
+  void refreshLocalSessions()
+  void refreshLocalModels()
+  if (cliConfig.sessionMode === 'specific' && cliConfig.sessionId.trim() && messages.value.length === 0) {
+    void loadSessionHistory(cliConfig.sessionId)
+  } else {
+    void scrollToBottom(true)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -416,76 +721,261 @@ onBeforeUnmount(() => {
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <div class="nodrag nopan mt-2 flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
-        <!-- 顶部：CLI 配置摘要与复用配置弹窗 -->
-        <div class="flex items-center gap-1.5">
+      <div class="nodrag nopan mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
+        <!-- 顶部：本机 CLI 工具快切 + 会话切换 + 操作按钮 -->
+        <div class="flex items-center gap-1">
+          <!-- CLI 工具下拉切换 -->
+          <a-dropdown
+            :trigger="['click']"
+            :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+          >
+            <button
+              type="button"
+              class="flex h-6 shrink-0 items-center gap-1 rounded-lg bg-[var(--overlay-faint)] px-2 text-[11px] font-medium text-ui-100 transition hover:bg-[var(--overlay-hover)]"
+              :title="currentToolMeta.label"
+            >
+              <span class="flex items-center justify-center text-emerald-400">
+                <Terminal :size="11.5" />
+              </span>
+              <span>{{ currentToolMeta.shortLabel }}</span>
+              <span
+                v-if="currentToolAvailable === true"
+                class="size-1.5 rounded-full bg-emerald-400"
+              />
+              <span class="flex items-center justify-center text-ui-400">
+                <ChevronDown :size="10.5" />
+              </span>
+            </button>
+            <template #overlay>
+              <a-menu @click="({ key }: { key: string }) => switchTool(key as CliToolId)">
+                <a-menu-item v-for="item in TOOL_OPTIONS" :key="item.tool">
+                  <div class="flex items-center justify-between gap-3 text-[11.5px]">
+                    <span>{{ item.label }}</span>
+                    <span
+                      v-if="isToolAvailable(item.tool) === true"
+                      class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] text-emerald-400"
+                    >
+                      已安装
+                    </span>
+                    <span
+                      v-else-if="isToolAvailable(item.tool) === false"
+                      class="rounded bg-ui-800 px-1.5 py-0.5 text-[9.5px] text-ui-500"
+                    >
+                      未安装
+                    </span>
+                  </div>
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
+
+          <!-- 本机会话切换弹窗 -->
           <a-popover
-            v-model:open="configOpen"
+            v-model:open="sessionPopoverOpen"
             trigger="click"
             placement="bottomLeft"
             :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
           >
             <template #content>
+              <div class="nodrag nopan w-[290px] space-y-2" @mousedown.stop @wheel.stop>
+                <div class="flex items-center gap-1.5">
+                  <a-input
+                    v-model:value="sessionSearch"
+                    size="small"
+                    placeholder="搜索本机会话…"
+                    allow-clear
+                    class="flex-1"
+                  />
+                  <a-tooltip title="刷新会话">
+                    <a-button
+                      size="small"
+                      type="text"
+                      class="flex h-6 w-6 items-center justify-center p-0"
+                      :loading="loadingSessions"
+                      @click="refreshLocalSessions"
+                    >
+                      <template #icon>
+                        <span class="flex items-center justify-center">
+                          <RefreshCw :size="12" />
+                        </span>
+                      </template>
+                    </a-button>
+                  </a-tooltip>
+                  <a-tooltip title="新建对话">
+                    <a-button
+                      size="small"
+                      type="primary"
+                      class="flex h-6 w-6 items-center justify-center p-0"
+                      @click="startNewConversation"
+                    >
+                      <template #icon>
+                        <span class="flex items-center justify-center">
+                          <Plus :size="12" />
+                        </span>
+                      </template>
+                    </a-button>
+                  </a-tooltip>
+                </div>
+
+                <a-spin :spinning="loadingSessions" size="small">
+                  <div class="max-h-[260px] space-y-1 overflow-y-auto pr-0.5">
+                    <button
+                      type="button"
+                      class="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] transition"
+                      :class="
+                        cliConfig.sessionMode === 'new'
+                          ? 'bg-accent/15 text-accent-hi'
+                          : 'text-ui-200 hover:bg-[var(--overlay-hover)]'
+                      "
+                      @click="startNewConversation"
+                    >
+                      <span class="flex shrink-0 items-center justify-center">
+                        <Plus :size="11.5" />
+                      </span>
+                      <span class="truncate font-medium">新建对话</span>
+                    </button>
+
+                    <div
+                      v-if="filteredSessions.length === 0 && !loadingSessions"
+                      class="py-4 text-center text-[11px] text-ui-500"
+                    >
+                      暂无本机历史会话
+                    </div>
+
+                    <button
+                      v-for="s in filteredSessions"
+                      :key="s.id"
+                      type="button"
+                      class="flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition"
+                      :class="
+                        cliConfig.sessionMode === 'specific' && cliConfig.sessionId === s.id
+                          ? 'bg-accent/15 text-accent-hi'
+                          : 'text-ui-200 hover:bg-[var(--overlay-hover)]'
+                      "
+                      @click="selectLocalSession(s)"
+                    >
+                      <div class="truncate text-[11px] leading-snug">{{ s.title }}</div>
+                      <div class="flex items-center justify-between text-[9.5px] text-ui-500">
+                        <span class="font-mono">{{ s.id.slice(0, 8) }}</span>
+                        <span>{{ formatShortTime(s.updatedAt) }}</span>
+                      </div>
+                    </button>
+                  </div>
+                </a-spin>
+              </div>
+            </template>
+
+            <button
+              type="button"
+              class="flex h-6 min-w-0 flex-1 items-center gap-1 rounded-lg bg-[var(--overlay-faint)] px-2 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-hover)]"
+              :title="activeSessionLabel"
+            >
+              <span class="flex shrink-0 items-center justify-center text-ui-400">
+                <History :size="11" />
+              </span>
+              <span class="min-w-0 flex-1 truncate">{{ activeSessionLabel }}</span>
+            </button>
+          </a-popover>
+
+          <!-- 新建对话 -->
+          <a-tooltip title="新建对话">
+            <a-button
+              size="small"
+              type="text"
+              class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
+              :disabled="sending"
+              @click="startNewConversation"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <Plus :size="12.5" />
+                </span>
+              </template>
+            </a-button>
+          </a-tooltip>
+
+          <!-- 展开大窗聊天 -->
+          <a-tooltip title="大窗对话">
+            <a-button
+              size="small"
+              type="text"
+              class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
+              @click="expandModalOpen = true"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <Maximize2 :size="11.5" />
+                </span>
+              </template>
+            </a-button>
+          </a-tooltip>
+
+          <!-- 更多 CLI 配置 -->
+          <a-popover
+            v-model:open="configOpen"
+            trigger="click"
+            placement="bottomRight"
+            :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+          >
+            <template #content>
               <div class="nodrag nopan w-[340px] space-y-2.5" @mousedown.stop @wheel.stop>
-                <!-- 快速载入模型设置中已保存的 CLI -->
                 <div v-if="savedCliProviders.length > 0" class="flex items-center gap-1.5">
                   <span class="shrink-0 text-[10px] text-ui-400">载入预设</span>
                   <a-select
                     size="small"
                     class="min-w-0 flex-1"
-                    placeholder="从模型设置导入 CLI 配置…"
+                    placeholder="从模型设置导入…"
                     :value="undefined"
                     :options="savedCliProviders.map((p) => ({ value: p.id, label: p.name }))"
                     :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
                     @select="(val: string) => applySavedProvider(val)"
                   />
                 </div>
-                <!-- 复用模型设置的 CLI 配置表单组件 -->
                 <CliConfigFields
                   :cli="cliConfig"
                   :show-name="false"
                   :show-hint="false"
                 />
+                <div v-if="messages.length > 0" class="flex justify-end pt-1">
+                  <a-button size="small" danger type="text" :disabled="sending" @click="clearHistory">
+                    <template #icon>
+                      <span class="inline-flex items-center justify-center">
+                        <Trash2 :size="11.5" />
+                      </span>
+                    </template>
+                    清空界面记录
+                  </a-button>
+                </div>
               </div>
             </template>
 
-            <button
-              type="button"
-              class="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-hover)]"
-              :title="cliSummary"
-            >
-              <span class="flex shrink-0 items-center justify-center text-emerald-300">
-                <Terminal :size="12" />
-              </span>
-              <span class="min-w-0 flex-1 truncate">{{ cliSummary }}</span>
-              <span class="flex shrink-0 items-center justify-center text-ui-400">
-                <Settings2 :size="12" />
-              </span>
-            </button>
+            <a-tooltip title="CLI 设置">
+              <a-button
+                size="small"
+                type="text"
+                class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
+              >
+                <template #icon>
+                  <span class="flex items-center justify-center">
+                    <Settings2 :size="12" />
+                  </span>
+                </template>
+              </a-button>
+            </a-tooltip>
           </a-popover>
-
-          <a-tooltip v-if="messages.length > 0" title="清空记录">
-            <a-button
-              size="small"
-              type="text"
-              class="flex h-6 w-6 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-danger"
-              :disabled="sending"
-              @click="clearHistory"
-            >
-              <template #icon>
-                <span class="flex items-center justify-center">
-                  <Trash2 :size="12" />
-                </span>
-              </template>
-            </a-button>
-          </a-tooltip>
         </div>
 
-        <!-- 中部：直接复用智能体风格的聊天记录组件（统一思维链 + 工具调用 + Markdown） -->
+        <!-- 中部：统一复用 AgentChatHistoryList（思维链 + 工具调用 + Markdown 实时流） -->
         <div
           class="relative min-h-0 flex-1"
-          :class="data.height ? 'min-h-[130px]' : 'h-[220px]'"
+          :class="data.height ? 'min-h-[150px]' : 'h-[240px]'"
         >
+          <div
+            v-if="loadingHistory"
+            class="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-ui-950/75"
+          >
+            <a-spin size="small" tip="加载会话记录…" />
+          </div>
           <AgentChatHistoryList
             ref="historyListRef"
             :messages="sharedChatRecords"
@@ -494,46 +984,238 @@ onBeforeUnmount(() => {
             :live-reasoning="effectiveStreamingReasoning"
             :live-tool-calls="effectiveStreamingToolCalls"
             :live-trace-timeline="effectiveStreamingTraceTimeline"
-            empty-text="点击上方配置 CLI，发送消息查看返回"
-            running-label="等待 CLI 返回…"
+            :empty-title="emptyTitle"
+            running-label="思考与执行中…"
           />
         </div>
 
-        <!-- 底部：复刻 deepseek-ai/chat-demo 胶囊输入框 -->
+        <!-- 排队发送队列 -->
+        <div v-if="queuedPrompts.length > 0" class="flex flex-col gap-1">
+          <div
+            v-for="q in queuedPrompts"
+            :key="q.id"
+            class="flex items-center gap-1.5 rounded-lg bg-accent/10 px-2 py-1 text-[10.5px] text-ui-200"
+          >
+            <span class="shrink-0 rounded bg-accent/20 px-1 text-[9px] text-accent-hi">排队</span>
+            <span class="min-w-0 flex-1 truncate">{{ q.text }}</span>
+            <button
+              type="button"
+              class="flex size-4 shrink-0 items-center justify-center rounded text-ui-400 hover:text-danger"
+              @click="removeQueuedPrompt(q.id)"
+            >
+              <X :size="10" />
+            </button>
+          </div>
+        </div>
+
+        <!-- 底部：类 Codex / 反重力胶囊输入区（含模型快切与工作目录） -->
         <div
-          class="nodrag nopan flex shrink-0 items-end gap-1.5 rounded-[18px] bg-ui-900/95 px-2.5 py-1.5 transition focus-within:ring-1 focus-within:ring-accent/45"
+          class="nodrag nopan flex shrink-0 flex-col gap-1 rounded-[16px] bg-ui-900/95 px-2.5 py-1.5 transition focus-within:ring-1 focus-within:ring-accent/45"
           @mousedown.stop
         >
           <textarea
+            ref="composerRef"
             v-model="messageInput"
             rows="1"
-            class="min-h-[24px] max-h-[84px] min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-0.5 text-[11px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
-            placeholder="输入消息，Enter 发送…"
-            :disabled="sending"
+            class="min-h-[24px] max-h-[110px] w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-[11.5px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
+            :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送…`"
+            @input="adjustComposerHeight(composerRef)"
             @keydown="onTextareaKeydown"
             @wheel.stop
           />
-          <button
-            v-if="isRunning"
-            type="button"
-            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
-            title="打断 CLI 执行"
-            @click="stopSending"
-          >
-            <Square :size="10.5" />
-          </button>
-          <button
-            v-else
-            type="button"
-            class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
-            :disabled="!messageInput.trim()"
-            title="发送"
-            @click="sendMessage"
-          >
-            <Send :size="12" />
-          </button>
+
+          <div class="flex items-center justify-between gap-1.5">
+            <!-- 左侧：模型快切 + 工作目录 -->
+            <div class="flex min-w-0 items-center gap-1">
+              <a-dropdown
+                v-if="cliConfig.tool !== 'custom'"
+                :trigger="['click']"
+                :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+              >
+                <button
+                  type="button"
+                  class="flex h-5 max-w-[140px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  :title="activeModelLabel"
+                >
+                  <span class="flex shrink-0 items-center justify-center text-accent-hi">
+                    <Sparkles :size="10" />
+                  </span>
+                  <span class="truncate">{{ loadingModels ? '加载模型…' : activeModelLabel }}</span>
+                </button>
+                <template #overlay>
+                  <a-menu
+                    class="max-h-[260px] overflow-y-auto"
+                    @click="({ key }: { key: string }) => { cliConfig.model = key === '__default__' ? '' : key }"
+                  >
+                    <a-menu-item key="__default__">默认模型</a-menu-item>
+                    <a-menu-item v-for="m in localModels" :key="m.id">
+                      {{ m.name }}
+                    </a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
+
+              <button
+                v-if="cwdShortName"
+                type="button"
+                class="flex h-5 max-w-[110px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+                :title="cliConfig.cwd"
+                @click="configOpen = true"
+              >
+                <span class="flex shrink-0 items-center justify-center">
+                  <FolderOpen :size="10" />
+                </span>
+                <span class="truncate">{{ cwdShortName }}</span>
+              </button>
+            </div>
+
+            <!-- 右侧：发送 / 停止按钮 -->
+            <div class="flex shrink-0 items-center gap-1">
+              <button
+                v-if="isRunning"
+                type="button"
+                class="flex size-[24px] items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
+                title="停止回复"
+                @click="stopSending"
+              >
+                <Square :size="9.5" />
+              </button>
+              <button
+                type="button"
+                class="flex size-[24px] items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
+                :disabled="!messageInput.trim()"
+                :title="isRunning ? '加入发送队列' : '发送'"
+                @click="handleSubmit"
+              >
+                <Send :size="11.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+
+      <!-- 大窗沉浸式对话弹窗（与画布节点共享实时状态） -->
+      <a-modal
+        v-model:open="expandModalOpen"
+        :footer="null"
+        :width="920"
+        centered
+        :destroy-on-close="false"
+        :body-style="{ padding: '12px 16px 16px' }"
+      >
+        <template #title>
+          <div class="flex items-center gap-2 pr-6">
+            <span class="flex items-center justify-center text-emerald-400">
+              <Terminal :size="15" />
+            </span>
+            <span class="text-[13px] font-medium">{{ currentToolMeta.label }}</span>
+            <span class="truncate rounded-md bg-[var(--overlay-faint)] px-2 py-0.5 text-[11px] font-normal text-ui-300">
+              {{ activeSessionLabel }}
+            </span>
+            <a-button
+              size="small"
+              type="text"
+              class="ml-auto flex items-center gap-1 text-[11px]"
+              :disabled="sending"
+              @click="startNewConversation"
+            >
+              <template #icon>
+                <span class="flex items-center justify-center">
+                  <Plus :size="12" />
+                </span>
+              </template>
+              新对话
+            </a-button>
+          </div>
+        </template>
+
+        <div class="flex h-[74vh] flex-col gap-2.5">
+          <!-- 大窗中部：实时聊天记录 -->
+          <div class="relative min-h-0 flex-1">
+            <div
+              v-if="loadingHistory"
+              class="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-ui-950/75"
+            >
+              <a-spin tip="加载会话记录…" />
+            </div>
+            <AgentChatHistoryList
+              ref="modalHistoryListRef"
+              :messages="sharedChatRecords"
+              :running="isRunning || externalLiveStream.running"
+              :live-text="effectiveStreamingText"
+              :live-reasoning="effectiveStreamingReasoning"
+              :live-tool-calls="effectiveStreamingToolCalls"
+              :live-trace-timeline="effectiveStreamingTraceTimeline"
+              :empty-title="emptyTitle"
+              running-label="思考与执行中…"
+            />
+          </div>
+
+          <!-- 大窗排队消息 -->
+          <div v-if="queuedPrompts.length > 0" class="flex flex-col gap-1">
+            <div
+              v-for="q in queuedPrompts"
+              :key="q.id"
+              class="flex items-center gap-1.5 rounded-lg bg-accent/10 px-2.5 py-1 text-[11px] text-ui-200"
+            >
+              <span class="shrink-0 rounded bg-accent/20 px-1.5 text-[10px] text-accent-hi">排队</span>
+              <span class="min-w-0 flex-1 truncate">{{ q.text }}</span>
+              <button
+                type="button"
+                class="flex size-4 shrink-0 items-center justify-center rounded text-ui-400 hover:text-danger"
+                @click="removeQueuedPrompt(q.id)"
+              >
+                <X :size="11" />
+              </button>
+            </div>
+          </div>
+
+          <!-- 大窗底部：胶囊输入区 -->
+          <div class="flex shrink-0 flex-col gap-1.5 rounded-[18px] bg-ui-900/95 px-3.5 py-2.5 transition focus-within:ring-1 focus-within:ring-accent/45">
+            <textarea
+              ref="modalComposerRef"
+              v-model="messageInput"
+              rows="2"
+              class="min-h-[40px] max-h-[160px] w-full resize-none border-0 bg-transparent text-[13px] leading-[1.6] text-ui-100 placeholder:text-ui-500 focus:outline-none"
+              :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送，Shift+Enter 换行…`"
+              @input="adjustComposerHeight(modalComposerRef)"
+              @keydown="onTextareaKeydown"
+            />
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-[11px] text-ui-400">
+                <span class="inline-flex items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-2 py-0.5 text-ui-300">
+                  <Sparkles :size="11" class="text-accent-hi" />
+                  {{ activeModelLabel }}
+                </span>
+                <span v-if="cliConfig.cwd?.trim()" class="inline-flex items-center gap-1 truncate max-w-[360px]">
+                  <FolderOpen :size="11" />
+                  {{ cliConfig.cwd }}
+                </span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  v-if="isRunning"
+                  type="button"
+                  class="flex size-[30px] items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
+                  title="停止回复"
+                  @click="stopSending"
+                >
+                  <Square :size="11" />
+                </button>
+                <button
+                  type="button"
+                  class="flex size-[30px] items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
+                  :disabled="!messageInput.trim()"
+                  :title="isRunning ? '加入发送队列' : '发送'"
+                  @click="handleSubmit"
+                >
+                  <Send :size="13" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </a-modal>
     </template>
   </BaseNode>
 </template>

@@ -1,6 +1,6 @@
 import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
-import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, runCliPrompt } from '../runners/cliRunner'
+import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
@@ -20,6 +20,19 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
     const sessions = await listCliSessions(tool)
     sendJson(res, 200, { sessions })
+    return true
+  }
+
+  if (req.method === 'GET' && pathname === '/api/cli/session-history') {
+    const tool = (url.searchParams.get('tool') || 'agy') as 'agy' | 'codex' | 'dsh' | 'custom'
+    const sessionId = (url.searchParams.get('sessionId') || '').trim()
+    const limit = Math.min(200, Math.max(10, Number(url.searchParams.get('limit') || 80) || 80))
+    if (!sessionId) {
+      sendJson(res, 200, { messages: [] })
+      return true
+    }
+    const messages = await readCliSessionHistory(tool, sessionId, limit)
+    sendJson(res, 200, { messages })
     return true
   }
 
@@ -47,6 +60,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       cli?: CliConfig
       prompt?: string
       timeoutMs?: number
+      nodeId?: string
     } | null
     const prompt = String(body?.prompt ?? '').trim()
     if (!body?.cli) {
@@ -78,6 +92,8 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         prompt,
         timeoutMs: body.timeoutMs ?? 300_000,
         abortSignal: abortController.signal,
+        nodeId: body.nodeId,
+        onSessionId: (sessionId) => sendEvent({ type: 'session', sessionId }),
         onStreamText: (fullText) => sendEvent({ type: 'delta', text: fullText }),
         onTraceUpdate: (trace) =>
           sendEvent({
@@ -91,6 +107,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         type: 'done',
         text: result.text,
         commandLabel: result.commandLabel,
+        ...(result.sessionId ? { sessionId: result.sessionId } : {}),
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         ...(result.toolCalls && result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
         ...(result.traceTimeline && result.traceTimeline.length > 0

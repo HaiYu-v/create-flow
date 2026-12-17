@@ -48,7 +48,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'jev-judge': { w: 310, h: 210 },
   'quality-judge': { w: 400, h: 360 },
   'project-read': { w: 300, h: 220 },
-  'cli-client': { w: 340, h: 320 },
+  'cli-client': { w: 380, h: 360 },
   'ego-skill': { w: 240, h: 148 },
   'media-capture': { w: 300, h: 196 },
   'ffmpeg-skill': { w: 256, h: 148 },

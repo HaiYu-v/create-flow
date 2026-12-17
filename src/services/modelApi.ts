@@ -104,6 +104,53 @@ export async function fetchCliSessions(
   return data.sessions ?? []
 }
 
+export interface CliSessionHistoryMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  reasoning?: string
+  toolCalls?: Array<{
+    id: string
+    toolName: string
+    args?: string
+    result?: string
+    status: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }>
+  traceTimeline?: Array<{
+    id: string
+    kind: 'thinking' | 'tool'
+    text?: string
+    toolName?: string
+    args?: string
+    result?: string
+    status?: 'running' | 'done' | 'error'
+    startedAt: number
+    endedAt?: number
+  }>
+  at: number
+}
+
+export async function fetchCliSessionHistory(
+  baseUrl: string,
+  tool: 'agy' | 'codex' | 'dsh' | 'custom',
+  sessionId: string,
+  limit = 80,
+): Promise<CliSessionHistoryMessage[]> {
+  const sid = sessionId.trim()
+  if (!sid) return []
+  const root = cleanBaseUrl(baseUrl)
+  const params = new URLSearchParams({ tool, sessionId: sid, limit: String(limit) })
+  const response = await fetch(`${root}/api/cli/session-history?${params.toString()}`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  })
+  if (!response.ok) return []
+  const data = (await response.json()) as { messages?: CliSessionHistoryMessage[] }
+  return data.messages ?? []
+}
+
 export async function fetchCliModels(
   baseUrl: string,
   tool: 'agy' | 'codex' | 'dsh' | 'custom',
@@ -137,9 +184,11 @@ export async function sendCliMessageStream(
     }
     prompt: string
     timeoutMs?: number
+    nodeId?: string
   },
   options?: {
     onDelta?: (fullText: string) => void
+    onSessionId?: (sessionId: string) => void
     onTrace?: (trace: {
       reasoning: string
       toolCalls: Array<{
@@ -168,6 +217,7 @@ export async function sendCliMessageStream(
 ): Promise<{
   text: string
   commandLabel: string
+  sessionId?: string
   reasoning?: string
   toolCalls?: Array<{
     id: string
@@ -230,6 +280,7 @@ export async function sendCliMessageStream(
     endedAt?: number
   }> = []
   let commandLabel = payload.cli.command || payload.cli.tool
+  let detectedSessionId = ''
 
   while (true) {
     const { done, value } = await reader.read()
@@ -245,7 +296,8 @@ export async function sendCliMessageStream(
       const raw = line.slice(5).trim()
       if (!raw) continue
       const evt = JSON.parse(raw) as {
-        type?: 'delta' | 'trace' | 'done' | 'error'
+        type?: 'session' | 'delta' | 'trace' | 'done' | 'error'
+        sessionId?: string
         text?: string
         reasoning?: string
         toolCalls?: typeof finalToolCalls
@@ -253,7 +305,10 @@ export async function sendCliMessageStream(
         commandLabel?: string
         error?: string
       }
-      if (evt.type === 'delta' && typeof evt.text === 'string') {
+      if (evt.type === 'session' && typeof evt.sessionId === 'string' && evt.sessionId.trim()) {
+        detectedSessionId = evt.sessionId.trim()
+        options?.onSessionId?.(detectedSessionId)
+      } else if (evt.type === 'delta' && typeof evt.text === 'string') {
         finalText = evt.text
         options?.onDelta?.(evt.text)
       } else if (evt.type === 'trace') {
@@ -267,6 +322,10 @@ export async function sendCliMessageStream(
         })
       } else if (evt.type === 'done') {
         finalText = evt.text ?? finalText
+        if (typeof evt.sessionId === 'string' && evt.sessionId.trim()) {
+          detectedSessionId = evt.sessionId.trim()
+          options?.onSessionId?.(detectedSessionId)
+        }
         if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
         if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
         if (Array.isArray(evt.traceTimeline)) finalTraceTimeline = evt.traceTimeline
@@ -280,6 +339,7 @@ export async function sendCliMessageStream(
   return {
     text: finalText,
     commandLabel,
+    ...(detectedSessionId ? { sessionId: detectedSessionId } : {}),
     ...(finalReasoning ? { reasoning: finalReasoning } : {}),
     ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
     ...(finalTraceTimeline.length > 0 ? { traceTimeline: finalTraceTimeline } : {}),
