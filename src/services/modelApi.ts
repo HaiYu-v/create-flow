@@ -8,6 +8,38 @@ export interface DiscoveredModel {
   image?: boolean
 }
 
+export interface ModelThinkingCapability {
+  supported: boolean
+  levels: string[]
+  defaultLevel: string
+  source?: 'catalog' | 'heuristic' | 'none'
+}
+
+export async function fetchModelThinkingLevels(
+  baseUrl: string,
+  items: Array<{
+    key?: string
+    modelId: string
+    providerId?: string
+    baseUrl?: string
+    protocol?: string
+  }>,
+): Promise<Record<string, ModelThinkingCapability>> {
+  if (items.length === 0) return {}
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/models/thinking-levels`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!response.ok) return {}
+  const data = (await response.json().catch(() => ({}))) as {
+    results?: Record<string, ModelThinkingCapability>
+  }
+  return data.results ?? {}
+}
+
 export async function discoverModels(
   baseUrl: string,
   body: { baseURL: string; protocol: string; apiKeyRef?: string },

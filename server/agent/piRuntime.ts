@@ -17,11 +17,14 @@ import {
 import {
   completeSimple,
   getModels,
+  getProviders,
+  getSupportedThinkingLevels,
   streamSimple,
   type Api,
   type AssistantMessage,
   type Context,
   type ImageContent,
+  type KnownProvider,
   type Message,
   type Model,
   type TextContent,
@@ -194,27 +197,126 @@ function mapProtocolToPiApi(protocol: string, providerId: string): Api {
 }
 
 const REASONING_MODEL_RE =
-  /(deepseek[-_./]?(?:v4|r1|reasoner)|glm[-_.]?5|kimi[-_.]?k2|minimax[-_.]?m2|mimo[-_.]?v2|qwen3|o[134](?:[-_.]|$)|gpt[-_.]?5|claude[-_.]?(?:3[-_.]?7|sonnet[-_.]?4|opus[-_.]?4)|gemini[-_.]?(?:2\.5|3))/i
+  /(deepseek[-_./]?(?:v4|r1|reasoner)|glm[-_.]?5|kimi[-_.]?k2|minimax[-_.]?m2|mimo[-_.]?v2|qwen3|qwq|o[134](?:[-_.]|$)|gpt[-_.]?5|claude[-_.]?(?:3[-_.]?7|sonnet[-_.]?4|opus[-_.]?4|haiku[-_.]?4)|gemini[-_.]?(?:2\.5|3|4))/i
 
-function lookupOpenCodeCatalogModel(modelId: string, baseUrl: string): Model<Api> | undefined {
-  const lowerUrl = baseUrl.toLowerCase()
-  const rawId = modelId.trim()
+const XHIGH_HEURISTIC_RE =
+  /(opus[-_.]?4[-_.]?6|sonnet[-_.]?4[-_.]?6|gpt[-_.]?5\.[2-9]|gpt[-_.]?5[-_.]?codex|gemini[-_.]?[34])/i
+
+const ALWAYS_ON_REASONING_RE = /(?:^|\/)o[134](?:[-_.]|$)/i
+
+function normalizeModelLookupId(id: string): string {
+  return id.trim().toLowerCase().replace(/(\d)\.(\d)/g, '$1-$2')
+}
+
+export function lookupPiCatalogModel(
+  modelId: string,
+  opts?: { providerId?: string; baseUrl?: string; protocol?: string },
+): Model<Api> | undefined {
+  const rawId = (modelId ?? '').trim()
   if (!rawId) return undefined
   const bareId = rawId.includes('/') ? rawId.slice(rawId.lastIndexOf('/') + 1) : rawId
-  const candidates = [rawId.toLowerCase(), bareId.toLowerCase()]
-  const pools: Array<'opencode-go' | 'opencode'> = lowerUrl.includes('/go')
-    ? ['opencode-go', 'opencode']
-    : ['opencode', 'opencode-go']
-  for (const pool of pools) {
+  const candidates = new Set([
+    rawId.toLowerCase(),
+    bareId.toLowerCase(),
+    normalizeModelLookupId(rawId),
+    normalizeModelLookupId(bareId),
+  ])
+
+  const lowerUrl = (opts?.baseUrl ?? '').toLowerCase()
+  const lowerProvider = (opts?.providerId ?? '').toLowerCase()
+  const lowerProtocol = (opts?.protocol ?? '').toLowerCase()
+
+  const preferredPools: KnownProvider[] = []
+  if (lowerUrl.includes('opencode.ai')) {
+    preferredPools.push(...(lowerUrl.includes('/go') ? (['opencode-go', 'opencode'] as KnownProvider[]) : (['opencode', 'opencode-go'] as KnownProvider[])))
+  }
+  if (lowerProtocol === 'anthropic-messages' || lowerProvider.includes('anthropic') || lowerProvider.includes('claude')) {
+    preferredPools.push('anthropic')
+  }
+  if (lowerProtocol === 'gemini' || lowerProvider.includes('google') || lowerProvider.includes('gemini')) {
+    preferredPools.push('google')
+  }
+  if (lowerProtocol === 'openai-responses' || lowerProvider.includes('openai')) {
+    preferredPools.push('openai')
+  }
+  if (lowerProvider.includes('openrouter') || lowerUrl.includes('openrouter.ai')) {
+    preferredPools.push('openrouter')
+  }
+
+  const allProviders = getProviders()
+  const orderedPools: KnownProvider[] = [
+    ...preferredPools.filter((p) => allProviders.includes(p)),
+    ...allProviders.filter((p) => !preferredPools.includes(p)),
+  ]
+
+  for (const pool of orderedPools) {
     try {
       const list = getModels(pool) as unknown as Model<Api>[]
-      const hit = list.find((m) => candidates.includes(m.id.toLowerCase()))
+      const hit = list.find((m) => {
+        const lid = m.id.toLowerCase()
+        if (candidates.has(lid) || candidates.has(normalizeModelLookupId(lid))) return true
+        if (lid.includes('/')) {
+          const b = lid.slice(lid.lastIndexOf('/') + 1)
+          if (candidates.has(b) || candidates.has(normalizeModelLookupId(b))) return true
+        }
+        return false
+      })
       if (hit) return hit
     } catch {
       /* ignore */
     }
   }
   return undefined
+}
+
+export interface ModelThinkingCapability {
+  supported: boolean
+  levels: string[]
+  defaultLevel: string
+  source: 'catalog' | 'heuristic' | 'none'
+}
+
+export function getModelThinkingLevels(opts: {
+  modelId: string
+  providerId?: string
+  baseUrl?: string
+  protocol?: string
+}): ModelThinkingCapability {
+  const protocol = (opts.protocol ?? '').trim().toLowerCase()
+  if (protocol === 'local-cli' || protocol === 'acp') {
+    return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+  }
+  const modelId = (opts.modelId ?? '').trim()
+  if (!modelId) {
+    return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+  }
+
+  const catalogHit = lookupPiCatalogModel(modelId, opts)
+  if (catalogHit) {
+    const levels = getSupportedThinkingLevels(catalogHit)
+    if (!catalogHit.reasoning || levels.length <= 1) {
+      return { supported: false, levels: [], defaultLevel: '', source: 'catalog' }
+    }
+    const defaultLevel = levels.includes('medium')
+      ? 'medium'
+      : levels[Math.floor(levels.length / 2)] ?? levels[0]
+    return { supported: true, levels, defaultLevel, source: 'catalog' }
+  }
+
+  // 未命中内置模型目录时，按模型命名规则推断
+  if (!REASONING_MODEL_RE.test(modelId)) {
+    return { supported: false, levels: [], defaultLevel: '', source: 'heuristic' }
+  }
+  const levels: string[] = []
+  if (!ALWAYS_ON_REASONING_RE.test(modelId)) levels.push('off')
+  levels.push('minimal', 'low', 'medium', 'high')
+  if (XHIGH_HEURISTIC_RE.test(modelId)) levels.push('xhigh')
+  return {
+    supported: true,
+    levels,
+    defaultLevel: 'medium',
+    source: 'heuristic',
+  }
 }
 
 export function buildPiModel(
@@ -235,7 +337,11 @@ export function buildPiModel(
     baseUrl = resolvedV1BaseUrls.get(baseUrl)!
   }
   const isOpenCode = baseUrl.toLowerCase().includes('opencode.ai')
-  const catalogHit = isOpenCode ? lookupOpenCodeCatalogModel(modelId, baseUrl) : undefined
+  const catalogHit = lookupPiCatalogModel(modelId, {
+    providerId,
+    baseUrl,
+    protocol: cfg.protocol,
+  })
   const lowerModel = modelId.toLowerCase()
   const isDeepSeekReasoning = /deepseek[-_./]?(?:v4|r1|reasoner)/i.test(lowerModel)
   const isQwenReasoning = /qwen3/i.test(lowerModel)
@@ -275,6 +381,7 @@ export function buildPiModel(
     provider: providerId || 'custom',
     baseUrl,
     reasoning: isReasoningModel,
+    ...(catalogHit?.thinkingLevelMap ? { thinkingLevelMap: catalogHit.thinkingLevelMap } : {}),
     input: ['text', 'image'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: catalogHit?.contextWindow ?? 128_000,

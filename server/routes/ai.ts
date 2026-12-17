@@ -1,4 +1,5 @@
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
+import { getModelThinkingLevels } from '../agent/piRuntime'
 import {
   generateQualityJudgeScript,
   type QualityJudgeScriptRequest,
@@ -49,6 +50,30 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     } catch (err) {
       sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) })
     }
+    return true
+  }
+
+  // --- Model Thinking Levels Capability Lookup ---
+  if (req.method === 'POST' && pathname === '/api/models/thinking-levels') {
+    const body = (await readJsonBody(req)) as
+      | {
+          items?: Array<{
+            key?: string
+            modelId: string
+            providerId?: string
+            baseUrl?: string
+            protocol?: string
+          }>
+        }
+      | undefined
+    const items = Array.isArray(body?.items) ? body.items : []
+    const results: Record<string, ReturnType<typeof getModelThinkingLevels>> = {}
+    for (const item of items) {
+      if (!item || typeof item.modelId !== 'string') continue
+      const key = item.key || `${item.providerId ?? ''}::${item.modelId}`
+      results[key] = getModelThinkingLevels(item)
+    }
+    sendJson(res, 200, { results })
     return true
   }
 

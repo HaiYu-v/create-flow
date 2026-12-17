@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Brain, Check } from '@lucide/vue'
+import { computed, watch } from 'vue'
+import { Brain } from '@lucide/vue'
 import { useModelStore } from '@/stores/useModelStore'
-import { DEFAULT_REASONING_LEVELS, reasoningLevelLabel } from '@/types/model'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { reasoningLevelLabel } from '@/types/model'
 
 const props = withDefaults(
   defineProps<{
@@ -30,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const models = useModelStore()
+const settings = useSettingsStore()
 
 const textModelGroups = computed(() =>
   models.groupedModelsFor('text', props.cliFirst ? { cliFirst: true } : undefined),
@@ -49,55 +51,94 @@ const modelSelectOptions = computed(() => {
   return groups
 })
 
-const currentModelEntry = computed(() => {
-  if (!props.model) return null
-  for (const p of models.providers) {
-    const hit = p.models.find((m) => m.id === props.model)
-    if (hit) return hit
+// 同步后端模型目录中的思考强度支持列表（store 内部自动去重缓存）
+watch(
+  [() => settings.normalizedUrl, () => models.providers.length, () => props.model],
+  ([url]) => {
+    if (url) void models.syncThinkingCapabilities(url)
+  },
+  { immediate: true },
+)
+
+const thinkingCap = computed(() => models.thinkingLevelsFor(props.model))
+const supportedLevels = computed(() => thinkingCap.value.levels)
+const showEffortSlider = computed(
+  () => thinkingCap.value.supported && supportedLevels.value.length > 1,
+)
+
+const LEVEL_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function findNearestSupportedLevel(target: string, levels: string[]): string {
+  if (levels.includes(target)) return target
+  const targetIdx = LEVEL_ORDER.indexOf(target)
+  if (targetIdx === -1) return thinkingCap.value.defaultLevel || levels[0] || ''
+  let best = levels[0] ?? ''
+  let bestDist = Infinity
+  for (const lvl of levels) {
+    const idx = LEVEL_ORDER.indexOf(lvl)
+    const dist = idx === -1 ? 99 : Math.abs(idx - targetIdx)
+    if (dist < bestDist) {
+      bestDist = dist
+      best = lvl
+    }
   }
-  return null
+  return best
+}
+
+// 切换模型后，若当前已选思考强度不在新模型支持范围内，自动适配到最近档位或清空
+watch(
+  [() => props.model, supportedLevels],
+  ([, levels]) => {
+    const cur = (props.reasoningEffort ?? '').trim().toLowerCase()
+    if (!cur) return
+    if (levels.length <= 1) {
+      emit('update:reasoningEffort', '')
+      return
+    }
+    if (!levels.includes(cur)) {
+      emit('update:reasoningEffort', findNearestSupportedLevel(cur, levels))
+    }
+  },
+)
+
+const activeLevel = computed(() => {
+  const levels = supportedLevels.value
+  if (levels.length === 0) return ''
+  const raw = (props.reasoningEffort ?? '').trim().toLowerCase()
+  if (raw && levels.includes(raw)) return raw
+  if (raw) return findNearestSupportedLevel(raw, levels)
+  const def = thinkingCap.value.defaultLevel
+  return def && levels.includes(def) ? def : levels[0]
 })
 
-const effortOptions = computed(() => {
-  const custom = currentModelEntry.value?.reasoningEfforts
-  const levels =
-    custom && custom.length > 0
-      ? custom.map((e) => e.level)
-      : [...DEFAULT_REASONING_LEVELS]
-  return [
-    { value: '', label: '自动', hint: '跟随模型默认' },
-    ...levels.map((lvl) => ({
-      value: lvl,
-      label: reasoningLevelLabel(lvl),
-      hint: lvl,
-    })),
-  ]
+const sliderIndex = computed({
+  get: () => {
+    const idx = supportedLevels.value.indexOf(activeLevel.value)
+    return idx >= 0 ? idx : 0
+  },
+  set: (idx: number) => {
+    const lvl = supportedLevels.value[idx]
+    if (lvl !== undefined) {
+      emit('update:reasoningEffort', lvl)
+    }
+  },
 })
 
-const normalizedEffort = computed(() => (props.reasoningEffort ?? '').trim().toLowerCase())
-const currentEffortLabel = computed(() => reasoningLevelLabel(normalizedEffort.value))
+const activeEffortLabel = computed(() => reasoningLevelLabel(activeLevel.value))
+const isThinkingOff = computed(() => activeLevel.value === 'off')
 
-const effortToneClass = computed(() => {
-  if (normalizedEffort.value === 'off') {
-    return 'bg-[var(--overlay-soft)] text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-300'
-  }
-  if (normalizedEffort.value) {
-    return 'bg-accent/15 text-accent-hi hover:bg-accent/25'
-  }
-  return 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-})
+function formatSliderTip(idx?: number): string {
+  const lvl = typeof idx === 'number' ? supportedLevels.value[idx] : activeLevel.value
+  return `思考强度：${reasoningLevelLabel(lvl)}`
+}
 
 function onModelChange(val: unknown) {
   emit('update:model', String(val ?? ''))
 }
-
-function onSelectEffort(val: string) {
-  emit('update:reasoningEffort', val)
-}
 </script>
 
 <template>
-  <!-- 模型与思考强度组合选择器 -->
+  <!-- 模型与横向挡位思考强度选择器 -->
   <div
     class="nodrag nopan flex min-w-0 items-center gap-1"
     :class="variant === 'field' ? 'flex-1' : ''"
@@ -116,54 +157,42 @@ function onSelectEffort(val: string) {
       :placeholder="placeholder"
       :class="
         variant === 'inline'
-          ? 'min-w-[76px] max-w-[152px] rounded-full bg-[var(--overlay-soft)] transition hover:bg-[var(--overlay-hover)] [&_.ant-select-selector]:px-2 [&_.ant-select-selection-item]:text-[10px] [&_.ant-select-selection-placeholder]:text-[10px]'
+          ? 'min-w-[72px] max-w-[144px] rounded-full bg-[var(--overlay-soft)] transition hover:bg-[var(--overlay-hover)] [&_.ant-select-selector]:px-2 [&_.ant-select-selection-item]:text-[10px] [&_.ant-select-selection-placeholder]:text-[10px]'
           : 'min-w-0 flex-1 max-w-[var(--node-select-max,100%)]'
       "
       @update:value="onModelChange"
     />
 
-    <!-- 思考强度下拉菜单 -->
-    <a-dropdown
-      :trigger="['click']"
-      :placement="variant === 'inline' ? 'topRight' : 'bottomRight'"
-      :disabled="disabled"
+    <!-- 横向挡位思考强度滑动条（仅当所选模型支持思考强度调节时显示） -->
+    <div
+      v-if="showEffortSlider"
+      class="flex shrink-0 items-center gap-1.5 px-2 transition"
+      :class="[
+        variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md',
+        isThinkingOff
+          ? 'bg-[var(--overlay-soft)] text-ui-500'
+          : 'bg-accent/12 text-accent-hi',
+      ]"
+      :title="`思考强度：${activeEffortLabel}（支持：${supportedLevels.map((l) => reasoningLevelLabel(l)).join(' / ')}）`"
+      @click.stop
     >
-      <button
-        type="button"
-        class="flex shrink-0 items-center justify-center gap-1 px-1.5 text-[10px] transition disabled:opacity-45"
-        :class="[
-          variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md',
-          effortToneClass,
-        ]"
+      <span class="flex shrink-0 items-center justify-center">
+        <Brain :size="11" />
+      </span>
+      <a-slider
+        v-model:value="sliderIndex"
+        :min="0"
+        :max="Math.max(1, supportedLevels.length - 1)"
+        :step="1"
+        dots
         :disabled="disabled"
-        :title="`思考强度：${currentEffortLabel}`"
-        @click.stop
-      >
-        <Brain :size="11" class="shrink-0" />
-        <span class="leading-none">{{ currentEffortLabel }}</span>
-      </button>
-      <template #overlay>
-        <a-menu :selected-keys="[normalizedEffort]">
-          <a-menu-item
-            v-for="opt in effortOptions"
-            :key="opt.value"
-            @click="onSelectEffort(opt.value)"
-          >
-            <div class="flex min-w-[96px] items-center justify-between gap-3 text-[11px]">
-              <span class="flex items-center gap-1.5">
-                <Check
-                  v-if="normalizedEffort === opt.value"
-                  :size="11"
-                  class="text-accent-hi"
-                />
-                <span v-else class="inline-block w-[11px]" />
-                <span>{{ opt.label }}</span>
-              </span>
-              <span class="text-[9.5px] text-ui-500">{{ opt.hint }}</span>
-            </div>
-          </a-menu-item>
-        </a-menu>
-      </template>
-    </a-dropdown>
+        :tip-formatter="formatSliderTip"
+        class="m-0 shrink-0 [&_.ant-slider-dot]:size-[5px] [&_.ant-slider-dot]:top-[-0.5px] [&_.ant-slider-handle]:after:size-[8px] [&_.ant-slider-handle]:size-[8px] [&_.ant-slider-rail]:h-[3px] [&_.ant-slider-track]:h-[3px]"
+        :class="variant === 'inline' ? 'w-[58px]' : 'w-[72px]'"
+      />
+      <span class="min-w-[20px] shrink-0 text-center text-[9.5px] font-medium leading-none">
+        {{ activeEffortLabel }}
+      </span>
+    </div>
   </div>
 </template>

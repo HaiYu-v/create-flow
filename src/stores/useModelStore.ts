@@ -8,6 +8,24 @@ import {
 } from '@/data/modelCatalog'
 import { kindOf } from '@/types/model'
 import type { ModelEntry, ModelKind, ModelProvider } from '@/types/model'
+import { fetchModelThinkingLevels, type ModelThinkingCapability } from '@/services/modelApi'
+
+const LOCAL_REASONING_RE =
+  /(deepseek[-_./]?(?:v4|r1|reasoner)|glm[-_.]?5|kimi[-_.]?k2|minimax[-_.]?m2|mimo[-_.]?v2|qwen3|qwq|o[134](?:[-_.]|$)|gpt[-_.]?5|claude[-_.]?(?:3[-_.]?7|sonnet[-_.]?4|opus[-_.]?4|haiku[-_.]?4)|gemini[-_.]?(?:2\.5|3|4))/i
+const LOCAL_XHIGH_RE =
+  /(opus[-_.]?4[-_.]?6|sonnet[-_.]?4[-_.]?6|gpt[-_.]?5\.[2-9]|gpt[-_.]?5[-_.]?codex|gemini[-_.]?[34])/i
+const LOCAL_ALWAYS_ON_RE = /(?:^|\/)o[134](?:[-_.]|$)/i
+
+function fallbackThinkingCapability(modelId: string): ModelThinkingCapability {
+  if (!LOCAL_REASONING_RE.test(modelId)) {
+    return { supported: false, levels: [], defaultLevel: '', source: 'heuristic' }
+  }
+  const levels: string[] = []
+  if (!LOCAL_ALWAYS_ON_RE.test(modelId)) levels.push('off')
+  levels.push('minimal', 'low', 'medium', 'high')
+  if (LOCAL_XHIGH_RE.test(modelId)) levels.push('xhigh')
+  return { supported: true, levels, defaultLevel: 'medium', source: 'heuristic' }
+}
 
 const KEY = 'createflow.models.v4'
 const ACP_AGY_SEEDED_KEY = 'createflow.acp.agy.seeded.v1'
@@ -272,6 +290,69 @@ export const useModelStore = defineStore('models', () => {
     return entries.value.find(({ model }) => model.id === id) ?? null
   }
 
+  const thinkingCapCache = ref<Record<string, ModelThinkingCapability>>({})
+  let thinkingSyncInFlight = false
+
+  async function syncThinkingCapabilities(baseUrl: string) {
+    if (!baseUrl || thinkingSyncInFlight) return
+    const pending: Array<{
+      key: string
+      modelId: string
+      providerId: string
+      baseUrl: string
+      protocol: string
+    }> = []
+    for (const provider of providers.value) {
+      if (provider.protocol === 'local-cli' || provider.protocol === 'acp') continue
+      for (const model of provider.models) {
+        if (model.outImage) continue
+        if (model.reasoningEfforts && model.reasoningEfforts.length > 0) continue
+        const key = `${provider.id}::${model.id}`
+        if (thinkingCapCache.value[key]) continue
+        pending.push({
+          key,
+          modelId: model.id,
+          providerId: provider.id,
+          baseUrl: provider.baseURL,
+          protocol: provider.protocol,
+        })
+      }
+    }
+    if (pending.length === 0) return
+    thinkingSyncInFlight = true
+    try {
+      const res = await fetchModelThinkingLevels(baseUrl, pending)
+      if (Object.keys(res).length > 0) {
+        thinkingCapCache.value = { ...thinkingCapCache.value, ...res }
+      }
+    } catch {
+      /* ignore network errors; local heuristic remains active */
+    } finally {
+      thinkingSyncInFlight = false
+    }
+  }
+
+  function thinkingLevelsFor(modelId: string): ModelThinkingCapability {
+    const hit = find(modelId)
+    if (!hit) return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+    const { provider, model } = hit
+    if (provider.protocol === 'local-cli' || provider.protocol === 'acp' || model.outImage) {
+      return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+    }
+    if (model.reasoningEfforts && model.reasoningEfforts.length > 0) {
+      const levels = model.reasoningEfforts.map((e) => e.level)
+      const supported = levels.length > 1 || (levels.length === 1 && levels[0] !== 'off')
+      const defaultLevel = levels.includes('medium')
+        ? 'medium'
+        : levels[Math.floor(levels.length / 2)] ?? levels[0] ?? ''
+      return { supported, levels: supported ? levels : [], defaultLevel, source: 'catalog' }
+    }
+    const key = `${provider.id}::${model.id}`
+    const cached = thinkingCapCache.value[key]
+    if (cached) return cached
+    return fallbackThinkingCapability(model.id)
+  }
+
   function labelOf(id: string) {
     const entry = find(id)
     if (!entry) return id
@@ -343,6 +424,8 @@ export const useModelStore = defineStore('models', () => {
     modelsFor,
     groupedModelsFor,
     find,
+    thinkingLevelsFor,
+    syncThinkingCapabilities,
     labelOf,
     defaultId,
     idAvailable,
