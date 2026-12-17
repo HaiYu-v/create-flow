@@ -632,6 +632,11 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
   ],
   'sfx-skill': [
     {
+      name: 'generate_foley',
+      label: '生成环境声与动作音',
+      description: '按秒或帧安排声音事件，控制音量、声像和时长，离线合成一条立体声 WAV。',
+    },
+    {
       name: 'generate_sfx',
       label: '生成转场音效 (SFX)',
       description: '本地合成指定风格的转场、点击、强调等短音效文件。',

@@ -1645,10 +1645,11 @@ export class ReactAgentRunner {
     }
     for (const sfx of this.sfxTools) {
       const details = [
-        `### SFX 音效与 BGM 沙箱技能 · ${sfx.name}`,
+        `### SFX 音效生成 · ${sfx.name}`,
         `- 纯离线内存合成 WAV（零联网、零 Shell、零外部路径访问；默认 BGM 时长 \`${sfx.defaultBgmSec}s\`，上限 120s），产出自动按素材命名规则存入素材目录。`,
         sfx.note ? `- **风格偏好**：${sfx.note}` : '',
         sfx.usageNote ? `- **使用备注**：${sfx.usageNote}` : '',
+        '- **环境声与动作音** 调用 generate_foley，按画面时间合成多事件 WAV。例如 {"fps":30,"durationSec":5,"events":[{"preset":"wind","time":0,"durationSec":5},{"preset":"bell","frame":12},{"preset":"hoof","time":1.2}]}。环境与动作要求分轨时分别调用，保持整轨时长一致。复用返回的 mediaUrl。',
         `- **生成音效**：\`generate_sfx({ preset: "whoosh"|"pop"|"chime"|"click"|"riser"|"success"|"impact"|"typing", durationSec?, volume?, outputFilename?, dataFlow?, batchTimestamp? })\``,
         `- **生成 BGM**：\`generate_bgm({ style: "lofi"|"tech"|"ambient"|"upbeat"|"cinematic"|"suspense", durationSec?, bpm?, volume?, fadeInSec?, fadeOutSec?, outputFilename?, dataFlow?, batchTimestamp? })\``,
       ].filter(Boolean)
@@ -1864,7 +1865,7 @@ export class ReactAgentRunner {
       '  - 仅本次运行用到的中间产物/草稿/临时片段：优先调用 `save_temp_file({ filename, source?, content?, base64? })`，落盘到 `.runs/<runId>/` 并返回 `artifact://...`，过期会自动清理，不污染正式素材库。',
       '  - 需要长期保留的最终成果：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })`（可直接传 `source: "artifact://..."` 将临时文件晋升为正式素材），按 `工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称` 归档。',
       `  - 当前节点正式素材默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（无数据流时省略数据流层级）。`,
-      '- **避免重复保存**：`run_ffmpeg`、`generate_sfx`、`generate_bgm`、`clip_local_video`、`record_web_video` 的产出已自动落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
+      '- **避免重复保存**：`run_ffmpeg`、`generate_foley`、`generate_sfx`、`generate_bgm`、`clip_local_video`、`record_web_video` 的产出已自动落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
       '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
     ].join('\n')
   }
@@ -1954,7 +1955,7 @@ export class ReactAgentRunner {
     if (/^###\s*读视频/.test(firstLine)) return hasMediaCapture ? '视图抓取' : '视频理解'
     if (/^###\s*视图抓取/.test(firstLine)) return '视图抓取'
     if (/^###\s*FFmpeg/i.test(firstLine)) return 'FFmpeg 技能'
-    if (/^###\s*SFX/i.test(firstLine)) return 'SFX 音效'
+    if (/^###\s*SFX/i.test(firstLine)) return '音效生成'
     if (/^###\s*Jev/i.test(firstLine)) return 'Jev 质检'
     if (/^###\s*向量知识库/.test(firstLine)) return '向量知识库'
     if (/^###\s*(?:API|HTTP)/i.test(firstLine)) return 'API 请求'
@@ -2083,7 +2084,7 @@ export class ReactAgentRunner {
             { label: '视图抓取', tools: ['clip_local_video', 'record_web_video'] },
           ]),
       { label: 'FFmpeg 技能', tools: ['ffprobe_media', 'run_ffmpeg'] },
-      { label: 'SFX 音效', tools: ['generate_sfx', 'generate_bgm'] },
+      { label: '音效生成', tools: ['generate_foley', 'generate_sfx', 'generate_bgm'] },
       { label: '语音转字幕', tools: ['transcribe_subtitles'] },
       { label: 'Jev 质检', tools: ['jev_judge'] },
       { label: '抖音开放 CLI', tools: ['douyin_cli'] },

@@ -1,3 +1,6 @@
+import {randomUUID} from 'node:crypto'
+import {writeFile} from 'node:fs/promises'
+import {foleyPresets, presetNames, renderFoley, type Preset} from '../../../src/utils/foleySynth'
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import {
@@ -24,7 +27,7 @@ import {
   listRunArtifacts,
   putTempArtifact,
 } from '../../storage/artifactStore'
-import { saveStructuredMaterial } from '../../storage/mediaCache'
+import { saveStructuredMaterial, resolveStructuredMaterialPath, registerExistingMediaFile } from '../../storage/mediaCache'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
 
@@ -811,11 +814,57 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       (toolName ? host.sfxTools.find((t) => t.name === toolName) : undefined) ??
       host.sfxTools[0]
 
+    tools.generate_foley = tool({
+      description: '离线合成环境声、动作音与多事件时间轴，返回立体声 WAV 的 mediaUrl。单音也传一个 events 元素。每个事件用 time 秒或 frame 帧定位，允许叠加。预设：' +
+        presetNames.map(name => name + '(' + foleyPresets[name][0] + ')').join('、'),
+      inputSchema: z.object({
+        toolName: z.string().optional().describe('音效生成节点名称'),
+        events: z.array(z.object({
+          preset: z.enum(presetNames as [Preset, ...Preset[]]),
+          time: z.number().min(0).max(120).optional().describe('起点秒数，默认 0，与 frame 二选一'),
+          frame: z.number().int().min(0).optional().describe('从 0 开始的绝对帧号'),
+          durationSec: z.number().min(.05).max(120).optional().describe('持续声长度或短音截断时长，秒'),
+          pan: z.number().min(-1).max(1).optional().describe('声像，-1 左，0 中，1 右'),
+          volume: z.number().min(0).max(1).optional().describe('相对音量，默认 1'),
+        }).strict()).min(1).max(512).describe('按时间排列的声音，累计时长不超过 480 秒'),
+        fps: z.number().min(1).max(120).optional().describe('帧率，默认 30'),
+        durationSec: z.number().min(.05).max(120).optional().describe('整轨时长，默认到最后一个声音结束，最多 120 秒'),
+        volume: z.number().min(0).max(1).optional().describe('总音量，默认 0.85'),
+        seed: z.number().int().min(0).max(4294967295).optional().describe('固定随机种子可复现声音'),
+        outputFilename: z.string().max(100).optional(),
+        dataFlow: z.string().optional(),
+        batchTimestamp: z.string().optional(),
+      }).strict(),
+      execute: async ({toolName, outputFilename, dataFlow, batchTimestamp, ...plan}) => {
+        const target = toolName ? host.sfxTools.find(t => t.name === toolName) : host.sfxTools[0]
+        if (!target) return {ok:false, error:'未找到已连接的音效生成节点'}
+        host.pushLog(`[音效生成] 正在合成 ${plan.events.length} 个声音…`)
+        try {
+          const {wav, ...info} = renderFoley(plan)
+          const name = outputFilename?.trim().replace(/\.wav$/i,'') || foleyPresets[plan.events[0].preset][0]
+          const path = resolveStructuredMaterialPath({
+            workflowName: String(host.ctx.step.params?.__workflowName || '默认工作流'),
+            componentName: target.name, componentId: target.nodeId, dataFlow, timestamp: batchTimestamp,
+            filename: name + '-' + randomUUID().slice(0,8) + '.wav',
+          })
+          await writeFile(path.fullPath, new Uint8Array(wav), {flag:'wx'})
+          const mediaUrl = registerExistingMediaFile({...path, model:'ts-foley', prompt:name, nodeTitle:target.name})
+          if (!mediaUrl) throw Error('音效已保存但未能登记素材：' + path.relativePath)
+          host.emitWidgetSync(target.nodeId,'latestAudio',mediaUrl)
+          host.updateLastLog(`[音效生成] 已生成 ${info.durationSec} 秒 · ${path.relativePath}`)
+          return {ok:true, ...path, ...info, sizeBytes:wav.byteLength, mediaUrl}
+        } catch (error) {
+          host.updateLastLog('[音效生成] 合成失败')
+          return {ok:false,error:error instanceof Error ? error.message : String(error)}
+        }
+      },
+    })
+
     tools.generate_sfx = tool({
       description:
         '【SFX 沙箱】纯离线程序化合成转场与强调音效 WAV（零联网、零 Shell），自动按统一素材命名规则落盘到素材目录。支持预设：whoosh(转场呼啸)、pop(弹出)、chime(重点叮声)、click(轻点)、riser(悬念推进)、success(完成)、impact(重音)、typing(打字)。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('SFX 音效节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('音效生成节点名称；仅连接 1 个时可省略'),
         preset: z
           .enum(SFX_PRESETS as unknown as [string, ...string[]])
           .describe('音效预设：whoosh / pop / chime / click / riser / success / impact / typing'),
@@ -827,7 +876,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       }),
       execute: async ({ toolName, preset, durationSec, volume, outputFilename, dataFlow, batchTimestamp }) => {
         const target = resolveSfxTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「SFX 音效」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「音效生成」节点' }
         const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
         const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
         const compId = host.ctx.step.id || 'node'
@@ -859,7 +908,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       description:
         '【SFX 沙箱】纯离线程序化合成背景音乐 BGM（WAV，零联网、零 Shell、自带淡入淡出），自动按统一素材命名规则落盘到素材目录。支持风格：lofi(柔和解说)、tech(科技感)、ambient(空灵氛围)、upbeat(轻快种草)、cinematic(大气史诗)、suspense(悬疑紧张)。',
       inputSchema: z.object({
-        toolName: z.string().optional().describe('SFX 音效节点名称；仅连接 1 个时可省略'),
+        toolName: z.string().optional().describe('音效生成节点名称；仅连接 1 个时可省略'),
         style: z
           .enum(BGM_STYLES as unknown as [string, ...string[]])
           .describe('BGM 风格：lofi / tech / ambient / upbeat / cinematic / suspense'),
@@ -885,7 +934,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         batchTimestamp,
       }) => {
         const target = resolveSfxTool(toolName)
-        if (!target) return { ok: false, error: '未找到已连入的「SFX 音效」节点' }
+        if (!target) return { ok: false, error: '未找到已连入的「音效生成」节点' }
         const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
         const compName = host.ctx.step.title || host.ctx.step.id || '智能体'
         const compId = host.ctx.step.id || 'node'

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { foleyPresets, presetNames, renderFoley, type Preset } from '@/utils/foleySynth'
+import { useSettingsStore } from '@/stores/useSettingsStore'
+import { cleanBaseUrl } from '@/services/http'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Music } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -12,6 +15,30 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
+const preset = ref<Preset>('bell')
+const audition = ref('')
+const latest = computed(() => {
+  const url = String(props.data.widgets.latestAudio || '')
+  return url.startsWith('/api/media/') ? cleanBaseUrl(settings.normalizedUrl) + url : url
+})
+const player = ref<HTMLAudioElement>()
+watch(latest, () => {
+  URL.revokeObjectURL(audition.value)
+  audition.value = ''
+})
+function preview() {
+  const {wav} = renderFoley({events:[{preset:preset.value}]})
+  URL.revokeObjectURL(audition.value)
+  audition.value = URL.createObjectURL(new Blob([wav], {type:'audio/wav'}))
+  nextTick(() => player.value?.play().catch(() => {}))
+}
+function showLatest() {
+  URL.revokeObjectURL(audition.value)
+  audition.value = ''
+}
+onBeforeUnmount(() => URL.revokeObjectURL(audition.value))
+
 
 const defaultBgmSec = computed({
   get: () => {
@@ -41,7 +68,7 @@ const note = computed({
             <span class="flex items-center justify-center">
               <Music :size="11" />
             </span>
-            <span>SFX / BGM 沙箱</span>
+            <span>离线合成 · 18 种拟音</span>
           </div>
           <div class="flex items-center gap-1 text-[10px] text-ui-400" title="默认 BGM 时长（上限 120 秒）">
             <span class="text-ui-500">BGM</span>
@@ -56,6 +83,21 @@ const note = computed({
             />
             <span class="text-ui-500">秒</span>
           </div>
+        </div>
+
+        <!-- 预设试听与智能体最新生成结果 -->
+        <div class="flex items-center gap-2">
+          <select class="field min-w-0 flex-1" v-model="preset" title="试听音效">
+            <option v-for="name in presetNames" :key="name" :value="name">{{ foleyPresets[name][0] }}</option>
+          </select>
+          <a-button size="small" @click="preview">试听</a-button>
+        </div>
+        <div v-if="audition || latest" class="flex flex-col gap-1">
+          <div class="flex items-center justify-between text-[10px] text-ui-400">
+            <span>{{ audition ? '预设试听' : '智能体生成结果' }}</span>
+            <button v-if="audition && latest" class="text-accent" @click="showLatest">返回生成结果</button>
+          </div>
+          <audio ref="player" class="h-8 w-full" controls preload="none" :src="audition || latest" @wheel.stop />
         </div>
 
         <!-- 风格偏好说明 -->

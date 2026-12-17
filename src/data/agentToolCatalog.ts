@@ -133,8 +133,9 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     ],
   },
   'sfx-skill': {
-    label: 'SFX 音效',
+    label: '音效生成',
     tools: [
+      { name: 'generate_foley', label: '生成环境声与动作音' },
       { name: 'generate_sfx', label: '生成转场音效 (SFX)' },
       { name: 'generate_bgm', label: '生成背景音乐 (BGM)' },
     ],
