@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import { ChevronLeft, ChevronRight, Play, Pause, SkipBack, SkipForward, Repeat, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, Headphones, RotateCcw } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, Play, Pause, SkipBack, SkipForward, Repeat, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, Headphones, RotateCcw, Eraser } from '@lucide/vue'
 import {active, end, lanes, type Board, type Clip, type Lane} from '@/utils/canvasTimeline'
 import {waveforms} from '@/utils/huozhe/sounds'
 import {drawStage} from '@/utils/canvasStage'
@@ -221,7 +221,17 @@ onBeforeUnmount(()=>{
       <span v-else class="text-emerald-400">时间轴连续</span>
       <button class="ml-auto flex items-center gap-1 hover:text-accent" @click="reset"><RotateCcw :size="13"/>重置预览</button>
       <button class="rounded-md bg-[var(--overlay-soft)] px-2 py-1 hover:text-accent" @click="stop();emit('reload')">重载案例</button>
-      <button class="hover:text-accent" @click="stop();emit('blank')">空白工程</button>
+      <!-- 清空当前工程 -->
+      <a-tooltip title="清空工程">
+        <button
+          type="button"
+          class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
+          aria-label="清空工程"
+          @click="stop(); emit('blank')"
+        >
+          <Eraser :size="13" />
+        </button>
+      </a-tooltip>
     </div>
     <!-- 画面与逐帧检查 -->
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-black">

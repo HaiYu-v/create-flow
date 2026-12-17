@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser } from '@lucide/vue'
 import CanvasReview from './CanvasReview.vue'
 import { compactExampleAudio } from '@/utils/huozhe/sounds'
 import bank from '../../../resources/canvas-examples/huozhe/events.mp3?url'
@@ -12,6 +12,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { useConfirmStore } from '@/stores/useConfirmStore'
 import { cleanBaseUrl } from '@/services/http'
 import { syncCanvasEditorFile } from '@/services/cloudApi'
 import { loadAudioWaveform } from '@/utils/audioWaveform'
@@ -32,6 +33,7 @@ const graph = useGraphStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
+const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleSyncBoardToFile(forceWrite = true) {
@@ -75,12 +77,31 @@ function jumpScene(event: Event) {
   seek(match.clip.start+Math.min(.6,match.clip.duration/2))
   reveal()
 }
-function resetBoard(sample:boolean) {
-  if(duration.value && !window.confirm('替换当前时间轴上的所有轨道和片段？')) return
+async function resetBoard(sample: boolean) {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {})
+  }
+  if (!sample) {
+    const ok = await confirm.ask({
+      title: '清空当前工程？',
+      message: '将清空当前时间轴上的所有轨道和片段，无法恢复。',
+      confirmLabel: '清空',
+      danger: true,
+    })
+    if (!ok) return
+  } else if (duration.value) {
+    const ok = await confirm.ask({
+      title: '载入示例工程？',
+      message: '将替换当前时间轴上的所有轨道和片段。',
+      confirmLabel: '替换',
+      danger: true,
+    })
+    if (!ok) return
+  }
   seek(0)
-  board.value=sample?huozheBoard():emptyBoard()
+  board.value = sample ? huozheBoard() : emptyBoard()
   select(board.value.tracks[0])
-  timeline.value?.scrollTo(0,0)
+  timeline.value?.scrollTo(0, 0)
   save()
 }
 const tick = computed(()=>zoom.value<30?5:zoom.value<54?2:1)
@@ -674,7 +695,17 @@ onBeforeUnmount(()=>{
             <span>同步编排</span>
           </button>
           <button class="ml-auto rounded-md bg-[var(--overlay-soft)] px-2 py-1 hover:text-accent" @click="resetBoard(true)">载入《活着》</button>
-          <button class="rounded-md px-2 py-1 hover:text-accent" @click="resetBoard(false)">空白工程</button>
+          <!-- 清空当前工程 -->
+          <a-tooltip title="清空工程">
+            <button
+              type="button"
+              class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
+              aria-label="清空工程"
+              @click="resetBoard(false)"
+            >
+              <Eraser :size="13" />
+            </button>
+          </a-tooltip>
         </div>
 
         <!-- 已连入的多媒体输入快捷入轨条 -->
