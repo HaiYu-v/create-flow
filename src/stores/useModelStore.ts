@@ -17,13 +17,22 @@ const LOCAL_XHIGH_RE =
 const LOCAL_ALWAYS_ON_RE = /(?:^|\/)o[134](?:[-_.]|$)/i
 
 function fallbackThinkingCapability(modelId: string): ModelThinkingCapability {
-  if (!LOCAL_REASONING_RE.test(modelId)) {
-    return { supported: false, levels: [], defaultLevel: '', source: 'heuristic' }
+  const id = (modelId ?? '').trim()
+  if (!id || id.startsWith('cli:') || id.startsWith('acp:')) {
+    return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+  }
+  if (!LOCAL_REASONING_RE.test(id)) {
+    return {
+      supported: true,
+      levels: ['off', 'low', 'medium', 'high'],
+      defaultLevel: 'off',
+      source: 'heuristic',
+    }
   }
   const levels: string[] = []
-  if (!LOCAL_ALWAYS_ON_RE.test(modelId)) levels.push('off')
+  if (!LOCAL_ALWAYS_ON_RE.test(id)) levels.push('off')
   levels.push('minimal', 'low', 'medium', 'high')
-  if (LOCAL_XHIGH_RE.test(modelId)) levels.push('xhigh')
+  if (LOCAL_XHIGH_RE.test(id)) levels.push('xhigh')
   return { supported: true, levels, defaultLevel: 'medium', source: 'heuristic' }
 }
 
@@ -333,8 +342,10 @@ export const useModelStore = defineStore('models', () => {
   }
 
   function thinkingLevelsFor(modelId: string): ModelThinkingCapability {
-    const hit = find(modelId)
-    if (!hit) return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+    const trimmed = (modelId ?? '').trim()
+    if (!trimmed) return { supported: false, levels: [], defaultLevel: '', source: 'none' }
+    const hit = find(trimmed)
+    if (!hit) return fallbackThinkingCapability(trimmed)
     const { provider, model } = hit
     if (provider.protocol === 'local-cli' || provider.protocol === 'acp' || model.outImage) {
       return { supported: false, levels: [], defaultLevel: '', source: 'none' }

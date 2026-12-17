@@ -242,6 +242,20 @@ export function lookupPiCatalogModel(
   if (lowerProvider.includes('openrouter') || lowerUrl.includes('openrouter.ai')) {
     preferredPools.push('openrouter')
   }
+  // 优先主流原厂目录，避免误命中 github-copilot 等阉割了 reasoning 标记的代理条目
+  const firstPartyPools: KnownProvider[] = [
+    'openai',
+    'anthropic',
+    'google',
+    'opencode-go',
+    'opencode',
+    'openrouter',
+    'xai',
+    'groq',
+  ]
+  for (const p of firstPartyPools) {
+    if (!preferredPools.includes(p)) preferredPools.push(p)
+  }
 
   const allProviders = getProviders()
   const orderedPools: KnownProvider[] = [
@@ -249,6 +263,7 @@ export function lookupPiCatalogModel(
     ...allProviders.filter((p) => !preferredPools.includes(p)),
   ]
 
+  let fallbackHit: Model<Api> | undefined
   for (const pool of orderedPools) {
     try {
       const list = getModels(pool) as unknown as Model<Api>[]
@@ -261,12 +276,15 @@ export function lookupPiCatalogModel(
         }
         return false
       })
-      if (hit) return hit
+      if (hit) {
+        if (hit.reasoning) return hit
+        if (!fallbackHit) fallbackHit = hit
+      }
     } catch {
       /* ignore */
     }
   }
-  return undefined
+  return fallbackHit
 }
 
 export interface ModelThinkingCapability {
@@ -303,9 +321,14 @@ export function getModelThinkingLevels(opts: {
     return { supported: true, levels, defaultLevel, source: 'catalog' }
   }
 
-  // 未命中内置模型目录时，按模型命名规则推断
+  // 未命中内置模型目录时，按模型命名规则推断；未知自定义/中转模型仍提供基础档位（默认关闭）
   if (!REASONING_MODEL_RE.test(modelId)) {
-    return { supported: false, levels: [], defaultLevel: '', source: 'heuristic' }
+    return {
+      supported: true,
+      levels: ['off', 'low', 'medium', 'high'],
+      defaultLevel: 'off',
+      source: 'heuristic',
+    }
   }
   const levels: string[] = []
   if (!ALWAYS_ON_REASONING_RE.test(modelId)) levels.push('off')

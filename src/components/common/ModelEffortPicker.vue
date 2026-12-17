@@ -157,13 +157,13 @@ function onModelChange(val: unknown) {
       :placeholder="placeholder"
       :class="
         variant === 'inline'
-          ? 'min-w-[72px] max-w-[144px] rounded-full bg-[var(--overlay-soft)] transition hover:bg-[var(--overlay-hover)] [&_.ant-select-selector]:px-2 [&_.ant-select-selection-item]:text-[10px] [&_.ant-select-selection-placeholder]:text-[10px]'
+          ? 'min-w-0 max-w-[144px] flex-1 rounded-full bg-[var(--overlay-soft)] transition hover:bg-[var(--overlay-hover)] [&_.ant-select-selector]:px-2 [&_.ant-select-selection-item]:text-[10px] [&_.ant-select-selection-placeholder]:text-[10px]'
           : 'min-w-0 flex-1 max-w-[var(--node-select-max,100%)]'
       "
       @update:value="onModelChange"
     />
 
-    <!-- 横向挡位思考强度滑动条（仅当所选模型支持思考强度调节时显示） -->
+    <!-- 横向挡位思考强度滑动条 -->
     <div
       v-if="showEffortSlider"
       class="flex shrink-0 items-center gap-1.5 px-2 transition"
@@ -171,7 +171,7 @@ function onModelChange(val: unknown) {
         variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md',
         isThinkingOff
           ? 'bg-[var(--overlay-soft)] text-ui-500'
-          : 'bg-accent/12 text-accent-hi',
+          : 'bg-accent/15 text-accent-hi',
       ]"
       :title="`思考强度：${activeEffortLabel}（支持：${supportedLevels.map((l) => reasoningLevelLabel(l)).join(' / ')}）`"
       @click.stop
@@ -180,19 +180,31 @@ function onModelChange(val: unknown) {
         <Brain :size="11" />
       </span>
       <a-slider
-        v-model:value="sliderIndex"
+        :value="sliderIndex"
         :min="0"
         :max="Math.max(1, supportedLevels.length - 1)"
         :step="1"
         dots
         :disabled="disabled"
         :tip-formatter="formatSliderTip"
-        class="m-0 shrink-0 [&_.ant-slider-dot]:size-[5px] [&_.ant-slider-dot]:top-[-0.5px] [&_.ant-slider-handle]:after:size-[8px] [&_.ant-slider-handle]:size-[8px] [&_.ant-slider-rail]:h-[3px] [&_.ant-slider-track]:h-[3px]"
-        :class="variant === 'inline' ? 'w-[58px]' : 'w-[72px]'"
+        class="m-0 shrink-0"
+        :class="variant === 'inline' ? 'w-[64px]' : 'w-[78px]'"
+        @update:value="(v: number | [number, number]) => { if (typeof v === 'number') sliderIndex = v }"
       />
       <span class="min-w-[20px] shrink-0 text-center text-[9.5px] font-medium leading-none">
         {{ activeEffortLabel }}
       </span>
+    </div>
+
+    <!-- 当前模型不支持思考强度时的状态提示 -->
+    <div
+      v-else-if="model"
+      class="flex shrink-0 items-center justify-center gap-1 bg-[var(--overlay-soft)] px-2 text-[9.5px] text-ui-500"
+      :class="variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md'"
+      title="当前所选模型不支持调节思考强度"
+    >
+      <Brain :size="11" class="shrink-0 opacity-60" />
+      <span class="leading-none">不支持</span>
     </div>
   </div>
 </template>
