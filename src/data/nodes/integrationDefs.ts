@@ -180,19 +180,18 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'note', label: '补充说明', kind: 'textarea', rows: 2, default: '', placeholder: '可选：给智能体的命令使用说明或约束…' },
     ],
   },
-  'cli-client': {
+  'cli-client': defineAgentNode({
     kind: 'cli-client',
     title: 'Cli端',
     typeName: 'CliClient',
     category: 'transform',
     icon: Terminal,
-    description: '直连本机 Codex / DSH / 反重力 CLI 对话：多媒体输入直接作为消息发送，输出结果通过 CreateFlow MCP 传回。',
+    description: '直连本机 Codex / DSH / 反重力 CLI 对话：多媒体输入直接作为消息发送，输出结果与智能体协作通过 CreateFlow MCP 通信。',
     width: 400,
     inputs: [
       { id: 'message', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
-      { id: 'CLI_TOOL', label: 'CLI 工具', type: 'TOOL', placement: 'top' },
       { id: 'OUT', label: '输出', type: 'MEDIA' },
     ],
     widgets: [
@@ -203,7 +202,7 @@ export const INTEGRATION_NODE_DEFS = {
       { key: 'mcpOutputMeta', label: 'MCP 输出元数据', kind: 'text', default: '' },
       { key: 'lastResponse', label: '最新返回值', kind: 'textarea', rows: 2, default: '' },
     ],
-  },
+  }),
   'web-search': {
     kind: 'web-search',
     title: '联网搜索',

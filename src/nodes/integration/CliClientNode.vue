@@ -27,12 +27,15 @@ import {
   fetchCliSessionHistory,
   fetchCliSessions,
   sendCliMessageStream,
+  syncCliAgentsMdFile,
   uploadMediaCacheFile,
   type CliModelInfo,
   type CliSessionInfo,
   type DetectedCli,
 } from '@/services/cloudApi'
+import { registerFrontendAgentMessageHandler } from '@/composables/useAgentChat'
 import type { ChatToolCallRecord, ChatTraceEntry } from '@/services/agentApi'
+import { NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -111,6 +114,8 @@ const modalComposerRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 let abortCtrl: AbortController | null = null
+let unregisterAgentMsgHandler: (() => void) | null = null
+let agentsMdSyncTimer: ReturnType<typeof setTimeout> | null = null
 let sessionReqSeq = 0
 let modelReqSeq = 0
 let historyReqSeq = 0
@@ -318,6 +323,65 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
 const canSubmit = computed(
   () => Boolean(messageInput.value.trim()) || draftAttachments.value.length > 0,
 )
+
+/** 通过顶部「父节点」口连入的父智能体名称列表 */
+const parentAgentNames = computed<string[]>(() => {
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const e of graph.edges) {
+    if (
+      e.source === props.id &&
+      (e.sourceHandle === 'AGENT_TOOL' || e.sourceHandle === 'CLI_TOOL' || e.targetHandle === 'tools')
+    ) {
+      const dst = graph.nodes.find((n) => n.id === e.target)
+      if (!dst || !NODE_DEFS[dst.data.kind]?.isAgentBased || seen.has(dst.id)) continue
+      seen.add(dst.id)
+      names.push(dst.data.title.trim() || dst.id)
+    }
+  }
+  return names
+})
+
+/** 通过顶部「工具」口互联的平级智能体名称列表 */
+const peerAgentNames = computed<string[]>(() => {
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const e of graph.edges) {
+    if (e.target === props.id && (e.targetHandle === 'tools' || e.targetHandle === 'tool')) {
+      const src = graph.nodes.find((n) => n.id === e.source)
+      if (!src || !NODE_DEFS[src.data.kind]?.isAgentBased || seen.has(src.id)) continue
+      seen.add(src.id)
+      names.push(src.data.title.trim() || src.id)
+    }
+  }
+  return names
+})
+
+const agentProfilePayload = computed(() => ({
+  title: props.data.title?.trim() || 'Cli端',
+  agentDescription: String(props.data.widgets?.agentDescription ?? '').trim(),
+  builtinMemory: String(props.data.widgets?.builtinMemory ?? '').trim(),
+  parentNames: parentAgentNames.value,
+  peerNames: peerAgentNames.value,
+}))
+
+function scheduleSyncAgentsMd() {
+  if (agentsMdSyncTimer) clearTimeout(agentsMdSyncTimer)
+  agentsMdSyncTimer = setTimeout(() => {
+    agentsMdSyncTimer = null
+    const p = agentProfilePayload.value
+    if (!p.agentDescription && !p.builtinMemory && p.parentNames.length === 0 && p.peerNames.length === 0) {
+      return
+    }
+    void syncCliAgentsMdFile(settings.normalizedUrl, {
+      cwd: cliConfig.cwd,
+      nodeId: props.id,
+      agentProfile: p,
+    }).catch(() => {
+      /* ignore background sync errors */
+    })
+  }, 600)
+}
 
 function applySavedProvider(providerId: string) {
   const found = savedCliProviders.value.find((p) => p.id === providerId)
@@ -701,6 +765,7 @@ async function sendPrompt(prompt: string, mediaInputs: string[] = []) {
         prompt,
         ...(mediaInputs.length > 0 ? { mediaInputs } : {}),
         nodeId: props.id,
+        agentProfile: agentProfilePayload.value,
       },
       {
         signal: abortCtrl.signal,
@@ -869,8 +934,34 @@ watch(expandModalOpen, (open) => {
   }
 })
 
+watch(
+  () => [
+    props.data.title,
+    props.data.widgets?.agentDescription,
+    props.data.widgets?.builtinMemory,
+    cliConfig.cwd,
+    parentAgentNames.value.join('|'),
+    peerAgentNames.value.join('|'),
+  ],
+  () => {
+    scheduleSyncAgentsMd()
+  },
+)
+
 onMounted(async () => {
   loadMessagesFromWidget()
+  unregisterAgentMsgHandler = registerFrontendAgentMessageHandler(props.id, (content) => {
+    const clean = content.trim()
+    if (!clean) return
+    if (sending.value) {
+      queuedPrompts.value.push({
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: clean,
+      })
+    } else {
+      void sendPrompt(clean)
+    }
+  })
   detectedClis.value = await detectLocalClis(settings.normalizedUrl).catch(() => [])
   void refreshLocalSessions()
   void refreshLocalModels()
@@ -882,6 +973,12 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (agentsMdSyncTimer) {
+    clearTimeout(agentsMdSyncTimer)
+    agentsMdSyncTimer = null
+  }
+  unregisterAgentMsgHandler?.()
+  unregisterAgentMsgHandler = null
   abortCtrl?.abort()
   abortCtrl = null
 })

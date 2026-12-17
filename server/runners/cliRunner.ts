@@ -11,6 +11,7 @@ import type { ChatTraceEntry } from '../agent/types'
 import { resolveCachedMediaLocalPath, resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 import { resolveEnvCredentials } from '../storage/credentials'
 import { getCliMcpOutput, type CliMcpOutputType } from '../mcp/cliOutputBus'
+import { syncCliAgentsMd, type CliAgentProfile } from './agentsMdSync'
 
 export interface DetectedCli {
   tool: CliToolId
@@ -1274,6 +1275,7 @@ export async function runCliPrompt(options: {
   prompt: string
   mediaInputs?: string[]
   mcpNodeId?: string
+  agentProfile?: CliAgentProfile
   onStreamText?: (fullText: string) => void
   onTraceUpdate?: (trace: CliStreamTrace) => void
   onSessionId?: (sessionId: string) => void
@@ -1296,6 +1298,7 @@ export async function runCliPrompt(options: {
     prompt,
     mediaInputs,
     mcpNodeId,
+    agentProfile,
     onStreamText,
     onTraceUpdate,
     onSessionId,
@@ -1305,8 +1308,19 @@ export async function runCliPrompt(options: {
   const runStartedAt = Date.now()
   const { imageFiles, mediaPromptBlock } = prepareMediaInputsForCli(mediaInputs)
   const effectiveMcpNodeId = String(mcpNodeId ?? '').trim()
+  if (effectiveMcpNodeId && agentProfile) {
+    try {
+      await syncCliAgentsMd({
+        cwd: cli.cwd,
+        nodeId: effectiveMcpNodeId,
+        profile: agentProfile,
+      })
+    } catch {
+      /* ignore AGENTS.md write failure so CLI still runs */
+    }
+  }
   const mcpHint = effectiveMcpNodeId
-    ? `\n\n[CreateFlow MCP 输出回传]\n当前画布 Cli端 节点 ID: "${effectiveMcpNodeId}"\n若本轮需要把最终结果输出给下游节点（文本、JSON 或生成的图片/视频/音频文件路径），请调用 CreateFlow MCP 工具 \`cli_submit_output\`（参数：nodeId="${effectiveMcpNodeId}", output="...", outputType="MEDIA|TEXT|IMAGE|VIDEO|AUDIO"）将输出传回。`
+    ? `\n\n[CreateFlow MCP 通道]\n当前 Cli端 节点 ID: "${effectiveMcpNodeId}"（工作目录 AGENTS.md 的「## 工作流规划」已同步完整系统提示词与协作规范）。\n- 回传下游输出：调用 \`cli_submit_output({ nodeId: "${effectiveMcpNodeId}", output: "...", outputType: "MEDIA|TEXT|IMAGE|VIDEO|AUDIO" })\`\n- 向父节点汇报：调用 \`report_to_parent({ nodeId: "${effectiveMcpNodeId}", parentName?, message: "...", ok: true })\`\n- 向互联智能体发消息：调用 \`send_agent_message({ nodeId: "${effectiveMcpNodeId}", agentName: "...", message: "..." })\``
     : ''
   const composedPrompt = [mediaPromptBlock, prompt.trim()].filter(Boolean).join('\n\n') + mcpHint
   const nodeKey = String(nodeId ?? '').trim()
@@ -1910,6 +1924,7 @@ export async function runCliPrompt(options: {
             prompt,
             mediaInputs,
             mcpNodeId,
+            agentProfile,
             onStreamText,
             onTraceUpdate,
             onSessionId,

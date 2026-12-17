@@ -5,6 +5,8 @@ import type { ExecutionPlan, PlanLink, PlanStep } from '../../src/types/plan'
 import { PUBLISH_PLATFORMS } from '../../src/data/publishPlatforms'
 import type { Database, ProjectRecord, ProjectsPayload } from '../storage/db'
 import type { WorkflowEngine } from '../engine/engine'
+import { broadcastLivePatches } from '../agent/livePatchBus'
+import { recordGoalDispatch, updateGoalTreeNode } from '../agent/goalTaskTree'
 import { recordCliMcpOutput } from './cliOutputBus'
 
 export interface WorkspaceEvent {
@@ -725,6 +727,194 @@ export function createCreateFlowMcpServer(
         outputType: rec.outputType,
         bytes: rec.output.length,
         at: rec.at,
+      })
+    },
+  )
+
+  // Helper: find node & edges in the project containing nodeId (falling back to active project)
+  const locateNodeInProjects = (nodeId: string) => {
+    const payload = db.loadProjects()
+    type RawNode = { id: string; data?: { kind?: string; title?: string; widgets?: Record<string, unknown> } }
+    type RawEdge = { source: string; target: string; sourceHandle?: string; targetHandle?: string }
+    const ordered = [
+      ...payload.projects.filter((p) => p.id === payload.activeId),
+      ...payload.projects.filter((p) => p.id !== payload.activeId),
+    ]
+    for (const proj of ordered) {
+      const wf = (proj.workflow ?? {}) as { nodes?: RawNode[]; edges?: RawEdge[] }
+      const nodes = Array.isArray(wf.nodes) ? wf.nodes : []
+      const edges = Array.isArray(wf.edges) ? wf.edges : []
+      const self = nodes.find((n) => n.id === nodeId)
+      if (self) {
+        return { project: proj, nodes, edges, self }
+      }
+    }
+    const active = ordered[0]
+    const wf = (active?.workflow ?? {}) as { nodes?: RawNode[]; edges?: RawEdge[] }
+    return {
+      project: active,
+      nodes: Array.isArray(wf.nodes) ? wf.nodes : [],
+      edges: Array.isArray(wf.edges) ? wf.edges : [],
+      self: undefined,
+    }
+  }
+
+  server.registerTool(
+    'send_agent_message',
+    {
+      title: '向互联智能体发送消息',
+      description:
+        '供 Cli端 通过 MCP 向画布上通过顶部「工具」口互联的平级智能体（或指定智能体）发送消息；消息会直接进入对方智能体的对话队列，对方处理完成后会自动把回复发回当前 Cli端 节点。',
+      inputSchema: {
+        nodeId: z.string().describe('当前发送方 Cli端 节点的 ID'),
+        agentName: z.string().describe('目标智能体的名称（或节点 ID）'),
+        message: z.string().describe('简洁的消息内容：重点说明任务情况、结论或所需协助'),
+      },
+    },
+    async ({ nodeId, agentName, message }) => {
+      const senderId = nodeId.trim()
+      const cleanMsg = message.trim()
+      const targetQuery = agentName.trim()
+      if (!senderId) return jsonText({ ok: false, error: 'nodeId 不能为空' })
+      if (!cleanMsg) return jsonText({ ok: false, error: '消息内容不能为空' })
+      if (!targetQuery) return jsonText({ ok: false, error: 'agentName 不能为空' })
+
+      const { nodes, edges, self } = locateNodeInProjects(senderId)
+      const senderName = (self?.data?.title || senderId).trim()
+
+      // 优先从通过「工具」口互联的节点里匹配，其次从当前画布全部节点按名称/ID 匹配
+      const connectedIds = new Set<string>()
+      for (const e of edges) {
+        const isToolEdge =
+          e.targetHandle === 'tools' ||
+          e.targetHandle === 'tool' ||
+          e.sourceHandle === 'AGENT_TOOL' ||
+          e.sourceHandle === 'CLI_TOOL'
+        if (!isToolEdge) continue
+        if (e.source === senderId && e.target !== senderId) connectedIds.add(e.target)
+        if (e.target === senderId && e.source !== senderId) connectedIds.add(e.source)
+      }
+      const connectedNodes = nodes.filter((n) => connectedIds.has(n.id))
+      const target =
+        connectedNodes.find((n) => (n.data?.title || '').trim() === targetQuery || n.id === targetQuery) ??
+        nodes.find((n) => n.id !== senderId && ((n.data?.title || '').trim() === targetQuery || n.id === targetQuery))
+
+      if (!target) {
+        return jsonText({ ok: false, error: `未找到目标智能体「${targetQuery}」` })
+      }
+      const targetName = (target.data?.title || target.id).trim()
+
+      const treeNode = recordGoalDispatch({
+        fromNodeId: senderId,
+        fromName: senderName,
+        toNodeId: target.id,
+        toName: targetName,
+        task: cleanMsg,
+      })
+
+      const peerMsg = `[来自互联智能体「${senderName}」的消息]\n\n${cleanMsg}`
+      const dispatchId = `disp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      const triggerPayload = JSON.stringify({
+        dispatchId,
+        content: peerMsg,
+        goalTreeNodeId: treeNode.id,
+        subAgentParams: {
+          __subAgentDepth: 1,
+          __peerSenderName: senderName,
+        },
+        reportBackTo: {
+          parentNodeId: senderId,
+          childName: targetName,
+          relation: 'peer',
+        },
+      })
+      broadcastLivePatches([{ nodeId: target.id, key: '__TRIGGER_AGENT_MESSAGE__', value: triggerPayload }])
+
+      return jsonText({
+        ok: true,
+        from: senderName,
+        to: targetName,
+        toNodeId: target.id,
+        goalTreeNodeId: treeNode.id,
+        status: 'dispatched',
+      })
+    },
+  )
+
+  server.registerTool(
+    'report_to_parent',
+    {
+      title: '向父智能体汇报任务结果',
+      description:
+        '供 Cli端 通过 MCP 向顶部「父节点」口连入的父智能体汇报最终任务结果（仅在任务有明确最终结论或无法自行解决的阻塞时调用，严禁汇报过程进度）。',
+      inputSchema: {
+        nodeId: z.string().describe('当前子 Cli端 节点的 ID'),
+        parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父节点时可省略）'),
+        message: z.string().describe('简洁汇报任务最终结论、产出说明或阻塞原因'),
+        ok: z.boolean().optional().describe('任务是否正常完成（默认 true；遇失败/阻塞传 false）'),
+      },
+    },
+    async ({ nodeId, parentName, message, ok }) => {
+      const childId = nodeId.trim()
+      const cleanMsg = message.trim()
+      if (!childId) return jsonText({ ok: false, error: 'nodeId 不能为空' })
+      if (!cleanMsg) return jsonText({ ok: false, error: '汇报内容不能为空' })
+
+      const { nodes, edges, self } = locateNodeInProjects(childId)
+      const childName = (self?.data?.title || childId).trim()
+
+      // 通过顶部父节点口（AGENT_TOOL / CLI_TOOL -> tools）找到所有父智能体
+      const parentIds = new Set<string>()
+      for (const e of edges) {
+        if (
+          e.source === childId &&
+          (e.sourceHandle === 'AGENT_TOOL' || e.sourceHandle === 'CLI_TOOL' || e.targetHandle === 'tools')
+        ) {
+          parentIds.add(e.target)
+        }
+      }
+      const parentNodes = nodes.filter((n) => parentIds.has(n.id))
+      const q = (parentName ?? '').trim()
+      const target =
+        (q
+          ? parentNodes.find((n) => (n.data?.title || '').trim() === q || n.id === q) ??
+            nodes.find((n) => n.id !== childId && ((n.data?.title || '').trim() === q || n.id === q))
+          : undefined) ?? parentNodes[0]
+
+      if (!target) {
+        return jsonText({
+          ok: false,
+          error: q ? `未找到父智能体「${q}」` : '当前节点尚未连入任何父智能体',
+        })
+      }
+      const targetName = (target.data?.title || target.id).trim()
+      const statusLabel = ok === false ? '执行遇阻/失败' : '完成汇报'
+      const reportMsg = `[子智能体「${childName}」${statusLabel}]\n\n${cleanMsg}`
+
+      updateGoalTreeNode({
+        toNodeId: childId,
+        fromNodeId: target.id,
+        status: ok === false ? 'error' : 'done',
+        reply: cleanMsg,
+      })
+
+      const dispatchId = `disp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      const triggerPayload = JSON.stringify({
+        dispatchId,
+        content: reportMsg,
+        subAgentParams: {
+          __childSenderName: childName,
+        },
+      })
+      broadcastLivePatches([{ nodeId: target.id, key: '__TRIGGER_AGENT_MESSAGE__', value: triggerPayload }])
+
+      return jsonText({
+        ok: true,
+        from: childName,
+        parentName: targetName,
+        parentNodeId: target.id,
+        okFlag: ok !== false,
+        status: 'sent',
       })
     },
   )

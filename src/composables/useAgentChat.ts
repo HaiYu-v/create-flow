@@ -120,6 +120,26 @@ export function stopAllFrontendAgentChats(): void {
   }
 }
 
+/** 供 Cli端 等独立对话节点注册到全局智能体消息接收通道，直接复用父子汇报与平级互联派发 */
+export function registerFrontendAgentMessageHandler(
+  nodeId: string,
+  handler: (content: string, opts?: IncomingAgentMessageOptions) => void,
+): () => void {
+  agentIncomingMessageHandlers.set(nodeId, handler)
+  const pending = pendingIncomingMessages.get(nodeId)
+  if (pending && pending.length > 0) {
+    pendingIncomingMessages.delete(nodeId)
+    for (const item of pending) {
+      handler(item.content, item.opts)
+    }
+  }
+  return () => {
+    if (agentIncomingMessageHandlers.get(nodeId) === handler) {
+      agentIncomingMessageHandlers.delete(nodeId)
+    }
+  }
+}
+
 /** 外部（如父节点派发任务、子智能体汇报）向指定智能体发送消息：走与用户发消息完全相同的 sendMessage 队列 */
 export function triggerFrontendAgentMessage(
   nodeId: string,

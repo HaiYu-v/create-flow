@@ -170,6 +170,37 @@ export async function fetchCliModels(
   return data.models ?? []
 }
 
+export interface CliAgentProfilePayload {
+  title?: string
+  agentDescription?: string
+  builtinMemory?: string
+  parentNames?: string[]
+  peerNames?: string[]
+}
+
+export async function syncCliAgentsMdFile(
+  baseUrl: string,
+  payload: {
+    cwd?: string
+    nodeId: string
+    agentProfile: CliAgentProfilePayload
+  },
+): Promise<{ ok: boolean; filePath?: string; action?: string; error?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/cli/sync-agents-md`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
+  })
+  return (await response.json().catch(() => ({ ok: false }))) as {
+    ok: boolean
+    filePath?: string
+    action?: string
+    error?: string
+  }
+}
+
 export async function sendCliMessageStream(
   baseUrl: string,
   payload: {
@@ -186,6 +217,7 @@ export async function sendCliMessageStream(
     mediaInputs?: string[]
     timeoutMs?: number
     nodeId?: string
+    agentProfile?: CliAgentProfilePayload
   },
   options?: {
     onDelta?: (fullText: string) => void

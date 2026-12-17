@@ -1,6 +1,7 @@
 import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
 import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
+import { syncCliAgentsMd, type CliAgentProfile } from '../runners/agentsMdSync'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
@@ -55,6 +56,30 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     return true
   }
 
+  if (req.method === 'POST' && pathname === '/api/cli/sync-agents-md') {
+    const body = (await readJsonBody(req)) as {
+      cwd?: string
+      nodeId?: string
+      agentProfile?: CliAgentProfile
+    } | null
+    const nodeId = String(body?.nodeId ?? '').trim()
+    if (!nodeId) {
+      sendJson(res, 400, { ok: false, error: '缺少 nodeId' })
+      return true
+    }
+    try {
+      const result = await syncCliAgentsMd({
+        cwd: body?.cwd,
+        nodeId,
+        profile: body?.agentProfile ?? {},
+      })
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
   if (req.method === 'POST' && pathname === '/api/cli/send') {
     const body = (await readJsonBody(req)) as {
       cli?: CliConfig
@@ -62,6 +87,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       mediaInputs?: string[]
       timeoutMs?: number
       nodeId?: string
+      agentProfile?: CliAgentProfile
     } | null
     const prompt = String(body?.prompt ?? '').trim()
     const mediaInputs = Array.isArray(body?.mediaInputs)
@@ -96,6 +122,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         prompt,
         mediaInputs,
         mcpNodeId: body.nodeId,
+        agentProfile: body.agentProfile,
         timeoutMs: body.timeoutMs ?? 300_000,
         abortSignal: abortController.signal,
         nodeId: body.nodeId,

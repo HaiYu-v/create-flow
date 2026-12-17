@@ -164,6 +164,11 @@ async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     mediaInputs: upstreamMedia,
     mcpNodeId: step.id,
     nodeId: step.id,
+    agentProfile: {
+      title: step.title,
+      agentDescription: paramStr(step, 'agentDescription'),
+      builtinMemory: paramStr(step, 'builtinMemory'),
+    },
     onStreamText,
   })
   const finalOutput = res.mcpOutput !== undefined ? res.mcpOutput : ''

@@ -1,0 +1,120 @@
+import { existsSync, mkdirSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { resolveMediaDir } from '../storage/mediaCache'
+
+export interface CliAgentProfile {
+  title?: string
+  agentDescription?: string
+  builtinMemory?: string
+  parentNames?: string[]
+  peerNames?: string[]
+}
+
+const SECTION_HEADING = '## 工作流规划'
+
+/** 将用户文本中的一级/二级标题降级为四级标题，避免破坏 `## 工作流规划` 章节边界 */
+function demoteHeadings(raw: string): string {
+  return raw
+    .replace(/^#\s+/gm, '#### ')
+    .replace(/^##\s+/gm, '#### ')
+    .trim()
+}
+
+/** 按智能体系统提示词结构生成 `## 工作流规划` 章节内容 */
+export function buildCliWorkflowSection(nodeId: string, profile: CliAgentProfile): string {
+  const name = (profile.title ?? '').trim()
+  const desc = (profile.agentDescription ?? '').trim()
+  const mem = (profile.builtinMemory ?? '').trim()
+  const parents = (profile.parentNames ?? []).map((s) => s.trim()).filter(Boolean)
+  const peers = (profile.peerNames ?? []).map((s) => s.trim()).filter(Boolean)
+
+  const blocks: string[] = [SECTION_HEADING]
+  if (name) {
+    blocks.push(`### 智能体名称\n\n${name}`)
+  }
+  if (desc) {
+    blocks.push(`### 身份和职责\n\n${demoteHeadings(desc)}`)
+  }
+  if (mem) {
+    blocks.push(`### 内置记忆\n\n${demoteHeadings(mem)}`)
+  }
+
+  const mcpLines: string[] = [
+    '### 协作与 MCP 通信规范',
+    '',
+    `- **当前节点 ID**：\`${nodeId}\``,
+    `- **输出回传**：需要把最终结果（文本、JSON、或生成的图片/视频/音频文件路径）传递给下游节点时，调用 CreateFlow MCP 工具 \`cli_submit_output({ nodeId: "${nodeId}", output: "...", outputType: "MEDIA|TEXT|IMAGE|VIDEO|AUDIO" })\`。`,
+  ]
+  if (parents.length > 0) {
+    mcpLines.push(
+      `- **父节点汇报**（已连接父节点：${parents.map((p) => `「${p}」`).join('、')}）：仅在父节点委派的任务已有明确最终结果或无法自行解决的阻塞时，调用 CreateFlow MCP 工具 \`report_to_parent({ nodeId: "${nodeId}", parentName: "${parents[0]}", message: "简洁汇报任务结论或阻塞原因", ok: true })\`；严禁在任务进行中汇报阶段进度。`,
+    )
+  } else {
+    mcpLines.push(
+      `- **父节点汇报**：若本节点已连入父智能体「工具」口，任务完成或阻塞时调用 CreateFlow MCP 工具 \`report_to_parent({ nodeId: "${nodeId}", message: "...", ok: true })\`。`,
+    )
+  }
+  if (peers.length > 0) {
+    mcpLines.push(
+      `- **互联智能体通信**（已互联：${peers.map((p) => `「${p}」`).join('、')}）：可调用 CreateFlow MCP 工具 \`send_agent_message({ nodeId: "${nodeId}", agentName: "${peers[0]}", message: "要发送的消息内容" })\` 与对方协同沟通。`,
+    )
+  } else {
+    mcpLines.push(
+      `- **互联智能体通信**：若与其他智能体通过顶部「工具」口互联，可调用 CreateFlow MCP 工具 \`send_agent_message({ nodeId: "${nodeId}", agentName: "对方名称", message: "..." })\` 互发消息。`,
+    )
+  }
+  blocks.push(mcpLines.join('\n'))
+
+  return blocks.join('\n\n')
+}
+
+/**
+ * 将 Cli端 的系统提示词同步写入工作目录下的 `AGENTS.md`：
+ * - 若文件存在且包含 `## 工作流规划`，原地替换该章节（直到下一个 `# ` / `## ` 标题或文件末尾）
+ * - 若文件存在但无 `## 工作流规划`，在文件最底下追加
+ * - 若文件不存在，自动创建并写入
+ */
+export async function syncCliAgentsMd(options: {
+  cwd?: string
+  nodeId: string
+  profile: CliAgentProfile
+}): Promise<{ filePath: string; action: 'created' | 'updated' | 'appended' }> {
+  const dir = options.cwd?.trim() || resolveMediaDir()
+  try {
+    mkdirSync(dir, { recursive: true })
+  } catch {
+    /* ignore */
+  }
+  const filePath = join(dir, 'AGENTS.md')
+  const section = buildCliWorkflowSection(options.nodeId.trim() || 'cli-node', options.profile)
+
+  if (!existsSync(filePath)) {
+    await writeFile(filePath, `${section}\n`, 'utf-8')
+    return { filePath, action: 'created' }
+  }
+
+  const existing = await readFile(filePath, 'utf-8')
+  const headingRe = /^##\s+工作流规划[ \t]*$/m
+  const match = headingRe.exec(existing)
+
+  if (!match || match.index === undefined) {
+    const trimmed = existing.replace(/\s+$/, '')
+    const next = trimmed ? `${trimmed}\n\n${section}\n` : `${section}\n`
+    await writeFile(filePath, next, 'utf-8')
+    return { filePath, action: 'appended' }
+  }
+
+  const startIdx = match.index
+  const afterHeadingStart = startIdx + match[0].length
+  const rest = existing.slice(afterHeadingStart)
+  const nextHeadingMatch = /\r?\n(?:#|##)\s+/.exec(rest)
+  const endIdx = nextHeadingMatch ? afterHeadingStart + nextHeadingMatch.index : existing.length
+
+  const before = existing.slice(0, startIdx).replace(/\s+$/, '')
+  const after = existing.slice(endIdx).replace(/^\s+/, '')
+  const parts = [before, section, after].filter(Boolean)
+  const next = `${parts.join('\n\n')}\n`
+  await writeFile(filePath, next, 'utf-8')
+  return { filePath, action: 'updated' }
+}

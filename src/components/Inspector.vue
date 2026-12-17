@@ -132,6 +132,17 @@ function saveMemory(targetId?: string) {
 const activeSessionId = computed(() => {
   const saved = String(node.value?.data.widgets?.activeSessionId ?? '').trim()
   if (saved) return saved
+  const rawCli = String(node.value?.data.widgets?.cliConfigJson ?? '').trim()
+  if (rawCli) {
+    try {
+      const parsedCli = JSON.parse(rawCli) as { sessionId?: unknown }
+      if (typeof parsedCli?.sessionId === 'string' && parsedCli.sessionId.trim()) {
+        return parsedCli.sessionId.trim()
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   const raw = String(node.value?.data.widgets?.sessionsJson ?? '').trim()
   if (!raw) return ''
   try {
