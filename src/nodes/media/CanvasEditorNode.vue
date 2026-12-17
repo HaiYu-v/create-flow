@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Upload, Volume2, VolumeX, Copy } from '@lucide/vue'
+import CanvasReview from './CanvasReview.vue'
+import { expandOriginalAudio } from '@/utils/huozhe/sounds'
+import bank from '../../../resources/canvas-examples/huozhe/events.mp3?url'
+import { huozheBoard } from '@/utils/huozhe/example'
+import { titles } from '@/utils/huozhe/story'
+import score from '../../../resources/canvas-examples/huozhe/score.mp3?url'
+import foley from '../../../resources/canvas-examples/huozhe/foley.mp3?url'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -34,11 +41,31 @@ const zoom = ref(46)
 const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clips.map(end))))
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
 const dimensions = computed(()=>sizes[board.value.aspect])
+const scenes = computed(()=>board.value.tracks.flatMap(t=>t.clips
+  .filter(c=>c.type==='故事分镜' && c.scene!==undefined)
+  .map(c=>({track:t,clip:c}))).sort((a,b)=>a.clip.start-b.clip.start))
+const currentScene = computed(()=>scenes.value.find(({clip:c})=>clock.value>=c.start && clock.value<end(c)))
+function jumpScene(event: Event) {
+  const match=scenes.value.find(({clip:c})=>c.id===(event.target as HTMLSelectElement).value)
+  if(!match)return
+  select(match.track,match.clip)
+  seek(match.clip.start+Math.min(.6,match.clip.duration/2))
+  reveal()
+}
+function resetBoard(sample:boolean) {
+  if(duration.value && !window.confirm('替换当前时间轴上的所有轨道和片段？')) return
+  seek(0)
+  board.value=sample?huozheBoard():emptyBoard()
+  select(board.value.tracks[0])
+  timeline.value?.scrollTo(0,0)
+  save()
+}
 const tick = computed(()=>zoom.value<30?5:zoom.value<54?2:1)
 const uploading = ref(false)
 const images = new Map<string,HTMLImageElement>()
 const sounds = new Map<string,HTMLAudioElement>()
-const locationOf = (src:string)=>/^(https?:|data:|blob:)/i.test(src)?src:cleanBaseUrl(settings.normalizedUrl)+'/'+src.replace(/^\//,'')
+const examples: Record<string,string> = {'sample:huozhe/events':bank,'sample:huozhe/score':score,'sample:huozhe/foley':foley}
+const locationOf = (src:string)=>examples[src] ?? (/^(https?:|data:|blob:)/i.test(src)?src:cleanBaseUrl(settings.normalizedUrl)+'/'+src.replace(/^\//,''))
 const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(Math.floor(s*100)%6000/100).toFixed(2).padStart(5,'0')
 const controls = [
   ['x','横移 %'],['y','纵移 %'],['scale','缩放 %'],
@@ -68,7 +95,10 @@ function changeType() {
   const c=clip.value
   if (!c) return
   if (c.action==='行走' && c.type!=='人物') c.action='静止'
-  if (track.value?.kind==='text') c.y=c.type==='字幕'?35:0
+  if (track.value?.kind==='text') {
+    delete c.typography
+    c.y=c.type==='字幕'?35:0
+  }
   save()
 }
 function changeTransform(key:typeof controls[number][0],e:Event) {
@@ -90,6 +120,7 @@ watch(()=>props.data.widgets.timelineJson, value=>{
   try {
     const next:Board = value?JSON.parse(String(value)):emptyBoard()
     if (!Array.isArray(next.tracks)||!sizes[next.aspect]||next.tracks.some(t=>!lanes[t.kind]||!Array.isArray(t.clips))) throw Error()
+    expandOriginalAudio(next)
     board.value=next
     if (!track.value) select(next.tracks[0])
     clock.value=Math.min(clock.value,duration.value)
@@ -198,9 +229,10 @@ function imageFor(src:string) {
   return images.get(url)!
 }
 function paint() {
-  if(canvas.value)drawStage(canvas.value,active(board.value,clock.value),imageFor)
+  if(canvas.value && !scenes.value.length)drawStage(canvas.value,active(board.value,clock.value),imageFor)
 }
-watch([board,clock],paint,{deep:true,flush:'post'})
+watch(board,paint,{deep:true,flush:'post'})
+watch(clock,paint,{flush:'post'})
 function stop() {
   cancelAnimationFrame(frame)
   playing.value=false
@@ -286,9 +318,23 @@ onBeforeUnmount(()=>{
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <!-- 工作区：画面预览和片段属性 -->
-      <div ref="workspace" class="nodrag nopan nowheel flex min-h-[616px] flex-1 flex-col gap-2 text-[11px] text-ui-300"
+      <!-- 故事案例以验片为主，保留空白工程和旧工程的多轨编辑。 -->
+      <CanvasReview v-if="scenes.length" :board="board" :url="locationOf" @reload="resetBoard(true)" @blank="resetBoard(false)"/>
+      <div v-else ref="workspace" class="nodrag nopan nowheel flex min-h-[650px] flex-1 flex-col gap-2 text-[11px] text-ui-300"
         :class="fullscreen && 'h-screen w-screen bg-ui-850 p-4'" @mousedown.stop @wheel.stop @keydown.stop>
+        <!-- 内置示例：分镜导航使用当前时间轴，载入操作仅替换本节点。 -->
+        <div class="flex shrink-0 items-center gap-2">
+          <template v-if="scenes.length">
+            <span class="font-medium text-ui-100">《活着》</span>
+            <select class="field h-6 w-44" title="跳转到分镜" :value="currentScene?.clip.id||''" @change="jumpScene">
+              <option disabled value="">选择分镜</option>
+              <option v-for="entry in scenes" :key="entry.clip.id" :value="entry.clip.id">{{ entry.clip.text }}</option>
+            </select>
+            <span class="text-ui-400">{{ scenes.length }} 镜</span>
+          </template>
+          <button class="ml-auto rounded-md bg-[var(--overlay-soft)] px-2 py-1 hover:text-accent" @click="resetBoard(true)">载入《活着》</button>
+          <button class="rounded-md px-2 py-1 hover:text-accent" @click="resetBoard(false)">空白工程</button>
+        </div>
         <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)_260px] gap-2">
           <div class="flex min-h-[294px] flex-col overflow-hidden rounded-lg bg-black">
             <div class="relative flex-1">
@@ -323,6 +369,7 @@ onBeforeUnmount(()=>{
               <fieldset v-if="clip" :disabled="track.locked" class="flex min-w-0 flex-col gap-2">
                 <div class="flex items-center gap-1">
                   <select v-model="clip.type" class="field h-6 flex-1" title="片段类型" @change="changeType">
+                    <option v-if="clip.scene!==undefined">故事分镜</option>
                     <option v-for="type in lanes[track.kind].types" :key="type">{{ type }}</option>
                   </select>
                   <button title="复制片段" class="flex size-6 items-center justify-center" @click="addClip(track,clip)"><Copy :size="13"/></button>
@@ -335,12 +382,16 @@ onBeforeUnmount(()=>{
                       @change="setTime(key,($event.target as HTMLInputElement).valueAsNumber); ($event.target as HTMLInputElement).value=String(clip[key])"/>
                   </label>
                 </div>
+                <select v-if="clip.type==='故事分镜'" v-model.number="clip.scene" class="field" title="分镜画面"
+                  @change="clip.text=String(Number(clip.scene)+1).padStart(2,'0')+' '+titles[Number(clip.scene)];save()">
+                  <option v-for="(name,index) in titles" :key="index" :value="index">{{ index+1 }} {{ name }}</option>
+                </select>
                 <textarea v-if="track.kind==='text'" v-model="clip.text" class="field min-h-12 w-full p-1" rows="2" placeholder="输入文字" @input="save"/>
                 <div v-if="track.kind==='animation'||track.kind==='text'" class="flex items-center gap-2">
                   <select v-model="clip.action" class="field h-6 flex-1" title="动作" @change="changeAction">
                     <option v-for="option in ['静止','移动','漂浮','旋转','淡入淡出',...(clip.type==='人物'?['行走']:[])]" :key="option">{{ option }}</option>
                   </select>
-                  <input v-model="clip.color" type="color" title="颜色" class="h-6 w-9" @input="save"/>
+                  <input v-if="clip.type!=='故事分镜'" v-model="clip.color" type="color" title="颜色" class="h-6 w-9" @input="save"/>
                 </div>
                 <div v-if="track.kind!=='audio'" class="grid grid-cols-3 gap-1">
                   <label v-for="[key,title] in controls.slice(0,moving?6:3)" :key="key" class="grid gap-1">
@@ -378,7 +429,7 @@ onBeforeUnmount(()=>{
           <label class="ml-auto flex items-center gap-2">缩放<input class="w-24" v-model.number="zoom" type="range" min="10" max="120"/></label>
         </div>
         <!-- 轨道区：横向滚动时保留轨道控制和时间标尺 -->
-        <div ref="timeline" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="fullscreen?'h-[36vh]':'h-[224px]'">
+        <div ref="timeline" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="fullscreen?'h-[36vh]':'h-[238px]'">
           <div :style="{width:(span*zoom+202)+'px'}" class="relative">
             <div class="sticky top-0 z-20 flex h-7 bg-ui-850">
               <span class="sticky left-0 z-10 flex w-[202px] shrink-0 items-center bg-ui-850 px-2">轨道 · {{ board.tracks.length }}</span>
@@ -386,7 +437,7 @@ onBeforeUnmount(()=>{
                 <span v-for="n in Math.ceil(span/tick)" :key="n" class="absolute top-1 border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*zoom+'px'}">{{ (n-1)*tick }}s</span>
               </div>
             </div>
-            <div v-for="(row,i) in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
+            <div v-for="(row,i) in board.tracks" :key="row.id" :class="scenes.length && !fullscreen ? 'h-8':'h-11'" class="flex items-stretch" :data-selected="row.id===track?.id">
               <div class="sticky left-0 z-10 flex w-[202px] shrink-0 cursor-pointer items-center gap-1 bg-ui-850 px-1"
                 @click="select(row)">
                 <component :is="icons[row.kind]" :size="14" :class="lanes[row.kind].tone"/>
@@ -399,11 +450,11 @@ onBeforeUnmount(()=>{
               <div class="relative my-0.5 flex-1 cursor-crosshair rounded bg-[var(--overlay-faint)]"
                 :class="[lanes[row.kind].tone,row.muted && 'opacity-40', row.id===track?.id && 'bg-[var(--overlay-soft)]']"
                 @click="scrub($event,row)">
-                <div v-for="item in row.clips" :key="item.id" class="absolute inset-y-1 flex touch-none select-none items-center overflow-hidden rounded-md border border-current px-2"
+                <div v-for="item in row.clips" :key="item.id" class="absolute inset-y-0.5 flex touch-none select-none items-center overflow-hidden rounded-md border border-current px-2"
                   :class="[row.locked?'cursor-default':'cursor-grab',item.id===clip?.id?'ring-1 ring-current':'opacity-80']"
                   :style="{left:item.start*zoom+'px',width:item.duration*zoom+'px',background:'color-mix(in srgb,currentColor 19%,transparent)'}"
                   :title="item.type+' · '+item.text" @pointerdown.stop="drag($event,row,item)" @click.stop>
-                  <span class="truncate">{{ item.type }} {{ item.text }}</span>
+                  <span class="truncate">{{ item.type==='故事分镜' ? item.text : item.type+' '+item.text }}</span>
                   <span v-if="!row.locked" class="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-current opacity-40" @pointerdown.stop="drag($event,row,item,true)"/>
                 </div>
               </div>

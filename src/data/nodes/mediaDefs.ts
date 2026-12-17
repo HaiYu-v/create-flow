@@ -1,4 +1,4 @@
-import { emptyBoard } from '@/utils/canvasTimeline'
+import { huozheBoard } from '@/utils/huozhe/example'
 import {
   Captions,
   Clapperboard,
@@ -152,7 +152,7 @@ export const MEDIA_NODE_DEFS = {
     width: 960,
     inputs: [],
     outputs: [{ id: 'timeline', label: '时间轴 JSON', type: 'TEXT' }],
-    widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(emptyBoard()) }],
+    widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(huozheBoard()) }],
   },
   'director-timeline': defineAgentNode({
     kind: 'director-timeline',

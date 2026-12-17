@@ -9,6 +9,11 @@ export type Kind = keyof typeof lanes
 export const kinds = Object.keys(lanes) as Kind[]
 export interface Clip {
   id: string
+  cueFrame?: number
+  offset?: number
+  scene?: number
+  typography?: string
+  easing?: 'linear' | 'outCubic'
   type: string
   start: number
   duration: number
@@ -63,7 +68,7 @@ export function newClip(kind: Kind, start: number): Clip {
 }
 
 export const round = (v: number) => Math.round(v * 100) / 100
-export const end = (clip: Clip) => round(clip.start + clip.duration)
+export const end = (clip: Clip) => Math.round((clip.start + clip.duration)*24000)/24000
 export function place(track: Lane, clip: Clip, start: number) {
   let time = Math.max(0, round(start))
   const others = track.clips.filter(c => c.id !== clip.id).sort((a,b) => a.start - b.start)

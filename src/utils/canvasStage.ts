@@ -1,3 +1,4 @@
+import { paintScene, finishScene, paintWords } from './huozhe/art'
 import type { Clip, active } from './canvasTimeline'
 
 type Context = CanvasRenderingContext2D
@@ -96,6 +97,7 @@ export function drawStage(canvas: HTMLCanvasElement, layers: Layers, imageFor: (
   ctx.save()
   ctx.translate(width/2,height/2)
   ctx.scale(width/1280,height/720)
+  const scene = layers.find(l=>l.kind==='animation' && l.clip.type==='故事分镜' && !l.clip.src)
   // Camera layers compose in track order. Screen text remains outside camera transforms.
   for(const kind of ['animation','text']) {
     ctx.save()
@@ -113,14 +115,37 @@ export function drawStage(canvas: HTMLCanvasElement, layers: Layers, imageFor: (
       // Match square drawing units in portrait and landscape.
       const unit=Math.min(width/1280,height/720)
       if(clip.type!=='背景') ctx.scale(unit*1280/width,unit*720/height)
-      paintAsset(ctx,clip,clip.src?imageFor(clip.src):undefined,time)
+      if (kind==='animation' && clip.type==='故事分镜' && clip.scene!==undefined && !clip.src) {
+        ctx.scale(2/3,2/3)
+        ctx.translate(-960,-540)
+        paintScene(ctx,clip.scene,progress,time)
+      } else if(kind==='text' && clip.typography) {
+        ctx.scale(2/3,2/3)
+        ctx.translate(-960,-540)
+        paintWords(ctx,clip.typography,clip.text,clip.color,progress,clip.duration)
+      } else {
+        paintAsset(ctx,clip,clip.src?imageFor(clip.src):undefined,time)
+      }
       ctx.restore()
     }
     ctx.restore()
+    if(kind==='animation' && scene) {
+      ctx.save()
+      ctx.scale(2/3,2/3)
+      ctx.translate(-960,-540)
+      finishScene(ctx)
+      ctx.restore()
+    }
+  }
+  if(scene && [6,51].includes(scene.clip.scene ?? -1)) {
+    const u=Math.min(1,Math.max(0,(scene.progress-.883)/.115))
+    ctx.fillStyle='rgba(9,14,21,'+(u*u*(3-2*u))+')'
+    ctx.fillRect(-640,-360,1280,720)
   }
   ctx.restore()
   function transform({kind,clip:c,progress:p}: Layers[number]) {
-    const u=(kind==='camera'?c.type==='运镜':['移动','行走'].includes(c.action)) ? p*p*(3-2*p) : 0
+    const eased=c.easing==='outCubic'?1-(1-p)**3:c.easing==='linear'?p:p*p*(3-2*p)
+    const u=(kind==='camera'?c.type==='运镜':['移动','行走'].includes(c.action)) ? eased : 0
     const mix=(a:number,b:number)=>a+(b-a)*u
     const zoom=mix(c.scale,c.endScale)/100
     ctx!.translate(mix(c.x,c.endX)*12.8,mix(c.y,c.endY)*7.2)
