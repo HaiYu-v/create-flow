@@ -188,12 +188,17 @@ async function waveform(c:Clip){
   const data=await loadAudioWaveform(props.url(c.src),2400)
   if(data)peaks.value[c.id]=data.peaks.map((v,i)=>'M'+i+' '+(15-v*14)+'v'+v*28).join('')
 }
+watch(()=>props.board, board=>{
+  peaks.value={}
+  for(const track of board.tracks) {
+    for(const c of track.clips)if(c.src&&c.type==='BGM')void waveform(c)
+  }
+},{immediate:true})
 watch(()=>props.board,reset,{flush:'post'})
 watch(zoom,reveal,{flush:'post'})
 onMounted(()=>{
   document.addEventListener('fullscreenchange',sync)
   reset()
-  for(const c of sounds.value)if(c.src&&c.type==='BGM')void waveform(c)
 })
 onBeforeUnmount(()=>{
   stop()
@@ -247,7 +252,7 @@ onBeforeUnmount(()=>{
       <span v-if="solo" class="text-emerald-400">独听 · {{board.tracks.find(t=>t.id===solo)?.name}}</span>
       <label class="ml-auto flex items-center gap-2">缩放<input v-model.number="zoom" type="range" min="3" max="160" class="w-28"/></label>
     </div>
-    <div ref="rail" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="full?'max-h-[39vh]':'max-h-[235px]'">
+    <div ref="rail" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="full?'max-h-[39vh]':'max-h-[240px]'">
       <div class="relative" :style="{width:trackWidth+150+'px'}">
         <div class="sticky top-0 z-20 flex h-6 bg-ui-850">
           <span class="sticky left-0 z-10 w-[150px] shrink-0 bg-ui-850 px-2 font-mono text-accent">{{currentFrame}} F</span>
@@ -255,7 +260,7 @@ onBeforeUnmount(()=>{
             <span v-for="n in Math.ceil(duration/tick)" :key="n" class="absolute border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*px+'px'}">{{(n-1)*tick}}s</span>
           </div>
         </div>
-        <div v-for="t in board.tracks" :key="t.id" v-memo="[t,px,visible(t),solo,peaks[t.clips[0]?.id]]" class="flex h-8" :class="lanes[t.kind].tone">
+        <div v-for="t in board.tracks" :key="t.id" v-memo="[t,px,visible(t),solo,peaks[t.clips[0]?.id]]" class="flex h-7" :class="lanes[t.kind].tone">
           <div class="sticky left-0 z-10 flex w-[150px] shrink-0 items-center gap-1 bg-ui-850 px-2">
             <span class="min-w-0 flex-1 truncate" :title="t.name">{{t.name}}</span>
             <button v-if="t.kind==='audio'" class="flex size-5 items-center justify-center rounded" :class="solo===t.id?'bg-emerald-500/30':'text-ui-400'" title="独听本轨" @click="isolate(t)"><Headphones :size="13"/></button>
@@ -270,7 +275,7 @@ onBeforeUnmount(()=>{
               :title="timing(c)+' · '+label(c)">
               <svg v-if="wave(c)" class="absolute inset-0 size-full opacity-70" :viewBox="c.offset===undefined?'0 0 2400 30':'0 0 64 30'" preserveAspectRatio="none"><path :d="wave(c)" stroke="currentColor"/></svg>
               <i v-if="c.cueFrame!==undefined" class="absolute top-0 h-1.5 w-px bg-current" :style="{left:(c.cueFrame/30-c.start)*px+'px'}"/>
-              <span v-if="c.cueFrame===undefined && c.duration*px>38" class="relative block truncate px-1 leading-7">{{label(c)}}</span>
+              <span v-if="c.cueFrame===undefined && c.duration*px>38" class="relative block truncate px-1 leading-6">{{label(c)}}</span>
             </div>
           </div>
         </div>
