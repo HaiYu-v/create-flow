@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RefreshCw, Terminal } from '@lucide/vue'
+import DirectoryInput from '@/components/DirectoryInput.vue'
 import {
   detectLocalClis,
   fetchCliModels,
@@ -20,11 +21,13 @@ const props = withDefaults(
     errors?: Record<string, string>
     showName?: boolean
     showHint?: boolean
+    showSession?: boolean
   }>(),
   {
     errors: () => ({}),
     showName: true,
     showHint: true,
+    showSession: true,
   },
 )
 
@@ -307,7 +310,7 @@ watch(
       />
     </div>
 
-    <div>
+    <div v-if="showSession">
       <span class="label-cap mb-1 block">会话模式</span>
       <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
         <button
@@ -327,7 +330,7 @@ watch(
       </div>
     </div>
 
-    <div v-if="activeCli.sessionMode === 'specific'" class="space-y-1.5">
+    <div v-if="showSession && activeCli.sessionMode === 'specific'" class="space-y-1.5">
       <div class="flex items-center justify-between">
         <span class="label-cap">选择会话</span>
         <button
@@ -358,23 +361,24 @@ watch(
       />
     </div>
 
-    <div class="grid grid-cols-2 gap-2">
+    <div class="space-y-2">
+      <div class="block">
+        <span class="label-cap mb-1 block">工作目录</span>
+        <DirectoryInput
+          :model-value="activeCli.cwd ?? ''"
+          placeholder="留空则使用默认素材目录"
+          dialog-title="选择 CLI 工作目录"
+          input-class="text-[10.5px]"
+          @update:model-value="(val: string) => { if (activeCli) activeCli.cwd = val }"
+        />
+      </div>
+
       <label class="block">
         <span class="label-cap mb-1 block">附加参数（可选）</span>
         <input
           v-model="activeCli.extraArgs"
           class="field mono h-7 w-full text-[10px]"
           placeholder="如 --model ..."
-          spellcheck="false"
-        />
-      </label>
-
-      <label class="block">
-        <span class="label-cap mb-1 block">工作目录（可选）</span>
-        <input
-          v-model="activeCli.cwd"
-          class="field mono h-7 w-full text-[10px]"
-          placeholder="留空则使用当前项目目录"
           spellcheck="false"
         />
       </label>

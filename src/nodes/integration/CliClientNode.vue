@@ -20,6 +20,7 @@ import {
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
+import DirectoryInput from '@/components/DirectoryInput.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
 import {
   detectLocalClis,
@@ -90,6 +91,7 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const configOpen = ref(false)
+const cwdPopoverOpen = ref(false)
 const sessionPopoverOpen = ref(false)
 const mcpPopoverOpen = ref(false)
 const expandModalOpen = ref(false)
@@ -451,7 +453,13 @@ function scheduleSyncAgentsMd() {
 function applySavedProvider(providerId: string) {
   const found = savedCliProviders.value.find((p) => p.id === providerId)
   if (!found?.cli) return
-  Object.assign(cliConfig, { ...found.cli })
+  Object.assign(cliConfig, {
+    ...found.cli,
+    sessionMode: 'new',
+    sessionId: '',
+  })
+  messages.value = []
+  saveMessagesToWidget()
   void refreshLocalSessions()
   void refreshLocalModels()
 }
@@ -1280,6 +1288,7 @@ onBeforeUnmount(() => {
                   :cli="cliConfig"
                   :show-name="false"
                   :show-hint="false"
+                  :show-session="false"
                 />
                 <div v-if="messages.length > 0" class="flex justify-end pt-1">
                   <a-button size="small" danger type="text" :disabled="sending" @click="clearHistory">
@@ -1464,18 +1473,53 @@ onBeforeUnmount(() => {
                 </template>
               </a-dropdown>
 
-              <button
-                v-if="cwdShortName"
-                type="button"
-                class="flex h-5 max-w-[84px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
-                :title="cliConfig.cwd"
-                @click="configOpen = true"
+              <!-- 工作目录快捷指定弹窗 -->
+              <a-popover
+                v-model:open="cwdPopoverOpen"
+                trigger="click"
+                placement="topLeft"
+                :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
               >
-                <span class="flex shrink-0 items-center justify-center">
-                  <FolderOpen :size="10" />
-                </span>
-                <span class="truncate">{{ cwdShortName }}</span>
-              </button>
+                <template #content>
+                  <div class="nodrag nopan w-[300px] space-y-2" @mousedown.stop @wheel.stop>
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-medium text-ui-100">工作目录</span>
+                      <a-button
+                        v-if="cliConfig.cwd?.trim()"
+                        size="small"
+                        type="text"
+                        class="h-5 px-1 text-[10px] text-ui-400 hover:text-danger"
+                        @click="cliConfig.cwd = ''"
+                      >
+                        重置默认
+                      </a-button>
+                    </div>
+                    <DirectoryInput
+                      :model-value="cliConfig.cwd ?? ''"
+                      placeholder="留空则使用默认素材目录"
+                      dialog-title="选择 CLI 工作目录"
+                      input-class="text-[11px]"
+                      @update:model-value="(val: string) => { cliConfig.cwd = val }"
+                    />
+                  </div>
+                </template>
+
+                <button
+                  type="button"
+                  class="flex h-5 max-w-[100px] items-center gap-1 rounded-md px-1.5 text-[10px] transition"
+                  :class="
+                    cwdShortName
+                      ? 'bg-[var(--overlay-faint)] text-ui-200 hover:bg-[var(--overlay-hover)]'
+                      : 'bg-[var(--overlay-faint)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="cliConfig.cwd?.trim() || '指定工作目录'"
+                >
+                  <span class="flex shrink-0 items-center justify-center">
+                    <FolderOpen :size="10" />
+                  </span>
+                  <span class="truncate">{{ cwdShortName || '工作目录' }}</span>
+                </button>
+              </a-popover>
 
               <!-- MCP 输出状态查看与配置弹窗 -->
               <a-popover
@@ -1717,10 +1761,15 @@ onBeforeUnmount(() => {
                   <Plug :size="11" />
                   {{ mcpOutputValue ? 'MCP已回传输出' : 'MCP等待回传' }}
                 </span>
-                <span v-if="cliConfig.cwd?.trim()" class="inline-flex items-center gap-1 truncate max-w-[260px]">
-                  <FolderOpen :size="11" />
-                  {{ cliConfig.cwd }}
-                </span>
+                <div class="w-[260px]">
+                  <DirectoryInput
+                    :model-value="cliConfig.cwd ?? ''"
+                    placeholder="指定工作目录（留空为默认素材目录）"
+                    dialog-title="选择 CLI 工作目录"
+                    input-class="text-[11px]"
+                    @update:model-value="(val: string) => { cliConfig.cwd = val }"
+                  />
+                </div>
               </div>
               <div class="flex items-center gap-1.5">
                 <button
