@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import { ChevronLeft, ChevronRight, Play, Pause, SkipBack, SkipForward, Repeat, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, Headphones, Search, RotateCcw } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, Play, Pause, SkipBack, SkipForward, Repeat, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, Headphones, RotateCcw } from '@lucide/vue'
 import {active, end, lanes, type Board, type Clip, type Lane} from '@/utils/canvasTimeline'
 import {waveforms} from '@/utils/huozhe/sounds'
 import {drawStage} from '@/utils/canvasStage'
@@ -21,7 +21,6 @@ const speed=ref(1)
 const zoom=ref(45)
 const loop=ref(false)
 const error=ref('')
-const query=ref('')
 const solo=ref('')
 const disabled=ref(new Set<string>())
 const peaks=ref<Record<string,string>>({})
@@ -30,7 +29,6 @@ const shots=computed(()=>props.board.tracks.flatMap(t=>t.clips.filter(c=>c.type=
 const duration=computed(()=>Math.max(0,...props.board.tracks.flatMap(t=>t.clips.map(end))))
 const shot=computed(()=>shots.value.find(s=>clock.value>=s.start&&clock.value<end(s)))
 const index=computed(()=>shots.value.findIndex(s=>s.id===shot.value?.id))
-const events=computed(()=>props.board.tracks.flatMap(t=>t.clips.filter(c=>c.cueFrame!==undefined).map(c=>({c,t}))).sort((a,b)=>a.c.cueFrame!-b.c.cueFrame!))
 // Inspect sequence continuity and source coverage without modifying the workflow.
 const warnings=computed(()=>{
   const issues:{at:number;label:string}[]=[]
@@ -49,12 +47,6 @@ const warnings=computed(()=>{
   }
   return issues.sort((a,b)=>a.at-b.at)
 })
-const scope=ref<'shot'|'all'>('shot')
-const results=computed(()=>events.value.filter(({c,t})=>{
-  const time=c.cueFrame!/30
-  return (!query.value|| (t.name+c.text).includes(query.value)) &&
-    (query.value||scope.value==='all'||!shot.value||time>=shot.value.start&&time<end(shot.value))
-}))
 const visible=(t:Lane)=>!disabled.value.has(t.id)&&(t.kind!=='audio'||!solo.value||solo.value===t.id)
 const visual=computed(()=>({...props.board,tracks:props.board.tracks.filter(t=>t.kind!=='audio'&&visible(t)).map(t=>({...t,muted:false}))}))
 const sounds=computed(()=>props.board.tracks.filter(t=>t.kind==='audio'&&visible(t)).flatMap(t=>t.clips))
@@ -69,8 +61,6 @@ const timing=(c:Clip)=>fmt(c.cueFrame===undefined?c.start:c.cueFrame/30)
 const tick=computed(()=>zoom.value<10?15:zoom.value<24?5:zoom.value<60?2:1)
 const trackWidth=computed(()=>Math.max(400,duration.value*zoom.value))
 const px=computed(()=>trackWidth.value/Math.max(duration.value,.001))
-const selected=ref<Clip>()
-const audition=ref(false)
 const images=new Map<string,HTMLImageElement>()
 function imageFor(src:string){
   if(!images.has(src)){
@@ -100,26 +90,22 @@ function stop(){
   mixer.stop()
   playing.value=false
   loading.value=false
-  audition.value=false
 }
 function seek(t:number,follow=true){
   stop()
-  selected.value=undefined
   clock.value=Math.max(0,Math.min(t,duration.value-1/30))
   if(follow)reveal()
 }
-async function start(event?:Clip){
+async function start(){
   stop()
   const id=version
-  const range=loop.value&&!event?shot.value:undefined
-  const from=event?Math.max(0,event.start-.25):clock.value>=duration.value-1/30?range?.start??0:clock.value
-  const to=event?Math.min(duration.value,end(event)+.18):range?end(range):duration.value
-  selected.value=event
-  audition.value=!!event
+  const range=loop.value?shot.value:undefined
+  const from=clock.value>=duration.value-1/30?range?.start??0:clock.value
+  const to=range?end(range):duration.value
   loading.value=true
   error.value=''
   try{
-    if(!await mixer.start(event?[event]:sounds.value,from,to,speed.value,props.url))return
+    if(!await mixer.start(sounds.value,from,to,speed.value,props.url))return
     playing.value=true
     loading.value=false
     function update(){
@@ -145,13 +131,13 @@ function toggle(){if(playing.value||loading.value)stop();else void start()}
 function jump(i:number){
   const next=shots.value[Math.min(Math.max(0,i),shots.value.length-1)]
   if(!next)return
-  const resume=playing.value&&!audition.value
+  const resume=playing.value
   seek(next.start)
   if(resume)void start()
 }
 function step(direction:number){seek((currentFrame.value+direction)/30)}
 function refresh(){
-  if(playing.value||loading.value)void start(audition.value?selected.value:undefined)
+  if(playing.value||loading.value)void start()
   else paint()
 }
 function mute(t:Lane){
@@ -194,7 +180,6 @@ function reset(){
   stop()
   clock.value=0
   solo.value=''
-  selected.value=undefined
   disabled.value=new Set(props.board.tracks.filter(t=>t.muted).map(t=>t.id))
   rail.value?.scrollTo(0,0)
   paint()
@@ -226,59 +211,35 @@ onBeforeUnmount(()=>{
       <select class="field h-7 w-44" title="跳转到分镜" :value="index" @change="jump(Number(($event.target as HTMLSelectElement).value))">
         <option v-for="(s,i) in shots" :key="s.id" :value="i">{{ label(s) }}</option>
       </select>
-      <span class="text-ui-400">{{ shots.length }} 镜 · {{ events.length }} 个音效 · 30 fps</span>
+      <span class="text-ui-400">{{ shots.length }} 镜 · 30 fps</span>
       <button v-if="warnings.length" class="text-amber-400" :title="warnings[0].label" @click="seek(warnings[0].at)">{{warnings.length}} 处待检查 · {{warnings[0].label}}</button>
       <span v-else class="text-emerald-400">时间轴连续</span>
       <button class="ml-auto flex items-center gap-1 hover:text-accent" @click="reset"><RotateCcw :size="13"/>重置预览</button>
       <button class="rounded-md bg-[var(--overlay-soft)] px-2 py-1 hover:text-accent" @click="stop();emit('reload')">重载案例</button>
       <button class="hover:text-accent" @click="stop();emit('blank')">空白工程</button>
     </div>
-    <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_232px] grid-rows-[minmax(0,1fr)] gap-2">
-      <!-- 画面与逐帧检查 -->
-      <div class="flex min-h-0 flex-col overflow-hidden rounded-lg bg-black">
-        <div class="relative flex-1">
-          <canvas ref="canvas" :width="dims[0]" :height="dims[1]" class="absolute inset-0 size-full cursor-pointer object-contain" @click="toggle"/>
-          <div v-if="loading||error||audition" class="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-white">
-            {{ error || (loading?'加载音频…':'独听 · '+selected?.text) }}
-          </div>
-        </div>
-        <input class="h-1.5 w-full cursor-pointer" type="range" title="全片进度" min="0" :max="Math.round(duration*30)-1" :value="currentFrame" @input="seek(+($event.target as HTMLInputElement).value/30)"/>
-        <div class="flex min-h-10 flex-wrap items-center justify-center gap-1 bg-ui-850 px-2 [&_button]:flex [&_button]:size-6 [&_button]:items-center [&_button]:justify-center [&_button:hover]:text-accent">
-          <button title="上一镜" @click="jump(index-1)"><SkipBack :size="14"/></button>
-          <button title="上一帧 ←" @click="step(-1)"><ChevronLeft :size="16"/></button>
-          <button class="rounded-full bg-accent text-white" title="播放或暂停 · 空格" @click="toggle"><component :is="playing||loading?Pause:Play" :size="14"/></button>
-          <button title="下一帧 →" @click="step(1)"><ChevronRight :size="16"/></button>
-          <button title="下一镜" @click="jump(index+1)"><SkipForward :size="14"/></button>
-          <span class="whitespace-nowrap font-mono" title="分:秒:帧">{{ fmt(clock) }} / {{ fmt(duration) }}</span>
-          <select v-model.number="speed" class="field ml-auto h-6 w-20" title="播放速度" @change="refresh">
-            <option v-for="n in [.25,.5,1,1.5,2]" :key="n" :value="n">{{n}}×</option>
-          </select>
-          <button title="循环当前镜头" :class="loop&&'text-accent'" @click="loop=!loop;refresh()"><Repeat :size="15"/></button>
-          <button title="全屏" @click="maximize"><component :is="full?Minimize2:Maximize2" :size="15"/></button>
+    <!-- 画面与逐帧检查 -->
+    <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-black">
+      <div class="relative flex-1">
+        <canvas ref="canvas" :width="dims[0]" :height="dims[1]" class="absolute inset-0 size-full cursor-pointer object-contain" @click="toggle"/>
+        <div v-if="loading||error" class="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-white">
+          {{ error || '加载音频…' }}
         </div>
       </div>
-      <!-- 声音事件索引：时间码定位，可独听尾音 -->
-      <aside class="flex min-h-0 flex-col gap-2 overflow-hidden rounded-lg bg-[var(--overlay-faint)] p-2">
-        <div class="flex items-center gap-2">
-          <strong class="mr-auto text-ui-100">声音事件</strong>
-          <button :class="scope==='shot'&&!query&&'text-accent'" @click="scope='shot';query=''">本镜</button>
-          <button :class="(scope==='all'||query)&&'text-accent'" @click="scope='all'">全片</button>
-        </div>
-        <label class="flex items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-2">
-          <Search :size="13"/><input v-model.trim="query" class="h-7 min-w-0 flex-1 bg-transparent outline-none" placeholder="搜索牛铃、落印、脚步…" type="search"/>
-        </label>
-        <div :key="scope==='shot' && !query ? index : -1" class="min-h-0 flex-1 overflow-auto">
-          <div v-if="!results.length" class="py-6 text-center text-ui-400">没有匹配的声音事件</div>
-          <div v-for="{c,t} in results" :key="c.id" class="flex items-center gap-1 rounded hover:bg-[var(--overlay-soft)]"
-            :class="selected?.id===c.id||clock>=c.start&&clock<end(c)&&visible(t)?'text-emerald-400':'text-ui-300'">
-            <button class="flex h-7 min-w-0 flex-1 items-center gap-2 px-1" :title="t.name+' · '+c.text+' · 第 '+c.cueFrame+' 帧'" @click="seek(c.cueFrame!/30);selected=c">
-              <span class="font-mono text-ui-400">{{ fmt(c.cueFrame!/30) }}</span><span class="truncate">{{ c.text }}</span>
-            </button>
-            <button class="flex size-6 items-center justify-center hover:text-accent" title="单独试听" @click="start(c)"><Headphones :size="13"/></button>
-          </div>
-        </div>
-        <div class="text-ui-400">{{ results.length }} 个事件 · 时间码为分 / 秒 / 帧</div>
-      </aside>
+      <input class="h-1.5 w-full cursor-pointer" type="range" title="全片进度" min="0" :max="Math.round(duration*30)-1" :value="currentFrame" @input="seek(+($event.target as HTMLInputElement).value/30)"/>
+      <div class="flex min-h-10 flex-wrap items-center justify-center gap-1 bg-ui-850 px-2 [&_button]:flex [&_button]:size-6 [&_button]:items-center [&_button]:justify-center [&_button:hover]:text-accent">
+        <button title="上一镜" @click="jump(index-1)"><SkipBack :size="14"/></button>
+        <button title="上一帧 ←" @click="step(-1)"><ChevronLeft :size="16"/></button>
+        <button class="rounded-full bg-accent text-white" title="播放或暂停 · 空格" @click="toggle"><component :is="playing||loading?Pause:Play" :size="14"/></button>
+        <button title="下一帧 →" @click="step(1)"><ChevronRight :size="16"/></button>
+        <button title="下一镜" @click="jump(index+1)"><SkipForward :size="14"/></button>
+        <span class="whitespace-nowrap font-mono" title="分:秒:帧">{{ fmt(clock) }} / {{ fmt(duration) }}</span>
+        <select v-model.number="speed" class="field ml-auto h-6 w-20" title="播放速度" @change="refresh">
+          <option v-for="n in [.25,.5,1,1.5,2]" :key="n" :value="n">{{n}}×</option>
+        </select>
+        <button title="循环当前镜头" :class="loop&&'text-accent'" @click="loop=!loop;refresh()"><Repeat :size="15"/></button>
+        <button title="全屏" @click="maximize"><component :is="full?Minimize2:Maximize2" :size="15"/></button>
+      </div>
     </div>
     <!-- 全轨时间轴：音效横条为实际采样长度，竖线为动作触发帧 -->
     <div class="flex items-center gap-3">
