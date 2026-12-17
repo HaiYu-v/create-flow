@@ -127,9 +127,17 @@ const sliderIndex = computed({
 const activeEffortLabel = computed(() => reasoningLevelLabel(activeLevel.value))
 const isThinkingOff = computed(() => activeLevel.value === 'off')
 
+const sliderMarks = computed<Record<number, string>>(() => {
+  const marks: Record<number, string> = {}
+  supportedLevels.value.forEach((lvl, idx) => {
+    marks[idx] = reasoningLevelLabel(lvl)
+  })
+  return marks
+})
+
 function formatSliderTip(idx?: number): string {
   const lvl = typeof idx === 'number' ? supportedLevels.value[idx] : activeLevel.value
-  return `思考强度：${reasoningLevelLabel(lvl)}`
+  return reasoningLevelLabel(lvl)
 }
 
 function onModelChange(val: unknown) {
@@ -163,38 +171,61 @@ function onModelChange(val: unknown) {
       @update:value="onModelChange"
     />
 
-    <!-- 横向挡位思考强度滑动条 -->
-    <div
+    <!-- 思考强度触发按钮 + 点击弹出横向挡位滑动条浮窗 -->
+    <a-popover
       v-if="showEffortSlider"
-      class="flex shrink-0 items-center gap-1.5 px-2 transition"
-      :class="[
-        variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md',
-        isThinkingOff
-          ? 'bg-[var(--overlay-soft)] text-ui-500'
-          : 'bg-accent/15 text-accent-hi',
-      ]"
-      :title="`思考强度：${activeEffortLabel}（支持：${supportedLevels.map((l) => reasoningLevelLabel(l)).join(' / ')}）`"
-      @click.stop
+      trigger="click"
+      :placement="variant === 'inline' ? 'topRight' : 'bottomRight'"
+      :arrow="false"
     >
-      <span class="flex shrink-0 items-center justify-center">
-        <Brain :size="11" />
-      </span>
-      <a-slider
-        :value="sliderIndex"
-        :min="0"
-        :max="Math.max(1, supportedLevels.length - 1)"
-        :step="1"
-        dots
+      <template #content>
+        <div class="nodrag nopan w-[228px] px-1 py-0.5" @mousedown.stop @click.stop>
+          <div class="mb-1.5 flex items-center justify-between text-[11px]">
+            <span class="flex items-center gap-1 font-medium text-ui-200">
+              <Brain :size="12" class="text-accent-hi" />
+              <span>思考强度</span>
+            </span>
+            <span
+              class="rounded-full px-1.5 py-[1px] text-[10px] font-medium"
+              :class="isThinkingOff ? 'bg-[var(--overlay-soft)] text-ui-400' : 'bg-accent/15 text-accent-hi'"
+            >
+              {{ activeEffortLabel }}
+            </span>
+          </div>
+          <div class="px-1.5 pb-1">
+            <a-slider
+              :value="sliderIndex"
+              :min="0"
+              :max="Math.max(1, supportedLevels.length - 1)"
+              :step="1"
+              :marks="sliderMarks"
+              dots
+              :disabled="disabled"
+              :tip-formatter="formatSliderTip"
+              class="m-0 mb-4 [&_.ant-slider-mark-text]:text-[10px]"
+              @update:value="(v: number | [number, number]) => { if (typeof v === 'number') sliderIndex = v }"
+            />
+          </div>
+        </div>
+      </template>
+
+      <button
+        type="button"
+        class="flex shrink-0 items-center justify-center gap-1 px-2 text-[10px] transition disabled:opacity-45"
+        :class="[
+          variant === 'inline' ? 'h-[24px] rounded-full' : 'h-[24px] rounded-md',
+          isThinkingOff
+            ? 'bg-[var(--overlay-soft)] text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+            : 'bg-accent/15 text-accent-hi hover:bg-accent/25',
+        ]"
         :disabled="disabled"
-        :tip-formatter="formatSliderTip"
-        class="m-0 shrink-0"
-        :class="variant === 'inline' ? 'w-[64px]' : 'w-[78px]'"
-        @update:value="(v: number | [number, number]) => { if (typeof v === 'number') sliderIndex = v }"
-      />
-      <span class="min-w-[20px] shrink-0 text-center text-[9.5px] font-medium leading-none">
-        {{ activeEffortLabel }}
-      </span>
-    </div>
+        :title="`思考强度：${activeEffortLabel}（点击调节）`"
+        @click.stop
+      >
+        <Brain :size="11" class="shrink-0" />
+        <span class="leading-none">{{ activeEffortLabel }}</span>
+      </button>
+    </a-popover>
 
     <!-- 当前模型不支持思考强度时的状态提示 -->
     <div
