@@ -283,26 +283,6 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       label: '删除分镜',
       description: '删除指定序号的 Motion Canvas 分镜（1-based，已锁定的分镜不可删除）。',
     },
-    {
-      name: 'set_canvas_bgm',
-      label: '设置背景音乐',
-      description: '为当前「分镜-canvas」挂载或清除全片背景音乐（BGM）。',
-    },
-    {
-      name: 'generate_canvas_shot_sfx',
-      label: '生成转场音效',
-      description: '本地合成指定分镜的转场/强调音效并绑定到该分镜。',
-    },
-    {
-      name: 'generate_canvas_shot_audio',
-      label: '合成逐句配音',
-      description: '调用已连入的语音工具按字幕行逐条合成配音并回填到对应分镜。',
-    },
-    {
-      name: 'export_canvas_shot_video',
-      label: '导出单镜预览视频',
-      description: '将指定序号（1-based）的单个「分镜-canvas」分镜预览渲染并导出为 MP4 视频，返回视频 URL 与本地路径。',
-    },
   ],
   'prompt-tuner': [
     {

@@ -407,9 +407,6 @@ const masterVolume = computed({
   set: (v: number) => {
     const clamped = Math.max(0, Math.min(2, v))
     graph.updateWidget(props.id, 'masterVolume', clamped)
-    if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
-      previewAudioEl.volume = Math.max(0, Math.min(1, bgmVolume.value * clamped * 1.5))
-    }
   },
 })
 
@@ -420,13 +417,7 @@ const bgmVolume = computed({
     const n = Number(raw)
     return Number.isFinite(n) && n >= 0 ? Math.min(1, n) : 0.22
   },
-  set: (v: number) => {
-    const clamped = Math.max(0, Math.min(1, v))
-    graph.updateWidget(props.id, 'bgmVolume', clamped)
-    if (playingAudioKey.value === '__bgm__' && previewAudioEl) {
-      previewAudioEl.volume = Math.max(0, Math.min(1, clamped * masterVolume.value * 1.5))
-    }
-  },
+  set: (v: number) => graph.updateWidget(props.id, 'bgmVolume', Math.max(0, Math.min(1, v))),
 })
 
 const sfxVolume = computed({
@@ -439,9 +430,7 @@ const sfxVolume = computed({
   set: (v: number) => graph.updateWidget(props.id, 'sfxVolume', Math.max(0, Math.min(1, v))),
 })
 
-const uploadingBgm = ref(false)
 const generatingSfx = ref(false)
-const bgmFileInputRef = ref<HTMLInputElement | null>(null)
 const sfxFileInputRef = ref<HTMLInputElement | null>(null)
 const pendingSfxRowIdx = ref<number | null>(null)
 const shotMediaInputRef = ref<HTMLInputElement | null>(null)
@@ -515,22 +504,6 @@ async function uploadLocalAudio(file: File): Promise<string> {
     throw new Error(data.error || `上传音频失败 (${resp.status})`)
   }
   return data.url
-}
-
-async function onBgmFilePicked(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  uploadingBgm.value = true
-  try {
-    bgmUrl.value = await uploadLocalAudio(file)
-    toast.push('success', '背景音乐已上传')
-  } catch (err) {
-    toast.push('error', '上传背景音乐失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    uploadingBgm.value = false
-  }
 }
 
 function triggerSfxUpload(idx: number) {
@@ -1546,108 +1519,26 @@ async function handleRenderVideo() {
                 step="0.05"
                 :value="masterVolume"
                 class="w-full cursor-pointer accent-amber-400"
-                title="整体调节配音、BGM 和音效的总音量（0%–200%）"
+                title="整体调节音频总音量（0%–200%）"
                 @input="masterVolume = Number(($event.target as HTMLInputElement).value)"
               />
             </div>
 
-            <!-- 全片背景音乐（BGM） -->
-            <div class="flex flex-col gap-1">
-              <div class="flex items-center justify-between text-[9px] text-ui-500">
-                <span>背景音乐 (BGM)</span>
-                <span class="mono text-[8.5px] text-ui-400">{{ Math.round(bgmVolume * 100) }}%</span>
-              </div>
-              <input
-                ref="bgmFileInputRef"
-                type="file"
-                accept="audio/*"
-                class="hidden"
-                @change="onBgmFilePicked"
-              />
-              <input
-                ref="sfxFileInputRef"
-                type="file"
-                accept="audio/*"
-                class="hidden"
-                @change="onSfxFilePicked"
-              />
-              <input
-                ref="shotMediaInputRef"
-                type="file"
-                accept="image/*,video/*"
-                class="hidden"
-                @change="onShotMediaPicked"
-              />
-              <div class="flex items-center gap-1">
-                <button
-                  type="button"
-                  class="flex h-[22px] flex-1 items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  :disabled="uploadingBgm"
-                  title="上传本地 BGM 音频"
-                  @click.stop="bgmFileInputRef?.click()"
-                >
-                  <LoaderCircle v-if="uploadingBgm" :size="9.5" class="animate-spin" />
-                  <Upload v-else :size="9.5" />
-                  <span>{{ bgmUrl ? '更换 BGM' : '上传 BGM' }}</span>
-                </button>
-                <button
-                  v-if="bgmUrl"
-                  type="button"
-                  class="flex size-[22px] shrink-0 items-center justify-center rounded bg-[var(--overlay-soft)] text-ui-400 transition hover:bg-danger/20 hover:text-danger"
-                  title="移除背景音乐"
-                  @click.stop="bgmUrl = ''"
-                >
-                  <X :size="10" />
-                </button>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.02"
-                :value="bgmVolume"
-                class="w-full cursor-pointer accent-sky-400"
-                title="调节背景音乐音量"
-                @input="bgmVolume = Number(($event.target as HTMLInputElement).value)"
-              />
-              <!-- BGM 试听按钮（替代窄侧栏内被压扁的原生 audio 控件） -->
-              <button
-                v-if="bgmUrl"
-                type="button"
-                class="flex h-[24px] w-full items-center justify-center gap-1.5 rounded-md px-2 text-[10px] transition"
-                :class="
-                  playingAudioKey === '__bgm__'
-                    ? 'bg-sky-500/25 text-sky-200'
-                    : 'bg-[var(--overlay-soft)] text-ui-200 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                "
-                title="点击试听 / 暂停背景音乐"
-                @click.stop="toggleInlineAudio('__bgm__', bgmUrl, bgmVolume * masterVolume * 1.5)"
-              >
-                <span class="flex items-center justify-center">
-                  <Pause v-if="playingAudioKey === '__bgm__'" :size="10" />
-                  <Play v-else :size="10" />
-                </span>
-                <span>{{ playingAudioKey === '__bgm__' ? '停止试听 BGM' : '试听 BGM' }}</span>
-              </button>
-            </div>
-
-            <!-- 音效音量 -->
-            <div class="flex flex-col gap-0.5">
-              <div class="flex items-center justify-between text-[9px] text-ui-500">
-                <span>音效音量</span>
-                <span class="mono text-[8.5px] text-ui-400">{{ Math.round(sfxVolume * 100) }}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.02"
-                :value="sfxVolume"
-                class="w-full cursor-pointer accent-emerald-400"
-                title="调节所有分镜音效（SFX）的音量大小"
-                @input="sfxVolume = Number(($event.target as HTMLInputElement).value)"
-              />
-            </div>
+            <!-- 隐藏文件选择器（分镜音效/媒体上传） -->
+            <input
+              ref="sfxFileInputRef"
+              type="file"
+              accept="audio/*"
+              class="hidden"
+              @change="onSfxFilePicked"
+            />
+            <input
+              ref="shotMediaInputRef"
+              type="file"
+              accept="image/*,video/*"
+              class="hidden"
+              @change="onShotMediaPicked"
+            />
 
             <!-- 全片预览 -->
             <button
