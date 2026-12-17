@@ -2442,7 +2442,7 @@ export default makeScene2D(function* (view) {
           '- **先规划、按需生成画面代码**：如果用户只是让你拆解/规划分镜表（没有明确要求立刻生成动画或画面代码），调用 `set_canvas_shots` / `add_canvas_shot` 时只需填写 `name`、`shotType`、`subtitle`、`desc`、`durationSec`，**不要擅自生成动画 `code`**（留空即可）；等用户确认分镜或明确要求生成画面/动画时再补充 `code`。',
           '- 编写规范：每个 `canvas` 分镜的画面 `code` 必须 `export default makeScene2D(function* (view) { ... })`，仅从 `@motion-canvas/2d`（含 `Gradient` 等）、`@motion-canvas/core` 与 `@createflow/timeline` 导入，画布中心为 `(0, 0)`；单轴缩放请用 `node().scale.x(...)` / `node().scale.y(...)`（不要用 `scaleX`/`scaleY`）；`useTime()` 返回 `number` 而不是信号函数，若需在属性回调里响应式读取当前时间请写 `const time = () => useTime()` 或直接调用 `useTime()`。',
           csb.prompt?.trim() ? `### 已连入的分镜提示词\n\n${csb.prompt.trim()}` : '',
-          csb.script?.trim() ? `### 已连入的原始文案\n\n${csb.script.trim()}` : '',
+          csb.script?.trim() ? `### 已连入的多媒体输入\n\n${csb.script.trim()}` : '',
         ]
           .filter(Boolean)
           .join('\n\n')}\n</canvas_storyboard>`
