@@ -4,10 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Code2,
-  Download,
-  ExternalLink,
-  FileCode2,
-  Film,
   GitBranch,
   GitCommitHorizontal,
   History,
@@ -48,8 +44,6 @@ import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 import {
   buildEffectiveShotCode,
-  bundleMotionCanvasHtmlVideo,
-  renderHtmlVideoToMp4,
   resolveShotDurationSec,
   type CanvasAnimTrigger,
   type CanvasImageEffect,
@@ -1146,17 +1140,6 @@ function openSinglePreview(idx: number, withCode = false) {
   playerOpen.value = true
 }
 
-function openAllPreview() {
-  if (items.value.length === 0) {
-    toast.push('warning', '请先添加至少一个分镜')
-    return
-  }
-  stopInlineAudio()
-  playerMode.value = 'all'
-  playerInitialShowCode.value = false
-  playerOpen.value = true
-}
-
 function handleSaveShot(payload: {
   id: string
   name: string
@@ -1214,19 +1197,6 @@ function moveShot(idx: number, delta: -1 | 1) {
   items.value = next
 }
 
-// 合成 HTML / 合成视频
-const bundlingHtml = ref(false)
-const renderingVideo = ref(false)
-const renderProgressPct = ref(0)
-const renderProgressMsg = ref('')
-
-const htmlOutputUrl = computed(() =>
-  String(props.data.widgets.htmlUrl || props.data.outputs?.HTML || '').trim(),
-)
-const videoOutputUrl = computed(() =>
-  String(props.data.widgets.videoUrl || props.data.outputs?.VIDEO || '').trim(),
-)
-
 // 监控分镜内容与合成参数变化：一旦发生修改（手动编辑 / AI 改镜 / Git 回滚 / 音频与参数调整），
 // 自动失效旧版 HTML 与视频缓存，避免打开或传递给下游的仍是旧版产物
 const contentSignature = computed(() =>
@@ -1268,133 +1238,9 @@ watch(contentSignature, (next, prev) => {
   projects.syncActive(graph.toJSON())
 })
 
-function publishCanvasOutput(kind: 'HTML' | 'VIDEO', url: string) {
-  const widgetKey = kind === 'HTML' ? 'htmlUrl' : 'videoUrl'
-  graph.updateWidget(props.id, widgetKey, url)
-  const curNode = graph.nodes.find((x) => x.id === props.id)
-  if (curNode) {
-    curNode.data.outputs = { ...(curNode.data.outputs ?? {}), [kind]: url }
-    curNode.data.state = 'done'
-  }
-  // 同步推送给直接连在 HTML / VIDEO 端口上的下游预览节点，避免仍展示旧版缓存
-  for (const edge of graph.edges) {
-    if (edge.source !== props.id || edge.sourceHandle !== kind) continue
-    const target = graph.nodes.find((n) => n.id === edge.target)
-    if (!target || target.data.locked === true) continue
-    if (target.data.kind === 'preview') {
-      target.data.outputs = { ...(target.data.outputs ?? {}), [kind]: url, OUT: url }
-      target.data.state = 'done'
-    }
-  }
-  projects.syncActive(graph.toJSON())
-}
-
 function resolveMediaHref(raw: string): string {
   if (!raw) return ''
   return raw.startsWith('/api/') ? `${settings.normalizedUrl}${raw}` : raw
-}
-
-async function downloadMediaFile(rawUrl: string, ext: 'html' | 'mp4') {
-  const href = resolveMediaHref(rawUrl)
-  if (!href) return
-  try {
-    const resp = await fetch(href)
-    if (!resp.ok) throw new Error(`下载失败 (${resp.status})`)
-    const blob = await resp.blob()
-    const baseName = (props.data.title || '分镜-canvas').replace(/[\\/:*?"<>|]/g, '_')
-    const objUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objUrl
-    a.download = `${baseName}.${ext}`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(objUrl), 1000)
-  } catch (err) {
-    toast.push('error', '下载文件失败', err instanceof Error ? err.message : String(err))
-  }
-}
-
-function buildHtmlVideoBundlePayload() {
-  return {
-    apiBaseUrl: settings.normalizedUrl,
-    title: props.data.title || 'Motion Canvas 分镜视频',
-    width: parsedSize.value.width,
-    height: parsedSize.value.height,
-    fps: fps.value,
-    subtitleLeadMs: subtitleLeadMs.value,
-    subtitleGapMs: subtitleGapMs.value,
-    bgmUrl: bgmUrl.value || undefined,
-    masterVolume: masterVolume.value,
-    bgmVolume: bgmVolume.value,
-    sfxVolume: sfxVolume.value,
-    scenes: items.value.map((s) => ({
-      id: s.id,
-      name: s.name,
-      shotType: s.shotType,
-      mediaUrl: s.mediaUrl,
-      imageEffect: s.imageEffect,
-      keepAudio: s.keepAudio,
-      trimStartSec: s.trimStartSec,
-      trimEndSec: s.trimEndSec,
-      htmlCode: s.htmlCode,
-      subtitle: s.subtitle,
-      cues: s.cues,
-      triggers: s.triggers,
-      code: resolveShotEffectiveCode(s),
-      animated: s.shotType === 'image' ? (s.imageEffect ?? 'none') !== 'none' : s.animated,
-      durationSec: resolveShotDurationSec(s, subtitleGapSec.value, subtitleLeadSec.value),
-      audio: s.audio,
-      lineAudios: s.lineAudios,
-      sfx: s.sfx,
-      sfxVolume: s.sfxVolume,
-    })),
-  }
-}
-
-async function handleBundleHtml() {
-  if (bundlingHtml.value || items.value.length === 0) return
-  bundlingHtml.value = true
-  try {
-    const data = await bundleMotionCanvasHtmlVideo(buildHtmlVideoBundlePayload())
-    publishCanvasOutput('HTML', data.url)
-    toast.push('success', 'HTML 视频打包完成', `已打包 ${data.sceneCount} 个分镜（含同步配音/BGM/音效）`)
-  } catch (err) {
-    toast.push('error', '打包 HTML 视频失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    bundlingHtml.value = false
-  }
-}
-
-async function handleRenderVideo() {
-  if (renderingVideo.value || items.value.length === 0) return
-  renderingVideo.value = true
-  renderProgressPct.value = 0
-  const existingHtml = htmlOutputUrl.value
-  renderProgressMsg.value = existingHtml ? '通过已打包的 HTML 视频准备显卡渲染…' : '前置步骤：打包独立 HTML 视频…'
-  try {
-    const res = await renderHtmlVideoToMp4({
-      ...buildHtmlVideoBundlePayload(),
-      existingHtmlUrl: existingHtml || undefined,
-      onHtmlBundled: (htmlUrl) => {
-        // 仅当之前没有 HTML 时才写入前置打包出来的 HTML；已有 HTML 时导出视频不刷新 HTML
-        if (!existingHtml) {
-          publishCanvasOutput('HTML', htmlUrl)
-        }
-      },
-      onProgress: (pct, msg) => {
-        renderProgressPct.value = pct
-        renderProgressMsg.value = msg
-      },
-    })
-    publishCanvasOutput('VIDEO', res.url)
-    toast.push('success', '视频合成完成', `${res.durationSec}s · ${res.frameCount} 帧`)
-  } catch (err) {
-    console.error('[CanvasStoryboard] handleRenderVideo failed:', err)
-    toast.push('error', '合成视频失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    renderingVideo.value = false
-  }
 }
 </script>
 
@@ -1476,54 +1322,6 @@ async function handleRenderVideo() {
               </div>
             </div>
 
-            <!-- 录音前后间隔（毫秒） -->
-            <div class="grid grid-cols-2 gap-1">
-              <div>
-                <div class="mb-0.5 text-[9px] text-ui-500">录音前 (ms)</div>
-                <input
-                  type="number"
-                  min="0"
-                  max="5000"
-                  step="10"
-                  :value="subtitleLeadMs"
-                  title="每句配音开始前的留白时长（毫秒），默认 0ms"
-                  class="field mono h-[24px] w-full px-1 text-center text-[9.5px] text-ui-200"
-                  @change="subtitleLeadMs = Number(($event.target as HTMLInputElement).value)"
-                />
-              </div>
-              <div>
-                <div class="mb-0.5 text-[9px] text-ui-500">录音后 (ms)</div>
-                <input
-                  type="number"
-                  min="0"
-                  max="5000"
-                  step="10"
-                  :value="subtitleGapMs"
-                  title="每句配音结束后的留白时长（毫秒），默认 200ms"
-                  class="field mono h-[24px] w-full px-1 text-center text-[9.5px] text-ui-200"
-                  @change="subtitleGapMs = Number(($event.target as HTMLInputElement).value)"
-                />
-              </div>
-            </div>
-
-            <!-- 全局音量 -->
-            <div class="flex flex-col gap-0.5">
-              <div class="flex items-center justify-between text-[9px] text-ui-500">
-                <span>全局音量</span>
-                <span class="mono text-[8.5px] text-ui-400">{{ Math.round(masterVolume * 100) }}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.05"
-                :value="masterVolume"
-                class="w-full cursor-pointer accent-amber-400"
-                title="整体调节音频总音量（0%–200%）"
-                @input="masterVolume = Number(($event.target as HTMLInputElement).value)"
-              />
-            </div>
-
             <!-- 隐藏文件选择器（分镜音效/媒体上传） -->
             <input
               ref="sfxFileInputRef"
@@ -1539,90 +1337,6 @@ async function handleRenderVideo() {
               class="hidden"
               @change="onShotMediaPicked"
             />
-
-            <!-- 全片预览 -->
-            <button
-              type="button"
-              class="flex h-[24px] w-full items-center justify-center gap-1 rounded-md bg-sky-500/18 px-2 text-[10px] text-sky-300 transition hover:bg-sky-500/28"
-              @click.stop="openAllPreview"
-            >
-              <span class="flex items-center justify-center"><Play :size="10" /></span>
-              <span>全片预览</span>
-            </button>
-
-            <!-- 统一导出：HTML 文件 / 视频 -->
-            <div class="grid grid-cols-2 gap-1.5">
-              <a-button size="small" :loading="bundlingHtml" class="text-[10px]" @click="handleBundleHtml">
-                <template #icon><FileCode2 :size="10.5" /></template>
-                导出HTML
-              </a-button>
-              <a-button
-                type="primary"
-                size="small"
-                :loading="renderingVideo"
-                class="text-[10px]"
-                @click="handleRenderVideo"
-              >
-                <template #icon><Film :size="10.5" /></template>
-                导出视频
-              </a-button>
-            </div>
-
-            <!-- 视频渲染进度 -->
-            <div v-if="renderingVideo" class="flex flex-col gap-1 rounded-md bg-sky-500/10 px-2 py-1">
-              <div class="flex items-center justify-between text-[9px] text-sky-300">
-                <span class="truncate">{{ renderProgressMsg }}</span>
-                <span class="mono shrink-0">{{ renderProgressPct }}%</span>
-              </div>
-              <div class="h-1 w-full overflow-hidden rounded-full bg-ui-850">
-                <div
-                  class="h-full rounded-full bg-sky-400 transition-all"
-                  :style="{ width: `${renderProgressPct}%` }"
-                />
-              </div>
-            </div>
-
-            <!-- 导出产物直达与下载 -->
-            <div v-if="htmlOutputUrl || videoOutputUrl" class="flex flex-wrap items-center gap-1.5 text-[9.5px]">
-              <button
-                v-if="htmlOutputUrl"
-                type="button"
-                class="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300 transition hover:bg-emerald-500/25"
-                @click.stop="downloadMediaFile(htmlOutputUrl, 'html')"
-              >
-                <span class="flex items-center justify-center"><Download :size="9.5" /></span>
-                <span>下载 HTML</span>
-              </button>
-              <a
-                v-if="htmlOutputUrl"
-                :href="resolveMediaHref(htmlOutputUrl)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300/80 hover:bg-emerald-500/20"
-              >
-                <span class="flex items-center justify-center"><ExternalLink :size="9.5" /></span>
-                <span>打开</span>
-              </a>
-              <button
-                v-if="videoOutputUrl"
-                type="button"
-                class="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-violet-300 transition hover:bg-violet-500/25"
-                @click.stop="downloadMediaFile(videoOutputUrl, 'mp4')"
-              >
-                <span class="flex items-center justify-center"><Download :size="9.5" /></span>
-                <span>下载视频</span>
-              </button>
-              <a
-                v-if="videoOutputUrl"
-                :href="resolveMediaHref(videoOutputUrl)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 rounded bg-violet-500/10 px-1.5 py-0.5 text-violet-300/80 hover:bg-violet-500/20"
-              >
-                <span class="flex items-center justify-center"><Film :size="9.5" /></span>
-                <span>查看</span>
-              </a>
-            </div>
           </div>
 
           <!-- 右侧：智能体对话框 -->
