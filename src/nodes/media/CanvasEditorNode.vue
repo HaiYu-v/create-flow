@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Upload, Volume2, VolumeX, Copy, RefreshCw, Image as ImageIcon, Film, FileText } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText } from '@lucide/vue'
 import CanvasReview from './CanvasReview.vue'
 import { compactExampleAudio } from '@/utils/huozhe/sounds'
 import bank from '../../../resources/canvas-examples/huozhe/events.mp3?url'
 import { huozheBoard } from '@/utils/huozhe/example'
-import { titles } from '@/utils/huozhe/story'
 import score from '../../../resources/canvas-examples/huozhe/score.mp3?url'
 import foley from '../../../resources/canvas-examples/huozhe/foley.mp3?url'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
-import { uploadMediaCacheFile } from '@/services/mediaApi'
 import { cleanBaseUrl } from '@/services/http'
 import { loadAudioWaveform } from '@/utils/audioWaveform'
 import type { GraphNodeData } from '@/types/graph'
@@ -34,7 +32,6 @@ const toast = useToastStore()
 const workspace = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
 const timeline = ref<HTMLElement>()
-const file = ref<HTMLInputElement>()
 const fullscreen = ref(false)
 const board = ref<Board>(emptyBoard())
 const selectedTrack = ref('')
@@ -67,7 +64,6 @@ function resetBoard(sample:boolean) {
   save()
 }
 const tick = computed(()=>zoom.value<30?5:zoom.value<54?2:1)
-const uploading = ref(false)
 const images = new Map<string,HTMLImageElement>()
 const videos = new Map<string,HTMLVideoElement>()
 const sounds = new Map<string,HTMLAudioElement>()
@@ -337,11 +333,6 @@ function videoFor(c: Clip, localTime: number): HTMLVideoElement | undefined {
   return el
 }
 const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(Math.floor(s*100)%6000/100).toFixed(2).padStart(5,'0')
-const controls = [
-  ['x','横移 %'],['y','纵移 %'],['scale','缩放 %'],
-  ['endX','终点 X %'],['endY','终点 Y %'],['endScale','终点缩放 %'],
-] as const
-const moving = computed(()=>clip.value && (track.value?.kind==='camera'?clip.value.type==='运镜':['移动','行走'].includes(clip.value.action)))
 
 let frame=0
 function actions(row: Lane, i: number) {
@@ -355,31 +346,6 @@ function actions(row: Lane, i: number) {
     {title:'下移',icon:ChevronDown,disabled:row.locked||i===rows.length-1||rows[i+1].locked,run:()=>reorder(row,1)},
     {title:'删除轨道',icon:Trash2,disabled:row.locked,run:()=>removeTrack(row)},
   ]
-}
-function changeAction() {
-  const c=clip.value
-  if (c && moving.value && c.x===c.endX && c.y===c.endY) c.endX=c.x+25
-  save()
-}
-function changeType() {
-  const c=clip.value
-  if (!c) return
-  if (c.action==='行走' && c.type!=='人物') c.action='静止'
-  if (track.value?.kind==='text') {
-    delete c.typography
-    c.y=c.type==='字幕'?35:0
-  }
-  save()
-}
-function changeTransform(key:typeof controls[number][0],e:Event) {
-  if (!clip.value) return
-  const el=e.target as HTMLInputElement
-  if(Number.isFinite(el.valueAsNumber)){
-    const min=key.toLowerCase().includes('scale')?1:-1000
-    clip.value[key]=Math.max(min,Math.min(1000,el.valueAsNumber))
-    save()
-  }
-  el.value=String(clip.value[key])
 }
 function save() {
   graph.updateWidget(props.id,'timelineJson',JSON.stringify(board.value))
@@ -435,22 +401,6 @@ function addClip(t:Lane,from?:Clip) {
   c.start=place(t,c,from?end(from):c.start)
   t.clips.push(c)
   select(t,c)
-  seek(c.start)
-  save()
-  reveal()
-}
-function removeClip() {
-  const t=track.value
-  if(!t||t.locked)return
-  t.clips=t.clips.filter(c=>c.id!==selectedClip.value)
-  select(t)
-  save()
-}
-function setTime(field:'start'|'duration',value:number) {
-  const t=track.value,c=clip.value
-  if(!t||t.locked||!c||!Number.isFinite(value))return
-  if(field==='start')c.start=place(t,c,value)
-  else c.duration=resize(t,c,value)
   seek(c.start)
   save()
   reveal()
@@ -554,24 +504,6 @@ function play() {
   }
   update()
 }
-async function upload() {
-  const source=file.value?.files?.[0], t=track.value, c=clip.value
-  if(!source||!t||!c||t.locked)return
-  file.value!.value=''
-  stop()
-  uploading.value=true
-  try{
-    const result=await uploadMediaCacheFile(settings.normalizedUrl,source)
-    if(!result.url)throw Error(result.error||'素材上传失败')
-    const info=t.kind==='audio'?await loadAudioWaveform(locationOf(result.url)):null
-    if(t.locked||!board.value.tracks.includes(t)||!t.clips.includes(c))return
-    c.src=result.url
-    c.text=source.name
-    if(info)c.duration=resize(t,c,info.durationMs/1000)
-    save()
-  }catch(err){toast.push('error','导入失败',String(err))}
-  finally{uploading.value=false}
-}
 function syncFull(){fullscreen.value=document.fullscreenElement===workspace.value}
 async function toggleFull(){
   try {
@@ -653,95 +585,28 @@ onBeforeUnmount(()=>{
             <Plus :size="10" class="shrink-0 opacity-70" />
           </button>
         </div>
-        <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,1fr)_260px] gap-2">
-          <div class="flex min-h-[294px] flex-col overflow-hidden rounded-lg bg-black">
-            <div class="relative flex-1">
-              <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
-              <div v-if="!duration" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
-                <Sparkles :size="24" /> 在轨道上点击 ＋ 添加片段
-              </div>
-            </div>
-            <div class="flex h-9 items-center gap-2 bg-ui-850 px-3">
-              <select v-model="board.aspect" class="field h-6 w-20 shrink-0 px-1" title="画面比例" @change="save">
-                <option v-for="(_,ratio) in sizes" :key="ratio">{{ ratio }}</option>
-              </select>
-              <button class="flex items-center justify-center" title="回到开头" @click="seek(0);reveal()"><SkipBack :size="14"/></button>
-              <button class="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
-                :title="playing?'暂停':'播放'" :disabled="!duration" @click="play">
-                <component :is="playing?Pause:Play" :size="14" />
-              </button>
-              <span class="whitespace-nowrap font-mono tabular-nums">{{ timeLabel(clock) }} / {{ timeLabel(duration) }}</span>
-              <button class="ml-auto flex items-center justify-center" title="切换全屏" @click="toggleFull">
-                <component :is="fullscreen?Minimize2:Maximize2" :size="15"/>
-              </button>
+        <!-- 画面预览区 -->
+        <div class="flex min-h-[294px] flex-1 flex-col overflow-hidden rounded-lg bg-black">
+          <div class="relative flex-1">
+            <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
+            <div v-if="!duration" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
+              <Sparkles :size="24" /> 在轨道上点击 ＋ 添加片段
             </div>
           </div>
-          <!-- 属性：只显示所选轨道支持的操作 -->
-          <section class="flex min-h-0 flex-col gap-2 overflow-auto rounded-lg bg-[var(--overlay-faint)] p-3">
-            <div class="flex items-center justify-between font-medium text-ui-100">
-              {{ clip?'片段属性':'轨道属性' }}
-              <span v-if="track" :class="lanes[track.kind].tone">{{ lanes[track.kind].title }}{{ track.locked?' · 已锁定':'' }}</span>
-            </div>
-            <template v-if="track">
-              <input v-model="track.name" :disabled="track.locked" class="field w-full px-2 py-1" aria-label="轨道名称" @change="track.name=track.name.trim()||lanes[track.kind].title;save()" />
-              <fieldset v-if="clip" :disabled="track.locked" class="flex min-w-0 flex-col gap-2">
-                <div class="flex items-center gap-1">
-                  <select v-model="clip.type" class="field h-6 flex-1" title="片段类型" @change="changeType">
-                    <option v-if="clip.scene!==undefined">故事分镜</option>
-                    <option v-for="type in lanes[track.kind].types" :key="type">{{ type }}</option>
-                  </select>
-                  <button title="复制片段" class="flex size-6 items-center justify-center" @click="addClip(track,clip)"><Copy :size="13"/></button>
-                  <button title="删除片段" class="flex size-6 items-center justify-center text-rose-400" @click="removeClip"><Trash2 :size="13"/></button>
-                </div>
-                <div class="grid grid-cols-2 gap-2">
-                  <label v-for="key in (['start','duration'] as const)" :key="key" class="grid gap-1">
-                    {{ key==='start'?'开始（秒）':'时长（秒）' }}
-                    <input type="number" class="field w-full px-1" :min="key==='start'?0:.1" step=".1" :value="clip[key]"
-                      @change="setTime(key,($event.target as HTMLInputElement).valueAsNumber); ($event.target as HTMLInputElement).value=String(clip[key])"/>
-                  </label>
-                </div>
-                <select v-if="clip.type==='故事分镜'" v-model.number="clip.scene" class="field" title="分镜画面"
-                  @change="clip.text=String(Number(clip.scene)+1).padStart(2,'0')+' '+titles[Number(clip.scene)];save()">
-                  <option v-for="(name,index) in titles" :key="index" :value="index">{{ index+1 }} {{ name }}</option>
-                </select>
-                <textarea v-if="track.kind==='text'" v-model="clip.text" class="field min-h-12 w-full p-1" rows="2" placeholder="输入文字" @input="save"/>
-                <textarea
-                  v-if="track.kind==='animation' && (clip.type==='MotionCanvas' || clip.shotType==='canvas')"
-                  v-model="clip.code"
-                  class="field mono min-h-20 w-full p-1 text-[10px]"
-                  rows="4"
-                  placeholder="Motion Canvas 2D 场景代码（makeScene2D）"
-                  @change="save"
-                />
-                <div v-if="track.kind==='animation'||track.kind==='text'" class="flex items-center gap-2">
-                  <select v-model="clip.action" class="field h-6 flex-1" title="动作" @change="changeAction">
-                    <option v-for="option in ['静止','移动','漂浮','旋转','淡入淡出',...(clip.type==='人物'?['行走']:[])]" :key="option">{{ option }}</option>
-                  </select>
-                  <input v-if="clip.type!=='故事分镜'" v-model="clip.color" type="color" title="颜色" class="h-6 w-9" @input="save"/>
-                </div>
-                <div v-if="track.kind!=='audio'" class="grid grid-cols-3 gap-1">
-                  <label v-for="[key,title] in controls.slice(0,moving?6:3)" :key="key" class="grid gap-1">
-                    {{ title }}
-                    <input type="number" class="field w-full px-1" :value="clip[key]" @change="changeTransform(key,$event)"/>
-                  </label>
-                </div>
-                <label v-else class="flex items-center gap-2">音量
-                  <input type="range" v-model.number="clip.volume" min="0" max="100" class="min-w-0 flex-1" @input="save"/>
-                  {{ clip.volume }}%
-                </label>
-                <div v-if="track.kind==='audio'||track.kind==='animation'" class="flex items-center gap-1">
-                  <input ref="file" type="file" class="hidden" :accept="track.kind==='audio'?'audio/*':'image/*,video/*'" @change="upload"/>
-                  <a-button size="small" :loading="uploading" :disabled="track.locked" @click="file?.click()">
-                    <Upload :size="12"/> {{ track.kind==='audio'?'导入音频':'导入媒体' }}
-                  </a-button>
-                  <span class="truncate" :title="clip.text">{{ clip.text }}</span>
-                  <button v-if="clip.src" title="移除素材" class="flex items-center justify-center" @click="stop();clip.src='';clip.text='';save()"><Trash2 :size="12"/></button>
-                </div>
-              </fieldset>
-              <a-button v-else size="small" :disabled="track.locked" @click="addClip(track)">添加{{ lanes[track.kind].title }}片段</a-button>
-            </template>
-            <div v-else class="text-ui-400">请选择或新建轨道</div>
-          </section>
+          <div class="flex h-9 items-center gap-2 bg-ui-850 px-3">
+            <select v-model="board.aspect" class="field h-6 w-20 shrink-0 px-1" title="画面比例" @change="save">
+              <option v-for="(_,ratio) in sizes" :key="ratio">{{ ratio }}</option>
+            </select>
+            <button class="flex items-center justify-center" title="回到开头" @click="seek(0);reveal()"><SkipBack :size="14"/></button>
+            <button class="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
+              :title="playing?'暂停':'播放'" :disabled="!duration" @click="play">
+              <component :is="playing?Pause:Play" :size="14" />
+            </button>
+            <span class="whitespace-nowrap font-mono tabular-nums">{{ timeLabel(clock) }} / {{ timeLabel(duration) }}</span>
+            <button class="ml-auto flex items-center justify-center" title="切换全屏" @click="toggleFull">
+              <component :is="fullscreen?Minimize2:Maximize2" :size="15"/>
+            </button>
+          </div>
         </div>
 
         <!-- 时间轴工具栏：每次点击都创建独立轨道 -->
