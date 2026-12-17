@@ -59,16 +59,20 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     const body = (await readJsonBody(req)) as {
       cli?: CliConfig
       prompt?: string
+      mediaInputs?: string[]
       timeoutMs?: number
       nodeId?: string
     } | null
     const prompt = String(body?.prompt ?? '').trim()
+    const mediaInputs = Array.isArray(body?.mediaInputs)
+      ? body.mediaInputs.map((v) => String(v ?? '').trim()).filter(Boolean)
+      : []
     if (!body?.cli) {
       sendJson(res, 400, { error: '请先选择 CLI' })
       return true
     }
-    if (!prompt) {
-      sendJson(res, 400, { error: '请输入要发送的消息' })
+    if (!prompt && mediaInputs.length === 0) {
+      sendJson(res, 400, { error: '请输入要发送的消息或多媒体内容' })
       return true
     }
     res.writeHead(200, {
@@ -90,6 +94,8 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       const result = await runCliPrompt({
         cli: body.cli,
         prompt,
+        mediaInputs,
+        mcpNodeId: body.nodeId,
         timeoutMs: body.timeoutMs ?? 300_000,
         abortSignal: abortController.signal,
         nodeId: body.nodeId,
@@ -108,6 +114,9 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         text: result.text,
         commandLabel: result.commandLabel,
         ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+        ...(result.mcpOutput !== undefined ? { mcpOutput: result.mcpOutput } : {}),
+        ...(result.mcpOutputType ? { mcpOutputType: result.mcpOutputType } : {}),
+        ...(result.mcpOutputSummary ? { mcpOutputSummary: result.mcpOutputSummary } : {}),
         ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         ...(result.toolCalls && result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
         ...(result.traceTimeline && result.traceTimeline.length > 0

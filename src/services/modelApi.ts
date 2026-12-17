@@ -183,6 +183,7 @@ export async function sendCliMessageStream(
       cwd?: string
     }
     prompt: string
+    mediaInputs?: string[]
     timeoutMs?: number
     nodeId?: string
   },
@@ -218,6 +219,9 @@ export async function sendCliMessageStream(
   text: string
   commandLabel: string
   sessionId?: string
+  mcpOutput?: string
+  mcpOutputType?: string
+  mcpOutputSummary?: string
   reasoning?: string
   toolCalls?: Array<{
     id: string
@@ -281,6 +285,9 @@ export async function sendCliMessageStream(
   }> = []
   let commandLabel = payload.cli.command || payload.cli.tool
   let detectedSessionId = ''
+  let mcpOutput: string | undefined
+  let mcpOutputType: string | undefined
+  let mcpOutputSummary: string | undefined
 
   while (true) {
     const { done, value } = await reader.read()
@@ -298,6 +305,9 @@ export async function sendCliMessageStream(
       const evt = JSON.parse(raw) as {
         type?: 'session' | 'delta' | 'trace' | 'done' | 'error'
         sessionId?: string
+        mcpOutput?: string
+        mcpOutputType?: string
+        mcpOutputSummary?: string
         text?: string
         reasoning?: string
         toolCalls?: typeof finalToolCalls
@@ -326,6 +336,9 @@ export async function sendCliMessageStream(
           detectedSessionId = evt.sessionId.trim()
           options?.onSessionId?.(detectedSessionId)
         }
+        if (typeof evt.mcpOutput === 'string') mcpOutput = evt.mcpOutput
+        if (typeof evt.mcpOutputType === 'string') mcpOutputType = evt.mcpOutputType
+        if (typeof evt.mcpOutputSummary === 'string') mcpOutputSummary = evt.mcpOutputSummary
         if (typeof evt.reasoning === 'string') finalReasoning = evt.reasoning
         if (Array.isArray(evt.toolCalls)) finalToolCalls = evt.toolCalls
         if (Array.isArray(evt.traceTimeline)) finalTraceTimeline = evt.traceTimeline
@@ -340,6 +353,9 @@ export async function sendCliMessageStream(
     text: finalText,
     commandLabel,
     ...(detectedSessionId ? { sessionId: detectedSessionId } : {}),
+    ...(mcpOutput !== undefined ? { mcpOutput } : {}),
+    ...(mcpOutputType ? { mcpOutputType } : {}),
+    ...(mcpOutputSummary ? { mcpOutputSummary } : {}),
     ...(finalReasoning ? { reasoning: finalReasoning } : {}),
     ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
     ...(finalTraceTimeline.length > 0 ? { traceTimeline: finalTraceTimeline } : {}),

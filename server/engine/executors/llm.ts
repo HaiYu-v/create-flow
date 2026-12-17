@@ -116,9 +116,12 @@ async function execTextToImage(ctx: ExecutorContext): Promise<AutoExecuteResult>
 
 async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, onStreamText } = ctx
-  const message = (resolvedInputs.message ?? Object.values(resolvedInputs)[0] ?? paramStr(step, 'message')).trim()
-  if (!message) {
-    throw new Error(`节点「${step.title}」缺少要发送的消息`)
+  const upstreamMedia = Object.values(resolvedInputs)
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean)
+  const manualMessage = paramStr(step, 'message').trim()
+  if (upstreamMedia.length === 0 && !manualMessage) {
+    throw new Error(`节点「${step.title}」缺少多媒体输入或发送消息`)
   }
   let cli: CliConfig | null = null
   const rawCliJson = paramStr(step, 'cliConfigJson') || paramStr(step, 'cliConfig')
@@ -155,12 +158,30 @@ async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   if (!cli.command.trim()) {
     throw new Error(`节点「${step.title}」未配置 CLI 命令`)
   }
-  const res = await runCliPrompt({ cli, prompt: message, onStreamText })
+  const res = await runCliPrompt({
+    cli,
+    prompt: manualMessage,
+    mediaInputs: upstreamMedia,
+    mcpNodeId: step.id,
+    nodeId: step.id,
+    onStreamText,
+  })
+  const finalOutput = res.mcpOutput !== undefined ? res.mcpOutput : ''
+  const outputs: Record<string, string> = {
+    OUT: finalOutput,
+    TEXT: finalOutput,
+  }
+  if (res.mcpOutputType && res.mcpOutputType !== 'MEDIA' && res.mcpOutputType !== 'TEXT' && finalOutput) {
+    outputs[res.mcpOutputType] = finalOutput
+  }
   return {
     handled: true,
-    outputs: { TEXT: res.text },
-    previewText: res.text,
-    logMessage: `CLI（${res.commandLabel}）返回 ${res.text.length} 字`,
+    outputs,
+    previewText: finalOutput || res.text,
+    logMessage:
+      res.mcpOutput !== undefined
+        ? `CLI（${res.commandLabel}）已通过 MCP 回传输出（${finalOutput.length} 字）`
+        : `CLI（${res.commandLabel}）已完成回复，但未通过 MCP 回传输出`,
   }
 }
 

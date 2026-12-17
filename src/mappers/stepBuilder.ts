@@ -101,9 +101,10 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     }
   }
   if (node.data.kind === 'cli-client') {
-    const resp = String(node.data.widgets?.lastResponse ?? '').trim()
-    if (resp && !out.TEXT) {
-      out.TEXT = resp
+    const mcpOut = String(node.data.widgets?.mcpOutput ?? '').trim()
+    if (mcpOut) {
+      if (!out.OUT) out.OUT = mcpOut
+      if (!out.TEXT) out.TEXT = mcpOut
     }
   }
   if (node.data.kind === 'image-input') {

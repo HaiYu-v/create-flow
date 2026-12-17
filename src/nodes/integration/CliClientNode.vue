@@ -2,9 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ChevronDown,
+  Copy,
   FolderOpen,
   History,
   Maximize2,
+  Paperclip,
+  Plug,
   Plus,
   RefreshCw,
   Send,
@@ -24,6 +27,7 @@ import {
   fetchCliSessionHistory,
   fetchCliSessions,
   sendCliMessageStream,
+  uploadMediaCacheFile,
   type CliModelInfo,
   type CliSessionInfo,
   type DetectedCli,
@@ -50,6 +54,14 @@ interface CliChatItem {
 interface QueuedPrompt {
   id: string
   text: string
+  mediaInputs?: string[]
+}
+
+interface DraftAttachment {
+  id: string
+  name: string
+  url: string
+  kind: string
 }
 
 const TOOL_OPTIONS: Array<{ tool: CliToolId; shortLabel: string; label: string; command: string }> = [
@@ -72,8 +84,10 @@ const toast = useToastStore()
 
 const configOpen = ref(false)
 const sessionPopoverOpen = ref(false)
+const mcpPopoverOpen = ref(false)
 const expandModalOpen = ref(false)
 const sending = ref(false)
+const uploadingMedia = ref(false)
 const loadingSessions = ref(false)
 const loadingHistory = ref(false)
 const loadingModels = ref(false)
@@ -83,6 +97,7 @@ const detectedClis = ref<DetectedCli[]>([])
 const localSessions = ref<CliSessionInfo[]>([])
 const localModels = ref<CliModelInfo[]>([])
 const queuedPrompts = ref<QueuedPrompt[]>([])
+const draftAttachments = ref<DraftAttachment[]>([])
 
 const streamingText = ref('')
 const streamingReasoning = ref('')
@@ -93,6 +108,7 @@ const historyListRef = ref<InstanceType<typeof AgentChatHistoryList> | null>(nul
 const modalHistoryListRef = ref<InstanceType<typeof AgentChatHistoryList> | null>(null)
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const modalComposerRef = ref<HTMLTextAreaElement | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 let abortCtrl: AbortController | null = null
 let sessionReqSeq = 0
@@ -252,6 +268,57 @@ const cwdShortName = computed(() => {
 
 const emptyTitle = computed(() => `与本机 ${currentToolMeta.value.shortLabel} 对话`)
 
+const mcpEndpointUrl = computed(() => `${settings.normalizedUrl.replace(/\/+$/, '')}/mcp`)
+
+const mcpOutputValue = computed(() => String(props.data.widgets.mcpOutput ?? '').trim())
+
+const mcpOutputMeta = computed<{ outputType?: string; summary?: string; at?: number }>(() => {
+  const raw = String(props.data.widgets.mcpOutputMeta ?? '').trim()
+  if (!raw) return {}
+  try {
+    return JSON.parse(raw) as { outputType?: string; summary?: string; at?: number }
+  } catch {
+    return {}
+  }
+})
+
+/** 读取所有连入本节点「多媒体输入」口的上游节点数据 */
+const upstreamMediaItems = computed<Array<{ id: string; label: string; value: string }>>(() => {
+  const incomingEdges = graph.edges.filter(
+    (e) => e.target === props.id && (!e.targetHandle || e.targetHandle === 'message'),
+  )
+  const items: Array<{ id: string; label: string; value: string }> = []
+  for (const edge of incomingEdges) {
+    const src = graph.nodes.find((n) => n.id === edge.source)
+    if (!src) continue
+    const outMap = src.data.outputs ?? {}
+    const handleKey = edge.sourceHandle?.trim() || ''
+    const val = String(
+      (handleKey && outMap[handleKey]) ||
+        outMap.OUT ||
+        outMap.IMAGE ||
+        outMap.VIDEO ||
+        outMap.AUDIO ||
+        outMap.TEXT ||
+        src.data.widgets?.file ||
+        src.data.widgets?.text ||
+        src.data.previewText ||
+        '',
+    ).trim()
+    if (!val) continue
+    items.push({
+      id: `${edge.id}`,
+      label: src.data.title || src.data.kind,
+      value: val,
+    })
+  }
+  return items
+})
+
+const canSubmit = computed(
+  () => Boolean(messageInput.value.trim()) || draftAttachments.value.length > 0,
+)
+
 function applySavedProvider(providerId: string) {
   const found = savedCliProviders.value.find((p) => p.id === providerId)
   if (!found?.cli) return
@@ -321,8 +388,6 @@ async function loadSessionHistory(sessionId: string) {
       at: m.at,
     }))
     saveMessagesToWidget()
-    const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant')
-    if (lastAssistant?.text) syncResponseToOutput(lastAssistant.text)
     await scrollToBottom(true)
   } catch {
     /* keep existing messages */
@@ -416,14 +481,118 @@ function saveMessagesToWidget() {
   graph.updateWidget(props.id, 'messagesJson', JSON.stringify(messages.value.slice(-60)))
 }
 
-function syncResponseToOutput(text: string) {
-  const clean = text.trim()
+function syncMcpOutputToNode(output: string, meta?: { outputType?: string; summary?: string }) {
+  const clean = output.trim()
+  graph.updateWidget(props.id, 'mcpOutput', clean)
   graph.updateWidget(props.id, 'lastResponse', clean)
+  if (meta) {
+    graph.updateWidget(
+      props.id,
+      'mcpOutputMeta',
+      JSON.stringify({
+        outputType: meta.outputType || 'MEDIA',
+        summary: meta.summary || '',
+        at: Date.now(),
+      }),
+    )
+  }
   const node = graph.nodes.find((n) => n.id === props.id)
   if (node) {
-    node.data.outputs = { ...(node.data.outputs ?? {}), TEXT: clean }
-    node.data.previewText = clean.slice(0, 200)
+    const nextOutputs: Record<string, string> = {
+      ...(node.data.outputs ?? {}),
+      OUT: clean,
+      TEXT: clean,
+    }
+    if (meta?.outputType && meta.outputType !== 'MEDIA' && meta.outputType !== 'TEXT' && clean) {
+      nextOutputs[meta.outputType] = clean
+    }
+    node.data.outputs = nextOutputs
+    node.data.previewText = (meta?.summary || clean).slice(0, 200)
   }
+}
+
+function clearMcpOutput() {
+  graph.updateWidget(props.id, 'mcpOutput', '')
+  graph.updateWidget(props.id, 'mcpOutputMeta', '')
+  graph.updateWidget(props.id, 'lastResponse', '')
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (node && node.data.outputs) {
+    const next = { ...node.data.outputs }
+    delete next.OUT
+    delete next.TEXT
+    node.data.outputs = next
+    node.data.previewText = ''
+  }
+  toast.push('info', '已清空 MCP 输出')
+}
+
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.push('success', `已复制${label}`)
+  } catch {
+    toast.push('error', '复制失败')
+  }
+}
+
+async function uploadMediaFiles(files: FileList | File[]) {
+  const list = Array.from(files)
+  if (list.length === 0) return
+  uploadingMedia.value = true
+  try {
+    for (const file of list) {
+      const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+      if (res.ok && res.url) {
+        draftAttachments.value.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: res.filename || file.name,
+          url: res.url,
+          kind: res.kind || 'file',
+        })
+      } else {
+        toast.push('error', '上传失败', res.error || file.name)
+      }
+    }
+  } finally {
+    uploadingMedia.value = false
+  }
+}
+
+function onFileInputChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  if (input.files && input.files.length > 0) {
+    void uploadMediaFiles(input.files)
+  }
+  input.value = ''
+}
+
+function onComposerPaste(e: ClipboardEvent) {
+  const files = e.clipboardData?.files
+  if (files && files.length > 0) {
+    e.preventDefault()
+    void uploadMediaFiles(files)
+  }
+}
+
+function removeDraftAttachment(id: string) {
+  draftAttachments.value = draftAttachments.value.filter((a) => a.id !== id)
+}
+
+function sendUpstreamMediaDirectly() {
+  if (upstreamMediaItems.value.length === 0) return
+  const mediaValues = upstreamMediaItems.value.map((i) => i.value)
+  const extraText = messageInput.value.trim()
+  if (sending.value) {
+    queuedPrompts.value.push({
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text: extraText,
+      mediaInputs: mediaValues,
+    })
+    messageInput.value = ''
+    toast.push('info', '已加入发送队列')
+    return
+  }
+  void sendPrompt(extraText, mediaValues)
 }
 
 async function scrollToBottom(force = false) {
@@ -445,23 +614,30 @@ function removeQueuedPrompt(id: string) {
 
 function handleSubmit() {
   const prompt = messageInput.value.trim()
-  if (!prompt) {
-    toast.push('info', '请输入要发送的消息')
+  const attached = draftAttachments.value.map((a) => a.url)
+  if (!prompt && attached.length === 0) {
+    toast.push('info', '请输入消息或添加多媒体附件')
     return
   }
   if (sending.value) {
-    queuedPrompts.value.push({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: prompt })
+    queuedPrompts.value.push({
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text: prompt,
+      ...(attached.length > 0 ? { mediaInputs: attached } : {}),
+    })
     messageInput.value = ''
+    draftAttachments.value = []
     void nextTick(() => {
       adjustComposerHeight(composerRef.value)
       adjustComposerHeight(modalComposerRef.value)
     })
     return
   }
-  void sendPrompt(prompt)
+  draftAttachments.value = []
+  void sendPrompt(prompt, attached)
 }
 
-async function sendPrompt(prompt: string) {
+async function sendPrompt(prompt: string, mediaInputs: string[] = []) {
   if (sending.value) return
   if (!cliConfig.command.trim() && cliConfig.tool === 'custom') {
     toast.push('info', '请先配置 CLI 命令')
@@ -472,10 +648,17 @@ async function sendPrompt(prompt: string) {
     cliConfig.sessionMode = 'new'
   }
 
+  const displayText = [
+    ...mediaInputs.map((m) => (m.length > 140 ? `${m.slice(0, 140)}…` : `[媒体] ${m}`)),
+    prompt,
+  ]
+    .filter(Boolean)
+    .join('\n')
+
   messages.value.push({
     id: `u-${Date.now()}`,
     role: 'user',
-    text: prompt,
+    text: displayText || '（多媒体输入）',
     at: Date.now(),
   })
   saveMessagesToWidget()
@@ -516,6 +699,7 @@ async function sendPrompt(prompt: string) {
       {
         cli: { ...cliConfig },
         prompt,
+        ...(mediaInputs.length > 0 ? { mediaInputs } : {}),
         nodeId: props.id,
       },
       {
@@ -558,7 +742,12 @@ async function sendPrompt(prompt: string) {
       at: Date.now(),
     })
     saveMessagesToWidget()
-    if (replyText) syncResponseToOutput(replyText)
+    if (res.mcpOutput !== undefined) {
+      syncMcpOutputToNode(res.mcpOutput, {
+        outputType: res.mcpOutputType,
+        summary: res.mcpOutputSummary,
+      })
+    }
     void refreshLocalSessions()
   } catch (err) {
     if (abortCtrl?.signal.aborted) {
@@ -572,7 +761,6 @@ async function sendPrompt(prompt: string) {
           at: Date.now(),
         })
         saveMessagesToWidget()
-        syncResponseToOutput(partial)
       }
       if (selfNode) selfNode.data.state = 'idle'
     } else {
@@ -603,7 +791,7 @@ async function sendPrompt(prompt: string) {
     if (!wasAborted && queuedPrompts.value.length > 0) {
       const nextItem = queuedPrompts.value.shift()
       if (nextItem) {
-        void sendPrompt(nextItem.text)
+        void sendPrompt(nextItem.text, nextItem.mediaInputs ?? [])
       }
     }
   }
@@ -662,25 +850,6 @@ watch(
       loadMessagesFromWidget()
       void scrollToBottom()
     }
-  },
-)
-
-watch(
-  () => props.data.outputs?.TEXT,
-  (val) => {
-    const clean = String(val ?? '').trim()
-    if (!clean || sending.value) return
-    const last = messages.value[messages.value.length - 1]
-    if (last?.role === 'assistant' && last.text === clean) return
-    messages.value.push({
-      id: `w-${Date.now()}`,
-      role: 'assistant',
-      text: clean,
-      cliLabel: cliConfig.command || cliConfig.tool,
-      at: Date.now(),
-    })
-    saveMessagesToWidget()
-    void scrollToBottom()
   },
 )
 
@@ -989,6 +1158,24 @@ onBeforeUnmount(() => {
           />
         </div>
 
+        <!-- 上游多媒体输入直发条 -->
+        <div
+          v-if="upstreamMediaItems.length > 0"
+          class="flex items-center justify-between gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[10.5px] text-sky-200"
+        >
+          <span class="min-w-0 flex-1 truncate">
+            已连入 {{ upstreamMediaItems.length }} 项上游多媒体输入
+          </span>
+          <a-button
+            size="small"
+            type="link"
+            class="h-5 px-1.5 text-[10.5px]"
+            @click="sendUpstreamMediaDirectly"
+          >
+            作为消息发送
+          </a-button>
+        </div>
+
         <!-- 排队发送队列 -->
         <div v-if="queuedPrompts.length > 0" class="flex flex-col gap-1">
           <div
@@ -997,7 +1184,9 @@ onBeforeUnmount(() => {
             class="flex items-center gap-1.5 rounded-lg bg-accent/10 px-2 py-1 text-[10.5px] text-ui-200"
           >
             <span class="shrink-0 rounded bg-accent/20 px-1 text-[9px] text-accent-hi">排队</span>
-            <span class="min-w-0 flex-1 truncate">{{ q.text }}</span>
+            <span class="min-w-0 flex-1 truncate">
+              {{ q.text || `[${q.mediaInputs?.length ?? 0} 项多媒体]` }}
+            </span>
             <button
               type="button"
               class="flex size-4 shrink-0 items-center justify-center rounded text-ui-400 hover:text-danger"
@@ -1008,7 +1197,34 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 底部：类 Codex / 反重力胶囊输入区（含模型快切与工作目录） -->
+        <!-- 待发送多媒体附件胶囊 -->
+        <div v-if="draftAttachments.length > 0" class="flex flex-wrap gap-1">
+          <span
+            v-for="att in draftAttachments"
+            :key="att.id"
+            class="inline-flex max-w-[160px] items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-200"
+          >
+            <span class="truncate">{{ att.name }}</span>
+            <button
+              type="button"
+              class="flex size-3.5 shrink-0 items-center justify-center rounded text-ui-400 hover:text-danger"
+              @click="removeDraftAttachment(att.id)"
+            >
+              <X :size="9.5" />
+            </button>
+          </span>
+        </div>
+
+        <input
+          ref="fileInputRef"
+          type="file"
+          multiple
+          class="hidden"
+          accept="image/*,video/*,audio/*,.pdf,.txt,.md,.json,.csv"
+          @change="onFileInputChange"
+        />
+
+        <!-- 底部：类 Codex / 反重力胶囊输入区（含附件、模型快切、MCP 输出状态） -->
         <div
           class="nodrag nopan flex shrink-0 flex-col gap-1 rounded-[16px] bg-ui-900/95 px-2.5 py-1.5 transition focus-within:ring-1 focus-within:ring-accent/45"
           @mousedown.stop
@@ -1021,12 +1237,29 @@ onBeforeUnmount(() => {
             :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送…`"
             @input="adjustComposerHeight(composerRef)"
             @keydown="onTextareaKeydown"
+            @paste="onComposerPaste"
             @wheel.stop
           />
 
           <div class="flex items-center justify-between gap-1.5">
-            <!-- 左侧：模型快切 + 工作目录 -->
+            <!-- 左侧：多媒体附件 + 模型快切 + 工作目录 + MCP 输出状态 -->
             <div class="flex min-w-0 items-center gap-1">
+              <a-tooltip title="添加图片/视频/音频">
+                <a-button
+                  size="small"
+                  type="text"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
+                  :loading="uploadingMedia"
+                  @click="fileInputRef?.click()"
+                >
+                  <template #icon>
+                    <span class="flex items-center justify-center">
+                      <Paperclip :size="11" />
+                    </span>
+                  </template>
+                </a-button>
+              </a-tooltip>
+
               <a-dropdown
                 v-if="cliConfig.tool !== 'custom'"
                 :trigger="['click']"
@@ -1034,7 +1267,7 @@ onBeforeUnmount(() => {
               >
                 <button
                   type="button"
-                  class="flex h-5 max-w-[140px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  class="flex h-5 max-w-[120px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                   :title="activeModelLabel"
                 >
                   <span class="flex shrink-0 items-center justify-center text-accent-hi">
@@ -1058,7 +1291,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="cwdShortName"
                 type="button"
-                class="flex h-5 max-w-[110px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
+                class="flex h-5 max-w-[84px] items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-1.5 text-[10px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200"
                 :title="cliConfig.cwd"
                 @click="configOpen = true"
               >
@@ -1067,6 +1300,89 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="truncate">{{ cwdShortName }}</span>
               </button>
+
+              <!-- MCP 输出状态查看与配置弹窗 -->
+              <a-popover
+                v-model:open="mcpPopoverOpen"
+                trigger="click"
+                placement="topLeft"
+                :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+              >
+                <template #content>
+                  <div class="nodrag nopan w-[300px] space-y-2" @mousedown.stop @wheel.stop>
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-medium text-ui-100">MCP 输出通道</span>
+                      <span
+                        class="rounded px-1.5 py-0.5 text-[9.5px]"
+                        :class="
+                          mcpOutputValue
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-ui-800 text-ui-400'
+                        "
+                      >
+                        {{ mcpOutputValue ? `已回传 · ${mcpOutputMeta.outputType || 'MEDIA'}` : '等待 CLI 回传' }}
+                      </span>
+                    </div>
+
+                    <div class="space-y-1 rounded-lg bg-ui-950/80 p-2 text-[10px]">
+                      <div class="flex items-center justify-between gap-2 text-ui-400">
+                        <span class="truncate font-mono">节点 ID: {{ id }}</span>
+                        <button
+                          type="button"
+                          class="flex shrink-0 items-center gap-0.5 text-accent-hi hover:underline"
+                          @click="copyText(id, '节点 ID')"
+                        >
+                          <Copy :size="10" />
+                          <span>复制</span>
+                        </button>
+                      </div>
+                      <div class="flex items-center justify-between gap-2 text-ui-400">
+                        <span class="truncate font-mono">{{ mcpEndpointUrl }}</span>
+                        <button
+                          type="button"
+                          class="flex shrink-0 items-center gap-0.5 text-accent-hi hover:underline"
+                          @click="copyText(mcpEndpointUrl, 'MCP 地址')"
+                        >
+                          <Copy :size="10" />
+                          <span>复制</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      v-if="mcpOutputValue"
+                      class="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-all rounded-lg bg-ui-950/90 p-2 font-mono text-[10.5px] text-ui-200"
+                    >
+                      {{ mcpOutputValue }}
+                    </div>
+
+                    <div v-if="mcpOutputValue" class="flex items-center justify-end gap-1.5">
+                      <a-button size="small" type="text" @click="copyText(mcpOutputValue, 'MCP 输出')">
+                        复制输出
+                      </a-button>
+                      <a-button size="small" danger type="text" @click="clearMcpOutput">
+                        清空输出
+                      </a-button>
+                    </div>
+                  </div>
+                </template>
+
+                <button
+                  type="button"
+                  class="flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10px] transition"
+                  :class="
+                    mcpOutputValue
+                      ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-[var(--overlay-faint)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  title="查看 MCP 回传输出"
+                >
+                  <span class="flex shrink-0 items-center justify-center">
+                    <Plug :size="10" />
+                  </span>
+                  <span>{{ mcpOutputValue ? 'MCP已输出' : 'MCP' }}</span>
+                </button>
+              </a-popover>
             </div>
 
             <!-- 右侧：发送 / 停止按钮 -->
@@ -1083,7 +1399,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="flex size-[24px] items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
-                :disabled="!messageInput.trim()"
+                :disabled="!canSubmit"
                 :title="isRunning ? '加入发送队列' : '发送'"
                 @click="handleSubmit"
               >
@@ -1172,6 +1488,22 @@ onBeforeUnmount(() => {
 
           <!-- 大窗底部：胶囊输入区 -->
           <div class="flex shrink-0 flex-col gap-1.5 rounded-[18px] bg-ui-900/95 px-3.5 py-2.5 transition focus-within:ring-1 focus-within:ring-accent/45">
+            <div v-if="draftAttachments.length > 0" class="flex flex-wrap gap-1.5">
+              <span
+                v-for="att in draftAttachments"
+                :key="att.id"
+                class="inline-flex max-w-[220px] items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 text-[11px] text-ui-200"
+              >
+                <span class="truncate">{{ att.name }}</span>
+                <button
+                  type="button"
+                  class="flex size-4 shrink-0 items-center justify-center rounded text-ui-400 hover:text-danger"
+                  @click="removeDraftAttachment(att.id)"
+                >
+                  <X :size="10" />
+                </button>
+              </span>
+            </div>
             <textarea
               ref="modalComposerRef"
               v-model="messageInput"
@@ -1180,14 +1512,36 @@ onBeforeUnmount(() => {
               :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送，Shift+Enter 换行…`"
               @input="adjustComposerHeight(modalComposerRef)"
               @keydown="onTextareaKeydown"
+              @paste="onComposerPaste"
             />
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 text-[11px] text-ui-400">
+                <a-button
+                  size="small"
+                  type="text"
+                  class="flex h-6 w-6 items-center justify-center p-0 text-ui-400 hover:text-ui-100"
+                  :loading="uploadingMedia"
+                  title="添加多媒体附件"
+                  @click="fileInputRef?.click()"
+                >
+                  <template #icon>
+                    <span class="flex items-center justify-center">
+                      <Paperclip :size="13" />
+                    </span>
+                  </template>
+                </a-button>
                 <span class="inline-flex items-center gap-1 rounded-md bg-[var(--overlay-faint)] px-2 py-0.5 text-ui-300">
                   <Sparkles :size="11" class="text-accent-hi" />
                   {{ activeModelLabel }}
                 </span>
-                <span v-if="cliConfig.cwd?.trim()" class="inline-flex items-center gap-1 truncate max-w-[360px]">
+                <span
+                  class="inline-flex items-center gap-1 rounded-md px-2 py-0.5"
+                  :class="mcpOutputValue ? 'bg-emerald-500/15 text-emerald-300' : 'bg-[var(--overlay-faint)] text-ui-400'"
+                >
+                  <Plug :size="11" />
+                  {{ mcpOutputValue ? 'MCP已回传输出' : 'MCP等待回传' }}
+                </span>
+                <span v-if="cliConfig.cwd?.trim()" class="inline-flex items-center gap-1 truncate max-w-[260px]">
                   <FolderOpen :size="11" />
                   {{ cliConfig.cwd }}
                 </span>
@@ -1205,7 +1559,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="flex size-[30px] items-center justify-center rounded-full bg-accent text-white transition hover:bg-accent-hi disabled:opacity-40"
-                  :disabled="!messageInput.trim()"
+                  :disabled="!canSubmit"
                   :title="isRunning ? '加入发送队列' : '发送'"
                   @click="handleSubmit"
                 >

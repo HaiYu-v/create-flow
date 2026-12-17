@@ -5,6 +5,7 @@ import type { ExecutionPlan, PlanLink, PlanStep } from '../../src/types/plan'
 import { PUBLISH_PLATFORMS } from '../../src/data/publishPlatforms'
 import type { Database, ProjectRecord, ProjectsPayload } from '../storage/db'
 import type { WorkflowEngine } from '../engine/engine'
+import { recordCliMcpOutput } from './cliOutputBus'
 
 export interface WorkspaceEvent {
   type: 'workspace_updated' | 'run_started' | 'media-updated' | 'node_prompts_updated'
@@ -687,6 +688,45 @@ export function createCreateFlowMcpServer(
       },
     },
     async ({ runId, stepId, error }) => jsonText(engine.failStep(runId, stepId, error)),
+  )
+
+  server.registerTool(
+    'cli_submit_output',
+    {
+      title: '回传 Cli端 节点输出',
+      description:
+        '供本地 CLI（Codex / DSH / Antigravity 等）将最终输出结果（文本、JSON、或生成的图片/视频/音频文件路径或 URL）直接回传到 CreateFlow 画布上指定的 Cli端 节点输出口，并推送给下游节点。',
+      inputSchema: {
+        nodeId: z.string().describe('目标 Cli端 节点的 ID'),
+        output: z.string().describe('要输出给下游节点的内容（文本、JSON、或本地媒体文件路径/URL）'),
+        outputType: z
+          .enum(['MEDIA', 'TEXT', 'IMAGE', 'VIDEO', 'AUDIO'])
+          .optional()
+          .describe('输出类型，默认为 MEDIA'),
+        summary: z.string().optional().describe('可选的一句话输出摘要'),
+      },
+    },
+    async ({ nodeId, output, outputType, summary }) => {
+      if (!nodeId.trim()) {
+        return jsonText({ ok: false, error: 'nodeId 不能为空' })
+      }
+      if (!output.trim()) {
+        return jsonText({ ok: false, error: 'output 不能为空' })
+      }
+      const rec = recordCliMcpOutput({
+        nodeId,
+        output,
+        outputType: outputType ?? 'MEDIA',
+        summary,
+      })
+      return jsonText({
+        ok: true,
+        nodeId: rec.nodeId,
+        outputType: rec.outputType,
+        bytes: rec.output.length,
+        at: rec.at,
+      })
+    },
   )
 
   return server

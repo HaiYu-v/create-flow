@@ -8,8 +8,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../../src/types/model'
 import type { ChatTraceEntry } from '../agent/types'
-import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import { resolveCachedMediaLocalPath, resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 import { resolveEnvCredentials } from '../storage/credentials'
+import { getCliMcpOutput, type CliMcpOutputType } from '../mcp/cliOutputBus'
 
 export interface DetectedCli {
   tool: CliToolId
@@ -1219,9 +1220,60 @@ function parseCliTraceLine(
   return true
 }
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp)$/i
+const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|mp4|mov|webm|mkv|avi|mp3|wav|m4a|ogg|flac|aac|pdf)$/i
+
+function resolveCreateFlowMcpUrl(): string {
+  const host = process.env.CREATEFLOW_HOST || '127.0.0.1'
+  const port = Number(process.env.CREATEFLOW_PORT || 8188)
+  return `http://${host}:${port}/mcp`
+}
+
+function prepareMediaInputsForCli(mediaInputs?: string[]): {
+  imageFiles: string[]
+  mediaPromptBlock: string
+} {
+  if (!mediaInputs || mediaInputs.length === 0) {
+    return { imageFiles: [], mediaPromptBlock: '' }
+  }
+  const imageFiles: string[] = []
+  const lines: string[] = []
+  for (const rawItem of mediaInputs) {
+    const item = String(rawItem ?? '').trim()
+    if (!item) continue
+    const cachedLocal = resolveCachedMediaLocalPath(item)
+    if (cachedLocal && existsSync(cachedLocal)) {
+      if (IMAGE_EXT_RE.test(cachedLocal) && !imageFiles.includes(cachedLocal)) {
+        imageFiles.push(cachedLocal)
+      }
+      lines.push(`- [本地媒体文件] ${cachedLocal}`)
+      continue
+    }
+    if (existsSync(item)) {
+      if (IMAGE_EXT_RE.test(item) && !imageFiles.includes(item)) {
+        imageFiles.push(item)
+      }
+      lines.push(`- [本地文件] ${item}`)
+      continue
+    }
+    if (/^https?:\/\//i.test(item) && MEDIA_EXT_RE.test(item.split('?')[0])) {
+      lines.push(`- [媒体链接] ${item}`)
+      continue
+    }
+    lines.push(item)
+  }
+  if (lines.length === 0) return { imageFiles, mediaPromptBlock: '' }
+  return {
+    imageFiles,
+    mediaPromptBlock: `[输入多媒体内容]\n${lines.join('\n')}`,
+  }
+}
+
 export async function runCliPrompt(options: {
   cli: CliConfig
   prompt: string
+  mediaInputs?: string[]
+  mcpNodeId?: string
   onStreamText?: (fullText: string) => void
   onTraceUpdate?: (trace: CliStreamTrace) => void
   onSessionId?: (sessionId: string) => void
@@ -1232,12 +1284,31 @@ export async function runCliPrompt(options: {
   text: string
   commandLabel: string
   sessionId?: string
+  mcpOutput?: string
+  mcpOutputType?: CliMcpOutputType
+  mcpOutputSummary?: string
   reasoning?: string
   toolCalls?: CliToolCallTrace[]
   traceTimeline?: ChatTraceEntry[]
 }> {
-  const { cli, prompt, onStreamText, onTraceUpdate, onSessionId, timeoutMs = 300_000, nodeId } = options
+  const {
+    cli,
+    prompt,
+    mediaInputs,
+    mcpNodeId,
+    onStreamText,
+    onTraceUpdate,
+    onSessionId,
+    timeoutMs = 300_000,
+    nodeId,
+  } = options
   const runStartedAt = Date.now()
+  const { imageFiles, mediaPromptBlock } = prepareMediaInputsForCli(mediaInputs)
+  const effectiveMcpNodeId = String(mcpNodeId ?? '').trim()
+  const mcpHint = effectiveMcpNodeId
+    ? `\n\n[CreateFlow MCP 输出回传]\n当前画布 Cli端 节点 ID: "${effectiveMcpNodeId}"\n若本轮需要把最终结果输出给下游节点（文本、JSON 或生成的图片/视频/音频文件路径），请调用 CreateFlow MCP 工具 \`cli_submit_output\`（参数：nodeId="${effectiveMcpNodeId}", output="...", outputType="MEDIA|TEXT|IMAGE|VIDEO|AUDIO"）将输出传回。`
+    : ''
+  const composedPrompt = [mediaPromptBlock, prompt.trim()].filter(Boolean).join('\n\n') + mcpHint
   const nodeKey = String(nodeId ?? '').trim()
   const localCtrl = nodeKey ? new AbortController() : null
   const onExternalAbort = () => localCtrl?.abort()
@@ -1295,7 +1366,7 @@ export async function runCliPrompt(options: {
       args.push('--conversation', cli.sessionId.trim())
     }
     args.push(...extra)
-    args.push(`-p=${prompt}`)
+    args.push(`-p=${composedPrompt}`)
     pipeStdin = false
   } else if (cli.tool === 'codex') {
     const hasSandboxOverride = extra.some(
@@ -1309,16 +1380,56 @@ export async function runCliPrompt(options: {
       (a) => a === '-m' || a === '--model' || a.startsWith('--model='),
     )
     const hasJsonOverride = extra.some((a) => a === '--json')
+    const hasCreateFlowMcpOverride = extra.some((a) => a.includes('mcp_servers.createflow'))
     const sandboxArgs = hasSandboxOverride ? [] : ['--dangerously-bypass-approvals-and-sandbox']
     const modelArgs = chosenModel && !hasModelOverride ? ['-m', chosenModel] : []
     const jsonArgs = hasJsonOverride ? [] : ['--json']
+    const mcpArgs =
+      effectiveMcpNodeId && !hasCreateFlowMcpOverride
+        ? ['-c', `mcp_servers.createflow.url=${JSON.stringify(resolveCreateFlowMcpUrl())}`]
+        : []
+    const imageArgs = imageFiles.flatMap((img) => ['-i', img])
     structuredJsonMode = true
     if (cli.sessionMode === 'specific' && cli.sessionId.trim()) {
-      args = ['exec', 'resume', '--skip-git-repo-check', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, cli.sessionId.trim(), '-']
+      args = [
+        'exec',
+        'resume',
+        '--skip-git-repo-check',
+        ...jsonArgs,
+        ...mcpArgs,
+        ...imageArgs,
+        ...sandboxArgs,
+        ...modelArgs,
+        ...extra,
+        cli.sessionId.trim(),
+        '-',
+      ]
     } else if (cli.sessionMode === 'continue') {
-      args = ['exec', 'resume', '--skip-git-repo-check', '--last', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, '-']
+      args = [
+        'exec',
+        'resume',
+        '--skip-git-repo-check',
+        '--last',
+        ...jsonArgs,
+        ...mcpArgs,
+        ...imageArgs,
+        ...sandboxArgs,
+        ...modelArgs,
+        ...extra,
+        '-',
+      ]
     } else {
-      args = ['exec', '--skip-git-repo-check', ...jsonArgs, ...sandboxArgs, ...modelArgs, ...extra, '-']
+      args = [
+        'exec',
+        '--skip-git-repo-check',
+        ...jsonArgs,
+        ...mcpArgs,
+        ...imageArgs,
+        ...sandboxArgs,
+        ...modelArgs,
+        ...extra,
+        '-',
+      ]
     }
     pipeStdin = true
   } else if (cli.tool === 'dsh') {
@@ -1369,7 +1480,7 @@ export async function runCliPrompt(options: {
     args = extra.map((arg) => {
       if (arg.includes('{prompt}')) {
         usedPromptPlaceholder = true
-        return arg.replaceAll('{prompt}', prompt)
+        return arg.replaceAll('{prompt}', composedPrompt)
       }
       if (arg.includes('{session}')) {
         return arg.replaceAll('{session}', cli.sessionId.trim())
@@ -1797,6 +1908,8 @@ export async function runCliPrompt(options: {
           runCliPrompt({
             cli: { ...cli, sessionMode: 'new', sessionId: '' },
             prompt,
+            mediaInputs,
+            mcpNodeId,
             onStreamText,
             onTraceUpdate,
             onSessionId,
@@ -1836,12 +1949,21 @@ export async function runCliPrompt(options: {
       emitTrace(true)
       onStreamText?.(finalText)
 
+      const mcpRec = effectiveMcpNodeId ? getCliMcpOutput(effectiveMcpNodeId, runStartedAt - 1000) : null
+
       const resolveWithSession = (sid: string) => {
         if (sid) notifySessionId(sid)
         resolve({
           text: finalText,
           commandLabel: command,
           ...(sid ? { sessionId: sid } : {}),
+          ...(mcpRec
+            ? {
+                mcpOutput: mcpRec.output,
+                mcpOutputType: mcpRec.outputType,
+                ...(mcpRec.summary ? { mcpOutputSummary: mcpRec.summary } : {}),
+              }
+            : {}),
           ...(finalTrace.reasoning ? { reasoning: finalTrace.reasoning } : {}),
           ...(finalTrace.toolCalls.length > 0 ? { toolCalls: finalTrace.toolCalls } : {}),
           ...(finalTrace.traceTimeline.length > 0 ? { traceTimeline: finalTrace.traceTimeline } : {}),
@@ -1956,7 +2078,7 @@ export async function runCliPrompt(options: {
     })
 
     if (pipeStdin) {
-      child.stdin.write(prompt)
+      child.stdin.write(composedPrompt)
       child.stdin.end()
     } else {
       child.stdin.end()
