@@ -254,7 +254,7 @@ export const MEDIA_NODE_DEFS = {
     category: 'generate',
     icon: Music,
     description:
-      '输入音效代码或连接智能体，离线合成拟音、转场、配乐和自定义波形，生成 WAV。',
+      '输入音效代码或连接智能体，离线合成基础波形或自定义采样，生成 WAV。',
     width: 336,
     inputs: [{ id: 'code', label: '音效代码', type: 'TEXT', optional: true }],
     outputs: [
@@ -264,7 +264,6 @@ export const MEDIA_NODE_DEFS = {
     widgets: [
       { key: 'code', label: '音效代码', kind: 'textarea', rows: 4, default: '' },
       { key: 'latestAudio', label: '最近生成的声音', kind: 'text', default: '' },
-      { key: 'defaultBgmSec', label: '默认 BGM 时长(秒)', kind: 'number', default: 30, min: 5, max: 120, step: 5 },
       { key: 'note', label: '风格偏好', kind: 'textarea', rows: 2, default: '' },
     ],
   },

@@ -816,7 +816,6 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             workflowName: String(host.ctx.step.params?.__workflowName || '默认工作流'),
             componentName: target.name,
             componentId: target.nodeId,
-            defaultBgmSec: target.defaultBgmSec,
           })
           host.emitWidgetSync(target.nodeId, 'latestAudio', result.mediaUrl)
           host.updateLastLog(`[音效生成] 已生成 ${result.durationSec} 秒 · ${result.relativePath}`)

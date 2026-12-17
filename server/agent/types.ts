@@ -407,7 +407,6 @@ export interface AgentToolRecord {
   clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
-  defaultBgmSec?: number
   webSearchConfig?: {
     baseUrl?: string
     apiKeyEnv?: string
@@ -767,7 +766,6 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     usageNote?: string
-    defaultBgmSec: number
     note: string
   }>
   readonly subtitleAsrTools: Array<{

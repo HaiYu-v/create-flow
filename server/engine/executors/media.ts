@@ -623,14 +623,12 @@ async function execFfmpegSkill(ctx: ExecutorContext): Promise<AutoExecuteResult>
 }
 
 async function execSfxSkill(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const defaultBgmSec = Math.min(120, Math.max(5, Number(ctx.step.params?.defaultBgmSec) || 30))
   const code = String(ctx.resolvedInputs.code || paramStr(ctx.step, 'code') || '').trim()
   if (code) {
     const result = await generateAudio({code}, {
       workflowName: String(ctx.step.params?.__workflowName || '默认工作流'),
       componentName: ctx.step.title || '音效生成',
       componentId: ctx.step.id,
-      defaultBgmSec,
     })
     return {
       handled: true,
@@ -641,7 +639,7 @@ async function execSfxSkill(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       logMessage: `已保存音效 · ${result.relativePath}`,
     }
   }
-  const summary = `音效生成工具已就绪（默认 BGM ${defaultBgmSec}s，零联网/零 Shell），请连入智能体工具端口使用`
+  const summary = '请输入音效代码或连接智能体工具端口'
   return {
     handled: true,
     outputs: { TEXT: summary },

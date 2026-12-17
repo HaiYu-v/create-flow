@@ -1,8 +1,6 @@
 import ts from 'typescript'
-import { foleyPresets, presetNames, type Cue, type Preset } from '../../src/utils/foleySynth'
-import { BGM_STYLES, SFX_PRESETS } from './audioSynthRunner'
 
-export interface Extra {
+export interface Wave {
   kind: string
   start: number
   duration: number
@@ -10,10 +8,6 @@ export interface Extra {
   pan: number
   frequency: number
   decay: number
-  style: string
-  bpm?: number
-  fadeInSec?: number
-  fadeOutSec?: number
   sample?: (time: number) => number
 }
 
@@ -26,13 +20,12 @@ const math = new Map<string,(...args:number[])=>number>([
 const S=ts.SyntaxKind
 
 // Read syntax only. No transpiled user code, globals or host objects are executed.
-export function parseAudio(code:string, fps:number, seed:number, bgmDuration:number) {
+export function parseAudio(code:string, fps:number, seed:number) {
   if(!code.trim() || code.length>16000) throw Error('请提供 1～16000 字符的音效代码')
   const file=ts.createSourceFile('audio.ts',code,ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
   const errors=(file as ts.SourceFile & {parseDiagnostics:ts.Diagnostic[]}).parseDiagnostics
   if(errors.length) throw Error(ts.flattenDiagnosticMessageText(errors[0].messageText,' '))
-  const events:Cue[]=[]
-  const extras:Extra[]=[]
+  const wavesOut:Wave[]=[]
   const vars=new Map<string,number>()
   let steps=0, work=0, sampleBudget=0, exprSize=0
   function fail(n:ts.Node, message:string):never {
@@ -93,52 +86,41 @@ export function parseAudio(code:string, fps:number, seed:number, bgmDuration:num
   function sound(n:ts.CallExpression){
     if(!ts.isIdentifier(n.expression))fail(n,'请直接调用音效函数')
     const kind=n.expression.text
-    const preset=presetNames.includes(kind as Preset)
-    const sfx=SFX_PRESETS.some(v=>v===kind)
-    const bgm=kind==='bgm'
-    if(!preset&&!sfx&&!bgm&&!waves.includes(kind))fail(n,'未知音效 '+kind)
+    if(!waves.includes(kind))fail(n,'不支持 '+kind+'，请使用基础波形或 sample() 自定义采样')
     const obj=n.arguments[0]
     if(!obj||!ts.isObjectLiteralExpression(obj)||n.arguments.length!==(kind==='sample'?2:1))fail(n,'请传入音效参数对象')
     const opts=new Map<string,number>()
     const allowed=['start','frame','volume','pan','duration']
-    if(kind==='bell'||['sine','triangle','square','note'].includes(kind))allowed.push('frequency')
-    if(kind==='bell'||waves.includes(kind))allowed.push('decay')
-    if(bgm)allowed.push('bpm','fadeInSec','fadeOutSec')
-    let style='ambient'
+    if(['sine','triangle','square','note'].includes(kind))allowed.push('frequency')
+    allowed.push('decay')
     for(const p of obj.properties){
       if(!ts.isPropertyAssignment(p)&&!ts.isShorthandPropertyAssignment(p))fail(p,'仅支持普通属性')
       if(!ts.isIdentifier(p.name)&&!ts.isStringLiteral(p.name))fail(p,'请使用固定属性名')
       const key=p.name.text
       const val=ts.isPropertyAssignment(p)?p.initializer:p.name
-      if(key==='style'&&bgm&&ts.isStringLiteral(val)&&BGM_STYLES.some(v=>v===val.text)){style=val.text;continue}
       if(!allowed.includes(key))fail(p,'不支持的参数 '+key)
       opts.set(key,number(val))
     }
     const frame=opts.get('frame')
     if(frame!==undefined&&(!Number.isInteger(frame)||opts.has('start')))fail(n,'frame 应为整数且不能和 start 同时使用')
     const start=frame===undefined?opts.get('start')??0:frame/fps
-    const duration=opts.get('duration')??(preset?foleyPresets[kind as Preset][1]:bgm?bgmDuration:sfx ? .65 : 1)
+    const duration=opts.get('duration')??1
     const volume=opts.get('volume')??1, pan=opts.get('pan')??0
-    const frequency=opts.get('frequency')??(kind==='bell'?534:440),decay=opts.get('decay')??(kind==='bell' ? .44 : 0)
-    if(kind==='bell'&&(decay>1||decay<=0))fail(n,'牛铃衰减时间需大于 0 且不超过 1 秒')
-    if(start<0||start>=120||duration<(bgm ? 5 : sfx ? .1 : .05)||duration>(sfx?4:120))fail(n,'起点或时长超限，转场 0.1～4 秒，配乐 5～120 秒，其他 0.05～120 秒')
+    const frequency=opts.get('frequency')??440,decay=opts.get('decay')??0
+    if(start<0||start>=120||duration<.05||duration>120)fail(n,'起点或时长超限，时长应为 0.05～120 秒')
     if(volume<0||volume>1||Math.abs(pan)>1||frequency<10||frequency>11000||decay<0||decay>120)fail(n,'音量、声像、频率或衰减值超限')
     work+=duration
-    if(work>480||events.length+extras.length>=512)fail(n,'最多 512 个声音，累计时长不超过 480 秒')
-    if(preset){
-      events.push({preset:kind as Preset,time:start,durationSec:duration,volume,pan,frequency,decay})
-      return
-    }
-    const extra:Extra={kind,start,duration,volume,pan,frequency,decay,style,bpm:opts.get('bpm'),fadeInSec:opts.get('fadeInSec'),fadeOutSec:opts.get('fadeOutSec')}
+    if(work>480||wavesOut.length>=512)fail(n,'最多 512 个声音，累计时长不超过 480 秒')
+    const wave:Wave={kind,start,duration,volume,pan,frequency,decay}
     if(kind==='sample'){
       const fn=n.arguments[1]
       if(!ts.isArrowFunction(fn)||fn.parameters.length!==1||!ts.isIdentifier(fn.parameters[0].name)||ts.isBlock(fn.body))fail(fn,'请使用 t => 数值表达式')
       exprSize=0
-      extra.sample=expr(fn.body,fn.parameters[0].name.text)
+      wave.sample=expr(fn.body,fn.parameters[0].name.text)
       sampleBudget+=exprSize*duration*24000
       if(sampleBudget>32000000)fail(n,'自定义波形计算量过大')
     }
-    extras.push(extra)
+    wavesOut.push(wave)
   }
   function declare(list:ts.VariableDeclarationList){
     if(list.declarations.length!==1)fail(list,'每条语句只声明一个数值')
@@ -170,6 +152,6 @@ export function parseAudio(code:string, fps:number, seed:number, bgmDuration:num
     saved.forEach((v,k)=>vars.set(k,v))
   }
   file.statements.forEach(n=>run(n))
-  if(!events.length&&!extras.length)throw Error('代码没有生成声音')
-  return {events,extras}
+  if(!wavesOut.length)throw Error('代码没有生成声音')
+  return wavesOut
 }

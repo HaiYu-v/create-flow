@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { renderFoley, foleyPresets, presetNames } from '../../src/utils/foleySynth'
 import { resolveStructuredMaterialPath, registerExistingMediaFile } from '../storage/mediaCache'
-import { BGM_STYLES, SFX_PRESETS, renderBgmWavBuffer, renderSfxWavBuffer } from './audioSynthRunner'
-import { parseAudio, type Extra } from './audioScript'
+import { parseAudio, type Wave } from './audioScript'
 
 export const audioSchema=z.object({
   code:z.string().trim().min(1).max(16000).describe('音效脚本，时间单位为秒'),
@@ -19,63 +17,67 @@ export const audioSchema=z.object({
 }).strict()
 export const audioHelp=[
   '用受限 TypeScript 音效脚本离线生成立体声 WAV，自动保存并返回 mediaUrl。只需 code，最多 120 秒、512 个声音。',
-  '示例 wind({duration:5}); for(let i=0;i<3;i++) bell({start:i*1.5,frequency:534,pan:random(-1,1)});',
   '允许数值变量、算术、for(let i=0;i<N;i++)、random(min,max)。声音函数接受对象 {start 或 frame,duration,volume:0~1,pan:-1~1}，默认 30fps。',
-  presetNames.map(k=>k+'('+foleyPresets[k][0]+')').join('、'),
-  '合成 sine/triangle/square/note/noise，音调和 bell 可设 frequency(Hz)、decay(秒)。自定义 sample({duration:1},t=>sin(2*PI*440*t)*exp(-4*t))。',
-  '转场 '+SFX_PRESETS.join('/')+'，最长4秒。配乐 bgm({style:"lofi",duration:15,bpm:90})，5~120 秒，风格 '+BGM_STYLES.join('/')+'。',
+  '仅支持 sine、triangle、square、note、noise、sample。音调可设 frequency(Hz)，decay 为衰减时间（秒）。用 sample({duration:1},t=>sin(2*PI*440*t)*exp(-4*t)) 自定义采样。没有拟音、转场或配乐预设。',
 ].join('\n')
 
-function mixExtra(out:Float64Array, e:Extra, seed:number) {
+function mixWave(out:Float64Array, e:Wave, seed:number) {
   const sr=24000, first=Math.round(e.start*sr)
   const frames=Math.min(out.length/2-first,Math.round(e.duration*sr))
   if(frames<=0)throw Error('声音起点超出成品时长')
   const left=e.volume*Math.sqrt(1-e.pan),right=e.volume*Math.sqrt(1+e.pan)
-  const data=e.kind==='bgm'
-    ? renderBgmWavBuffer({style:e.style,bpm:e.bpm,durationSec:e.duration,fadeInSec:e.fadeInSec,fadeOutSec:e.fadeOutSec}).wav
-    : SFX_PRESETS.some(k=>k===e.kind)?renderSfxWavBuffer({preset:e.kind,durationSec:e.duration}).wav:null
   for(let i=0;i<frames;i++){
     const t=i/sr, phase=2*Math.PI*t*e.frequency
-    let l:number,r:number
-    if(data){
-      const pos=44+4*Math.min(Math.floor(t*44100),(data.length-44)/4-1)
-      l=data.readInt16LE(pos)/32768
-      r=data.readInt16LE(pos+2)/32768
-    }else{
-      let v=Math.sin(phase)
-      if(e.sample)v=e.sample(t)
-      if(e.kind==='square')v=Math.sign(v)
-      if(e.kind==='triangle')v=Math.asin(v)*2/Math.PI
-      if(e.kind==='noise'){
-        seed=(Math.imul(seed,1664525)+1013904223)>>>0
-        v=seed/2147483648-1
-      }
-      if(!Number.isFinite(v))throw Error('自定义采样返回非有限数值')
-      const decay=e.decay||(e.kind==='note' ? .32 : 0)
-      l=r=Math.max(-1,Math.min(1,v))*.18*(decay?Math.exp(-t/decay):1)
+    let v=Math.sin(phase)
+    if(e.sample)v=e.sample(t)
+    if(e.kind==='square')v=Math.sign(v)
+    if(e.kind==='triangle')v=Math.asin(v)*2/Math.PI
+    if(e.kind==='noise'){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0
+      v=seed/2147483648-1
     }
+    if(!Number.isFinite(v))throw Error('自定义采样返回非有限数值')
+    const decay=e.decay||(e.kind==='note' ? .32 : 0)
+    const value=Math.max(-1,Math.min(1,v))*.18*(decay?Math.exp(-t/decay):1)
     const envelope=Math.min(1,i/72,(frames-i-1)/180)
-    out[2*(first+i)]+=l*left*envelope
-    out[2*(first+i)+1]+=r*right*envelope
+    out[2*(first+i)]+=value*left*envelope
+    out[2*(first+i)+1]+=value*right*envelope
   }
 }
 
-export function renderAudio(input:z.input<typeof audioSchema>,defaultBgmSec=30) {
+export function renderAudio(input:z.input<typeof audioSchema>) {
   const opts=audioSchema.parse(input)
   const seed=opts.seed??5193
-  const {events,extras}=parseAudio(opts.code,opts.fps??30,seed,defaultBgmSec)
-  const durationSec=opts.duration??Math.min(120,Math.max(
-    ...events.map(e=>e.time!+e.durationSec!),...extras.map(e=>e.start+e.duration)))
-  const result=renderFoley({events,durationSec,volume:opts.volume,seed},extras.length?out=>{
-    extras.forEach((e,i)=>mixExtra(out,e,seed+i))
-  }:undefined)
-  return {...result,eventCount:events.length+extras.length}
+  const waves=parseAudio(opts.code,opts.fps??30,seed)
+  const duration=opts.duration??Math.min(120,Math.max(...waves.map(e=>e.start+e.duration)))
+  const sr=24000, len=Math.round(duration*sr), master=opts.volume??.85
+  const stereo=new Float64Array(len*2)
+  waves.forEach((e,i)=>mixWave(stereo,e,seed+i))
+  const wet=stereo.slice()
+  for(const [delay,g] of [[.033,.089],[.069,.06],[.102,.05],[.167,.037],[.302,.022]]){
+    const n=2*Math.round(delay*sr)
+    for(let i=n;i<wet.length;i++)wet[i]+=g*stereo[(i-n)^1]
+  }
+  // Keep relative event levels and master gain. Attenuate only when necessary.
+  const peak=wet.reduce((a,v)=>Math.max(a,Math.abs(v)),0)
+  const level=master*Math.min(1.6,.95/Math.max(peak,.001))
+  const wav=new ArrayBuffer(44+wet.length*2)
+  const data=new DataView(wav)
+  function tag(at:number,s:string){for(let i=0;i<s.length;i++)data.setUint8(at+i,s.charCodeAt(i))}
+  tag(0,'RIFF');tag(8,'WAVEfmt ');tag(36,'data')
+  for(const [i,v] of [[4,wav.byteLength-8],[16,16],[24,sr],[28,sr*4],[40,wet.length*2]])data.setUint32(i,v,true)
+  for(const [i,v] of [[20,1],[22,2],[32,4],[34,16]])data.setUint16(i,v,true)
+  wet.forEach((value,i)=>{
+    const fade=Math.min(1,(len-1-Math.floor(i/2))/(sr*Math.min(.04,duration/5)))
+    data.setInt16(44+i*2,Math.round(32767*value*level*fade),true)
+  })
+  return {wav,durationSec:len/sr,sampleRate:sr,channels:2,eventCount:waves.length}
 }
 
 export async function generateAudio(input:z.input<typeof audioSchema>,owner:{
-  workflowName:string;componentName:string;componentId:string;defaultBgmSec:number
+  workflowName:string;componentName:string;componentId:string
 }){
-  const {wav,...info}=renderAudio(input,owner.defaultBgmSec)
+  const {wav,...info}=renderAudio(input)
   const name=input.filename?.trim().replace(/\.wav$/i,'')||'音效'
   const path=resolveStructuredMaterialPath({...owner,dataFlow:input.dataFlow,timestamp:input.batchTimestamp,
     filename:name+'-'+randomUUID().slice(0,8)+'.wav'})

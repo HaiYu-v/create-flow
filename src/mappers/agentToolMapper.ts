@@ -43,7 +43,6 @@ export interface AgentToolEntry {
   clipMinHeight?: number
   clipMaxHeight?: number
   clipWithAudio?: boolean
-  defaultBgmSec?: number
   webSearchConfig?: {
     baseUrl?: string
     apiKeyEnv?: string
@@ -508,14 +507,12 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
 
       if (src.data.kind === 'sfx-skill') {
-        const rawBgm = Number(src.data.widgets?.defaultBgmSec)
         entries.push({
           toolKind: 'sfx-skill',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          defaultBgmSec: Number.isFinite(rawBgm) && rawBgm >= 5 ? Math.min(120, Math.round(rawBgm)) : 30,
           note: String(src.data.widgets?.note ?? ''),
           forwardedInputs: {},
         })

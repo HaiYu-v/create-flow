@@ -614,7 +614,7 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
     {
       name: 'generate_audio',
       label: '音效生成',
-      description: '输入音效代码，离线合成拟音、转场、配乐或自定义波形并返回 WAV。',
+      description: '输入音效代码，离线合成基础波形或自定义采样并返回 WAV。',
     },
   ],
   'subtitle-asr': [

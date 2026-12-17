@@ -184,7 +184,6 @@ export class ReactAgentRunner {
     nodeId: string
     name: string
     usageNote?: string
-    defaultBgmSec: number
     note: string
   }> = []
   protected readonly subtitleAsrTools: Array<{
@@ -472,15 +471,10 @@ export class ReactAgentRunner {
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'sfx-skill') {
-        const bgmSec =
-          typeof t.defaultBgmSec === 'number' && t.defaultBgmSec >= 5
-            ? Math.min(120, Math.round(t.defaultBgmSec))
-            : 30
         this.sfxTools.push({
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
-          defaultBgmSec: bgmSec,
           note: String(t.note ?? '').trim(),
         })
       } else if (t.toolKind === 'web-search') {
@@ -1646,10 +1640,10 @@ export class ReactAgentRunner {
     for (const sfx of this.sfxTools) {
       const details = [
         `### SFX 音效生成 · ${sfx.name}`,
-        `- 纯离线内存合成 WAV（零联网、零 Shell、零外部路径访问；默认 BGM 时长 \`${sfx.defaultBgmSec}s\`，上限 120s），产出自动按素材命名规则存入素材目录。`,
+        '- 只支持基础波形和自定义采样，按代码合成 WAV 并保存到素材目录。',
         sfx.note ? `- **风格偏好**：${sfx.note}` : '',
         sfx.usageNote ? `- **使用备注**：${sfx.usageNote}` : '',
-        '调用 generate_audio，传入 code 即可生成 WAV。例如 {"code":"wind({duration:5}); bell({frame:12}); hoof({start:1.2})"}。可选 filename、duration、fps、volume、seed。分轨请分别调用并复用返回的 mediaUrl。',
+        '调用 generate_audio，传入 code 即可生成 WAV。例如 {"code":"sample({duration:1},t=>sin(2*PI*440*t)*exp(-4*t))"}。可选 filename、duration、fps、volume、seed。分轨请分别调用并复用返回的 mediaUrl。',
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
