@@ -973,8 +973,152 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
         bundledUrl = bundled.url
         bundledCount = bundled.sceneCount
       }
+      // 构建供「Canvas编辑台」接收的统一多轨编排 JSON
+      const aspect =
+        Math.abs(width - height) <= 16 ? '1:1' : height > width ? '9:16' : '16:9'
+      let cursor = 0
+      const animClips: Array<Record<string, unknown>> = []
+      const textClips: Array<Record<string, unknown>> = []
+      const voiceClips: Array<Record<string, unknown>> = []
+      const sfxClips: Array<Record<string, unknown>> = []
+      for (let i = 0; i < scenes.length; i += 1) {
+        const s = scenes[i]
+        const dur = Math.max(0.5, Math.round((s.durationSec ?? 4) * 100) / 100)
+        const start = Math.round(cursor * 100) / 100
+        const shotType = s.shotType ?? 'canvas'
+        animClips.push({
+          id: `sb-anim-${s.id || i + 1}`,
+          type: shotType === 'video' ? '视频' : shotType === 'image' ? '图片' : 'MotionCanvas',
+          shotType,
+          code: s.code,
+          imageEffect: s.imageEffect,
+          htmlCode: s.htmlCode,
+          keepAudio: s.keepAudio,
+          trimStartSec: s.trimStartSec,
+          trimEndSec: s.trimEndSec,
+          animated: s.animated !== false,
+          cues: s.cues,
+          triggers: s.triggers,
+          start,
+          duration: dur,
+          text: s.name || `第 ${i + 1} 镜`,
+          src: s.mediaUrl || '',
+          color: '#718de0',
+          action: '静止',
+          volume: 100,
+          x: 0,
+          y: 0,
+          scale: 100,
+          endX: 0,
+          endY: 0,
+          endScale: 100,
+        })
+        if (s.subtitle?.trim()) {
+          textClips.push({
+            id: `sb-txt-${s.id || i + 1}`,
+            type: '字幕',
+            start,
+            duration: dur,
+            text: s.subtitle.trim(),
+            src: '',
+            color: '#ffffff',
+            action: '静止',
+            volume: 100,
+            x: 0,
+            y: 36,
+            scale: 100,
+            endX: 0,
+            endY: 36,
+            endScale: 100,
+          })
+        }
+        if (s.audio?.trim()) {
+          voiceClips.push({
+            id: `sb-voice-${s.id || i + 1}`,
+            type: '配音',
+            start,
+            duration: dur,
+            text: `${s.name || `第 ${i + 1} 镜`} 配音`,
+            src: s.audio.trim(),
+            color: '#34d399',
+            action: '静止',
+            volume: 100,
+            x: 0,
+            y: 0,
+            scale: 100,
+            endX: 0,
+            endY: 0,
+            endScale: 100,
+          })
+        }
+        if (s.sfx?.trim()) {
+          sfxClips.push({
+            id: `sb-sfx-${s.id || i + 1}`,
+            type: '音效',
+            start,
+            duration: dur,
+            text: `${s.name || `第 ${i + 1} 镜`} 音效`,
+            src: s.sfx.trim(),
+            color: '#34d399',
+            action: '静止',
+            volume: Math.round((s.sfxVolume ?? sfxVolume) * 100),
+            x: 0,
+            y: 0,
+            scale: 100,
+            endX: 0,
+            endY: 0,
+            endScale: 100,
+          })
+        }
+        cursor += dur
+      }
+      const arrangementTracks: Array<Record<string, unknown>> = [
+        { id: 'track-camera-1', kind: 'camera', name: '视角 1', locked: false, muted: false, clips: [] },
+        { id: 'track-anim-1', kind: 'animation', name: '分镜画面', locked: false, muted: false, clips: animClips },
+        { id: 'track-text-1', kind: 'text', name: '字幕', locked: false, muted: false, clips: textClips },
+        { id: 'track-voice-1', kind: 'audio', name: '配音', locked: false, muted: false, clips: voiceClips },
+      ]
+      if (sfxClips.length > 0) {
+        arrangementTracks.push({ id: 'track-sfx-1', kind: 'audio', name: '音效', locked: false, muted: false, clips: sfxClips })
+      }
+      if (bgmUrl && cursor > 0) {
+        arrangementTracks.push({
+          id: 'track-bgm-1',
+          kind: 'audio',
+          name: 'BGM',
+          locked: false,
+          muted: false,
+          clips: [{
+            id: 'sb-bgm-1',
+            type: 'BGM',
+            start: 0,
+            duration: Math.round(cursor * 100) / 100,
+            text: '背景音乐',
+            src: bgmUrl,
+            color: '#34d399',
+            action: '静止',
+            volume: Math.round(bgmVolume * 100),
+            x: 0,
+            y: 0,
+            scale: 100,
+            endX: 0,
+            endY: 0,
+            endScale: 100,
+          }],
+        })
+      }
+      const timelineJson = JSON.stringify({
+        aspect,
+        fps,
+        ...(background ? { background } : {}),
+        title: step.title || '分镜-canvas',
+        sourceNodeId: step.id,
+        tracks: arrangementTracks,
+      })
+
       const existingVideo = paramStr(step, 'videoUrl')
       onStepOutputs?.({
+        timeline: timelineJson,
         HTML: bundledUrl,
         ...(existingVideo ? { VIDEO: existingVideo } : {}),
         __SYNC_WIDGETS__: JSON.stringify([
@@ -985,11 +1129,12 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
       return {
         handled: true,
         outputs: {
+          timeline: timelineJson,
           HTML: bundledUrl,
           ...(existingVideo ? { VIDEO: existingVideo } : {}),
         },
         previewUrl: bundledUrl,
-        logMessage: `分镜-canvas 已生成独立 HTML 视频（${bundledCount} 个分镜）`,
+        logMessage: `分镜-canvas 已输出编排（${bundledCount} 个分镜）`,
       }
 }
 
@@ -1059,11 +1204,21 @@ export const storyboardExecutors: Record<string, NodeExecutor> = {
   storyboard: execStoryboard,
   'canvas-storyboard': execCanvasStoryboard,
   'card-list': execCardList,
-  'canvas-editor': async ({ step }) => ({
-    handled: true,
-    outputs: { timeline: paramStr(step, 'timelineJson') || '{"tracks":[]}' },
-    previewText: 'Canvas编辑台',
-    logMessage: '已输出 Canvas 时间轴',
-  }),
+  'canvas-editor': async ({ step, resolvedInputs, onStepOutputs }) => {
+    const incoming = (resolvedInputs.timeline ?? '').trim()
+    const finalTimeline = incoming || paramStr(step, 'timelineJson') || '{"aspect":"16:9","tracks":[]}'
+    if (incoming) {
+      onStepOutputs?.({
+        timeline: finalTimeline,
+        __SYNC_WIDGETS__: JSON.stringify([{ nodeId: step.id, key: 'timelineJson', value: finalTimeline }]),
+      })
+    }
+    return {
+      handled: true,
+      outputs: { timeline: finalTimeline },
+      previewText: 'Canvas编辑台',
+      logMessage: incoming ? 'Canvas编辑台已接收上游编排并输出时间轴' : '已输出 Canvas 时间轴',
+    }
+  },
   'director-timeline': execDirectorTimeline,
 }

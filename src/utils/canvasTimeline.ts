@@ -1,6 +1,8 @@
+import type { CanvasAnimTrigger, CanvasSubtitleCue } from './motionCanvasRuntime'
+
 export const lanes = {
   camera: { title: '视角', types: ['运镜', '固定视角'], tone: 'text-sky-400' },
-  animation: { title: '动画', types: ['背景', '建筑', '人物', '道具', '特效'], tone: 'text-violet-400' },
+  animation: { title: '动画', types: ['背景', 'MotionCanvas', '图片', '视频', '建筑', '人物', '道具', '特效'], tone: 'text-violet-400' },
   text: { title: '文本', types: ['字幕', '文字旁白', '标题'], tone: 'text-amber-400' },
   audio: { title: '音效', types: ['音效', '配音', 'BGM'], tone: 'text-emerald-400' },
 } as const
@@ -14,6 +16,17 @@ export interface Clip {
   scene?: number
   typography?: string
   easing?: 'linear' | 'outCubic'
+  /** 分镜-canvas 统一渲染字段（与 MotionCanvasRuntime 共用同一套底层渲染管线） */
+  shotType?: 'canvas' | 'image' | 'video' | 'html'
+  code?: string
+  imageEffect?: 'none' | 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right'
+  htmlCode?: string
+  keepAudio?: boolean
+  trimStartSec?: number
+  trimEndSec?: number
+  animated?: boolean
+  cues?: CanvasSubtitleCue[]
+  triggers?: CanvasAnimTrigger[]
   type: string
   start: number
   duration: number
@@ -39,6 +52,10 @@ export interface Lane {
 }
 export interface Board {
   aspect: string
+  fps?: number
+  background?: string
+  title?: string
+  sourceNodeId?: string
   tracks: Lane[]
 }
 

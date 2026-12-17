@@ -5,6 +5,8 @@ import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInput
 import type { FlowEdge, FlowNode } from '@/types/graph'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
 import { buildWorkbenchSceneFromCardList, parseCardListData } from '@/utils/cardListSchema'
+import { shotsToCanvasBoard } from '@/utils/canvasBridge'
+import type { CanvasShotItem } from '@/utils/motionCanvasRuntime'
 import { outputPortId } from './portResolver'
 
 export function collectCachedOutputs(node: FlowNode): Record<string, string> {
@@ -130,6 +132,30 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     else delete out.HTML
     if (liveVideo) out.VIDEO = liveVideo
     else delete out.VIDEO
+    const rawItems = String(node.data.widgets?.items ?? '').trim()
+    if (rawItems) {
+      try {
+        const parsed = JSON.parse(rawItems) as CanvasShotItem[]
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          out.timeline = JSON.stringify(
+            shotsToCanvasBoard({
+              title: node.data.title || '分镜-canvas',
+              sourceNodeId: node.id,
+              items: parsed,
+              resolution: String(node.data.widgets?.resolution ?? '1920x1080'),
+              fps: Number(node.data.widgets?.fps ?? 30) || 30,
+              background: String(node.data.widgets?.background ?? '') || undefined,
+              bgmUrl: String(node.data.widgets?.bgmUrl ?? '') || undefined,
+              bgmVolume: Number(node.data.widgets?.bgmVolume ?? 0.22),
+              sfxVolume: Number(node.data.widgets?.sfxVolume ?? 0.6),
+              subtitleGapMs: Number(node.data.widgets?.subtitleGapMs ?? 200),
+            }),
+          )
+        }
+      } catch {
+        /* ignore invalid items JSON */
+      }
+    }
   }
   if (node.data.kind === 'material-list') {
     try {

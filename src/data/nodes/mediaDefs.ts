@@ -83,8 +83,7 @@ export const MEDIA_NODE_DEFS = {
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'HTML', label: 'HTML', type: 'HTML' },
-      { id: 'VIDEO', label: '视频', type: 'VIDEO' },
+      { id: 'timeline', label: '编排', type: 'TEXT' },
     ],
     widgets: [
       { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
@@ -144,7 +143,10 @@ export const MEDIA_NODE_DEFS = {
     icon: Clapperboard,
     description: '多轨编排视角、动画、文本与音效，实时预览画面与声音。',
     width: 960,
-    inputs: [],
+    inputs: [
+      { id: 'timeline', label: '编排', type: 'TEXT', optional: true },
+      { id: 'media', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true },
+    ],
     outputs: [{ id: 'timeline', label: '时间轴 JSON', type: 'TEXT' }],
     widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(huozheBoard()) }],
   },

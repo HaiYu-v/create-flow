@@ -633,6 +633,31 @@ const createflowTimelineModule = {
   },
 }
 
+const safeJsxRuntime = {
+  ...mcJsxRuntime,
+  jsx(type: unknown, config: unknown, key?: unknown) {
+    return (mcJsxRuntime.jsx as (t: unknown, c: unknown, k?: unknown) => unknown)(
+      type,
+      config ?? {},
+      key,
+    )
+  },
+  jsxs(type: unknown, config: unknown, key?: unknown) {
+    return (mcJsxRuntime.jsxs as (t: unknown, c: unknown, k?: unknown) => unknown)(
+      type,
+      config ?? {},
+      key,
+    )
+  },
+  jsxDEV(type: unknown, config: unknown, key?: unknown) {
+    return (mcJsxRuntime.jsx as (t: unknown, c: unknown, k?: unknown) => unknown)(
+      type,
+      config ?? {},
+      key,
+    )
+  },
+}
+
 function customRequire(id: string): unknown {
   if (id === '@createflow/timeline' || id === 'createflow/timeline') {
     return createflowTimelineModule
@@ -640,8 +665,13 @@ function customRequire(id: string): unknown {
   if (id === '@motion-canvas/core' || id.startsWith('@motion-canvas/core/')) {
     return mcCore
   }
-  if (id === '@motion-canvas/2d/lib/jsx-runtime' || id === '@motion-canvas/2d/jsx-runtime') {
-    return mcJsxRuntime
+  if (
+    id === '@motion-canvas/2d/lib/jsx-runtime' ||
+    id === '@motion-canvas/2d/jsx-runtime' ||
+    id === '@motion-canvas/2d/lib/jsx-dev-runtime' ||
+    id === '@motion-canvas/2d/jsx-dev-runtime'
+  ) {
+    return safeJsxRuntime
   }
   if (id === '@motion-canvas/2d' || id.startsWith('@motion-canvas/2d/')) {
     return mc2d
@@ -1164,6 +1194,144 @@ export async function mountMotionCanvasPlayer(opts: {
       player.togglePlayback(false)
       player.deactivate()
       opts.container.innerHTML = ''
+    },
+  }
+}
+
+export interface MotionCanvasClipRenderer {
+  canvas: HTMLCanvasElement
+  getDurationSec: () => number
+  getError: () => string
+  seekSec: (localSec: number) => void
+  destroy: () => void
+}
+
+/**
+ * 离屏单分镜 Motion Canvas 渲染器（与 mountMotionCanvasPlayer 共用同一套编译、求值与 Stage/Player 渲染管线），
+ * 供「Canvas编辑台」直接将分镜代码渲染到统一 2D 舞台画布上，并与镜头/字幕/音频轨合成。
+ */
+export async function createMotionCanvasClipRenderer(opts: {
+  apiBaseUrl: string
+  name: string
+  code: string
+  width: number
+  height: number
+  fps: number
+  durationSec?: number
+  animated?: boolean
+  cues?: CanvasSubtitleCue[]
+  triggers?: CanvasAnimTrigger[]
+  background?: string | null
+  onFrameReady?: () => void
+  onError?: (message: string) => void
+}): Promise<MotionCanvasClipRenderer> {
+  const compiled = await compileSceneCode(opts.apiBaseUrl, opts.code)
+  const imageUrls = extractSceneImageUrls(patchMediaUrlsInCompiledJs(compiled, opts.apiBaseUrl))
+  const fullScene = evaluateSceneDescription(compiled, opts.name || '分镜', {
+    apiBaseUrl: opts.apiBaseUrl,
+    animated: opts.animated,
+    durationSec: opts.durationSec,
+    cues: opts.cues,
+    triggers: opts.triggers,
+  })
+  if (imageUrls.length > 0) {
+    await preloadSceneImages([...new Set(imageUrls)])
+  }
+
+  const project = bootstrap(
+    'CreateFlowCanvasClip',
+    { core: '3.17.2', two: '3.17.2', ui: null, vitePlugin: null },
+    [DefaultPlugin()],
+    { scenes: [fullScene] },
+    new MetaFile('project', false),
+    new MetaFile('settings', false),
+  )
+
+  const stage = new Stage()
+  stage.configure({
+    size: new Vector2(opts.width, opts.height),
+    resolutionScale: 1,
+    background: opts.background ?? null,
+  })
+
+  const player = new Player(
+    project,
+    {
+      fps: opts.fps,
+      size: new Vector2(opts.width, opts.height),
+      resolutionScale: 1,
+      range: [0, Infinity],
+      audioOffset: 0,
+    },
+    { paused: true, loop: false },
+    0,
+  )
+
+  let currentDurationFrames = Math.max(1, Math.round((opts.durationSec ?? 4) * opts.fps))
+  let lastRequestedFrame = -1
+  let lastError = ''
+  let destroyed = false
+
+  const unsubRender = player.onRender.subscribe(async () => {
+    if (destroyed) return
+    await stage.render(player.playback.currentScene, player.playback.previousScene)
+    opts.onFrameReady?.()
+  })
+  const unsubDur = player.onDurationChanged.subscribe((dur) => {
+    currentDurationFrames = Math.max(1, dur)
+  })
+  const unsubLog = project.logger.onLogged.subscribe((payload) => {
+    if (payload.level === 'error') {
+      const msg = payload.message || 'Motion Canvas 场景运行出错'
+      if (msg.includes('Tried to access an asynchronous property before the node was ready')) return
+      lastError = msg
+      opts.onError?.(msg)
+    }
+  })
+
+  await new Promise<void>((resolveReady) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      unsubRecalc()
+      resolveReady()
+    }
+    const unsubRecalc = player.onRecalculated.subscribe(() => {
+      currentDurationFrames = Math.max(1, player.playback.duration)
+      finish()
+    })
+    const timer = setTimeout(finish, 4000)
+    player.activate()
+  })
+
+  if (!destroyed) {
+    await stage.render(player.playback.currentScene, player.playback.previousScene)
+    opts.onFrameReady?.()
+  }
+
+  return {
+    canvas: stage.finalBuffer,
+    getDurationSec: () => currentDurationFrames / Math.max(1, opts.fps),
+    getError: () => lastError,
+    seekSec: (localSec: number) => {
+      if (destroyed) return
+      const targetFrame = Math.max(
+        0,
+        Math.min(currentDurationFrames - 1, Math.round(Math.max(0, localSec) * opts.fps)),
+      )
+      if (targetFrame === lastRequestedFrame) return
+      lastRequestedFrame = targetFrame
+      player.requestSeek(targetFrame)
+    },
+    destroy: () => {
+      destroyed = true
+      unsubRender()
+      unsubDur()
+      unsubLog()
+      player.togglePlayback(false)
+      player.deactivate()
     },
   }
 }
