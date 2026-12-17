@@ -138,6 +138,26 @@ export const PROTOCOLS: Array<{ id: ModelProtocol; label: string }> = [
 /** Tiers the llm-pi-ai schema accepts as `reasoningEfforts` keys. */
 export const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
+/** Default thinking intensity tiers offered in the UI when a model has no custom mapping. */
+export const DEFAULT_REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
+
+export const REASONING_LEVEL_LABELS: Record<string, string> = {
+  '': '自动',
+  auto: '自动',
+  off: '关闭',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '超高',
+  max: '最大',
+}
+
+export function reasoningLevelLabel(level?: string | null): string {
+  const key = (level ?? '').trim().toLowerCase()
+  return REASONING_LEVEL_LABELS[key] ?? (key || '自动')
+}
+
 export function protocolLabel(protocol: ModelProtocol): string {
   return PROTOCOLS.find((item) => item.id === protocol)?.label ?? protocol
 }

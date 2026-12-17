@@ -25,6 +25,7 @@ import {
   type Message,
   type Model,
   type TextContent,
+  type ThinkingLevel,
   type UserMessage,
 } from '@mariozechner/pi-ai'
 import { z } from 'zod'
@@ -695,6 +696,29 @@ function pruneStaleToolPayloadsForLlm(msgs: Message[], keepRecent = 6, chunkSize
   })
 }
 
+/**
+ * 将节点配置的思考强度映射为 pi-ai 的 ThinkingLevel。
+ * - 'off' -> undefined（显式关闭思考）
+ * - 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' -> 对应强度
+ * - 'max' -> 'xhigh'
+ * - 空字符串 / 'auto' -> 若模型本身支持思考则默认 'medium'，否则 undefined
+ */
+function resolvePiReasoningLevel(
+  raw: string | undefined,
+  modelSupportsReasoning: boolean,
+): ThinkingLevel | undefined {
+  const key = (raw ?? '').trim().toLowerCase()
+  if (!key || key === 'auto') {
+    return modelSupportsReasoning ? 'medium' : undefined
+  }
+  if (key === 'off' || key === 'none') return undefined
+  if (key === 'minimal' || key === 'low' || key === 'medium' || key === 'high' || key === 'xhigh') {
+    return key
+  }
+  if (key === 'max') return 'xhigh'
+  return modelSupportsReasoning ? 'medium' : undefined
+}
+
 export async function piRunAgent(opts: {
   bundle: PiModelBundle
   system: string
@@ -704,6 +728,8 @@ export async function piRunAgent(opts: {
   maxSteps?: number
   /** 是否开启并发工具执行（默认 false 串行，开启后同轮多个工具并行执行） */
   parallelTools?: boolean
+  /** 思考强度（空/auto=自动，off=关闭，minimal/low/medium/high/xhigh/max） */
+  reasoningEffort?: string
   temperature?: number
   maxTokens?: number
   signal?: AbortSignal
@@ -804,11 +830,20 @@ export async function piRunAgent(opts: {
   let isFirstRun = true
 
   const reqMaxTokens = resolveRequestMaxTokens(opts.bundle.model, opts.maxTokens)
+  const resolvedReasoning = resolvePiReasoningLevel(
+    opts.reasoningEffort,
+    Boolean(opts.bundle.model.reasoning),
+  )
+  // 若用户显式选择了非 off 的思考强度，而模型未被正则自动识别为 reasoning 模型，强制开启 reasoning 标记以传递参数
+  const effectiveModel =
+    resolvedReasoning && !opts.bundle.model.reasoning
+      ? ({ ...opts.bundle.model, reasoning: true } as Model<Api>)
+      : opts.bundle.model
   const loopConfig = {
-    model: opts.bundle.model,
+    model: effectiveModel,
     apiKey: opts.bundle.apiKey,
     toolExecution: (opts.parallelTools ? 'parallel' : 'sequential') as 'parallel' | 'sequential',
-    ...(opts.bundle.model.reasoning ? { reasoning: 'medium' as const } : {}),
+    ...(resolvedReasoning ? { reasoning: resolvedReasoning } : {}),
     ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
     ...(reqMaxTokens !== undefined ? { maxTokens: reqMaxTokens } : {}),
     convertToLlm: (msgs: AgentMessage[]) =>

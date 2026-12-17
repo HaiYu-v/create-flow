@@ -593,7 +593,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+  <AgentNodeShell :id="id" :data="data" :selected="selected" :show-model-select="false" v-slot="{ model }">
     <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
       <!-- 顶部：目标监督控制栏 -->
       <div class="flex shrink-0 flex-wrap items-center justify-between gap-1 rounded-lg bg-ui-950/70 px-2 py-1 text-[10px]">

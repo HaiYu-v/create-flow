@@ -152,6 +152,7 @@ export interface UseAgentChatProps {
   nodeTitle: string
   data: GraphNodeData
   model: string
+  reasoningEffort?: string
   maxSteps?: number
   extraPayload?: () => Record<string, unknown>
 }
@@ -1031,6 +1032,10 @@ export function useAgentChat(props: UseAgentChatProps) {
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
           parallelTools: graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.parallelTools === true,
+          reasoningEffort:
+            (props.reasoningEffort ??
+              String(graph.nodes.find((n) => n.id === props.nodeId)?.data.widgets?.reasoningEffort ?? '')) ||
+            undefined,
           subAgentParams: (() => {
             const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
             const compIntro = selfNode ? (NODE_DEFS[selfNode.data.kind]?.description ?? '').trim() : ''

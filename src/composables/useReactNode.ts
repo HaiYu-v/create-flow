@@ -55,6 +55,11 @@ export function useReactNode(
     set: (v: string) => graph.updateWidget(getId(), 'model', v),
   })
 
+  const reasoningEffort = computed({
+    get: () => String(getData().widgets.reasoningEffort ?? ''),
+    set: (v: string) => graph.updateWidget(getId(), 'reasoningEffort', v),
+  })
+
   watch(
     textModelGroups,
     (groups) => {
@@ -390,6 +395,7 @@ export function useReactNode(
   return {
     textModelGroups,
     model,
+    reasoningEffort,
     maxSteps,
     connectedTools,
     connectedInputs,

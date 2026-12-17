@@ -1101,6 +1101,7 @@ export class ReactAgentRunner {
                   prompt: task.prompt,
                   tools: childTools,
                   maxSteps: stepLimit,
+                  ...(this.ctx.reasoningEffort ? { reasoningEffort: this.ctx.reasoningEffort } : {}),
                   temperature: this.temperature,
                   signal: this.ctx.abortSignal,
                 })
@@ -2512,6 +2513,7 @@ export class ReactAgentRunner {
         tools,
         maxSteps: this.ctx.maxSteps ?? 200,
         parallelTools: this.ctx.parallelTools === true,
+        ...(this.ctx.reasoningEffort ? { reasoningEffort: this.ctx.reasoningEffort } : {}),
         temperature: this.temperature,
         signal: this.ctx.abortSignal,
         shouldStop: () => this.isFinished,

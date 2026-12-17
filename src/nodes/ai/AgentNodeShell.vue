@@ -4,6 +4,7 @@ import { Bot, Check, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip 
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
+import ModelEffortPicker from '@/components/common/ModelEffortPicker.vue'
 import { nodeTraceStore } from '@/composables/useLivePatchEvents'
 import { useReactNode } from '@/composables/useReactNode'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -14,6 +15,7 @@ const props = withDefaults(
     id: string
     data: GraphNodeData
     selected?: boolean
+    showModelSelect?: boolean
     showModelLabel?: boolean
     modelLabel?: string
     showParallelToggle?: boolean
@@ -25,6 +27,7 @@ const props = withDefaults(
     emptyToolsText?: string
   }>(),
   {
+    showModelSelect: true,
     showModelLabel: false,
     modelLabel: '执行模型',
     showParallelToggle: true,
@@ -38,6 +41,7 @@ const props = withDefaults(
 const {
   textModelGroups,
   model,
+  reasoningEffort,
   maxSteps,
   connectedTools,
   connectedInputs,
@@ -66,16 +70,6 @@ const parallelTools = computed({
   get: () => props.data.widgets?.parallelTools === true,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
 })
-
-const modelSelectOptions = computed(() =>
-  textModelGroups.value.map((group) => ({
-    label: group.name,
-    options: group.models.map((m) => ({
-      label: m.name || m.id,
-      value: m.id,
-    })),
-  })),
-)
 
 const executionLog = computed(() => props.data.previewText ?? '')
 const copiedLog = ref(false)
@@ -138,9 +132,18 @@ async function copyExecutionLog() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：扩展操作 + 已连接工具浮窗 -->
+    <!-- 头部右上角：扩展操作 + 并发开关（模型移至输入框时） + 已连接工具浮窗 -->
     <template #header-actions>
       <slot name="header-actions-extra" />
+      <label
+        v-if="showParallelToggle && !showModelSelect"
+        class="nodrag nopan mr-0.5 flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
+        title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+        @mousedown.stop
+      >
+        <span>并发</span>
+        <a-switch v-model:checked="parallelTools" size="small" />
+      </label>
       <ReactToolList
         :tools="connectedTools"
         :tool-badge-class="toolBadgeClass"
@@ -169,23 +172,19 @@ async function copyExecutionLog() {
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-1.5">
-        <!-- 执行模型选择 + 并发开关 / 子类扩展控制 -->
-        <div class="shrink-0">
+        <!-- 执行模型与思考强度选择 + 并发开关 / 子类扩展控制（当模型未移至输入框时显示） -->
+        <div v-if="showModelSelect" class="shrink-0">
           <div v-if="showModelLabel" class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
             <Bot :size="9" />
             <span>{{ modelLabel }}</span>
           </div>
           <div class="nodrag nopan flex items-center gap-1.5" @mousedown.stop>
-            <a-select
-              :value="model || undefined"
-              :options="modelSelectOptions"
-              size="small"
-              show-search
-              option-filter-prop="label"
-              :popup-match-select-width="false"
-              placeholder="未配置模型"
-              class="min-w-0 flex-1 max-w-[var(--node-select-max,100%)]"
-              @update:value="(v: unknown) => (model = String(v ?? ''))"
+            <ModelEffortPicker
+              :model="model"
+              :reasoning-effort="reasoningEffort"
+              variant="field"
+              @update:model="(v) => (model = v)"
+              @update:reasoning-effort="(v) => (reasoningEffort = v)"
             />
             <slot
               name="model-row-extra"
@@ -239,6 +238,7 @@ async function copyExecutionLog() {
         <!-- 主体内容插槽（智能体多轮对话面板 / 派生节点配置区） -->
         <slot
           :model="model"
+          :reasoning-effort="reasoningEffort"
           :max-steps="maxSteps"
           :text-model-groups="textModelGroups"
           :status-label="statusLabel"

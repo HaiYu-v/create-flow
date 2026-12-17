@@ -2159,23 +2159,6 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
         >
           <!-- 左侧：编排设置项 -->
           <div class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2">
-            <!-- 编排模型 -->
-            <div>
-              <div class="mb-0.5 text-[9px] text-ui-500">编排模型</div>
-              <select
-                v-model="selectedModel"
-                class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-300"
-                title="选择用于编排镜头与动效的对话模型"
-                @mousedown.stop
-              >
-                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                  <option v-for="m in group.models" :key="m.id" :value="m.id">
-                    {{ m.name || m.id }}
-                  </option>
-                </optgroup>
-              </select>
-            </div>
-
             <!-- 画面比例 + 帧率 -->
             <div class="grid grid-cols-2 gap-1.5">
               <div>

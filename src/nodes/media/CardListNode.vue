@@ -437,7 +437,7 @@ async function compileAllWebCards() {
 
 <template>
   <!-- 继承 AgentNodeShell：复用执行模型、并发开关与顶部工具浮窗 -->
-  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+  <AgentNodeShell :id="id" :data="data" :selected="selected" :show-model-select="false" v-slot="{ model }">
     <div class="flex min-h-0 flex-1 flex-col gap-2">
       <!-- 智能体多轮对话面板 -->
       <AgentChatPanel

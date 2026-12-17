@@ -1008,6 +1008,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
     :id="id"
     :data="data"
     :selected="selected"
+    :show-model-select="false"
     model-label="AI 评判与对话模型"
   >
     <!-- 头部扩展：现成质检模板 + AI 一键生成评分项树 -->

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Check, CheckCircle2, Copy, Globe, Monitor, ShieldCheck } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
+import ModelEffortPicker from '@/components/common/ModelEffortPicker.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import type { PublishMode } from '@/data/publishPlatforms'
 import {
@@ -166,13 +167,6 @@ const timeoutSec = computed({
 })
 
 const agentGroups = computed(() => models.groupedModelsFor('text'))
-const agentSelectOptions = computed(() => [
-  { label: '等待外部 MCP Agent 认领', value: '' },
-  ...agentGroups.value.map((g) => ({
-    label: g.name,
-    options: g.models.map((m) => ({ label: m.name || m.id, value: m.id })),
-  })),
-])
 
 watch(
   agentGroups,
@@ -243,6 +237,7 @@ const {
   setTaskExcludeInputFields,
   canManageJson,
   setCanManageJson,
+  reasoningEffort,
   statusLabel,
 } = useReactNode(
   () => props.id,
@@ -365,13 +360,13 @@ async function copyLog() {
               <Monitor :size="10" />
               执行模型
             </div>
-            <a-select
-              v-model:value="agentModel"
-              size="small"
-              class="w-full"
-              show-search
-              option-filter-prop="label"
-              :options="agentSelectOptions"
+            <ModelEffortPicker
+              :model="agentModel"
+              :reasoning-effort="reasoningEffort"
+              variant="field"
+              allow-empty-label="等待外部 MCP Agent 认领"
+              @update:model="(v) => (agentModel = v)"
+              @update:reasoning-effort="(v) => (reasoningEffort = v)"
             />
           </div>
           <div class="min-w-0">

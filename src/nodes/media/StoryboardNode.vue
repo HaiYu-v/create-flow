@@ -208,8 +208,6 @@ const autoGenerateAudio = computed({
   set: (value: boolean) => graph.updateWidget(props.id, 'autoGenerateAudio', value),
 })
 
-const textModelGroups = computed(() => models.groupedModelsFor('text'))
-
 const shotPromptMap = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {}
   for (const edge of graph.edges) {
@@ -1016,24 +1014,7 @@ async function generateShotAudio(index: number) {
         <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
           <!-- 左侧：分镜设置项 -->
           <div class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2">
-            <!-- 模型与最大步数 -->
-            <div>
-              <div class="mb-0.5 text-[9px] text-ui-500">分镜模型</div>
-              <select
-                v-model="textModel"
-                class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-300"
-                title="用于对话拆解与自动生成分镜的模型"
-                @mousedown.stop
-              >
-                <option value="">不自动生成（手动编辑）</option>
-                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                  <option v-for="item in group.models" :key="item.id" :value="item.id">
-                    {{ item.name || item.id }}
-                  </option>
-                </optgroup>
-              </select>
-            </div>
-
+            <!-- 最大步数与其它分镜设置 -->
             <div class="grid grid-cols-2 gap-1.5">
               <div>
                 <div class="mb-0.5 text-[9px] text-ui-500">最大步数</div>
@@ -1133,6 +1114,8 @@ async function generateShotAudio(index: number) {
               :node-title="data.title"
               :data="data"
               :model="textModel"
+              model-widget-key="textModel"
+              allow-empty-model-label="不自动生成（手动编辑）"
               :max-steps="maxSteps"
               compact
               placeholder="对分镜智能体发指令（如：拆解分镜、修改第2镜、给第1镜生图）…"

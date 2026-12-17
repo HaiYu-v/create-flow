@@ -1271,30 +1271,14 @@ function resolveMediaHref(raw: string): string {
         <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
           <!-- 左侧：分镜设置项 -->
           <div class="nodrag nopan flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2" @mousedown.stop>
-            <!-- 分镜模型 + 并发开关 -->
-            <div>
-              <div class="mb-0.5 flex items-center justify-between text-[9px] text-ui-500">
-                <span>分镜模型</span>
-                <label
-                  class="flex cursor-pointer items-center gap-1 text-[9px] text-ui-300"
-                  title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
-                >
-                  <span>并发</span>
-                  <a-switch v-model:checked="parallelTools" size="small" />
-                </label>
-              </div>
-              <select
-                v-model="textModel"
-                class="field h-[24px] w-full px-1.5 text-[10px] text-ui-300"
-                title="用于对话拆解与编写 Motion Canvas 分镜的模型"
-              >
-                <option value="">不自动生成（手动编辑）</option>
-                <optgroup v-for="group in textModelGroups" :key="group.id" :label="group.name">
-                  <option v-for="m in group.models" :key="m.id" :value="m.id">
-                    {{ m.name || m.id }}
-                  </option>
-                </optgroup>
-              </select>
+            <!-- 并发开关 -->
+            <div class="flex items-center justify-between text-[9.5px] text-ui-400">
+              <span>并发执行</span>
+              <a-switch
+                v-model:checked="parallelTools"
+                size="small"
+                title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+              />
             </div>
 
             <!-- 分辨率 + 帧率 -->
@@ -1346,6 +1330,8 @@ function resolveMediaHref(raw: string): string {
               :node-title="data.title"
               :data="data"
               :model="textModel"
+              model-widget-key="textModel"
+              allow-empty-model-label="不自动生成（手动编辑）"
               compact
               placeholder="对分镜智能体发指令（如：把文案拆成 5 个 Motion Canvas 分镜、修改第 2 镜动效）…"
               empty-title="Motion Canvas 分镜智能体已就绪"

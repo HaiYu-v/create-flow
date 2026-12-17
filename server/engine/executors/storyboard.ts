@@ -382,6 +382,7 @@ ${script}`
     system: systemPrompt,
     prompt: `请根据以下文案拆解并完善分镜表：\n\n${script}`,
     tools,
+    ...(paramStr(textStep, 'reasoningEffort') ? { reasoningEffort: paramStr(textStep, 'reasoningEffort') } : {}),
     temperature: 0.7,
     maxTokens: 4096,
     maxSteps: 30,
@@ -599,6 +600,7 @@ async function execStoryboard(ctx: ExecutorContext): Promise<AutoExecuteResult> 
               runId,
               model,
               maxSteps,
+              reasoningEffort: paramStr(step, 'reasoningEffort') || undefined,
               userPrompt: '请开始按文案与要求拆解并完善所有分镜，完成后调用 finish。',
               boundTools,
               runSubStep: (subStep, subInputs, subRunId) =>

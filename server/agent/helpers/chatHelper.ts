@@ -57,6 +57,7 @@ export interface ChatAgentTurnRequest {
   summary?: string
   maxSteps?: number
   parallelTools?: boolean
+  reasoningEffort?: string
   requireJsonOutput?: boolean
   /** 子智能体/平级互联调用时透传的上下文参数（__subAgentDepth / __subAgentRole / __parentAgentName / __peerSenderName） */
   subAgentParams?: Record<string, string | number | boolean>
@@ -126,6 +127,7 @@ export interface ChatAgentTurnRequest {
     apiKeyEnv?: string
     cliConfig?: string
     acpConfig?: string
+    reasoningEffort?: string
   }
 }
 
@@ -941,6 +943,7 @@ async function executeChatAgentTurnInner(
         model,
         maxSteps,
         parallelTools: req.parallelTools === true,
+        reasoningEffort: req.reasoningEffort || req.modelConfig?.reasoningEffort || undefined,
         userPrompt: effectiveUserPrompt,
         ...(effectiveUserImages.length > 0 ? { userImages: effectiveUserImages } : {}),
         ...(upstreamMm.userVideos.length > 0 ? { userVideos: upstreamMm.userVideos } : {}),

@@ -173,7 +173,7 @@ function buildTunerExtraPayload() {
 </script>
 
 <template>
-  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+  <AgentNodeShell :id="id" :data="data" :selected="selected" :show-model-select="false" v-slot="{ model }">
     <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5">
       <!-- 视图切换：对话 / 版本管理 -->
       <a-segmented

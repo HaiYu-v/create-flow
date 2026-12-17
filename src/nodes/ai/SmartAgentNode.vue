@@ -11,7 +11,7 @@ defineProps<{
 </script>
 
 <template>
-  <AgentNodeShell :id="id" :data="data" :selected="selected" v-slot="{ model }">
+  <AgentNodeShell :id="id" :data="data" :selected="selected" :show-model-select="false" v-slot="{ model }">
     <!-- 智能体多轮对话面板 -->
     <AgentChatPanel
       :node-id="id"

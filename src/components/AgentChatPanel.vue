@@ -22,6 +22,8 @@ import {
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentQuestionCard from '@/components/AgentQuestionCard.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
+import ModelEffortPicker from '@/components/common/ModelEffortPicker.vue'
+import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import {
   useAgentChat,
@@ -40,6 +42,9 @@ const props = withDefaults(
     nodeTitle: string
     data: GraphNodeData
     model: string
+    modelWidgetKey?: string
+    allowEmptyModelLabel?: string
+    showModelPicker?: boolean
     maxSteps?: number
     compact?: boolean
     flat?: boolean
@@ -49,6 +54,9 @@ const props = withDefaults(
     extraPayload?: () => Record<string, unknown>
   }>(),
   {
+    modelWidgetKey: 'model',
+    allowEmptyModelLabel: '',
+    showModelPicker: true,
     compact: false,
     flat: false,
     placeholder: '输入消息，Enter 发送（Shift+Enter 换行，支持粘贴/拖入图片或文件）…',
@@ -57,7 +65,18 @@ const props = withDefaults(
   },
 )
 
+const graph = useGraphStore()
 const settings = useSettingsStore()
+
+const currentModel = computed({
+  get: () => props.model,
+  set: (v: string) => graph.updateWidget(props.nodeId, props.modelWidgetKey, v),
+})
+
+const reasoningEffort = computed({
+  get: () => String(props.data.widgets?.reasoningEffort ?? ''),
+  set: (v: string) => graph.updateWidget(props.nodeId, 'reasoningEffort', v),
+})
 
 const USER_VIDEO_URL_RE =
   /((?:https?:\/\/[^\s"'<>`]+)?\/api\/media\/vid-[a-z0-9_-]+(?:\.[a-z0-9]+)?|https?:\/\/[^\s"'<>`]+\.(?:mp4|webm|mov|m4v|ogv)(?:[?#][^\s"'<>`]*)?)/gi
@@ -554,6 +573,7 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
       />
 
       <div class="mt-1 flex items-center justify-between gap-1.5">
+        <!-- 左下角：附件按钮 -->
         <button
           type="button"
           class="flex size-[26px] shrink-0 items-center justify-center rounded-full text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-45"
@@ -564,7 +584,18 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
           <Paperclip :size="13" />
         </button>
 
-        <div class="flex shrink-0 items-center gap-1.5">
+        <!-- 右下角：模型选择 + 思考强度 + 发送/停止按钮 -->
+        <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+          <ModelEffortPicker
+            v-if="showModelPicker"
+            :model="currentModel"
+            :reasoning-effort="reasoningEffort"
+            :disabled="compacting"
+            :allow-empty-label="allowEmptyModelLabel"
+            variant="inline"
+            @update:model="(v) => (currentModel = v)"
+            @update:reasoning-effort="(v) => (reasoningEffort = v)"
+          />
           <button
             v-if="sending || data.state === 'running'"
             type="button"

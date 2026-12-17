@@ -540,6 +540,8 @@ export interface ReactAgentContext {
   maxSteps?: number
   /** 是否允许同轮并发调用多个独立工具及启用 run_subtasks（默认 false，需在节点开启并发开关） */
   parallelTools?: boolean
+  /** 思考强度（空/auto=自动，off=关闭，minimal/low/medium/high/xhigh/max） */
+  reasoningEffort?: string
   userPrompt: string
   userImages?: Array<{ label: string; image: string; rawUrl: string }>
   userVideos?: Array<{ label: string; url: string }>
