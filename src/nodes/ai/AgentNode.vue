@@ -13,11 +13,6 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 
-const systemPrompt = computed({
-  get: () => String(props.data.widgets.systemPrompt ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'systemPrompt', v),
-})
-
 const requiresJsonOutput = computed(() =>
   graph.edges.some((e) => {
     if (e.source !== props.id) return false
@@ -47,17 +42,5 @@ const requiresJsonOutput = computed(() =>
         <span>强制 JSON</span>
       </span>
     </template>
-
-    <!-- 系统提示词输入（写入系统消息） -->
-    <div class="nodrag nopan shrink-0" @mousedown.stop>
-      <a-textarea
-        v-model:value="systemPrompt"
-        :rows="2"
-        size="small"
-        spellcheck="false"
-        placeholder="系统提示词（可选，将写入系统消息）"
-        @wheel.stop
-      />
-    </div>
   </AgentNodeShell>
 </template>

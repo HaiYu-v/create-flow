@@ -166,9 +166,7 @@ export const AI_NODE_DEFS = {
       { id: 'TEXT', label: '输出', type: 'TEXT' },
       { id: 'OUT', label: '结果', type: 'MEDIA' },
     ],
-    widgets: [
-      { key: 'systemPrompt', label: '系统提示词', kind: 'textarea', rows: 2, default: '', placeholder: '可选：写入系统消息的提示词…' },
-    ],
+    widgets: [],
   }),
   'chat-agent': defineAgentNode({
     kind: 'chat-agent',
