@@ -3,12 +3,19 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveMediaDir } from '../storage/mediaCache'
 
+export interface CliCanvasEditorRef {
+  nodeId: string
+  title: string
+  filePath: string
+}
+
 export interface CliAgentProfile {
   title?: string
   agentDescription?: string
   builtinMemory?: string
   parentNames?: string[]
   peerNames?: string[]
+  canvasEditors?: CliCanvasEditorRef[]
 }
 
 const SECTION_HEADING = '## 工作流规划'
@@ -65,6 +72,26 @@ export function buildCliWorkflowSection(nodeId: string, profile: CliAgentProfile
     )
   }
   blocks.push(mcpLines.join('\n'))
+
+  const canvasEditors = (profile.canvasEditors ?? []).filter((c) => c?.filePath?.trim())
+  if (canvasEditors.length > 0) {
+    const editorLines: string[] = [
+      '### 已挂载的 Canvas编辑台（本地文件双向同步）',
+      '',
+      '以下 `Canvas编辑台` 已连入你的工具口并开启本地文件双向同步：**直接读写或编辑对应的 `timeline.json` 文件并保存，CreateFlow 画布会实时自动校验并刷新预览**。',
+      '',
+      ...canvasEditors.map(
+        (c) => `- **${c.title || 'Canvas编辑台'}**（节点 ID: \`${c.nodeId}\`）：\`${c.filePath}\``,
+      ),
+      '',
+      '**`timeline.json` 核心结构规范**：',
+      '- 顶层 `Board`：`{ aspect: "16:9" | "9:16" | "1:1" | "4:3" | "3:4", fps?: number, background?: string, title?: string, tracks: Lane[] }`',
+      '- 轨道 `Lane`：`{ id: string, kind: "camera" | "animation" | "text" | "audio", name: string, locked: boolean, muted: boolean, clips: Clip[] }`',
+      '- 片段 `Clip`：`{ id, type, start, duration, text, src, color, action, volume, x, y, scale, endX, endY, endScale, shotType?, code?, htmlCode?, easing?, typography?, imageEffect?, cues?, triggers? }`',
+      '- 注意：修改后请保证为合法 JSON，且 `aspect` 与每个轨道的 `kind` 必须符合上述枚举值。',
+    ]
+    blocks.push(editorLines.join('\n'))
+  }
 
   return blocks.join('\n\n')
 }

@@ -27,8 +27,10 @@ import {
   fetchCliSessionHistory,
   fetchCliSessions,
   sendCliMessageStream,
+  syncCanvasEditorFile,
   syncCliAgentsMdFile,
   uploadMediaCacheFile,
+  type CliCanvasEditorRefPayload,
   type CliModelInfo,
   type CliSessionInfo,
   type DetectedCli,
@@ -38,6 +40,7 @@ import type { ChatToolCallRecord, ChatTraceEntry } from '@/services/agentApi'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
+import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
@@ -82,6 +85,7 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 const models = useModelStore()
+const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
@@ -101,6 +105,7 @@ const localSessions = ref<CliSessionInfo[]>([])
 const localModels = ref<CliModelInfo[]>([])
 const queuedPrompts = ref<QueuedPrompt[]>([])
 const draftAttachments = ref<DraftAttachment[]>([])
+const connectedCanvasEditors = ref<CliCanvasEditorRefPayload[]>([])
 
 const streamingText = ref('')
 const streamingReasoning = ref('')
@@ -357,12 +362,66 @@ const peerAgentNames = computed<string[]>(() => {
   return names
 })
 
+/** 连入顶部「工具」口的 Canvas编辑台 节点列表 */
+const connectedCanvasEditorNodes = computed(() => {
+  const list: Array<{ nodeId: string; title: string; timelineJson: string }> = []
+  const seen = new Set<string>()
+  for (const e of graph.edges) {
+    if (e.target !== props.id) continue
+    const isToolEdge =
+      e.targetHandle === 'tools' ||
+      e.targetHandle === 'tool' ||
+      e.sourceHandle === 'CANVAS_EDITOR_TOOL'
+    if (!isToolEdge) continue
+    const src = graph.nodes.find((n) => n.id === e.source)
+    if (!src || src.data.kind !== 'canvas-editor' || seen.has(src.id)) continue
+    seen.add(src.id)
+    list.push({
+      nodeId: src.id,
+      title: src.data.title?.trim() || 'Canvas编辑台',
+      timelineJson: String(src.data.widgets?.timelineJson ?? ''),
+    })
+  }
+  return list
+})
+
+async function refreshConnectedCanvasEditors(): Promise<CliCanvasEditorRefPayload[]> {
+  const nodes = connectedCanvasEditorNodes.value
+  if (nodes.length === 0) {
+    connectedCanvasEditors.value = []
+    return []
+  }
+  const results = await Promise.all(
+    nodes.map(async (item) => {
+      try {
+        const res = await syncCanvasEditorFile(settings.normalizedUrl, {
+          nodeId: item.nodeId,
+          nodeTitle: item.title,
+          workflowName: projects.active?.name,
+          timelineJson: item.timelineJson,
+          forceWrite: false,
+        })
+        if (res.ok && res.filePath) {
+          return { nodeId: item.nodeId, title: item.title, filePath: res.filePath }
+        }
+      } catch {
+        /* ignore */
+      }
+      return null
+    }),
+  )
+  const valid = results.filter((r): r is CliCanvasEditorRefPayload => Boolean(r))
+  connectedCanvasEditors.value = valid
+  return valid
+}
+
 const agentProfilePayload = computed(() => ({
   title: props.data.title?.trim() || 'Cli端',
   agentDescription: String(props.data.widgets?.agentDescription ?? '').trim(),
   builtinMemory: String(props.data.widgets?.builtinMemory ?? '').trim(),
   parentNames: parentAgentNames.value,
   peerNames: peerAgentNames.value,
+  canvasEditors: connectedCanvasEditors.value,
 }))
 
 function scheduleSyncAgentsMd() {
@@ -370,7 +429,13 @@ function scheduleSyncAgentsMd() {
   agentsMdSyncTimer = setTimeout(() => {
     agentsMdSyncTimer = null
     const p = agentProfilePayload.value
-    if (!p.agentDescription && !p.builtinMemory && p.parentNames.length === 0 && p.peerNames.length === 0) {
+    if (
+      !p.agentDescription &&
+      !p.builtinMemory &&
+      p.parentNames.length === 0 &&
+      p.peerNames.length === 0 &&
+      p.canvasEditors.length === 0
+    ) {
       return
     }
     void syncCliAgentsMdFile(settings.normalizedUrl, {
@@ -758,6 +823,9 @@ async function sendPrompt(prompt: string, mediaInputs: string[] = []) {
 
   abortCtrl = new AbortController()
   try {
+    if (connectedCanvasEditorNodes.value.length > 0) {
+      await refreshConnectedCanvasEditors()
+    }
     const res = await sendCliMessageStream(
       settings.normalizedUrl,
       {
@@ -935,6 +1003,16 @@ watch(expandModalOpen, (open) => {
 })
 
 watch(
+  () => connectedCanvasEditorNodes.value.map((n) => `${n.nodeId}:${n.title}`).join('|'),
+  () => {
+    void refreshConnectedCanvasEditors().then(() => {
+      scheduleSyncAgentsMd()
+    })
+  },
+  { immediate: true },
+)
+
+watch(
   () => [
     props.data.title,
     props.data.widgets?.agentDescription,
@@ -942,6 +1020,7 @@ watch(
     cliConfig.cwd,
     parentAgentNames.value.join('|'),
     peerAgentNames.value.join('|'),
+    connectedCanvasEditors.value.map((c) => `${c.nodeId}:${c.filePath}`).join('|'),
   ],
   () => {
     scheduleSyncAgentsMd()

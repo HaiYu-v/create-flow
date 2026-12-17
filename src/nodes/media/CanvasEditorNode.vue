@@ -9,9 +9,11 @@ import score from '../../../resources/canvas-examples/huozhe/score.mp3?url'
 import foley from '../../../resources/canvas-examples/huozhe/foley.mp3?url'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { cleanBaseUrl } from '@/services/http'
+import { syncCanvasEditorFile } from '@/services/cloudApi'
 import { loadAudioWaveform } from '@/utils/audioWaveform'
 import type { GraphNodeData } from '@/types/graph'
 import { active, canvasId, emptyBoard, end, kinds, lanes, newClip, newLane, place, resize, round, type Board, type Clip, type Kind, type Lane } from '@/utils/canvasTimeline'
@@ -27,8 +29,26 @@ const props = defineProps<{id:string; data:GraphNodeData; selected?:boolean}>()
 const icons = {camera:Camera, animation:Sparkles, text:Type, audio:Music}
 const sizes: Record<string, [number, number]> = {'16:9':[1280,720],'9:16':[720,1280],'1:1':[960,960]}
 const graph = useGraphStore()
+const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
+let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleSyncBoardToFile(forceWrite = true) {
+  if (fileSyncTimer) clearTimeout(fileSyncTimer)
+  fileSyncTimer = setTimeout(() => {
+    fileSyncTimer = null
+    void syncCanvasEditorFile(settings.normalizedUrl, {
+      nodeId: props.id,
+      nodeTitle: props.data.title,
+      workflowName: projects.active?.name,
+      timelineJson: JSON.stringify(board.value),
+      forceWrite,
+    }).catch(() => {
+      /* ignore background sync errors */
+    })
+  }, 260)
+}
 const workspace = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
 const timeline = ref<HTMLElement>()
@@ -439,6 +459,7 @@ function actions(row: Lane, i: number) {
 function save() {
   graph.updateWidget(props.id, 'timelineJson', JSON.stringify(board.value))
   pushBoardToUpstreamStoryboard()
+  scheduleSyncBoardToFile(true)
 }
 watch(()=>props.data.widgets.timelineJson, value=>{
   if (value===JSON.stringify(board.value)) return
@@ -604,8 +625,13 @@ async function toggleFull(){
 onMounted(()=>{
   document.addEventListener('fullscreenchange',syncFull)
   paint()
+  scheduleSyncBoardToFile(false)
 })
 onBeforeUnmount(()=>{
+  if (fileSyncTimer) {
+    clearTimeout(fileSyncTimer)
+    fileSyncTimer = null
+  }
   stop()
   destroyMcRenderers()
   videos.forEach((v)=>{v.pause();v.src=''})

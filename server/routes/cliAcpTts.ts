@@ -2,6 +2,7 @@ import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
 import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
 import { syncCliAgentsMd, type CliAgentProfile } from '../runners/agentsMdSync'
+import { ensureCanvasEditorFileSync } from '../runners/canvasEditorFileSync'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
@@ -53,6 +54,34 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       broadcastLivePatches([{ nodeId, key: '__NODE_STATE__', value: 'idle' }])
     }
     sendJson(res, 200, { ok: true, aborted })
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/cli/canvas-editor-sync') {
+    const body = (await readJsonBody(req)) as {
+      nodeId?: string
+      nodeTitle?: string
+      workflowName?: string
+      timelineJson?: string
+      forceWrite?: boolean
+    } | null
+    const nodeId = String(body?.nodeId ?? '').trim()
+    if (!nodeId) {
+      sendJson(res, 400, { ok: false, error: '缺少 nodeId' })
+      return true
+    }
+    try {
+      const result = await ensureCanvasEditorFileSync({
+        nodeId,
+        nodeTitle: body?.nodeTitle,
+        workflowName: body?.workflowName,
+        timelineJson: body?.timelineJson,
+        forceWrite: body?.forceWrite === true,
+      })
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
     return true
   }
 

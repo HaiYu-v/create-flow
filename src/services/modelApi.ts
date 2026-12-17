@@ -170,12 +170,44 @@ export async function fetchCliModels(
   return data.models ?? []
 }
 
+export interface CliCanvasEditorRefPayload {
+  nodeId: string
+  title: string
+  filePath: string
+}
+
 export interface CliAgentProfilePayload {
   title?: string
   agentDescription?: string
   builtinMemory?: string
   parentNames?: string[]
   peerNames?: string[]
+  canvasEditors?: CliCanvasEditorRefPayload[]
+}
+
+export async function syncCanvasEditorFile(
+  baseUrl: string,
+  payload: {
+    nodeId: string
+    nodeTitle?: string
+    workflowName?: string
+    timelineJson?: string
+    forceWrite?: boolean
+  },
+): Promise<{ ok: boolean; filePath?: string; synced?: boolean; error?: string }> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/cli/canvas-editor-sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
+  })
+  return (await response.json().catch(() => ({ ok: false }))) as {
+    ok: boolean
+    filePath?: string
+    synced?: boolean
+    error?: string
+  }
 }
 
 export async function syncCliAgentsMdFile(

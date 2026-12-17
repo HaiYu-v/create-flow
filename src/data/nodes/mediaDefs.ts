@@ -147,7 +147,10 @@ export const MEDIA_NODE_DEFS = {
       { id: 'arrangement', label: '编排', type: 'TEXT', optional: true },
       { id: 'media', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true },
     ],
-    outputs: [{ id: 'timeline', label: '时间轴 JSON', type: 'TEXT' }],
+    outputs: [
+      { id: 'CANVAS_EDITOR_TOOL', label: '编辑台工具', type: 'TOOL', placement: 'top' },
+      { id: 'timeline', label: '时间轴 JSON', type: 'TEXT' },
+    ],
     widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(huozheBoard()) }],
   },
   'director-timeline': defineAgentNode({
