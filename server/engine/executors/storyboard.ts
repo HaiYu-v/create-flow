@@ -1057,5 +1057,11 @@ export const storyboardExecutors: Record<string, NodeExecutor> = {
   storyboard: execStoryboard,
   'canvas-storyboard': execCanvasStoryboard,
   'card-list': execCardList,
+  'canvas-editor': async ({ step }) => ({
+    handled: true,
+    outputs: { timeline: paramStr(step, 'timelineJson') || '{"tracks":[]}' },
+    previewText: 'Canvas编辑台',
+    logMessage: '已输出 Canvas 时间轴',
+  }),
   'director-timeline': execDirectorTimeline,
 }

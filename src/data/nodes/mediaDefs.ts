@@ -1,3 +1,4 @@
+import { emptyBoard } from '@/utils/canvasTimeline'
 import {
   Captions,
   Clapperboard,
@@ -141,6 +142,18 @@ export const MEDIA_NODE_DEFS = {
       { key: 'cardListJson', label: '卡片列表数据', kind: 'textarea', rows: 4, default: '' },
     ],
   }),
+  'canvas-editor': {
+    kind: 'canvas-editor',
+    title: 'Canvas编辑台',
+    typeName: 'CanvasEditor',
+    category: 'generate',
+    icon: Clapperboard,
+    description: '多轨编排视角、动画、文本与音效，实时预览画面与声音。',
+    width: 960,
+    inputs: [],
+    outputs: [{ id: 'timeline', label: '时间轴 JSON', type: 'TEXT' }],
+    widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(emptyBoard()) }],
+  },
   'director-timeline': defineAgentNode({
     kind: 'director-timeline',
     title: '3D 镜头编排',

@@ -59,6 +59,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'agent-memory': { w: 260, h: 190 },
   'python-scripts': { w: 280, h: 190 },
   'vector-kb': { w: 300, h: 220 },
+  'canvas-editor': { w: 720, h: 704 },
   storyboard: { w: 460, h: 240 },
   preview: { w: 210, h: 140 },
   'json-preview': { w: 300, h: 200 },

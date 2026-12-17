@@ -30,6 +30,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   storyboard: lazyNode(() => import('@/nodes/media/StoryboardNode.vue')),
   'canvas-storyboard': lazyNode(() => import('@/nodes/media/CanvasStoryboardNode.vue')),
   'card-list': lazyNode(() => import('@/nodes/media/CardListNode.vue')),
+  'canvas-editor': lazyNode(() => import('@/nodes/media/CanvasEditorNode.vue')),
   'director-timeline': lazyNode(() => import('@/nodes/media/DirectorTimelineNode.vue')),
   'video-editor': lazyNode(() => import('@/nodes/media/VideoEditorNode.vue')),
   'video-download': lazyNode(() => import('@/nodes/media/VideoDownloadNode.vue')),

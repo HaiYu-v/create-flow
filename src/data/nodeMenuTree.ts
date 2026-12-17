@@ -82,6 +82,7 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     'storyboard',
     'canvas-storyboard',
     'card-list',
+    'canvas-editor',
     'director-timeline',
     'video-editor',
     'video-download',

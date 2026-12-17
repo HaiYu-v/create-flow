@@ -21,6 +21,9 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     if (val) out.OUT = val
   }
   // 对于可直接编辑的输入/数据节点，始终以当前 widget 最新编辑内容为准，覆盖历史运行缓存
+  if (node.data.kind === 'canvas-editor') {
+    out.timeline = String(node.data.widgets?.timelineJson || NODE_DEFS['canvas-editor'].widgets[0].default)
+  }
   if (node.data.kind === 'text-input') {
     const rawItems = String(node.data.widgets?.items ?? '').trim()
     let fromItems = ''
