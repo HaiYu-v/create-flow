@@ -1408,17 +1408,30 @@ export function useAgentChat(props: UseAgentChatProps) {
       return
     }
 
-    // 记忆已统一注入系统提示词；每次发送对比最新「上游输入（含已渲染的提示词模板）」：
-    // 首次注入或上游内容发生变化时，作为新的「上游输入」消息追加进消息列表，并同步发给模型
+    // 记忆已统一注入系统提示词；每次发送用最新「上游输入（含已渲染的提示词模板）」覆盖旧的输入消息
     const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
     const existingMessages = cur.messages.filter((m) => m.source !== 'memory')
-    const lastUpstream = [...existingMessages].reverse().find((m) => m.source === 'upstream')
+    const prevUpstream = existingMessages.find((m) => m.source === 'upstream')
     const upstreamUpdated = Boolean(
-      upSeed && (!lastUpstream || lastUpstream.upstreamSignature !== upSeed.upstreamSignature),
+      upSeed && (!prevUpstream || prevUpstream.upstreamSignature !== upSeed.upstreamSignature),
     )
 
-    // 历史快照不包含本轮刚追加的 upSeed，由后端通过 upstreamInputs 随本轮消息精准注入一次（避免持久会话漏收、无状态会话重复）
-    const historySnapshot = existingMessages.map((m) => ({ role: m.role, content: m.content }))
+    const refreshedExisting = existingMessages.map((m) => {
+      if (m.source === 'upstream' && upSeed) {
+        return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+      }
+      return m
+    })
+    const seedHead: ChatMessageItem[] = []
+    if (upSeed && !refreshedExisting.some((m) => m.source === 'upstream')) {
+      seedHead.push(upSeed)
+    }
+
+    // 上游输入有变更时，由后端通过 upstreamInputs 随本轮消息发给模型（兼容持久会话），history 中暂不重复带旧输入
+    const historyBase = upstreamUpdated
+      ? refreshedExisting.filter((m) => m.source !== 'upstream')
+      : [...seedHead, ...refreshedExisting]
+    const historySnapshot = historyBase.map((m) => ({ role: m.role, content: m.content }))
     const summarySnapshot = cur.summary
     const msgText = text || `（发送了 ${atts.length} 个附件）`
     const attPreviews = atts.map((a) => ({
@@ -1448,8 +1461,15 @@ export function useAgentChat(props: UseAgentChatProps) {
       ...s,
       title: shouldAutoTitle ? autoTitle : s.title,
       messages: [
-        ...s.messages.filter((m) => m.source !== 'memory'),
-        ...(upstreamUpdated && upSeed ? [upSeed] : []),
+        ...seedHead,
+        ...s.messages
+          .filter((m) => m.source !== 'memory')
+          .map((m) => {
+            if (m.source === 'upstream' && upSeed) {
+              return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
+            }
+            return m
+          }),
         userMsg,
       ],
     }))
