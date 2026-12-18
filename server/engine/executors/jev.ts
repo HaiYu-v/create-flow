@@ -1,6 +1,10 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { extname, join } from 'node:path'
+import { connect as tlsConnect } from 'node:tls'
+import { promisify } from 'node:util'
 import { resolveFfmpeg } from '../../runners/videoDownloadRunner'
 import { resolveCredential } from '../../storage/credentials'
 import { createMediaTempDir, resolveCachedMediaLocalPath } from '../../storage/mediaCache'
@@ -1090,22 +1094,170 @@ export async function runJevSingleEvaluation(
         'Content-Type': 'application/json',
       }
 
-  let res: Response
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutSec * 1000),
-    })
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    throw new Error(`无法连接 Jev API（${endpoint}）：${msg}`)
+  const execFileAsync = promisify(execFile)
+  const rawBody = JSON.stringify(payload)
+  const formatNetError = (err: unknown): string => {
+    if (!(err instanceof Error)) return String(err)
+    const cause = (err as Error & { cause?: unknown }).cause
+    if (cause && typeof cause === 'object') {
+      const c = cause as { code?: unknown; message?: unknown }
+      const parts = [
+        err.message,
+        c.code ? `code=${String(c.code)}` : '',
+        c.message && String(c.message) !== err.message ? String(c.message) : '',
+      ].filter(Boolean)
+      return parts.join(' | ')
+    }
+    return err.message
   }
 
-  const rawText = await res.text()
-  if (!res.ok) {
-    throw new Error(extractApiError(res.status, rawText))
+  const detectProxyUrl = async (): Promise<string | null> => {
+    const envProxy = (
+      process.env.HTTPS_PROXY ||
+      process.env.https_proxy ||
+      process.env.HTTP_PROXY ||
+      process.env.http_proxy ||
+      ''
+    ).trim()
+    if (envProxy) return /^https?:\/\//i.test(envProxy) ? envProxy : `http://${envProxy}`
+    if (process.platform !== 'win32') return null
+    try {
+      const { stdout: enableOut } = await execFileAsync(
+        'reg',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/v', 'ProxyEnable'],
+        { timeout: 2000 },
+      )
+      if (!/0x1\b/i.test(enableOut)) return null
+      const { stdout: serverOut } = await execFileAsync(
+        'reg',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/v', 'ProxyServer'],
+        { timeout: 2000 },
+      )
+      const m = /ProxyServer\s+REG_SZ\s+(\S+)/i.exec(serverOut)
+      const rawServer = m?.[1]?.trim() ?? ''
+      if (!rawServer) return null
+      const httpsPart = rawServer.split(';').find((s) => /^https=/i.test(s))
+      const hostPort = httpsPart ? httpsPart.slice(6) : rawServer.includes('=') ? rawServer.split('=')[1] : rawServer
+      if (!hostPort) return null
+      return /^https?:\/\//i.test(hostPort) ? hostPort : `http://${hostPort}`
+    } catch {
+      return null
+    }
+  }
+
+  const postViaProxy = async (proxyUrl: string): Promise<{ ok: boolean; status: number; text: string }> => {
+    const target = new URL(endpoint)
+    const proxy = new URL(proxyUrl)
+    const targetPort = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+    const proxyPort = Number(proxy.port || (proxy.protocol === 'https:' ? 443 : 80))
+
+    return await new Promise((resolve, reject) => {
+      let settled = false
+      const done = (fn: () => void) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        fn()
+      }
+      const timer = setTimeout(() => {
+        done(() => reject(new Error(`代理请求超时（${timeoutSec}s）`)))
+      }, timeoutSec * 1000)
+
+      const connectReq = httpRequest({
+        host: proxy.hostname,
+        port: proxyPort,
+        method: 'CONNECT',
+        path: `${target.hostname}:${targetPort}`,
+      })
+      connectReq.on('connect', (connectRes, socket) => {
+        if (connectRes.statusCode !== 200) {
+          socket.destroy()
+          done(() => reject(new Error(`代理 CONNECT 失败：HTTP ${connectRes.statusCode}`)))
+          return
+        }
+        const tlsSocket = tlsConnect({
+          socket,
+          servername: target.hostname,
+        })
+        const req = httpsRequest(
+          {
+            hostname: target.hostname,
+            port: targetPort,
+            path: `${target.pathname}${target.search}`,
+            method: 'POST',
+            headers: {
+              ...headers,
+              'Content-Length': String(Buffer.byteLength(rawBody, 'utf8')),
+            },
+            createConnection: () => tlsSocket,
+          },
+          (resp) => {
+            const chunks: Buffer[] = []
+            resp.on('data', (c: Buffer) => chunks.push(c))
+            resp.on('end', () => {
+              const status = resp.statusCode ?? 0
+              const text = Buffer.concat(chunks).toString('utf8')
+              done(() => resolve({ ok: status >= 200 && status < 300, status, text }))
+            })
+            resp.on('error', (err) => done(() => reject(err)))
+          },
+        )
+        req.on('error', (err) => done(() => reject(err)))
+        req.write(rawBody)
+        req.end()
+      })
+      connectReq.on('error', (err) => done(() => reject(err)))
+      connectReq.end()
+    })
+  }
+
+  let status = 0
+  let ok = false
+  let rawText = ''
+  let lastErr: unknown = null
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: rawBody,
+        signal: AbortSignal.timeout(timeoutSec * 1000),
+      })
+      status = res.status
+      ok = res.ok
+      rawText = await res.text()
+      lastErr = null
+      if (ok || (status !== 502 && status !== 503 && status !== 504)) break
+    } catch (err) {
+      lastErr = err
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 600))
+      }
+    }
+  }
+
+  // 直连失败时，自动探测环境变量或 Windows 系统代理并通过代理重试一次
+  if (lastErr) {
+    const proxyUrl = await detectProxyUrl()
+    if (proxyUrl) {
+      try {
+        const proxied = await postViaProxy(proxyUrl)
+        status = proxied.status
+        ok = proxied.ok
+        rawText = proxied.text
+        lastErr = null
+      } catch (proxyErr) {
+        lastErr = new Error(`${formatNetError(lastErr)}；代理(${proxyUrl})重试也失败：${formatNetError(proxyErr)}`)
+      }
+    }
+  }
+
+  if (lastErr) {
+    throw new Error(`无法连接 Jev API（${endpoint}）：${formatNetError(lastErr)}`)
+  }
+  if (!ok) {
+    throw new Error(extractApiError(status, rawText))
   }
 
   let data: {
