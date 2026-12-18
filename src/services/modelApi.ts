@@ -196,7 +196,7 @@ export async function syncCanvasEditorFile(
     forceWrite?: boolean
     appOrigin?: string
   },
-): Promise<{ ok: boolean; filePath?: string; previewUrl?: string; synced?: boolean; error?: string }> {
+): Promise<{ ok: boolean; filePath?: string; dirPath?: string; timelineJson?: string; previewUrl?: string; synced?: boolean; error?: string }> {
   const root = cleanBaseUrl(baseUrl)
   const appOrigin =
     payload.appOrigin ??
@@ -212,6 +212,8 @@ export async function syncCanvasEditorFile(
   return (await response.json().catch(() => ({ ok: false }))) as {
     ok: boolean
     filePath?: string
+    dirPath?: string
+    timelineJson?: string
     previewUrl?: string
     synced?: boolean
     error?: string

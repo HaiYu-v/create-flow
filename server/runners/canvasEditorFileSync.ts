@@ -139,7 +139,7 @@ export async function ensureCanvasEditorFileSync(opts: {
   timelineJson?: string
   forceWrite?: boolean
   appOrigin?: string
-}): Promise<{ filePath: string; synced: boolean }> {
+}): Promise<{ filePath: string; dirPath: string; timelineJson?: string; synced: boolean }> {
   if (opts.appOrigin) rememberCanvasPreviewOrigin(opts.appOrigin)
   const nodeId = opts.nodeId.trim()
   const { dirPath, filePath } = resolveCanvasEditorSyncPath({
@@ -171,18 +171,21 @@ export async function ensureCanvasEditorFileSync(opts: {
 
   const incomingCompact = opts.timelineJson ? validateAndCompactTimelineJson(opts.timelineJson) : null
   const fileExists = existsSync(filePath)
+  let diskCompact: string | undefined
 
   if (incomingCompact && (!fileExists || (opts.forceWrite && incomingCompact !== entry.lastCompactJson))) {
     const pretty = `${JSON.stringify(JSON.parse(incomingCompact), null, 2)}\n`
     entry.lastCompactJson = incomingCompact
     entry.ignoreUntil = Date.now() + 600
     await writeFile(filePath, pretty, 'utf-8')
-  } else if (fileExists && !entry.lastCompactJson) {
+    diskCompact = incomingCompact
+  } else if (fileExists) {
     try {
       const existingRaw = await readFile(filePath, 'utf-8')
       const existingCompact = validateAndCompactTimelineJson(existingRaw)
       if (existingCompact) {
         entry.lastCompactJson = existingCompact
+        diskCompact = existingCompact
       }
     } catch {
       /* ignore */
@@ -190,7 +193,7 @@ export async function ensureCanvasEditorFileSync(opts: {
   }
 
   startWatchingEntry(entry)
-  return { filePath, synced: true }
+  return { filePath, dirPath, timelineJson: diskCompact, synced: true }
 }
 
 /**

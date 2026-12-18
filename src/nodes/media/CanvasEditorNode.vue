@@ -23,13 +23,14 @@ import {
 
 const props = defineProps<{id:string; data:GraphNodeData; selected?:boolean}>()
 const icons = {camera:Camera, animation:Sparkles, text:Type, audio:Music}
-const sizes: Record<string, [number, number]> = {'16:9':[1280,720],'9:16':[720,1280],'1:1':[960,960]}
+const sizes: Record<string, [number, number]> = {'16:9':[1280,720],'9:16':[720,1280],'1:1':[960,960],'4:3':[1200,900],'3:4':[900,1200]}
 const graph = useGraphStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
+const syncDirPath = ref('')
 
 const previewUrl = computed(() => {
   const origin =
@@ -40,12 +41,12 @@ const previewUrl = computed(() => {
 })
 
 function openBrowserPreview() {
-  scheduleSyncBoardToFile(true)
+  scheduleSyncBoardToFile(false)
   window.open(previewUrl.value, '_blank', 'noopener,noreferrer')
 }
 
 async function copyPreviewUrl() {
-  scheduleSyncBoardToFile(true)
+  scheduleSyncBoardToFile(false)
   try {
     await navigator.clipboard.writeText(previewUrl.value)
     toast.push('success', '已复制预览链接')
@@ -55,6 +56,7 @@ async function copyPreviewUrl() {
 }
 
 function scheduleSyncBoardToFile(forceWrite = true) {
+  if (!forceWrite && !projects.active?.name) return
   if (fileSyncTimer) clearTimeout(fileSyncTimer)
   fileSyncTimer = setTimeout(() => {
     fileSyncTimer = null
@@ -64,9 +66,18 @@ function scheduleSyncBoardToFile(forceWrite = true) {
       workflowName: projects.active?.name,
       timelineJson: JSON.stringify(board.value),
       forceWrite,
-    }).catch(() => {
-      /* ignore background sync errors */
     })
+      .then((res) => {
+        if (!res.ok) return
+        if (res.dirPath) syncDirPath.value = res.dirPath
+        // 首次挂载/被动同步时，若磁盘已有更新的 timeline.json（例如外部 AI 编辑或重开页面），回填到画布节点
+        if (!forceWrite && res.timelineJson && res.timelineJson !== JSON.stringify(board.value)) {
+          graph.updateWidget(props.id, 'timelineJson', res.timelineJson)
+        }
+      })
+      .catch(() => {
+        /* ignore background sync errors */
+      })
   }, 260)
 }
 const workspace = ref<HTMLElement>()
@@ -109,8 +120,22 @@ const mcRenderers = new Map<
   string,
   { sig: string; renderer?: MotionCanvasClipRenderer; loading: boolean; error?: string }
 >()
-const locationOf = (src: string) =>
-  /^(https?:|data:|blob:)/i.test(src) ? src : cleanBaseUrl(settings.normalizedUrl) + '/' + src.replace(/^\//, '')
+const locationOf = (src: string) => {
+  const raw = String(src || '').trim()
+  if (!raw) return ''
+  if (/^(https?:|data:|blob:)/i.test(raw)) return raw
+  const api = cleanBaseUrl(settings.normalizedUrl)
+  if (raw.startsWith('/api/') || raw.startsWith('/media/')) return `${api}${raw}`
+  if (/^[A-Za-z]:[\\/]/.test(raw) || (raw.startsWith('/') && !raw.startsWith('//'))) {
+    return `${api}/api/local-file?path=${encodeURIComponent(raw)}`
+  }
+  if (syncDirPath.value) {
+    const sep = syncDirPath.value.includes('\\') ? '\\' : '/'
+    const full = `${syncDirPath.value.replace(/[\\/]+$/, '')}${sep}${raw.replace(/^[\\/]+/, '')}`
+    return `${api}/api/local-file?path=${encodeURIComponent(full)}`
+  }
+  return `${api}/${raw.replace(/^\//, '')}`
+}
 
 /* ── 上游「编排」口打通（实时接收分镜-canvas 或其它编排输出） ── */
 const upstreamTimelineSource = computed(() => {
@@ -631,6 +656,10 @@ async function toggleFull(){
     else await workspace.value?.requestFullscreen()
   }catch{toast.push('error','当前窗口无法全屏')}
 }
+watch(
+  () => [projects.active?.name, props.data.title],
+  () => scheduleSyncBoardToFile(false),
+)
 onMounted(()=>{
   document.addEventListener('fullscreenchange',syncFull)
   paint()
