@@ -324,15 +324,6 @@ const passThreshold = computed<number>({
   },
 })
 
-const jevModelOptions = computed(() => {
-  const globalModel = settings.jevConfig.model || 'gemini-decision-1'
-  return [
-    { value: '', label: `全局默认（${globalModel}）` },
-    { value: 'gemini-decision-1', label: 'gemini-decision-1' },
-    { value: 'jev-latest', label: 'jev-latest' },
-  ]
-})
-
 function patchCriterion(id: string, patch: Partial<QualityCriterionItem>, immediate = false) {
   commitCriteria(patchCriterionInTree(localCriteria.value, id, patch), immediate)
 }
@@ -1491,18 +1482,6 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
                         @update:checked="(v: boolean) => patchCriterion(row.item.id, { required: Boolean(v) }, true)"
                       />
                     </label>
-                  </div>
-
-                  <div v-if="row.depth === 0 && row.effectiveEvaluator === 'jev'" class="flex items-center gap-2 text-[10.5px]">
-                    <span class="shrink-0 text-ui-400">Jev 模型</span>
-                    <a-select
-                      :value="row.item.jevModel || ''"
-                      :options="jevModelOptions"
-                      size="small"
-                      :popup-match-select-width="false"
-                      class="min-w-0 flex-1 max-w-[var(--node-select-max,100%)]"
-                      @update:value="(v: string) => patchCriterion(row.item.id, { jevModel: v }, true)"
-                    />
                   </div>
 
                   <div v-if="!row.isGroup && row.item.judgeType === 'score'" class="flex flex-col gap-1">

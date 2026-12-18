@@ -134,23 +134,15 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
       (step.type === 'jev-judge' || step.type === 'data-filter' || step.type === 'quality-judge') &&
       sources.jevConfig
     ) {
-      const rawNodeModel =
-        step.type === 'quality-judge' ? step.params.jevModel : step.params.model
+      // 质量判断统一走设置里配置好的全局 Jev
+      const rawNodeModel = step.type === 'quality-judge' ? '' : step.params.model
       const nodeModel = typeof rawNodeModel === 'string' ? rawNodeModel.trim() : ''
-      const effectiveModel = nodeModel || sources.jevConfig.model
-      if (effectiveModel) extra.jevModel = effectiveModel
-      if (effectiveModel.toLowerCase().startsWith('gemini-decision')) {
-        extra.jevEndpoint =
-          sources.jevConfig.endpoint.toLowerCase().includes('googleapis.com')
-            ? sources.jevConfig.endpoint
-            : 'https://generativelanguage.googleapis.com/v1beta/decisions'
-      } else if (effectiveModel.toLowerCase().startsWith('jev-')) {
-        extra.jevEndpoint =
-          sources.jevConfig.endpoint.toLowerCase().includes('typesafe.ai')
-            ? sources.jevConfig.endpoint
-            : 'https://api.typesafe.ai/v1/systemone'
-      } else if (sources.jevConfig.endpoint) {
+      const effectiveModel = nodeModel || sources.jevConfig.model || 'gemini-decision-1'
+      extra.jevModel = effectiveModel
+      if (sources.jevConfig.endpoint) {
         extra.jevEndpoint = sources.jevConfig.endpoint
+      } else {
+        extra.jevEndpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions'
       }
       if (sources.jevConfig.apiKeyEnv) extra.jevApiKeyEnv = sources.jevConfig.apiKeyEnv
     }

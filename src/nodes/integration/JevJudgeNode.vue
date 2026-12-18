@@ -101,7 +101,6 @@ const jevModelOptions = computed(() => {
   const globalModel = settings.jevConfig.model || 'gemini-decision-1'
   const builtIns = [
     { value: 'gemini-decision-1', label: 'gemini-decision-1 (Gemini Decisions)' },
-    { value: 'jev-latest', label: 'jev-latest (TypeSafe AI)' },
   ]
   const opts = [
     { value: '', label: `全局默认（${globalModel}）` },

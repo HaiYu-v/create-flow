@@ -1200,22 +1200,20 @@ export async function runJevSingleEvaluation(
 }
 
 export function readJevOptionsFromStep(step: ExecutorContext['step']): JevEvalOptions {
-  const model = paramStr(step, 'jevModel', paramStr(step, 'model', 'jev-latest'))
+  const model = paramStr(step, 'jevModel', paramStr(step, 'model', 'gemini-decision-1'))
   let endpoint = paramStr(
     step,
     'jevEndpoint',
-    paramStr(step, 'endpoint', 'https://api.typesafe.ai/v1/systemone'),
+    paramStr(step, 'endpoint', 'https://generativelanguage.googleapis.com/v1beta/decisions'),
   )
   // 防止节点旧参数残留的 endpoint 与所选模型协议错配（如 gemini-decision-* 误打到 typesafe.ai 报 403）
   const lowerModel = model.toLowerCase()
   const lowerEp = endpoint.toLowerCase()
   if (lowerModel.startsWith('gemini-decision') && lowerEp.includes('typesafe.ai')) {
     endpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions'
-  } else if (lowerModel.startsWith('jev-') && lowerEp.includes('googleapis.com')) {
-    endpoint = 'https://api.typesafe.ai/v1/systemone'
   }
   const apiKey = resolveJevApiKey(
-    paramStr(step, 'jevApiKeyEnv', lowerModel.startsWith('gemini-decision') ? 'GEMINI_DECISION_API_KEY' : 'TYPESAFE_API_KEY'),
+    paramStr(step, 'jevApiKeyEnv', 'GEMINI_DECISION_API_KEY'),
     paramStr(step, 'apiKey', ''),
   )
   const rawMode = paramStr(step, 'mode', 'noul').toLowerCase()

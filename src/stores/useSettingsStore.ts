@@ -235,10 +235,16 @@ function normalizeJevConfig(raw?: unknown): JevConfig {
   const defaults = createDefaultJevConfig()
   if (!raw || typeof raw !== 'object') return defaults
   const rec = raw as Partial<JevConfig>
+  const rawEndpoint = typeof rec.endpoint === 'string' ? rec.endpoint.trim() : ''
+  const rawModel = typeof rec.model === 'string' ? rec.model.trim() : ''
+  const rawEnv = typeof rec.apiKeyEnv === 'string' ? rec.apiKeyEnv.trim() : ''
+  const isLegacyTypesafe =
+    rawModel.toLowerCase().startsWith('jev-') || rawEndpoint.toLowerCase().includes('typesafe.ai')
   return {
-    endpoint: typeof rec.endpoint === 'string' && rec.endpoint.trim() ? rec.endpoint.trim() : defaults.endpoint,
-    model: typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : defaults.model,
-    apiKeyEnv: typeof rec.apiKeyEnv === 'string' && rec.apiKeyEnv.trim() ? rec.apiKeyEnv.trim() : defaults.apiKeyEnv,
+    endpoint: !isLegacyTypesafe && rawEndpoint ? rawEndpoint : defaults.endpoint,
+    model: !isLegacyTypesafe && rawModel ? rawModel : defaults.model,
+    apiKeyEnv:
+      !isLegacyTypesafe && rawEnv && rawEnv !== 'TYPESAFE_API_KEY' ? rawEnv : defaults.apiKeyEnv,
     templates: normalizeJevTemplates(rec.templates),
   }
 }

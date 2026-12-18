@@ -2146,21 +2146,11 @@ export default makeScene2D(function* (view) {
           const jevCfg = qjm.jevConfig
           const jevParams: Record<string, string> = {}
           if (jevCfg) {
-            const m = (jevCfg.model ?? '').trim()
-            if (m) jevParams.jevModel = m
+            const m = (jevCfg.model ?? '').trim() || 'gemini-decision-1'
+            jevParams.jevModel = m
             const ep = (jevCfg.endpoint ?? '').trim()
-            if (m.toLowerCase().startsWith('gemini-decision')) {
-              jevParams.jevEndpoint = ep.toLowerCase().includes('googleapis.com')
-                ? ep
-                : 'https://generativelanguage.googleapis.com/v1beta/decisions'
-            } else if (m.toLowerCase().startsWith('jev-')) {
-              jevParams.jevEndpoint = ep.toLowerCase().includes('typesafe.ai')
-                ? ep
-                : 'https://api.typesafe.ai/v1/systemone'
-            } else if (ep) {
-              jevParams.jevEndpoint = ep
-            }
-            if (jevCfg.apiKeyEnv?.trim()) jevParams.jevApiKeyEnv = jevCfg.apiKeyEnv.trim()
+            jevParams.jevEndpoint = ep || 'https://generativelanguage.googleapis.com/v1beta/decisions'
+            jevParams.jevApiKeyEnv = jevCfg.apiKeyEnv?.trim() || 'GEMINI_DECISION_API_KEY'
           }
 
           const judgeStep = {

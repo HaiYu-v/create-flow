@@ -454,22 +454,15 @@ export function useAgentChat(props: UseAgentChatProps) {
       (step.type === 'jev-judge' || step.type === 'data-filter' || step.type === 'quality-judge') &&
       settings.jevConfig
     ) {
-      const rawNodeModel = step.type === 'quality-judge' ? step.params.jevModel : step.params.model
+      // 质量判断统一走设置里配置好的全局 Jev
+      const rawNodeModel = step.type === 'quality-judge' ? '' : step.params.model
       const nodeModel = typeof rawNodeModel === 'string' ? rawNodeModel.trim() : ''
-      const effectiveModel = nodeModel || settings.jevConfig.model
-      if (effectiveModel) extra.jevModel = effectiveModel
-      if (effectiveModel.toLowerCase().startsWith('gemini-decision')) {
-        extra.jevEndpoint =
-          settings.jevConfig.endpoint.toLowerCase().includes('googleapis.com')
-            ? settings.jevConfig.endpoint
-            : 'https://generativelanguage.googleapis.com/v1beta/decisions'
-      } else if (effectiveModel.toLowerCase().startsWith('jev-')) {
-        extra.jevEndpoint =
-          settings.jevConfig.endpoint.toLowerCase().includes('typesafe.ai')
-            ? settings.jevConfig.endpoint
-            : 'https://api.typesafe.ai/v1/systemone'
-      } else if (settings.jevConfig.endpoint) {
+      const effectiveModel = nodeModel || settings.jevConfig.model || 'gemini-decision-1'
+      extra.jevModel = effectiveModel
+      if (settings.jevConfig.endpoint) {
         extra.jevEndpoint = settings.jevConfig.endpoint
+      } else {
+        extra.jevEndpoint = 'https://generativelanguage.googleapis.com/v1beta/decisions'
       }
       if (settings.jevConfig.apiKeyEnv) extra.jevApiKeyEnv = settings.jevConfig.apiKeyEnv
     }

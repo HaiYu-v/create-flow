@@ -19,7 +19,7 @@ const toast = useToastStore()
 
 const endpoint = ref(settings.jevConfig.endpoint)
 const model = ref(settings.jevConfig.model)
-const apiKeyEnv = ref(settings.jevConfig.apiKeyEnv || 'TYPESAFE_API_KEY')
+const apiKeyEnv = ref(settings.jevConfig.apiKeyEnv || 'GEMINI_DECISION_API_KEY')
 const newKey = ref('')
 const revealKey = ref(false)
 const pendingDeleteKey = ref(false)
@@ -34,7 +34,7 @@ watch(
   (cfg) => {
     endpoint.value = cfg.endpoint
     model.value = cfg.model
-    apiKeyEnv.value = cfg.apiKeyEnv || 'TYPESAFE_API_KEY'
+    apiKeyEnv.value = cfg.apiKeyEnv || 'GEMINI_DECISION_API_KEY'
   },
   { deep: true },
 )
@@ -44,7 +44,7 @@ const keyPreview = computed(() =>
 )
 
 const keyHint = computed(() => {
-  const envName = apiKeyEnv.value.trim() || 'TYPESAFE_API_KEY'
+  const envName = apiKeyEnv.value.trim() || 'GEMINI_DECISION_API_KEY'
   if (pendingDeleteKey.value) return `保存后将清除已保存密钥，改用环境变量 ${envName}`
   if (newKey.value.trim()) return keyPreview.value ? '保存后将替换已保存的 API Key' : '保存后将加密写入本机密钥库'
   if (keyPreview.value) return `已保存密钥（${keyPreview.value}）`
@@ -58,13 +58,6 @@ const PRESETS = [
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
     model: 'gemini-decision-1',
     apiKeyEnv: 'GEMINI_DECISION_API_KEY',
-  },
-  {
-    id: 'typesafe',
-    label: 'TypeSafe AI Jev',
-    endpoint: 'https://api.typesafe.ai/v1/systemone',
-    model: 'jev-latest',
-    apiKeyEnv: 'TYPESAFE_API_KEY',
   },
 ] as const
 
@@ -84,9 +77,10 @@ function resetDefaults() {
 
 async function save() {
   if (saving.value) return
-  const nextEndpoint = endpoint.value.trim() || 'https://api.typesafe.ai/v1/systemone'
-  const nextModel = model.value.trim() || 'jev-latest'
-  const nextEnv = apiKeyEnv.value.trim() || 'TYPESAFE_API_KEY'
+  const defaults = createDefaultJevConfig()
+  const nextEndpoint = endpoint.value.trim() || defaults.endpoint
+  const nextModel = model.value.trim() || defaults.model
+  const nextEnv = apiKeyEnv.value.trim() || defaults.apiKeyEnv
 
   saving.value = true
   try {
@@ -360,7 +354,7 @@ function templateSummary(tpl: JevJudgeTemplate): string {
           <a-input
             v-model:value="endpoint"
             size="small"
-            placeholder="https://api.typesafe.ai/v1/systemone"
+            placeholder="https://generativelanguage.googleapis.com/v1beta/decisions"
           />
         </div>
 
@@ -370,7 +364,7 @@ function templateSummary(tpl: JevJudgeTemplate): string {
             <a-input
               v-model:value="model"
               size="small"
-              placeholder="jev-latest"
+              placeholder="gemini-decision-1"
             />
           </div>
           <div class="space-y-1">
@@ -378,7 +372,7 @@ function templateSummary(tpl: JevJudgeTemplate): string {
             <a-input
               v-model:value="apiKeyEnv"
               size="small"
-              placeholder="TYPESAFE_API_KEY"
+              placeholder="GEMINI_DECISION_API_KEY"
             />
           </div>
         </div>
@@ -409,7 +403,7 @@ function templateSummary(tpl: JevJudgeTemplate): string {
               :type="revealKey ? 'text' : 'password'"
               size="small"
               :disabled="pendingDeleteKey"
-              :placeholder="keyPreview ? `${keyPreview}（留空保持不变）` : 'jv_live_...'"
+              :placeholder="keyPreview ? `${keyPreview}（留空保持不变）` : 'AIza...'"
               class="flex-1"
             />
             <button

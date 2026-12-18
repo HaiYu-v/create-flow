@@ -699,7 +699,7 @@ async function runJevMultiLeavesBatch(
     ...step,
     params: {
       ...step.params,
-      ...(jevModel ? { jevModel, model: jevModel } : {}),
+      // 质量检测统一走设置里配置好的全局 Jev（不再用单个评分项里的 jevModel 覆盖）
       mode: isMulti ? 'multi' : singleLeaf.criterion.judgeType === 'choice' ? 'choice' : 'score',
       instructions: isMulti
         ? ''
@@ -1212,18 +1212,12 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   // 2. 执行 Jev 评分项（同 Jev 模型的多个项合并为一次 Jev multi 请求！）
   const jevLeaves = leaves.filter((l) => l.effectiveEvaluator === 'jev')
-  const jevByModel = new Map<string, ResolvedLeaf[]>()
-  for (const l of jevLeaves) {
-    const key = l.effectiveJevModel || ''
-    const arr = jevByModel.get(key) ?? []
-    arr.push(l)
-    jevByModel.set(key, arr)
-  }
-  for (const [jevModel, groupLeaves] of jevByModel.entries()) {
+  // 2. 统一通过设置里配置好的 Jev 一次评完所有 Jev 评分项
+  if (jevLeaves.length > 0) {
     ctx.onStreamText?.(
-      `正在通过 Jev 一次评判 ${groupLeaves.length} 个评分项（${groupLeaves.map((l) => l.criterion.label).join('、')}）…`,
+      `正在通过 Jev 一次评判 ${jevLeaves.length} 个评分项（${jevLeaves.map((l) => l.criterion.label).join('、')}）…`,
     )
-    const jevMap = await runJevMultiLeavesBatch(step, jevModel, groupLeaves, records, concurrency)
+    const jevMap = await runJevMultiLeavesBatch(step, '', jevLeaves, records, concurrency)
     for (const [k, v] of jevMap.entries()) verdictStore.set(k, v)
   }
 
