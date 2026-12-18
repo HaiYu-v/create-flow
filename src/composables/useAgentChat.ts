@@ -1198,6 +1198,18 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       finishRunningStates('done')
+      // 将智能体的最新文本回复同步到节点输出（如质量判断的「详情」文本输出口）
+      if (newVersion.content) {
+        const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+        if (selfNode && selfNode.data.kind === 'quality-judge') {
+          selfNode.data.outputs = {
+            ...(selfNode.data.outputs ?? {}),
+            RESULT: newVersion.content,
+            TEXT: newVersion.content,
+          }
+          selfNode.data.previewText = newVersion.content
+        }
+      }
       scrollToBottom(true)
 
       if (effectiveTreeNodeId && !controller.signal.aborted) {

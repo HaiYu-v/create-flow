@@ -33,6 +33,7 @@ import {
   type QualityJudgeHumanDecision,
 } from '@/services/workflowApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
+import { PORT_COLORS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -708,18 +709,16 @@ const isSingleChoiceMode = computed(
 
 const branchPorts = computed<BranchPort[]>(() => {
   if (isSingleChoiceMode.value) {
-    const opts = (localCriteria.value[0].options ?? []).map((o) => ({
+    return (localCriteria.value[0].options ?? []).map((o) => ({
       id: `qj-branch-${o.key}`,
       label: o.key,
       key: o.key,
-      color: '#5686fe',
+      color: PORT_COLORS.MEDIA,
     }))
-    return [...opts, { id: 'RESULT', label: '详情', key: '__result', color: '#8b95a5' }]
   }
   return [
-    { id: 'qj-branch-pass', label: '通过', key: 'pass', color: '#4ed17e' },
-    { id: 'qj-branch-fail', label: '未通过', key: 'fail', color: '#f25a5a' },
-    { id: 'RESULT', label: '详情', key: '__result', color: '#8b95a5' },
+    { id: 'qj-branch-pass', label: '通过', key: 'pass', color: PORT_COLORS.MEDIA },
+    { id: 'qj-branch-fail', label: '未通过', key: 'fail', color: PORT_COLORS.MEDIA },
   ]
 })
 
@@ -759,8 +758,14 @@ const lastResult = computed<ResultPreview | null>(() => {
 watch(
   () => props.data.outputs?.RESULT,
   (nextVal) => {
-    if (nextVal && props.data.widgets?.lastResultJson) {
-      graph.updateWidget(props.id, 'lastResultJson', '')
+    if (!nextVal || !props.data.widgets?.lastResultJson) return
+    try {
+      const parsed = JSON.parse(nextVal) as unknown
+      if (parsed && typeof parsed === 'object') {
+        graph.updateWidget(props.id, 'lastResultJson', '')
+      }
+    } catch {
+      // 对话模式的 AI 文本回复不覆盖结构化评分结果
     }
   },
 )
