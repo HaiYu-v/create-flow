@@ -1214,6 +1214,66 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         )
       }
 
+      const applyPreviewUnifiedContent = (
+        target: (typeof host.previewTools)[number],
+        nextUnified: string,
+      ) => {
+        const trimmed = nextUnified.trim()
+        const lines = trimmed
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+
+        let nextImage = ''
+        let nextImages: string[] = []
+        let nextVideo = ''
+        let nextAudio = ''
+        let nextHtml = ''
+        let nextText = ''
+
+        if (lines.length > 1 && lines.every((l) => isSingleImageRef(l))) {
+          nextImages = lines
+          nextImage = lines[0]
+        } else if (isSingleVideoRef(trimmed)) {
+          nextVideo = trimmed
+        } else if (isSingleAudioRef(trimmed)) {
+          nextAudio = trimmed
+        } else if (isSingleHtmlRef(trimmed)) {
+          nextHtml = trimmed
+        } else if (isSingleImageRef(trimmed)) {
+          nextImage = trimmed
+        } else {
+          nextText = nextUnified
+        }
+
+        target.text = nextText
+        target.image = nextImage
+        target.images = nextImages
+        target.video = nextVideo
+        target.audio = nextAudio
+        target.html = nextHtml
+
+        const nextOutputs: Record<string, string> = {}
+        if (trimmed) nextOutputs.OUT = nextUnified
+        if (nextImage) nextOutputs.IMAGE = nextImage
+        if (nextImages.length > 0) nextOutputs.IMAGES = JSON.stringify(nextImages)
+        if (nextVideo) nextOutputs.VIDEO = nextVideo
+        if (nextAudio) nextOutputs.AUDIO = nextAudio
+        if (nextHtml) nextOutputs.HTML = nextHtml
+        if (nextText) nextOutputs.TEXT = nextText
+
+        host.emitWidgetSync(
+          target.nodeId,
+          '__NODE_OUTPUTS__',
+          JSON.stringify({
+            outputs: nextOutputs,
+            replaceOutputs: true,
+            previewUrl: nextImage || null,
+            previewText: nextText || null,
+          }),
+        )
+      }
+
       tools.write_preview = tool({
         description:
           '修改已连入「预览」节点的展示内容并实时同步到画布（支持文本、图片/多图链接、视频/音频/HTML 链接）。支持全量覆盖（replace）、末尾追加（append）或局部文本替换（patch）。',
@@ -1259,66 +1319,99 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
             nextUnified = content ?? ''
           }
 
-          const trimmed = nextUnified.trim()
-          const lines = trimmed
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter(Boolean)
-
-          let nextImage = ''
-          let nextImages: string[] = []
-          let nextVideo = ''
-          let nextAudio = ''
-          let nextHtml = ''
-          let nextText = ''
-
-          if (lines.length > 1 && lines.every((l) => isSingleImageRef(l))) {
-            nextImages = lines
-            nextImage = lines[0]
-          } else if (isSingleVideoRef(trimmed)) {
-            nextVideo = trimmed
-          } else if (isSingleAudioRef(trimmed)) {
-            nextAudio = trimmed
-          } else if (isSingleHtmlRef(trimmed)) {
-            nextHtml = trimmed
-          } else if (isSingleImageRef(trimmed)) {
-            nextImage = trimmed
-          } else {
-            nextText = nextUnified
-          }
-
-          target.text = nextText
-          target.image = nextImage
-          target.images = nextImages
-          target.video = nextVideo
-          target.audio = nextAudio
-          target.html = nextHtml
-
-          const nextOutputs: Record<string, string> = {}
-          if (trimmed) nextOutputs.OUT = nextUnified
-          if (nextImage) nextOutputs.IMAGE = nextImage
-          if (nextImages.length > 0) nextOutputs.IMAGES = JSON.stringify(nextImages)
-          if (nextVideo) nextOutputs.VIDEO = nextVideo
-          if (nextAudio) nextOutputs.AUDIO = nextAudio
-          if (nextHtml) nextOutputs.HTML = nextHtml
-          if (nextText) nextOutputs.TEXT = nextText
-
-          host.emitWidgetSync(
-            target.nodeId,
-            '__NODE_OUTPUTS__',
-            JSON.stringify({
-              outputs: nextOutputs,
-              replaceOutputs: true,
-              previewUrl: nextImage || null,
-              previewText: nextText || null,
-            }),
-          )
+          applyPreviewUnifiedContent(target, nextUnified)
           host.pushLog(`[预览] 已更新「${target.name}」（${nextUnified.length} 字符）`)
           return {
             ok: true,
             nodeName: target.name,
             mode: writeMode,
             length: nextUnified.length,
+          }
+        },
+      })
+
+      tools.replace_preview_text = tool({
+        description:
+          '局部替换已连入「预览」节点中的指定文本片段并实时同步到画布（支持单处替换、全部替换 replaceAll 以及多组批量替换 replacements），无需重写全文。',
+        inputSchema: z.object({
+          nodeName: z.string().optional().describe('预览节点名称；仅连接 1 个时可省略'),
+          search: z.string().optional().describe('要查找替换的原文本片段（单组替换时必填）'),
+          replaceWith: z.string().optional().describe('替换后的新文本（可为空字符串表示删除）'),
+          replaceAll: z
+            .boolean()
+            .optional()
+            .describe('是否替换全部匹配项（默认 false，仅替换首次匹配）'),
+          replacements: z
+            .array(
+              z.object({
+                search: z.string().min(1).describe('要查找替换的原文本片段'),
+                replaceWith: z.string().describe('替换后的新文本'),
+                replaceAll: z.boolean().optional().describe('是否替换全部匹配项（默认 false）'),
+              }),
+            )
+            .optional()
+            .describe('批量替换规则列表（按顺序依次执行）'),
+        }),
+        execute: async ({ nodeName, search, replaceWith, replaceAll, replacements }) => {
+          const target = resolvePreview(nodeName)
+          if (!target) return { ok: false, error: '未找到已连入的预览节点' }
+          if (target.locked) {
+            return { ok: false, error: `预览节点「${target.name}」为只读或已锁定，不可修改` }
+          }
+          const rules: Array<{ search: string; replaceWith: string; replaceAll?: boolean }> =
+            Array.isArray(replacements) && replacements.length > 0
+              ? replacements
+              : search
+                ? [{ search, replaceWith: replaceWith ?? '', replaceAll }]
+                : []
+          if (rules.length === 0) {
+            return { ok: false, error: '请提供 search 或 replacements 参数' }
+          }
+
+          let nextText =
+            target.text ||
+            (target.images.length > 1 ? target.images.join('\n') : '') ||
+            target.image ||
+            target.video ||
+            target.audio ||
+            target.html ||
+            ''
+
+          let totalReplaced = 0
+          const notFound: string[] = []
+          for (const r of rules) {
+            if (!r.search || !nextText.includes(r.search)) {
+              notFound.push(r.search)
+              continue
+            }
+            if (r.replaceAll) {
+              const parts = nextText.split(r.search)
+              totalReplaced += parts.length - 1
+              nextText = parts.join(r.replaceWith)
+            } else {
+              nextText = nextText.replace(r.search, r.replaceWith)
+              totalReplaced += 1
+            }
+          }
+
+          if (totalReplaced === 0) {
+            return {
+              ok: false,
+              error: `未在预览节点「${target.name}」中找到要替换的文本`,
+              notFound,
+            }
+          }
+
+          applyPreviewUnifiedContent(target, nextText)
+          host.pushLog(
+            `[预览] 已替换「${target.name}」中 ${totalReplaced} 处文本（共 ${nextText.length} 字符）`,
+          )
+          return {
+            ok: true,
+            nodeName: target.name,
+            replacedCount: totalReplaced,
+            ...(notFound.length > 0 ? { notFound } : {}),
+            length: nextText.length,
           }
         },
       })

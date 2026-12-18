@@ -184,6 +184,7 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     tools: [
       { name: 'read_preview', label: '查看预览内容' },
       { name: 'write_preview', label: '修改预览内容' },
+      { name: 'replace_preview_text', label: '替换预览文本' },
     ],
   },
   'api-request': {

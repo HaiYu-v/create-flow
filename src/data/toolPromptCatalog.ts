@@ -481,6 +481,11 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       label: '修改预览内容',
       description: '覆写、追加或局部替换未锁定的「预览」节点内容并实时同步到画布。',
     },
+    {
+      name: 'replace_preview_text',
+      label: '替换预览文本',
+      description: '精准查找并替换未锁定的「预览」节点中的指定文本片段（支持单处、全量或批量替换）。',
+    },
   ],
   'skill-ref': [
     {

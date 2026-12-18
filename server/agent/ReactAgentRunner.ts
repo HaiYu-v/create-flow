@@ -1625,7 +1625,7 @@ export class ReactAgentRunner {
         `### 预览 · ${pv.name}`,
         `- 当前内容：${summary}（${pv.locked ? '只读 · 仅可查看' : '可查看并实时修改内容'}）。`,
         pv.usageNote ? `- **使用备注**：${pv.usageNote}` : '',
-        `- **调用**：\`read_preview({ nodeName: "${pv.name}" })\`${pv.locked ? '' : ` / \`write_preview({ nodeName: "${pv.name}", content?, mode?, search?, replaceWith? })\``}`,
+        `- **调用**：\`read_preview({ nodeName: "${pv.name}" })\`${pv.locked ? '' : ` / \`write_preview({ nodeName: "${pv.name}", content?, mode?, search?, replaceWith? })\` / \`replace_preview_text({ nodeName: "${pv.name}", search?, replaceWith?, replaceAll?, replacements? })\``}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -2087,7 +2087,7 @@ export class ReactAgentRunner {
       { label: '文本输入', tools: ['read_text_input', 'write_text_input'] },
       { label: '图片输入', tools: ['read_image_input', 'write_image_input'] },
       { label: '提示词模板', tools: ['read_prompt_template', 'write_prompt_template'] },
-      { label: '预览', tools: ['read_preview', 'write_preview'] },
+      { label: '预览', tools: ['read_preview', 'write_preview', 'replace_preview_text'] },
       { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
       {
         label: 'Python 脚本',
