@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser } from '@lucide/vue'
-import CanvasReview from './CanvasReview.vue'
-import { compactExampleAudio } from '@/utils/huozhe/sounds'
-import { huozheBoard } from '@/utils/huozhe/example'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -63,40 +60,19 @@ const zoom = ref(46)
 const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clips.map(end))))
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
 const dimensions = computed(()=>sizes[board.value.aspect])
-const scenes = computed(()=>board.value.tracks.flatMap(t=>t.clips
-  .filter(c=>c.type==='故事分镜' && c.scene!==undefined)
-  .map(c=>({track:t,clip:c}))).sort((a,b)=>a.clip.start-b.clip.start))
-const currentScene = computed(()=>scenes.value.find(({clip:c})=>clock.value>=c.start && clock.value<end(c)))
-function jumpScene(event: Event) {
-  const match=scenes.value.find(({clip:c})=>c.id===(event.target as HTMLSelectElement).value)
-  if(!match)return
-  select(match.track,match.clip)
-  seek(match.clip.start+Math.min(.6,match.clip.duration/2))
-  reveal()
-}
-async function resetBoard(sample: boolean) {
+async function clearBoard() {
   if (document.fullscreenElement) {
     await document.exitFullscreen().catch(() => {})
   }
-  if (!sample) {
-    const ok = await confirm.ask({
-      title: '清空当前工程？',
-      message: '将清空当前时间轴上的所有轨道和片段，无法恢复。',
-      confirmLabel: '清空',
-      danger: true,
-    })
-    if (!ok) return
-  } else if (duration.value) {
-    const ok = await confirm.ask({
-      title: '载入示例工程？',
-      message: '将替换当前时间轴上的所有轨道和片段。',
-      confirmLabel: '替换',
-      danger: true,
-    })
-    if (!ok) return
-  }
+  const ok = await confirm.ask({
+    title: '清空当前工程？',
+    message: '将清空当前时间轴上的所有轨道和片段，无法恢复。',
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
   seek(0)
-  board.value = sample ? huozheBoard() : emptyBoard()
+  board.value = emptyBoard()
   select(board.value.tracks[0])
   timeline.value?.scrollTo(0, 0)
   save()
@@ -109,17 +85,8 @@ const mcRenderers = new Map<
   string,
   { sig: string; renderer?: MotionCanvasClipRenderer; loading: boolean; error?: string }
 >()
-const exampleAudioUrls = import.meta.glob('../../../resources/canvas-examples/huozhe/*.mp3', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-}) as Record<string, string>
-const examples: Record<string, string> = {
-  'sample:huozhe/events': exampleAudioUrls['../../../resources/canvas-examples/huozhe/events.mp3'] ?? '',
-  'sample:huozhe/score': exampleAudioUrls['../../../resources/canvas-examples/huozhe/score.mp3'] ?? '',
-  'sample:huozhe/foley': exampleAudioUrls['../../../resources/canvas-examples/huozhe/foley.mp3'] ?? '',
-}
-const locationOf = (src:string)=>examples[src] ?? (/^(https?:|data:|blob:)/i.test(src)?src:cleanBaseUrl(settings.normalizedUrl)+'/'+src.replace(/^\//,''))
+const locationOf = (src: string) =>
+  /^(https?:|data:|blob:)/i.test(src) ? src : cleanBaseUrl(settings.normalizedUrl) + '/' + src.replace(/^\//, '')
 
 /* ── 上游「编排」口打通（实时接收分镜-canvas 或其它编排输出） ── */
 const upstreamTimelineSource = computed(() => {
@@ -234,7 +201,7 @@ function applyUpstreamArrangement(rawJson: string, force = false) {
 
     // 保留用户在编辑台中手动添加的视角轨道片段，避免上游改镜时丢失运镜编排
     const existingCameraTracks = board.value.tracks.filter(
-      (t) => t.kind === 'camera' && t.clips.length > 0 && !scenes.value.length,
+      (t) => t.kind === 'camera' && t.clips.length > 0,
     )
     if (existingCameraTracks.length > 0) {
       const nextCamIdx = next.tracks.findIndex((t) => t.kind === 'camera')
@@ -268,9 +235,7 @@ watch(
     if (hit?.node.data.kind === 'canvas-storyboard') {
       const upstreamEmpty = !String(hit.node.data.widgets?.items ?? '').trim() ||
         String(hit.node.data.widgets?.items ?? '').trim() === '[]'
-      const localHasUserClips =
-        !scenes.value.length &&
-        board.value.tracks.some((t) => t.kind === 'animation' && t.clips.length > 0)
+      const localHasUserClips = board.value.tracks.some((t) => t.kind === 'animation' && t.clips.length > 0)
       if (upstreamEmpty && localHasUserClips) {
         pushBoardToUpstreamStoryboard()
         return
@@ -494,7 +459,6 @@ watch(()=>props.data.widgets.timelineJson, value=>{
   try {
     const next:Board = value?JSON.parse(String(value)):emptyBoard()
     if (!Array.isArray(next.tracks)||!sizes[next.aspect]||next.tracks.some(t=>!lanes[t.kind]||!Array.isArray(t.clips))) throw Error()
-    compactExampleAudio(next)
     board.value=next
     if (!track.value) select(next.tracks[0])
     clock.value=Math.min(clock.value,duration.value)
@@ -587,7 +551,7 @@ function imageFor(src:string) {
   return images.get(url)!
 }
 function paint() {
-  if (canvas.value && !scenes.value.length) {
+  if (canvas.value) {
     drawStage(canvas.value, active(board.value, clock.value), imageFor, {
       motionCanvasFor,
       videoFor,
@@ -673,22 +637,13 @@ onBeforeUnmount(()=>{
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <!-- 故事案例以验片为主，保留空白工程和旧工程的多轨编辑。 -->
-      <CanvasReview v-if="scenes.length" :board="board" :url="locationOf" @reload="resetBoard(true)" @blank="resetBoard(false)"/>
-      <div v-else ref="workspace" class="nodrag nopan nowheel flex min-h-[650px] flex-1 flex-col gap-2 text-[11px] text-ui-300"
+      <!-- 多轨编排工作区 -->
+      <div ref="workspace" class="nodrag nopan nowheel flex min-h-[650px] flex-1 flex-col gap-2 text-[11px] text-ui-300"
         :class="fullscreen && 'h-screen w-screen bg-ui-850 p-4'" @mousedown.stop @wheel.stop @keydown.stop>
-        <!-- 内置示例与上游编排同步栏 -->
+        <!-- 上游编排同步与工程操作栏 -->
         <div class="flex shrink-0 flex-wrap items-center gap-2">
-          <template v-if="scenes.length">
-            <span class="font-medium text-ui-100">《活着》</span>
-            <select class="field h-6 w-44" title="跳转到分镜" :value="currentScene?.clip.id||''" @change="jumpScene">
-              <option disabled value="">选择分镜</option>
-              <option v-for="entry in scenes" :key="entry.clip.id" :value="entry.clip.id">{{ entry.clip.text }}</option>
-            </select>
-            <span class="text-ui-400">{{ scenes.length }} 镜</span>
-          </template>
           <span
-            v-else-if="upstreamTimelineSource"
+            v-if="upstreamTimelineSource"
             class="inline-flex items-center gap-1 rounded-md bg-accent/15 px-2 py-0.5 text-[10px] text-accent-hi"
           >
             <span>已接入编排：{{ upstreamTimelineSource.node.data.title || upstreamTimelineSource.node.id }}</span>
@@ -702,14 +657,13 @@ onBeforeUnmount(()=>{
             <RefreshCw :size="11" />
             <span>同步编排</span>
           </button>
-          <button class="ml-auto rounded-md bg-[var(--overlay-soft)] px-2 py-1 hover:text-accent" @click="resetBoard(true)">载入《活着》</button>
           <!-- 清空当前工程 -->
           <a-tooltip title="清空工程">
             <button
               type="button"
-              class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
+              class="ml-auto flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
               aria-label="清空工程"
-              @click="resetBoard(false)"
+              @click="clearBoard()"
             >
               <Eraser :size="13" />
             </button>
@@ -783,7 +737,7 @@ onBeforeUnmount(()=>{
                 <span v-for="n in Math.ceil(span/tick)" :key="n" class="absolute top-1 border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*zoom+'px'}">{{ (n-1)*tick }}s</span>
               </div>
             </div>
-            <div v-for="(row,i) in board.tracks" :key="row.id" :class="scenes.length && !fullscreen ? 'h-8':'h-11'" class="flex items-stretch" :data-selected="row.id===track?.id">
+            <div v-for="(row,i) in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
               <div class="sticky left-0 z-10 flex w-[202px] shrink-0 cursor-pointer items-center gap-1 bg-ui-850 px-1"
                 @click="select(row)">
                 <component :is="icons[row.kind]" :size="14" :class="lanes[row.kind].tone"/>
@@ -800,7 +754,7 @@ onBeforeUnmount(()=>{
                   :class="[row.locked?'cursor-default':'cursor-grab',item.id===clip?.id?'ring-1 ring-current':'opacity-80']"
                   :style="{left:item.start*zoom+'px',width:item.duration*zoom+'px',background:'color-mix(in srgb,currentColor 19%,transparent)'}"
                   :title="item.type+' · '+item.text" @pointerdown.stop="drag($event,row,item)" @click.stop>
-                  <span class="truncate">{{ item.type==='故事分镜' ? item.text : item.type+' '+item.text }}</span>
+                  <span class="truncate">{{ item.type+' '+item.text }}</span>
                   <span v-if="!row.locked" class="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-current opacity-40" @pointerdown.stop="drag($event,row,item,true)"/>
                 </div>
               </div>

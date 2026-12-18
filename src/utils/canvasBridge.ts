@@ -71,7 +71,6 @@ export function canvasBoardToShots(
   const animClips = board.tracks
     .filter((t) => t.kind === 'animation' && !t.muted)
     .flatMap((t) => t.clips)
-    .filter((c) => c.type !== '故事分镜')
     .sort((a, b) => a.start - b.start)
 
   const textClips = board.tracks
