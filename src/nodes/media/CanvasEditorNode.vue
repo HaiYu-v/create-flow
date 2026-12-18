@@ -1047,7 +1047,7 @@ onBeforeUnmount(()=>{
         >
           <div
             class="relative w-full overflow-hidden"
-            :class="fullscreen ? 'min-h-0 flex-1' : 'max-h-[540px]'"
+            :class="fullscreen && 'min-h-0 flex-1'"
             :style="!fullscreen ? { aspectRatio: `${dimensions[0]} / ${dimensions[1]}` } : undefined"
           >
             <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
