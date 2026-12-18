@@ -402,7 +402,12 @@ function normalizeCriterionVerdict(
     let winner = typeof raw.winner === 'string' ? raw.winner.trim() : ''
     if (!winner && validKeys.length > 0) winner = validKeys[0]
     const passSet = new Set(c.passOptions.length > 0 ? c.passOptions : validKeys.slice(0, 1))
-    const passed = typeof raw.passed === 'boolean' ? raw.passed : passSet.has(winner)
+    const hasValidWinner = validKeys.length > 0 && validKeys.includes(winner)
+    const passed = hasValidWinner
+      ? passSet.has(winner)
+      : typeof raw.passed === 'boolean'
+        ? raw.passed
+        : passSet.has(winner)
     return {
       criterionId: c.id,
       label: c.label,
@@ -424,10 +429,10 @@ function normalizeCriterionVerdict(
       ? round1(Math.max(0, Math.min(c.maxScore, raw.score)))
       : undefined
   const passed =
-    typeof raw.passed === 'boolean'
-      ? raw.passed
-      : scoreNum !== undefined
-        ? scoreNum >= c.minScore
+    scoreNum !== undefined
+      ? scoreNum >= c.minScore && raw.passed !== false
+      : typeof raw.passed === 'boolean'
+        ? raw.passed
         : false
   const score100 =
     scoreNum !== undefined && c.maxScore > 0
@@ -462,6 +467,7 @@ function aggregateTreeRecord(
   const leafById = new Map(rec.verdicts.map((v) => [v.criterionId, v]))
   const groupVerdicts: CriterionVerdict[] = []
   const failReasons: string[] = []
+  let anyRequiredLeafFailed = false
 
   const evalNode = (
     node: QualityCriterion,
@@ -476,6 +482,7 @@ function aggregateTreeRecord(
         return { passed: true, score100: 100, weight: node.weight, required: node.required, winner: 'pass' }
       }
       if (v.required && !v.passed) {
+        anyRequiredLeafFailed = true
         failReasons.push(`${v.pathLabel || v.label}${v.reason ? `(${v.reason})` : '未通过'}`)
       }
       return {
@@ -551,7 +558,8 @@ function aggregateTreeRecord(
   }
 
   const score100 = rootWSum > 0 ? round1(rootSSum / rootWSum) : 100
-  const passed = rootReqOk && score100 >= passThreshold
+  // 任意必过子项未通过，无论父分组是否勾选必过、综合分是否达标，均直接一票否决
+  const passed = !anyRequiredLeafFailed && rootReqOk && score100 >= passThreshold
   const summaryReason =
     failReasons.length > 0
       ? `未通过项：${failReasons.join('；')}`
