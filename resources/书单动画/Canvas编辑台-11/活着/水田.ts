@@ -97,7 +97,9 @@ function village(c: Brush) {
 }
 
 // 底色与静态景物只画一次，镜头移动时保留纸上的笔触。
+let villagePlate: HTMLCanvasElement | undefined
 function landscape() {
+  if(villagePlate) return villagePlate
   const c = paper(1600, 920)
   const rand = randomSource(762)
   c.translate(160, 140)
@@ -164,7 +166,8 @@ function landscape() {
       line(c,rand()<.24?'#ffba55':'#744332',1.2,`M${x} ${y}l${rand()*7-4} -${h}`)
     }
   }
-  return c.canvas
+  villagePlate=c.canvas
+  return villagePlate
 }
 
 function grain() {

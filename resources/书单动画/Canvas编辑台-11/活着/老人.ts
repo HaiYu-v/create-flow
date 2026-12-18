@@ -22,7 +22,7 @@ function bareFoot(c: Brush, cycle: number, near: boolean) {
   c.restore()
 }
 
-function portrait(c: Brush,t: number) {
+export function portrait(c: Brush,t: number, mouth=0, eyesClosed=false) {
   c.save()
   // 颈部是点头的支点
   c.translate(255,-246)
@@ -50,11 +50,12 @@ function portrait(c: Brush,t: number) {
   line(c,'#733729',.8,'M-28 -30L-17 -33M-27 -27L-20 -29M-16 -17l7 -4M-15 -15l5 1M-25 -12q4 2 8 -2M-22 -6l4 5M-6 -9l-8 8')
   line(c,'#ffe0a0',.7,'M-27 -26l5 -1M-23 -10l5 -1M-30 -6l-3 -1')
   fill(c,'#ffedbd','M-31 -20Q-24 -26 -13 -24L-17 -21L-23 -22Z')
-  const blink = 1-smooth(1-Math.abs(t-5.52)*7.5)
+  const blink = eyesClosed ? 0 : 1-smooth(1-Math.abs(t-5.52)*7.5)
   oval(c,'#331d23',-23,-17,2.1,2.2*blink)
   oval(c,'#fffbcf',-24,-17,.72,.72*blink)
   line(c,'#351c20',1.4,`M-27 -17q5 ${-3*blink} 10 -2`)
   line(c,'#532725',1.45,'M-30 2Q-24 3 -19 1')
+  if (mouth>0) oval(c,'#4c2729',-25,2+mouth,5,3.4*mouth)
   fill(c,'#ead4a1','M-32 1Q-28 -5 -23 -3L-17 2L-23 0L-26 -1L-30 2L-28 -1Z')
   fill(c,'#ccb48d','M-28 7L-24 10L-15 9L-3 1L-7 7L-17 13L-15 10L-21 16L-21 13L-26 15Z')
   for(let i=0;i<5;i++) line(c,'#ffe3ab',.58,`M${-12+i*3} ${6-i*2}l-2 3`)

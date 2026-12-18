@@ -1,14 +1,11 @@
-import {makeScene2D, Node} from '@motion-canvas/2d'
-import {createSignal, tween} from '@motion-canvas/core'
-import {type Brush, beat, amber, smooth, randomSource, paper, wash, fill, line, oval, landscape, grain, reeds} from './水田'
+import {type Brush, beat, amber, smooth, randomSource, paper, fill, line, oval, landscape, reeds} from './水田'
 import {buffalo} from './老牛'
 import {farmer} from './老人'
 
 const {sin, cos, PI} = Math
 const cut = 137 / 30
-const duration = 296 / 30
 
-function birds(c: Brush,t: number) {
+export function birds(c: Brush,t: number) {
   for (let j=0;j<7;j++) {
     c.save()
     c.translate(863-48*t+j*49,99+Math.abs(j-2)*16+11*sin(j*2+t))
@@ -20,7 +17,7 @@ function birds(c: Brush,t: number) {
   }
 }
 
-function ripples(c: Brush,t: number) {
+export function ripples(c: Brush,t: number) {
   const phase = t/(2*beat)
   const legs = [[-151,0],[-141,.5],[68,.25],[58,.75],[307,.76],[321,.26]]
   for(const [x,offset] of legs) {
@@ -44,18 +41,13 @@ function ripples(c: Brush,t: number) {
   line(c, '#ffb164',2,'M140 1Q194 6 226 0L211 5L250 6')
 }
 
-class Paddy extends Node {
-  public readonly time = createSignal(0)
-  private readonly backdrop = landscape()
-  private readonly fibre = grain()
+export class Paddy {
+  readonly backdrop = landscape()
   private readonly figures = paper(800,340)
 
-  protected override draw(c: Brush) {
-    const t = this.time()
+  opening(c: Brush, t: number) {
     const wide = t<cut
     const pan = smooth((t-6.24)/1.68)
-    c.translate(-640,-360)
-    c.lineCap = c.lineJoin = 'round'
     c.save()
     if (wide) {
       c.translate(640+8*t,360)
@@ -116,14 +108,5 @@ class Paddy extends Node {
       const y = rand()*510+80+14*sin(t+i)
       oval(c,'#ffe092ab',x,y,.4+rand()*1.35,1.05)
     }
-    c.fillStyle = wash(c,485,725,'#0c152200','#10192752','#08111edb')
-    c.fillRect(0,485,1280,235)
-    c.drawImage(this.fibre,0,0)
   }
 }
-
-export default makeScene2D(function* (view) {
-  const paddy = new Paddy({})
-  view.add(paddy)
-  yield* tween(duration, progress => paddy.time(progress * duration))
-})
