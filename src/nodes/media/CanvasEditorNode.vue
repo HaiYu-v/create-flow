@@ -411,24 +411,78 @@ function videoFor(clip: Clip, localTime: number) {
 const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(Math.floor(s*100)%6000/100).toFixed(2).padStart(5,'0')
 
 let frame=0
+let audioCtx: AudioContext | null = null
+const soundGains = new Map<string, GainNode>()
+
+function ensureAudioGainNode(clipId: string, audio: HTMLAudioElement): GainNode | null {
+  const existing = soundGains.get(clipId)
+  if (existing) return existing
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return null
+    if (!audioCtx) audioCtx = new AudioCtx()
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {})
+    }
+    const source = audioCtx.createMediaElementSource(audio)
+    const gain = audioCtx.createGain()
+    source.connect(gain)
+    gain.connect(audioCtx.destination)
+    soundGains.set(clipId, gain)
+    return gain
+  } catch {
+    return null
+  }
+}
+
+function applySoundGain(clipId: string, audio: HTMLAudioElement, gainValue: number) {
+  const safe = Math.max(0, Math.min(4, gainValue))
+  const gainNode = soundGains.get(clipId) ?? ensureAudioGainNode(clipId, audio)
+  if (gainNode && audioCtx) {
+    audio.volume = 1
+    gainNode.gain.setValueAtTime(safe, audioCtx.currentTime)
+  } else {
+    audio.volume = Math.max(0, Math.min(1, safe))
+  }
+}
+
+function disposeSoundEntry(clipId: string) {
+  const audio = sounds.get(clipId)
+  if (audio) {
+    audio.pause()
+    sounds.delete(clipId)
+  }
+  const gainNode = soundGains.get(clipId)
+  if (gainNode) {
+    try {
+      gainNode.disconnect()
+    } catch {
+      /* ignore */
+    }
+    soundGains.delete(clipId)
+  }
+}
+
 function trackVolume(row: Lane): number {
   if (row.muted) return 0
-  return Math.max(0, Math.min(100, Math.round(row.volume ?? 100)))
+  return Math.max(0, Math.min(200, Math.round(row.volume ?? 100)))
 }
 
 const masterVolume = ref(100)
 const masterMuted = ref(false)
 const masterGain = computed(() =>
-  masterMuted.value ? 0 : Math.max(0, Math.min(1, masterVolume.value / 100)),
+  masterMuted.value ? 0 : Math.max(0, Math.min(2, masterVolume.value / 100)),
 )
 const draggingPlayhead = ref(false)
 
 function applyLiveAudioVolume(row: Lane) {
-  const trackGain = row.muted ? 0 : Math.max(0, Math.min(1, (row.volume ?? 100) / 100))
+  const trackGain = row.muted ? 0 : Math.max(0, Math.min(2, (row.volume ?? 100) / 100))
   for (const c of row.clips) {
     const sound = sounds.get(c.id)
     if (sound) {
-      sound.volume = masterGain.value * trackGain * Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+      applySoundGain(c.id, sound, masterGain.value * trackGain * Math.max(0, Math.min(2, (c.volume ?? 100) / 100)))
     }
   }
 }
@@ -456,7 +510,7 @@ function toggleMasterMute() {
 }
 
 function setTrackVolume(row: Lane, val: number | [number, number]) {
-  const num = Math.max(0, Math.min(100, Math.round(Array.isArray(val) ? val[0] : val)))
+  const num = Math.max(0, Math.min(200, Math.round(Array.isArray(val) ? val[0] : val)))
   row.volume = num
   row.muted = num === 0
   applyLiveAudioVolume(row)
@@ -627,8 +681,7 @@ function stop() {
   cancelAnimationFrame(frame)
   playing.value=false
   videos.forEach(video=>video.pause())
-  sounds.forEach(a=>a.pause())
-  sounds.clear()
+  Array.from(sounds.keys()).forEach(disposeSoundEntry)
 }
 function seek(time:number) {
   stop()
@@ -656,19 +709,22 @@ function play() {
       if(!sound){
         const audioUrl = locationOf(c.src)
         if (!audioUrl) continue
-        sound=new Audio(audioUrl)
+        sound=new Audio()
+        sound.crossOrigin='anonymous'
+        sound.src=audioUrl
         sounds.set(c.id,sound)
+        ensureAudioGainNode(c.id, sound)
         sound.currentTime=local
         sound.play().catch(error=>{
           if(error.name!=='AbortError')toast.push('error','音频播放失败')
         })
       }
-      const trackGain = lane.muted ? 0 : Math.max(0, Math.min(1, (lane.volume ?? 100) / 100))
-      const clipGain = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
-      sound.volume = masterGain.value * trackGain * clipGain
+      const trackGain = lane.muted ? 0 : Math.max(0, Math.min(2, (lane.volume ?? 100) / 100))
+      const clipGain = Math.max(0, Math.min(2, (c.volume ?? 100) / 100))
+      applySoundGain(c.id, sound, masterGain.value * trackGain * clipGain)
       if(!sound.ended&&sound.readyState>=2&&Math.abs(sound.currentTime-local)>.12)sound.currentTime=local
     }
-    sounds.forEach((audio,id)=>{if(!used.has(id)){audio.pause();sounds.delete(id)}})
+    Array.from(sounds.keys()).forEach((id)=>{if(!used.has(id))disposeSoundEntry(id)})
     reveal()
     frame=requestAnimationFrame(update)
   }
@@ -842,12 +898,12 @@ onBeforeUnmount(()=>{
               v-model.number="masterVolume"
               type="range"
               min="0"
-              max="100"
+              max="200"
               class="w-20"
               :title="`全局音量 ${masterMuted ? 0 : masterVolume}%`"
               @input="onMasterVolumeInput"
             />
-            <span class="w-8 text-right font-mono text-[10px] text-ui-400">
+            <span class="w-9 text-right font-mono text-[10px] text-ui-400">
               {{ masterMuted ? 0 : masterVolume }}%
             </span>
           </div>
@@ -904,13 +960,13 @@ onBeforeUnmount(()=>{
                       <a-slider
                         class="m-0 flex-1"
                         :min="0"
-                        :max="100"
+                        :max="200"
                         :tooltip-open="false"
                         :value="trackVolume(row)"
                         @change="(v: number | [number, number]) => setTrackVolume(row, v)"
                         @after-change="save"
                       />
-                      <span class="w-8 shrink-0 text-right font-mono text-[11px] text-ui-300">
+                      <span class="w-9 shrink-0 text-right font-mono text-[11px] text-ui-300">
                         {{ trackVolume(row) }}%
                       </span>
                     </div>

@@ -177,12 +177,65 @@ function paint() {
 watch(board, paint, { deep: true, flush: 'post' })
 watch(clock, paint, { flush: 'post' })
 
+let audioCtx: AudioContext | null = null
+const soundGains = new Map<string, GainNode>()
+
+function ensureAudioGainNode(clipId: string, audio: HTMLAudioElement): GainNode | null {
+  const existing = soundGains.get(clipId)
+  if (existing) return existing
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return null
+    if (!audioCtx) audioCtx = new AudioCtx()
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {})
+    }
+    const source = audioCtx.createMediaElementSource(audio)
+    const gain = audioCtx.createGain()
+    source.connect(gain)
+    gain.connect(audioCtx.destination)
+    soundGains.set(clipId, gain)
+    return gain
+  } catch {
+    return null
+  }
+}
+
+function applySoundGain(clipId: string, audio: HTMLAudioElement, gainValue: number) {
+  const safe = Math.max(0, Math.min(4, gainValue))
+  const gainNode = soundGains.get(clipId) ?? ensureAudioGainNode(clipId, audio)
+  if (gainNode && audioCtx) {
+    audio.volume = 1
+    gainNode.gain.setValueAtTime(safe, audioCtx.currentTime)
+  } else {
+    audio.volume = Math.max(0, Math.min(1, safe))
+  }
+}
+
+function disposeSoundEntry(clipId: string) {
+  const audio = sounds.get(clipId)
+  if (audio) {
+    audio.pause()
+    sounds.delete(clipId)
+  }
+  const gainNode = soundGains.get(clipId)
+  if (gainNode) {
+    try {
+      gainNode.disconnect()
+    } catch {
+      /* ignore */
+    }
+    soundGains.delete(clipId)
+  }
+}
+
 function stop() {
   cancelAnimationFrame(frame)
   playing.value = false
   videos.forEach((video) => video.pause())
-  sounds.forEach((a) => a.pause())
-  sounds.clear()
+  Array.from(sounds.keys()).forEach(disposeSoundEntry)
 }
 
 function seek(time: number) {
@@ -213,23 +266,23 @@ function play() {
       if (!sound) {
         const audioUrl = locationOf(c.src)
         if (!audioUrl) continue
-        sound = new Audio(audioUrl)
+        sound = new Audio()
+        sound.crossOrigin = 'anonymous'
+        sound.src = audioUrl
         sounds.set(c.id, sound)
+        ensureAudioGainNode(c.id, sound)
         sound.currentTime = local
         sound.play().catch(() => {})
       }
-      const trackGain = Math.max(0, Math.min(1, (lane.volume ?? 100) / 100))
-      const clipGain = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
-      sound.volume = trackGain * clipGain
+      const trackGain = lane.muted ? 0 : Math.max(0, Math.min(2, (lane.volume ?? 100) / 100))
+      const clipGain = Math.max(0, Math.min(2, (c.volume ?? 100) / 100))
+      applySoundGain(c.id, sound, trackGain * clipGain)
       if (!sound.ended && sound.readyState >= 2 && Math.abs(sound.currentTime - local) > 0.12) {
         sound.currentTime = local
       }
     }
-    sounds.forEach((audio, id) => {
-      if (!used.has(id)) {
-        audio.pause()
-        sounds.delete(id)
-      }
+    Array.from(sounds.keys()).forEach((id) => {
+      if (!used.has(id)) disposeSoundEntry(id)
     })
     frame = requestAnimationFrame(update)
   }
