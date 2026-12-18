@@ -743,23 +743,6 @@ function removeDraftAttachment(id: string) {
   draftAttachments.value = draftAttachments.value.filter((a) => a.id !== id)
 }
 
-function sendUpstreamMediaDirectly() {
-  if (upstreamMediaItems.value.length === 0) return
-  const mediaValues = upstreamMediaItems.value.map((i) => i.value)
-  const extraText = messageInput.value.trim()
-  if (sending.value) {
-    queuedPrompts.value.push({
-      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      text: extraText,
-      mediaInputs: mediaValues,
-    })
-    messageInput.value = ''
-    toast.push('info', '已加入发送队列')
-    return
-  }
-  void sendPrompt(extraText, mediaValues)
-}
-
 async function scrollToBottom(force = false) {
   await historyListRef.value?.scrollToBottom(force)
   if (expandModalOpen.value) {
@@ -1375,22 +1358,14 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <!-- 上游多媒体输入直发条 -->
+        <!-- 上游多媒体输入提示条 -->
         <div
           v-if="upstreamMediaItems.length > 0"
-          class="flex items-center justify-between gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[10.5px] text-sky-200"
+          class="flex items-center gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[10.5px] text-sky-200"
         >
           <span class="min-w-0 flex-1 truncate">
             已连入 {{ upstreamMediaItems.length }} 项上游多媒体输入
           </span>
-          <a-button
-            size="small"
-            type="link"
-            class="h-5 px-1.5 text-[10.5px]"
-            @click="sendUpstreamMediaDirectly"
-          >
-            作为消息发送
-          </a-button>
         </div>
 
         <!-- 排队发送队列 -->
