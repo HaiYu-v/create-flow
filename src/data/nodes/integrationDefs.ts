@@ -440,6 +440,7 @@ export const INTEGRATION_NODE_DEFS = {
           },
         ]),
       },
+      { key: 'enableScoreThreshold', label: '启用加权分数线', kind: 'toggle', default: false },
       { key: 'passThreshold', label: '综合及格线(%)', kind: 'number', default: 70, min: 0, max: 100, step: 5 },
       { key: 'topK', label: 'Top-K', kind: 'number', default: 0, min: 0, max: 500, step: 1 },
       { key: 'mediaField', label: '媒体字段', kind: 'text', default: '', placeholder: '留空自动识别 image/video/path 等字段' },

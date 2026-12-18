@@ -66,6 +66,7 @@ export interface InlineReviewPayload {
   stepId: string
   title: string
   batch: boolean
+  enableScoreThreshold?: boolean
   passThreshold: number
   topK: number
   criteria: QualityCriterionItem[]
@@ -183,9 +184,11 @@ function getDraft(itemIndex: number, criterionId: string): QualityJudgeCriterion
 }
 
 function isItemDraftPassed(item: InlineReviewItemRecord): boolean {
+  const enableScoreThreshold = props.payload.enableScoreThreshold === true
   const passThreshold = props.payload.passThreshold ?? 70
   const tree = props.payload.criteria ?? []
   const verdictById = new Map(item.verdicts.map((v) => [v.criterionId, v]))
+  let anyRequiredLeafFailed = false
 
   const evalNode = (node: QualityCriterionItem): { passed: boolean; score100: number; weight: number; required: boolean } => {
     if (!node.children || node.children.length === 0) {
@@ -195,6 +198,7 @@ function isItemDraftPassed(item: InlineReviewItemRecord): boolean {
       const passed = d
         ? computeSinglePassed(v.criterionId, d.score, d.winner, d.passed)
         : v.passed
+      if (node.required && !passed) anyRequiredLeafFailed = true
       const score100 =
         d && v.judgeType === 'score' && typeof d.score === 'number' && node.maxScore > 0
           ? (d.score / node.maxScore) * 100
@@ -217,7 +221,7 @@ function isItemDraftPassed(item: InlineReviewItemRecord): boolean {
     }
     const groupScore = wSum > 0 ? sSum / wSum : 100
     return {
-      passed: allReqOk && groupScore >= passThreshold,
+      passed: allReqOk && (!enableScoreThreshold || groupScore >= passThreshold),
       score100: groupScore,
       weight: node.weight,
       required: node.required,
@@ -234,7 +238,9 @@ function isItemDraftPassed(item: InlineReviewItemRecord): boolean {
     rootSSum += res.score100 * w
     if (res.required && !res.passed) rootReqOk = false
   }
-  return rootWSum > 0 ? rootReqOk && rootSSum / rootWSum >= passThreshold : true
+  if (anyRequiredLeafFailed || !rootReqOk) return false
+  if (!enableScoreThreshold) return true
+  return rootWSum > 0 ? rootSSum / rootWSum >= passThreshold : true
 }
 
 const passedItemCount = computed(() => items.value.filter((it) => isItemDraftPassed(it)).length)

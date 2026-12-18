@@ -129,6 +129,7 @@ export interface ChatAgentOptions {
   }
   /** 「质量评判」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
   qualityJudgeMode?: {
+    enableScoreThreshold?: boolean
     passThreshold: number
     /** 为 true 时锁定评分项，不向智能体暴露修改/删除评分项与及格线的工具 */
     criteriaLocked?: boolean
@@ -2161,6 +2162,7 @@ export default makeScene2D(function* (view) {
               ...this.ctx.step.params,
               ...jevParams,
               criteriaItemsJson: JSON.stringify(effectiveCriteria),
+              enableScoreThreshold: qjm.enableScoreThreshold === true,
               passThreshold: workingThreshold,
               ...(mediaField?.trim() ? { mediaField: mediaField.trim() } : {}),
             },
@@ -2522,7 +2524,9 @@ export default makeScene2D(function* (view) {
     const qualityJudgeBlock = qjm
       ? `<quality_judge>\n${[
           '你当前是「质量评判」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
-          `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
+          qjm.enableScoreThreshold
+            ? `- **综合通过规则**：先满足全部必过项，且树形加权综合分 ≥ ${qjm.passThreshold ?? 70}%`
+            : '- **综合通过规则**：满足全部必过项即通过（当前未开启树形加权分数线校验）',
           `- **执行评分工具**：你已内置 \`run_quality_judge\` 工具，可直接对文本、图片/视频 URL 或本地路径、批量条目列表发起质检（支持 Jev 视觉/多维模型${qjm.jevConfig?.model ? `，全局已配置：\`${qjm.jevConfig.model}\`` : ''}、Python 脚本与 AI 评分），无需等待人工或外部手动触发。`,
           qjm.criteriaLocked
             ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线，但仍可调用 `run_quality_judge` 执行评分）'

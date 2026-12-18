@@ -101,6 +101,7 @@ export interface HumanReviewPayload {
   stepId: string
   title: string
   batch: boolean
+  enableScoreThreshold?: boolean
   passThreshold: number
   topK: number
   /** 树形原始评分项定义 */
@@ -463,6 +464,7 @@ function aggregateTreeRecord(
   rec: QualityItemRecord,
   criteriaTree: QualityCriterion[],
   passThreshold: number,
+  enableScoreThreshold = false,
 ): QualityItemRecord {
   const leafById = new Map(rec.verdicts.map((v) => [v.criterionId, v]))
   const groupVerdicts: CriterionVerdict[] = []
@@ -505,7 +507,7 @@ function aggregateTreeRecord(
       if (sub.required && !sub.passed) allReqOk = false
     }
     const groupScore100 = wSum > 0 ? round1(sSum / wSum) : 100
-    const groupPassed = allReqOk && groupScore100 >= passThreshold
+    const groupPassed = allReqOk && (!enableScoreThreshold || groupScore100 >= passThreshold)
     groupVerdicts.push({
       criterionId: node.id,
       label: node.label,
@@ -558,8 +560,9 @@ function aggregateTreeRecord(
   }
 
   const score100 = rootWSum > 0 ? round1(rootSSum / rootWSum) : 100
-  // 任意必过子项未通过，无论父分组是否勾选必过、综合分是否达标，均直接一票否决
-  const passed = !anyRequiredLeafFailed && rootReqOk && score100 >= passThreshold
+  // 任意必过子项未通过直接一票否决；仅开启加权分数线开关时才额外要求综合分达标
+  const passed =
+    !anyRequiredLeafFailed && rootReqOk && (!enableScoreThreshold || score100 >= passThreshold)
   const summaryReason =
     failReasons.length > 0
       ? `未通过项：${failReasons.join('；')}`
@@ -897,13 +900,16 @@ export function finalizeQualityJudgeOutputs(
   records: QualityItemRecord[],
   passThreshold: number,
   topK: number,
+  enableScoreThreshold = false,
 ): {
   outputs: Record<string, string>
   inactivePorts: string[]
   previewText: string
   logMessage: string
 } {
-  const aggregated = records.map((r) => aggregateTreeRecord(r, criteriaTree, passThreshold))
+  const aggregated = records.map((r) =>
+    aggregateTreeRecord(r, criteriaTree, passThreshold, enableScoreThreshold),
+  )
   let passedRecords = aggregated.filter((r) => r.passed)
   let failedRecords = aggregated.filter((r) => !r.passed)
 
@@ -1064,6 +1070,7 @@ export function buildOutputsFromHumanDecisions(
     updatedRecords,
     reviewPayload.passThreshold,
     reviewPayload.topK,
+    reviewPayload.enableScoreThreshold === true,
   )
 }
 
@@ -1149,6 +1156,8 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     throw new Error('请至少添加一个评分项')
   }
 
+  const enableScoreThreshold =
+    step.params?.enableScoreThreshold === true || step.params?.enableScoreThreshold === 'true'
   const passThreshold = Math.max(0, Math.min(100, readNumParam(step, 'passThreshold', 70)))
   const topK = Math.max(0, Math.round(readNumParam(step, 'topK', 0)))
   const mediaField = paramStr(step, 'mediaField', '')
@@ -1157,7 +1166,14 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   const { batch, items } = parseInputItems(resolvedInputs)
   if (items.length === 0) {
-    const emptyRes = finalizeQualityJudgeOutputs(true, criteriaTree, [], passThreshold, topK)
+    const emptyRes = finalizeQualityJudgeOutputs(
+      true,
+      criteriaTree,
+      [],
+      passThreshold,
+      topK,
+      enableScoreThreshold,
+    )
     return {
       handled: true,
       outputs: emptyRes.outputs,
@@ -1269,12 +1285,15 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
   const humanLeaves = leaves.filter((l) => l.effectiveEvaluator === 'human')
   if (humanLeaves.length > 0) {
-    const aggregatedPreview = records.map((r) => aggregateTreeRecord(r, criteriaTree, passThreshold))
+    const aggregatedPreview = records.map((r) =>
+      aggregateTreeRecord(r, criteriaTree, passThreshold, enableScoreThreshold),
+    )
     const reviewPayload: HumanReviewPayload = {
       runId,
       stepId: step.id,
       title: step.title,
       batch,
+      enableScoreThreshold,
       passThreshold,
       topK,
       criteria: criteriaTree,
@@ -1293,7 +1312,14 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     }
   }
 
-  const final = finalizeQualityJudgeOutputs(batch, criteriaTree, records, passThreshold, topK)
+  const final = finalizeQualityJudgeOutputs(
+    batch,
+    criteriaTree,
+    records,
+    passThreshold,
+    topK,
+    enableScoreThreshold,
+  )
   return {
     handled: true,
     outputs: {

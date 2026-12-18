@@ -441,6 +441,20 @@ class AcpStdioClient {
     throw new Error(`Unsupported client method: ${method}`)
   }
 
+  notify(method: string, params?: Record<string, unknown>) {
+    if (this.closed) return
+    try {
+      this.writeJson({ jsonrpc: '2.0', method, ...(params ? { params } : {}) })
+    } catch {
+      /* ignore */
+    }
+  }
+
+  abort(reason = '已取消执行') {
+    this.failAll(new Error(reason))
+    this.dispose()
+  }
+
   dispose() {
     this.closed = true
     for (const [id, entry] of this.pending.entries()) {
@@ -451,6 +465,18 @@ class AcpStdioClient {
       this.child.stdin?.end()
     } catch {
       /* ignore */
+    }
+    const pid = this.child.pid
+    if (process.platform === 'win32' && pid && pid > 0) {
+      try {
+        const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        })
+        killer.unref()
+      } catch {
+        /* ignore */
+      }
     }
     try {
       this.child.kill()
@@ -534,18 +560,35 @@ export async function runAcpPrompt(opts: {
   prompt: string
   onStreamText?: (fullText: string) => void
   timeoutMs?: number
+  abortSignal?: AbortSignal
 }): Promise<AcpRunResult> {
-  const { acp, prompt, onStreamText } = opts
+  const { acp, prompt, onStreamText, abortSignal } = opts
+  if (abortSignal?.aborted) {
+    throw new Error('已取消执行')
+  }
   // session/prompt 默认不设超时（避免长任务/写多分镜被 180s 误杀），仅在显式传入 timeoutMs > 0 时启用
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 0
 
   let client: AcpStdioClient | null = null
+  let activeSessionId: string | null = null
   let fullText = ''
+
+  const onAbort = () => {
+    if (client) {
+      if (activeSessionId) {
+        client.notify('session/cancel', { sessionId: activeSessionId })
+      }
+      client.abort('已取消执行')
+    }
+  }
+  abortSignal?.addEventListener('abort', onAbort, { once: true })
+
   try {
     const { child, commandLabel } = await spawnAcpProcess(acp)
     client = new AcpStdioClient(child, {
       autoApprove: acp.autoApprove !== false,
       onUpdate: (params) => {
+        if (abortSignal?.aborted) return
         const chunk = extractTextFromSessionUpdate(params)
         if (chunk) {
           fullText += chunk
@@ -553,6 +596,10 @@ export async function runAcpPrompt(opts: {
         }
       },
     })
+    if (abortSignal?.aborted) {
+      client.abort('已取消执行')
+      throw new Error('已取消执行')
+    }
 
     await client.request(
       'initialize',
@@ -580,6 +627,7 @@ export async function runAcpPrompt(opts: {
     if (!sessionId) {
       throw new Error('ACP session/new 未返回有效的 sessionId')
     }
+    activeSessionId = sessionId
 
     if (acp.model?.trim()) {
       try {
@@ -608,6 +656,7 @@ export async function runAcpPrompt(opts: {
       stopReason: promptRes?.stopReason,
     }
   } finally {
+    abortSignal?.removeEventListener('abort', onAbort)
     client?.dispose()
   }
 }

@@ -804,6 +804,7 @@ async function executeChatAgentTurnInner(
         runAcpPrompt({
           acp,
           prompt,
+          abortSignal: callbacks.abortSignal,
           onStreamText: (txt) => callbacks.onProgress?.(`ACP 响应中（已接收 ${txt.length} 字）…`),
         }),
       callbacks.abortSignal,

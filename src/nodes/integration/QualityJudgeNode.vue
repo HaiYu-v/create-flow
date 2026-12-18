@@ -315,6 +315,13 @@ const flatRows = computed<FlatCriterionRow[]>(() =>
 
 const leafRows = computed(() => collectLeafCriteria(localCriteria.value))
 
+const enableScoreThreshold = computed<boolean>({
+  get: () => props.data.widgets?.enableScoreThreshold === true || props.data.widgets?.enableScoreThreshold === 'true',
+  set: (v) => {
+    graph.updateWidget(props.id, 'enableScoreThreshold', Boolean(v))
+  },
+})
+
 const passThreshold = computed<number>({
   get: () => {
     const n = Number(props.data.widgets?.passThreshold ?? 70)
@@ -959,6 +966,7 @@ function fmtResultTime(at: number): string {
 function buildQualityJudgeExtraPayload() {
   return {
     qualityJudgeMode: {
+      enableScoreThreshold: enableScoreThreshold.value,
       passThreshold: passThreshold.value,
       criteriaLocked: criteriaLocked.value,
       criteria: localCriteria.value,
@@ -1574,21 +1582,31 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
             <div
               v-if="!isSingleChoiceMode"
-              class="flex shrink-0 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300"
-              title="判定顺序：先满足全部必过项，再要求树形加权综合分达到此及格线"
+              class="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300"
+              :title="
+                enableScoreThreshold
+                  ? '已开启加权分数线：需同时满足全部必过项，且树形加权综合分达到此及格线'
+                  : '未开启加权分数线：满足全部必过项即通过（开启后额外校验树形加权综合分）'
+              "
             >
-              <span class="text-ui-400">必过 + ≥</span>
+              <a-switch
+                v-model:checked="enableScoreThreshold"
+                size="small"
+                @click.stop
+              />
+              <span :class="enableScoreThreshold ? 'text-ui-200' : 'text-ui-500'">加权≥</span>
               <a-input-number
+                v-if="enableScoreThreshold"
                 v-model:value="passThreshold"
                 size="small"
                 :min="0"
                 :max="100"
                 :step="5"
                 :controls="false"
-                :style="{ width: '52px' }"
+                :style="{ width: '48px' }"
                 class="text-center"
               />
-              <span class="text-ui-400">%</span>
+              <span v-if="enableScoreThreshold" class="text-ui-400">%</span>
             </div>
           </div>
         </div>

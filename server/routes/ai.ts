@@ -257,11 +257,13 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       'Access-Control-Allow-Origin': '*',
     })
     const abortController = new AbortController()
-    req.on('close', () => {
+    const onDisconnect = () => {
       if (!res.writableEnded) {
         abortController.abort()
       }
-    })
+    }
+    req.on('close', onDisconnect)
+    res.on('close', onDisconnect)
     const sendEvent = (payload: Record<string, unknown>) => {
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify(payload)}\n\n`)
