@@ -999,15 +999,9 @@ export async function runJevSingleEvaluation(
   const hasWatermarkCheck = normalizedQuestions.some((q) =>
     /watermark|水印|角标|logo/i.test(`${q.key} ${q.label ?? ''} ${q.instructions}`),
   )
-  const hasVisualCheck =
-    hasWatermarkCheck ||
-    normalizedQuestions.some((q) => /画面|清晰|画质|构图|质感|图片|视频/i.test(`${q.key} ${q.label ?? ''} ${q.instructions}`))
 
   if (mediaRefs.length > 0 && mediaParts.length === 0) {
     throw new Error(`无法读取待质检的媒体文件（${mediaRefs[0]}），拒绝在看不到画面的情况下评估`)
-  }
-  if (hasVisualCheck && mediaParts.length === 0) {
-    throw new Error('未检测到有效图片或视频画面（mediaCount=0），无法进行视觉/水印质检')
   }
   if (!textContext && mediaParts.length === 0) {
     throw new Error('待判断内容为空，请连接上游文本、图片或视频素材')
