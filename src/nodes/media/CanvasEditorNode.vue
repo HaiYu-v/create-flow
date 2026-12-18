@@ -416,14 +416,43 @@ function trackVolume(row: Lane): number {
   return Math.max(0, Math.min(100, Math.round(row.volume ?? 100)))
 }
 
+const masterVolume = ref(100)
+const masterMuted = ref(false)
+const masterGain = computed(() =>
+  masterMuted.value ? 0 : Math.max(0, Math.min(1, masterVolume.value / 100)),
+)
+const draggingPlayhead = ref(false)
+
 function applyLiveAudioVolume(row: Lane) {
   const trackGain = row.muted ? 0 : Math.max(0, Math.min(1, (row.volume ?? 100) / 100))
   for (const c of row.clips) {
     const sound = sounds.get(c.id)
     if (sound) {
-      sound.volume = trackGain * Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+      sound.volume = masterGain.value * trackGain * Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
     }
   }
+}
+
+function applyAllLiveAudioVolumes() {
+  for (const lane of board.value.tracks) {
+    if (lane.kind !== 'audio') continue
+    applyLiveAudioVolume(lane)
+  }
+}
+
+function onMasterVolumeInput() {
+  if (masterVolume.value > 0 && masterMuted.value) {
+    masterMuted.value = false
+  }
+  applyAllLiveAudioVolumes()
+}
+
+function toggleMasterMute() {
+  masterMuted.value = !masterMuted.value
+  if (!masterMuted.value && masterVolume.value === 0) {
+    masterVolume.value = 100
+  }
+  applyAllLiveAudioVolumes()
 }
 
 function setTrackVolume(row: Lane, val: number | [number, number]) {
@@ -502,6 +531,67 @@ function scrub(e:MouseEvent,t?:Lane) {
   seek(round(x*span.value))
 }
 
+function clientXToTimelineSec(clientX: number): number {
+  const el = timeline.value
+  if (!el) return 0
+  const rect = el.getBoundingClientRect()
+  const scaleX = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1
+  const localX = (clientX - rect.left) / scaleX + el.scrollLeft - 202
+  const maxTime = Math.max(span.value, duration.value)
+  return round(Math.max(0, Math.min(maxTime, localX / zoom.value)))
+}
+
+function startPlayheadDrag(e: PointerEvent) {
+  if (e.button !== 0) return
+  stop()
+  draggingPlayhead.value = true
+  clock.value = clientXToTimelineSec(e.clientX)
+
+  const onMove = (ev: PointerEvent) => {
+    clock.value = clientXToTimelineSec(ev.clientX)
+  }
+  const onUp = () => {
+    draggingPlayhead.value = false
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+
+function handleTimelineWheel(e: WheelEvent) {
+  const el = timeline.value
+  if (!el) return
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault()
+    e.stopPropagation()
+    const rect = el.getBoundingClientRect()
+    const scaleX = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1
+    const pointerOffsetX = (e.clientX - rect.left) / scaleX - 202
+    const prevZoom = zoom.value
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
+    const nextZoom = Math.max(10, Math.min(120, Math.round(prevZoom * factor)))
+    if (nextZoom === prevZoom) return
+    const anchorTime = pointerOffsetX >= 0 ? (el.scrollLeft + pointerOffsetX) / prevZoom : null
+    zoom.value = nextZoom
+    if (anchorTime !== null) {
+      requestAnimationFrame(() => {
+        if (!timeline.value) return
+        timeline.value.scrollLeft = Math.max(0, anchorTime * nextZoom - pointerOffsetX)
+      })
+    }
+    return
+  }
+  const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  if (delta !== 0) {
+    e.preventDefault()
+    e.stopPropagation()
+    el.scrollLeft += delta
+  }
+}
+
 function imageFor(src:string) {
   const url=locationOf(src)
   if(!images.has(url)){
@@ -575,7 +665,7 @@ function play() {
       }
       const trackGain = lane.muted ? 0 : Math.max(0, Math.min(1, (lane.volume ?? 100) / 100))
       const clipGain = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
-      sound.volume = trackGain * clipGain
+      sound.volume = masterGain.value * trackGain * clipGain
       if(!sound.ended&&sound.readyState>=2&&Math.abs(sound.currentTime-local)>.12)sound.currentTime=local
     }
     sounds.forEach((audio,id)=>{if(!used.has(id)){audio.pause();sounds.delete(id)}})
@@ -699,15 +789,22 @@ onBeforeUnmount(()=>{
           </div>
         </div>
 
-        <!-- 画面预览区 -->
-        <div class="flex min-h-[294px] flex-1 flex-col overflow-hidden rounded-lg bg-black">
-          <div class="relative flex-1">
+        <!-- 画面预览区（常规模式下按画幅比例贴合不留垂直黑边，拉伸高度优先让给下方时间轴） -->
+        <div
+          class="flex flex-col overflow-hidden rounded-lg bg-black"
+          :class="fullscreen ? 'min-h-[294px] flex-1' : 'shrink-0'"
+        >
+          <div
+            class="relative w-full overflow-hidden"
+            :class="fullscreen ? 'min-h-0 flex-1' : 'max-h-[540px]'"
+            :style="!fullscreen ? { aspectRatio: `${dimensions[0]} / ${dimensions[1]}` } : undefined"
+          >
             <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
             <div v-if="!duration" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
               <Sparkles :size="24" /> 暂无时间轴内容
             </div>
           </div>
-          <div class="flex h-9 items-center gap-2 bg-ui-850 px-3">
+          <div class="flex h-9 shrink-0 items-center gap-2 bg-ui-850 px-3">
             <span class="rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 font-mono text-[10px] text-ui-300" title="画面比例">
               {{ board.aspect }}
             </span>
@@ -723,22 +820,59 @@ onBeforeUnmount(()=>{
           </div>
         </div>
 
-        <!-- 时间轴缩放栏 -->
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- 时间轴缩放与全局音量栏 -->
+        <div class="flex shrink-0 flex-wrap items-center gap-3">
           <span class="font-medium text-ui-100">时间轴</span>
-          <label class="ml-auto flex items-center gap-2">缩放<input class="w-24" v-model.number="zoom" type="range" min="10" max="120"/></label>
+          <label class="ml-auto flex items-center gap-2">
+            <span>缩放</span>
+            <input class="w-24" v-model.number="zoom" type="range" min="10" max="120"/>
+          </label>
+          <!-- 全局音量 -->
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="flex size-5 shrink-0 items-center justify-center rounded text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
+              :title="masterMuted || masterVolume === 0 ? '取消静音' : '静音'"
+              @click="toggleMasterMute"
+            >
+              <VolumeX v-if="masterMuted || masterVolume === 0" :size="13" />
+              <Volume2 v-else :size="13" />
+            </button>
+            <input
+              v-model.number="masterVolume"
+              type="range"
+              min="0"
+              max="100"
+              class="w-20"
+              :title="`全局音量 ${masterMuted ? 0 : masterVolume}%`"
+              @input="onMasterVolumeInput"
+            />
+            <span class="w-8 text-right font-mono text-[10px] text-ui-400">
+              {{ masterMuted ? 0 : masterVolume }}%
+            </span>
+          </div>
         </div>
-        <!-- 轨道区（只读预览模式，音频轨支持音量调节） -->
-        <div ref="timeline" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="fullscreen?'h-[36vh]':'h-[238px]'">
-          <div :style="{width:(span*zoom+202)+'px'}" class="relative">
+        <!-- 轨道区（滚轮横向滚动，Ctrl+滚轮缩放，拉伸节点高度自动分配给此区） -->
+        <div
+          ref="timeline"
+          class="relative overflow-auto rounded-lg bg-[var(--overlay-faint)]"
+          :class="fullscreen ? 'h-[36vh] shrink-0' : 'min-h-[200px] flex-1'"
+          @wheel="handleTimelineWheel"
+        >
+          <div :style="{width:(span*zoom+202)+'px'}" class="relative min-h-full">
             <div class="sticky top-0 z-20 flex h-7 bg-ui-850">
-              <span class="sticky left-0 z-10 flex w-[202px] shrink-0 items-center bg-ui-850 px-2">轨道 · {{ board.tracks.length }}</span>
-              <div class="relative flex-1 cursor-crosshair overflow-hidden" @click="scrub($event)">
+              <span class="sticky left-0 z-30 flex w-[202px] shrink-0 items-center bg-ui-850 px-2">轨道 · {{ board.tracks.length }}</span>
+              <div class="relative flex-1 cursor-ew-resize overflow-hidden select-none touch-none" @pointerdown.stop.prevent="startPlayheadDrag($event)">
                 <span v-for="n in Math.ceil(span/tick)" :key="n" class="absolute top-1 border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*zoom+'px'}">{{ (n-1)*tick }}s</span>
+                <!-- 刻度尺顶部的进度杆拖动手柄 -->
+                <div
+                  class="pointer-events-none absolute top-0 left-0 h-2.5 w-2.5 rounded-b-sm bg-accent will-change-transform [backface-visibility:hidden]"
+                  :style="{ transform: `translate3d(${clock*zoom-5}px, 0, 0)` }"
+                />
               </div>
             </div>
             <div v-for="row in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
-              <div class="sticky left-0 z-10 flex w-[202px] shrink-0 cursor-pointer items-center gap-1.5 bg-ui-850 px-2"
+              <div class="sticky left-0 z-20 flex w-[202px] shrink-0 cursor-pointer items-center gap-1.5 bg-ui-850 px-2"
                 @click="select(row)">
                 <component :is="icons[row.kind]" :size="14" :class="lanes[row.kind].tone"/>
                 <span class="min-w-0 flex-1 truncate" :title="row.name" :class="row.id===track?.id && 'text-accent'">{{ row.name }}</span>
@@ -815,7 +949,15 @@ onBeforeUnmount(()=>{
                 </div>
               </div>
             </div>
-            <div class="pointer-events-none absolute inset-y-0 z-[5] w-px bg-accent" :style="{left:(202+clock*zoom)+'px'}"/>
+            <!-- 播放进度杆：GPU translate3d 合成防残影，支持直接拖拽 -->
+            <div
+              class="absolute bottom-0 top-0 left-0 z-[15] flex w-3 cursor-ew-resize justify-center select-none touch-none will-change-transform [backface-visibility:hidden]"
+              :class="draggingPlayhead && 'z-[25]'"
+              :style="{ transform: `translate3d(${202 + clock * zoom - 6}px, 0, 0)` }"
+              @pointerdown.stop.prevent="startPlayheadDrag($event)"
+            >
+              <div class="h-full w-[2px] bg-accent" />
+            </div>
           </div>
         </div>
       </div>

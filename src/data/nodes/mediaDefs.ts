@@ -150,8 +150,12 @@ export const MEDIA_NODE_DEFS = {
     outputs: [
       { id: 'CANVAS_EDITOR_TOOL', label: '编辑台工具', type: 'TOOL', placement: 'top' },
       { id: 'timeline', label: '时间轴 JSON', type: 'TEXT' },
+      { id: 'VIDEO', label: '视频', type: 'VIDEO' },
     ],
-    widgets: [{ key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(emptyBoard()) }],
+    widgets: [
+      { key: 'timelineJson', label: '时间轴', kind: 'textarea', default: JSON.stringify(emptyBoard()) },
+      { key: 'videoUrl', label: '导出视频缓存', kind: 'text', default: '' },
+    ],
   },
   'director-timeline': defineAgentNode({
     kind: 'director-timeline',

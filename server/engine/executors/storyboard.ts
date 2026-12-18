@@ -1207,16 +1207,21 @@ export const storyboardExecutors: Record<string, NodeExecutor> = {
   'canvas-editor': async ({ step, resolvedInputs, onStepOutputs }) => {
     const incoming = (resolvedInputs.arrangement ?? resolvedInputs.timeline ?? '').trim()
     const finalTimeline = incoming || paramStr(step, 'timelineJson') || '{"aspect":"16:9","tracks":[]}'
+    const videoUrl = paramStr(step, 'videoUrl').trim()
+    const outputs: Record<string, string> = {
+      timeline: finalTimeline,
+      ...(videoUrl ? { VIDEO: videoUrl } : {}),
+    }
     if (incoming) {
       onStepOutputs?.({
-        timeline: finalTimeline,
+        ...outputs,
         __SYNC_WIDGETS__: JSON.stringify([{ nodeId: step.id, key: 'timelineJson', value: finalTimeline }]),
       })
     }
     return {
       handled: true,
-      outputs: { timeline: finalTimeline },
-      previewText: 'Canvas编辑台',
+      outputs,
+      previewText: videoUrl ? 'Canvas编辑台（已导出视频）' : 'Canvas编辑台',
       logMessage: incoming ? 'Canvas编辑台已接收上游编排并输出时间轴' : '已输出 Canvas 时间轴',
     }
   },
