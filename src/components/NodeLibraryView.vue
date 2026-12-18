@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { Boxes, ChevronDown, ChevronRight, RotateCcw, Search, Wrench } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import NodeMenuTreeList from '@/components/nodeLibrary/NodeMenuTreeList.vue'
-import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
+import { CATEGORY_META, NODE_DEFS, isStaticNode } from '@/data/nodeDefs'
 import {
   buildNodeMenuTree,
   collectKindsFromTree,
@@ -659,6 +659,21 @@ onMounted(() => {
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5">
                       <span class="truncate text-[13px] font-medium text-ui-100">{{ def.title }}</span>
+                      <span
+                        class="shrink-0 rounded-md px-1.5 py-[1px] text-[10px]"
+                        :class="
+                          isStaticNode(def.kind)
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'bg-amber-500/15 text-amber-300'
+                        "
+                        :title="
+                          isStaticNode(def.kind)
+                            ? '静态节点：输入变化后自动串行刷新'
+                            : '动态节点：需手动触发执行'
+                        "
+                      >
+                        {{ isStaticNode(def.kind) ? '静态' : '动态' }}
+                      </span>
                       <span
                         v-if="nodePrompts.isCustomized(def.kind)"
                         class="shrink-0 rounded-md bg-accent/15 px-1.5 py-[1px] text-[10px] text-accent-hi"

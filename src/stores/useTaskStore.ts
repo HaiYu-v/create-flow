@@ -1,6 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
+import { isDynamicNode, isStaticNode } from '@/data/nodeDefs'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { collectCachedOutputs } from '@/mappers/workflowMapper'
 import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
@@ -251,7 +252,10 @@ export const useTaskStore = defineStore('task', () => {
             node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
             mutated = true
           }
-          if (mutated) graph.touch()
+          if (mutated) {
+            graph.propagateStaticFrom([event.nodeId])
+            graph.touch()
+          }
           if (event.outputs?.__SYNC_WIDGETS__) {
             try {
               const patches = JSON.parse(event.outputs.__SYNC_WIDGETS__) as Array<{
@@ -623,15 +627,19 @@ export const useTaskStore = defineStore('task', () => {
     const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'prompt-template'])
     const isPureAggregator = (type: PlanStep['type']) =>
       PURE_TYPES.has(type) || isPreviewWorkNodeKind(type)
-    const OUTPUT_TYPES = new Set<PlanStep['type']>(['preview', 'json-preview', 'save-file'])
 
-    // Determine which nodes MUST re-run fresh (never served from cache):
-    const forceRerun = new Set<string>([nodeId])
+    // 规则：
+    // 1. 从当前点击节点出发往前走，触发每条输入链路上碰到的第一个未锁定动态节点（若当前节点本身是动态节点，直接触发它自身）。
+    // 2. 触发的节点完成后，自动沿数据流串行刷新其下游连续的未锁定静态节点，直到遇到下一个动态节点停下。
+    const forceRerun = new Set<string>()
+    const triggerDynamicIds = new Set<string>()
+    let hitLockedDynamic = false
 
-    if (targetStep.type === 'preview') {
-      // Clicking refresh on a preview node means: regenerate its unlocked upstream generator(s).
-      let foundUnlockedGenerator = false
-      const walkToGenerators = (id: string, seen = new Set<string>()) => {
+    const targetIsDynamic = targetNode ? isDynamicNode(targetNode.data.kind) : !isStaticNode(targetStep.type)
+    if (targetIsDynamic) {
+      triggerDynamicIds.add(nodeId)
+    } else {
+      const walkBackToFirstDynamic = (id: string, seen = new Set<string>()) => {
         if (seen.has(id)) return
         seen.add(id)
         const st = stepMap.get(id)
@@ -639,42 +647,60 @@ export const useTaskStore = defineStore('task', () => {
         for (const [srcId] of Object.values(st.inputs)) {
           const srcNode = nodeMap.get(srcId)
           const srcStep = stepMap.get(srcId)
-          if (!srcStep || srcNode?.data.locked === true) continue
-          forceRerun.add(srcId)
-          if (OUTPUT_TYPES.has(srcStep.type) || srcStep.type === 'prompt-template') {
-            walkToGenerators(srcId, seen)
-          } else {
-            foundUnlockedGenerator = true
+          if (!srcStep || !srcNode) continue
+          if (isDynamicNode(srcNode.data.kind)) {
+            if (srcNode.data.locked === true) {
+              hitLockedDynamic = true
+            } else {
+              triggerDynamicIds.add(srcId)
+            }
+            // 碰到动态节点即停下，不再沿该链路继续往前触发更早的动态节点
+            continue
           }
+          if (srcNode.data.locked === true) continue
+          walkBackToFirstDynamic(srcId, seen)
         }
       }
-      walkToGenerators(nodeId)
-      if (!foundUnlockedGenerator && Object.keys(targetStep.inputs).length > 0) {
-        toast.push('info', '上游节点已锁定', '请先解锁上游生成节点后再重新生成')
-        return
-      }
-    } else if (PURE_TYPES.has(targetStep.type)) {
-      // Clicking refresh on an input/template node propagates regeneration to its unlocked downstream nodes.
-      const walkDownstream = (id: string) => {
-        for (const step of fullPlan.steps) {
-          if (forceRerun.has(step.id)) continue
-          if (nodeMap.get(step.id)?.data.locked === true) continue
-          if (Object.values(step.inputs).some(([srcId]) => srcId === id)) {
-            forceRerun.add(step.id)
-            walkDownstream(step.id)
-          }
-        }
-      }
-      walkDownstream(nodeId)
+      walkBackToFirstDynamic(nodeId)
     }
 
-    // Also include direct unlocked downstream preview / save-file nodes of any regenerated node.
-    for (const step of fullPlan.steps) {
-      if (!OUTPUT_TYPES.has(step.type)) continue
-      if (nodeMap.get(step.id)?.data.locked === true) continue
-      if (Object.values(step.inputs).some(([srcId]) => forceRerun.has(srcId))) {
-        forceRerun.add(step.id)
+    if (triggerDynamicIds.size === 0 && hitLockedDynamic) {
+      toast.push('info', '上游动态节点已锁定', '请先解锁上游动态节点后再重新生成')
+      return
+    }
+
+    // 向下游串行扩展所有连续的未锁定静态节点，遇到动态节点立刻停下
+    const expandStaticDownstream = (startId: string) => {
+      const queue: string[] = [startId]
+      while (queue.length > 0) {
+        const curId = queue.shift()!
+        for (const step of fullPlan.steps) {
+          if (forceRerun.has(step.id)) continue
+          const dn = nodeMap.get(step.id)
+          if (!dn || dn.data.locked === true) continue
+          if (!Object.values(step.inputs).some(([srcId]) => srcId === curId)) continue
+          // 遇到动态节点即停下（动态节点必须人工触发）
+          if (isDynamicNode(dn.data.kind)) continue
+          forceRerun.add(step.id)
+          queue.push(step.id)
+        }
       }
+    }
+
+    if (triggerDynamicIds.size > 0) {
+      for (const dynId of triggerDynamicIds) {
+        forceRerun.add(dynId)
+        expandStaticDownstream(dynId)
+      }
+      // 确保点击的静态目标节点本身及其后续静态链包含在内
+      if (!targetIsDynamic && !forceRerun.has(nodeId)) {
+        forceRerun.add(nodeId)
+        expandStaticDownstream(nodeId)
+      }
+    } else {
+      // 上游整条链路都是静态节点：仅刷新当前静态节点及下游连续静态节点（不触发后续动态节点）
+      forceRerun.add(nodeId)
+      expandStaticDownstream(nodeId)
     }
 
     const needed = new Set<string>(forceRerun)

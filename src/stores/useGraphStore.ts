@@ -14,6 +14,7 @@ import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { normalizeArtifactRefsInString } from '@/utils/jsonPreviewHelper'
+import { propagateStaticCascade } from '@/utils/staticCascade'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
@@ -204,6 +205,7 @@ export const useGraphStore = defineStore('graph', () => {
       selectedNodeId.value = null
     }
     unifyAllVisualConfigClusters()
+    propagateStaticFrom()
     lastCoalesceKey = ''
     touch()
   }
@@ -328,6 +330,17 @@ export const useGraphStore = defineStore('graph', () => {
   const canRun = computed(() => nodes.value.length > 0 && issueCount.value.errors === 0)
 
   const revision = ref(0)
+
+  let isStaticCascading = false
+  function propagateStaticFrom(startNodeIds?: string[]) {
+    if (isStaticCascading) return
+    isStaticCascading = true
+    try {
+      propagateStaticCascade(nodes.value, edges.value, startNodeIds)
+    } finally {
+      isStaticCascading = false
+    }
+  }
 
   function touch() {
     dirty.value = true
@@ -615,6 +628,7 @@ export const useGraphStore = defineStore('graph', () => {
     if (node.data.widgets[key] === value) return
     captureHistorySnapshot(`widget:${id}:${key}`)
     node.data.widgets = { ...node.data.widgets, [key]: value }
+    propagateStaticFrom([id])
     touch()
   }
 
@@ -623,6 +637,7 @@ export const useGraphStore = defineStore('graph', () => {
     if (!node || node.data.title === title) return
     captureHistorySnapshot(`rename:${id}`)
     node.data = { ...node.data, title }
+    propagateStaticFrom([id])
     touch()
   }
 
@@ -923,6 +938,7 @@ export const useGraphStore = defineStore('graph', () => {
         edgePortType,
       ),
     ]
+    propagateStaticFrom([srcNode.id])
     touch()
     return { ok: true }
   }
@@ -1109,6 +1125,7 @@ export const useGraphStore = defineStore('graph', () => {
     markClean,
     resetRuntimeState,
     stopRunningState,
+    propagateStaticFrom,
   }
 })
 

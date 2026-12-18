@@ -136,12 +136,16 @@ export interface PortDef {
   placement?: 'top'
 }
 
+export type NodeExecutionMode = 'static' | 'dynamic'
+
 export interface NodeDefinition {
   kind: NodeKind
   title: string
   /** Human-facing type name, shown under the node title. */
   typeName: string
   category: NodeCategory
+  /** Execution mode: 'static' (deterministic, auto-cascades) or 'dynamic' (manual trigger). */
+  executionMode?: NodeExecutionMode
   icon: Component
   description: string
   inputs: PortDef[]

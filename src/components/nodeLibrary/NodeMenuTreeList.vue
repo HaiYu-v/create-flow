@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronRight } from '@lucide/vue'
+import { isStaticNode } from '@/data/nodeDefs'
 import { collectKindsFromTree, type NodeMenuTreeItem } from '@/data/nodeMenuTree'
 import type { NodeKind } from '@/types/graph'
 
@@ -79,6 +80,19 @@ function hasCustomizedInside(item: NodeMenuTreeItem): boolean {
           class="size-1.5 shrink-0 rounded-full bg-accent"
           title="包含已自定义提示词"
         />
+
+        <!-- 静态 / 动态节点标识 -->
+        <span
+          v-if="item.kind && !item.children?.length"
+          class="shrink-0 rounded px-1 py-[1px] text-[9.5px] leading-tight"
+          :class="
+            isStaticNode(item.kind)
+              ? 'bg-sky-500/15 text-sky-300'
+              : 'bg-amber-500/15 text-amber-300'
+          "
+        >
+          {{ isStaticNode(item.kind) ? '静态' : '动态' }}
+        </span>
 
         <!-- 目录节点数量 -->
         <span

@@ -1,6 +1,7 @@
 import { markRaw, reactive } from 'vue'
 import { Puzzle } from '@lucide/vue'
-import type { BuiltinNodeKind, NodeCategory, NodeDefinition, NodeKind, PortType } from '@/types/graph'
+import type { BuiltinNodeKind, NodeCategory, NodeDefinition, NodeExecutionMode, NodeKind, PortType } from '@/types/graph'
+import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { AI_NODE_DEFS } from './nodes/aiDefs'
 import { CORE_NODE_DEFS } from './nodes/coreDefs'
 import { INTEGRATION_NODE_DEFS } from './nodes/integrationDefs'
@@ -117,6 +118,51 @@ export function ensurePluginPlaceholderDef(kind: string): NodeDefinition | null 
 }
 
 export const CATEGORY_ORDER: NodeCategory[] = ['input', 'generate', 'transform', 'output']
+
+/**
+ * 静态组件集合：输入相同则输出确定，支持上游变化时串行自动刷新（直到遇到动态节点停止）。
+ * 其余节点（AI 生成、智能体、外部 API/搜索/抓取、质量评判、发布、插件等）均为动态组件，需要人工触发。
+ */
+const STATIC_NODE_KINDS = new Set<string>([
+  'text-input',
+  'image-input',
+  'prompt-template',
+  'preview',
+  'json-preview',
+  'save-file',
+  'system-prompt',
+  'agent-memory',
+  'text-tree',
+  'task-list',
+  'material-list',
+  'skill-ref',
+  'tool-manager',
+  'canvas-editor',
+  'python-scripts',
+  'shell-cli',
+  'git-repo',
+  'project-read',
+  'ffmpeg-skill',
+  'sfx-skill',
+  'douyin-cli',
+  'video-editor',
+])
+
+export function getNodeExecutionMode(kind: NodeKind): NodeExecutionMode {
+  const def = NODE_DEFS[kind]
+  if (def?.executionMode) return def.executionMode
+  if (def?.isAgentBased) return 'dynamic'
+  if (STATIC_NODE_KINDS.has(kind) || isPreviewWorkNodeKind(kind)) return 'static'
+  return 'dynamic'
+}
+
+export function isStaticNode(kind: NodeKind): boolean {
+  return getNodeExecutionMode(kind) === 'static'
+}
+
+export function isDynamicNode(kind: NodeKind): boolean {
+  return getNodeExecutionMode(kind) === 'dynamic'
+}
 
 export function getDef(kind: NodeKind): NodeDefinition {
   return NODE_DEFS[kind]
