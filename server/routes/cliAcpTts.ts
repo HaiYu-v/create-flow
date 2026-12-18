@@ -158,7 +158,8 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         htmlUrl: previewBase,
         title: body?.nodeTitle?.trim() || 'Canvas编辑台',
         serverOrigin,
-        workerCount: typeof body?.workerCount === 'number' ? body.workerCount : undefined,
+        // 默认 3 进程并发，契合消费级显卡 NVENC 会话上限并减少冷启动抢占
+        workerCount: typeof body?.workerCount === 'number' ? body.workerCount : 3,
         workerPageUrlBuilder: (seg, workers, jobId) =>
           `${previewBase}&renderJobId=${encodeURIComponent(jobId)}&seg=${seg}&workers=${workers}&apiBase=${encodeURIComponent(serverOrigin)}&masterVolume=${masterVol}`,
       })

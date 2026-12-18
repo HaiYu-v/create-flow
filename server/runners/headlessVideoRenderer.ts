@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { createMediaTempDir } from '../storage/mediaCache'
+import { createMediaTempDir, resolveTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { muxH264AnnexBToMp4 } from './motionCanvasRunner'
 
@@ -83,6 +83,22 @@ export function resolveHeadlessBrowserExe(): string | null {
   return null
 }
 
+const warmProfilesInUse = new Set<string>()
+
+function acquireWorkerProfileDir(jobId: string, idx: number): { dir: string; persistent: boolean } {
+  const warmDir = join(resolveTempRootDir(), `cf-gpu-warm-profile-${idx}`)
+  if (!warmProfilesInUse.has(warmDir)) {
+    try {
+      mkdirSync(warmDir, { recursive: true })
+      warmProfilesInUse.add(warmDir)
+      return { dir: warmDir, persistent: true }
+    } catch {
+      /* fallback to ephemeral profile */
+    }
+  }
+  return { dir: createMediaTempDir(`cf-mc-wp-${jobId}-${idx}-`), persistent: false }
+}
+
 function cleanupJobProcesses(job: HeadlessRenderJob) {
   if (job.timeoutTimer) {
     clearTimeout(job.timeoutTimer)
@@ -96,18 +112,22 @@ function cleanupJobProcesses(job: HeadlessRenderJob) {
     }
   }
   job.children = []
-  // 延迟清理临时 profile 目录（等进程完全释放文件句柄）
+  // 持久化热启动目录仅释放占用标记（保留 GPU 着色器缓存与 HTTP/V8 缓存）；临时目录延迟删除
   const dirs = job.profileDirs.splice(0, job.profileDirs.length)
   if (dirs.length > 0) {
     setTimeout(() => {
       for (const dir of dirs) {
+        if (warmProfilesInUse.has(dir)) {
+          warmProfilesInUse.delete(dir)
+          continue
+        }
         try {
           rmSync(dir, { recursive: true, force: true })
         } catch {
           /* ignore */
         }
       }
-    }, 1500)
+    }, 1000)
   }
 }
 
@@ -170,9 +190,13 @@ export function startHeadlessParallelRender(opts: {
   }, 8 * 60_000)
 
   const origin = opts.serverOrigin.replace(/\/+$/, '')
+  const gpuArgs =
+    process.platform === 'win32'
+      ? ['--use-gl=angle', '--use-angle=d3d11']
+      : []
   for (let i = 0; i < workerCount; i++) {
-    const profileDir = createMediaTempDir(`cf-mc-wp-${jobId}-${i}-`)
-    job.profileDirs.push(profileDir)
+    const profile = acquireWorkerProfileDir(jobId, i)
+    job.profileDirs.push(profile.dir)
     const workerUrl = opts.workerPageUrlBuilder
       ? opts.workerPageUrlBuilder(i, workerCount, jobId)
       : `${origin}/api/motion-canvas/render-worker?jobId=${encodeURIComponent(jobId)}&seg=${i}&workers=${workerCount}`
@@ -180,15 +204,24 @@ export function startHeadlessParallelRender(opts: {
       exe,
       [
         '--headless=new',
-        `--user-data-dir=${profileDir}`,
+        `--user-data-dir=${profile.dir}`,
+        ...gpuArgs,
+        '--enable-gpu-rasterization',
+        '--enable-accelerated-video-encode',
+        '--ignore-gpu-blocklist',
         '--no-first-run',
         '--no-default-browser-check',
+        '--disable-extensions',
+        '--disable-sync',
+        '--disable-default-apps',
+        '--disable-component-update',
+        '--disable-background-networking',
+        '--disable-features=Translate,BackForwardCache',
+        '--metrics-recording-only',
         '--disable-background-timer-throttling',
         '--disable-renderer-backgrounding',
         '--disable-backgrounding-occluded-windows',
         '--autoplay-policy=no-user-gesture-required',
-        '--enable-gpu-rasterization',
-        '--ignore-gpu-blocklist',
         '--mute-audio',
         workerUrl,
       ],

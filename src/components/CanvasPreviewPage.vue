@@ -474,8 +474,6 @@ async function runHeadlessGpuRenderWorker() {
       return
     }
 
-    await ensureImagesLoaded()
-
     const is4k = encW * encH > 1920 * 1080
     const codecs = is4k
       ? ['avc1.640033', 'avc1.4d0033', 'avc1.420033']
@@ -484,31 +482,37 @@ async function runHeadlessGpuRenderWorker() {
         : ['avc1.640028', 'avc1.64002a', 'avc1.4d0028', 'avc1.420028']
     const bitrate = Math.max(2_000_000, Math.min(20_000_000, Math.round(encW * encH * fps * 0.12)))
 
-    let chosenCfg: VideoEncoderConfig | null = null
-    for (const accel of ['prefer-hardware', 'no-preference'] as const) {
-      for (const codec of codecs) {
-        const cfg: VideoEncoderConfig = {
-          codec,
-          width: encW,
-          height: encH,
-          bitrate,
-          framerate: fps,
-          hardwareAcceleration: accel,
-          avc: { format: 'annexb' },
-        }
-        try {
-          const sup = await VideoEncoder.isConfigSupported(cfg)
-          if (sup.supported) {
-            chosenCfg = cfg
-            break
+    const detectEncoderConfig = async (): Promise<VideoEncoderConfig | null> => {
+      for (const accel of ['prefer-hardware', 'no-preference'] as const) {
+        for (const codec of codecs) {
+          const cfg: VideoEncoderConfig = {
+            codec,
+            width: encW,
+            height: encH,
+            bitrate,
+            framerate: fps,
+            hardwareAcceleration: accel,
+            avc: { format: 'annexb' },
           }
-        } catch {
-          /* try next codec */
+          try {
+            const sup = await VideoEncoder.isConfigSupported(cfg)
+            if (sup.supported) return cfg
+          } catch {
+            /* try next codec */
+          }
         }
       }
-      if (chosenCfg) break
+      return null
     }
+
+    const [, chosenCfg] = await Promise.all([ensureImagesLoaded(), detectEncoderConfig()])
     if (!chosenCfg) throw new Error('无头浏览器无可用的 H.264 编码器')
+
+    void fetch(`${apiBase.value}/api/motion-canvas/render-worker/progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId: renderJobId, seg: renderSeg, rendered: 0, totalFrames, fps }),
+    }).catch(() => {})
 
     const chunks: Uint8Array[] = []
     let totalBytes = 0
@@ -706,8 +710,8 @@ onBeforeUnmount(() => {
 <template>
   <!-- 独立浏览器预览页：直接复用 Canvas编辑台 真实渲染管线 -->
   <div class="flex h-screen w-screen flex-col bg-ui-950 text-ui-200 select-none">
-    <!-- 顶部信息与刷新栏 -->
-    <div class="flex h-11 shrink-0 items-center gap-2.5 bg-ui-900 px-4 text-xs">
+    <!-- 顶部信息与刷新栏（无头渲染 Worker 模式下跳过以加速启动） -->
+    <div v-if="!renderJobId" class="flex h-11 shrink-0 items-center gap-2.5 bg-ui-900 px-4 text-xs">
       <span class="font-medium text-ui-100">{{ nodeTitle }}</span>
       <span class="rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 font-mono text-[11px] text-ui-400">
         {{ board.aspect }} · {{ trackCount }} 轨 · {{ clipCount }} 片段 · {{ duration.toFixed(1) }}s
@@ -738,8 +742,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 底部播放控制条 -->
-    <div class="flex h-12 shrink-0 items-center gap-2 bg-ui-900 px-4 text-xs">
+    <!-- 底部播放控制条（无头渲染 Worker 模式下跳过） -->
+    <div v-if="!renderJobId" class="flex h-12 shrink-0 items-center gap-2 bg-ui-900 px-4 text-xs">
       <a-button
         type="primary"
         size="small"
