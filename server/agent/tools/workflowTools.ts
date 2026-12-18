@@ -692,6 +692,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         message: z.string().describe('简洁的消息内容：重点说明任务情况、结论或所需协助，避免堆砌细节'),
       }),
       execute: async ({ agentName, message }) => {
+        const commSlot = host.acquireAgentCommSlot(`send_agent_message(${agentName})`)
+        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+        try {
         const target = peerAgentTools.find((t) => t.name === agentName) ?? peerAgentTools[0]
         if (!target) return { ok: false, error: `未找到互联智能体「${agentName}」` }
         const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
@@ -824,6 +827,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           host.updateLastLog(`[消息] 向「${target.name}」发消息失败：${msg}`)
           return { ok: false, error: msg }
         }
+        } finally {
+          commSlot.release()
+        }
       },
     })
   }
@@ -853,6 +859,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         ok: z.boolean().optional().describe('任务是否正常产出结果（默认 true；遇失败/阻塞传 false）'),
       }),
       execute: async ({ parentName, message, ok }) => {
+        const commSlot = host.acquireAgentCommSlot(`report_to_parent(${parentName || '父智能体'})`)
+        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+        try {
         const cleanMsg = (message ?? '').trim()
         if (!cleanMsg) return { ok: false, error: '汇报内容不能为空' }
         const target =
@@ -891,6 +900,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           status: 'buffered',
           bufferedCount: host.pendingParentReports.length,
           hint: '汇报已缓存，将在你本轮执行彻底结束后自动发送给父智能体。',
+        }
+        } finally {
+          commSlot.release()
         }
       },
     })
@@ -1140,6 +1152,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           : ''
 
         if (isSubAgent) {
+          const commSlot = host.acquireAgentCommSlot(`call_node_tool(${target.name})`)
+          if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+          try {
           if (!dispatchedSummary) {
             return {
               ok: false,
@@ -1249,7 +1264,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             toolName: target.name,
             status: 'dispatched',
             ...(dispatchedSummary ? { dispatchedContent: dispatchedSummary } : {}),
-            hint: '已向该子智能体发送任务消息；它完成后会自动把结果发回你的对话并排队依次处理，你可以继续派发其他子智能体或先向用户说明当前进展。',
+            hint: '已向该子智能体发送任务消息；它完成后会自动把结果发回你的对话并排队依次处理（严禁同轮并发派发多个子智能体）。',
+          }
+          } finally {
+            commSlot.release()
           }
         }
 

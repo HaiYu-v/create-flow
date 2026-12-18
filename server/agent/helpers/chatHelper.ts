@@ -257,11 +257,13 @@ export function deliverChildReportToParent(opts: {
   // 当有前端画布在线时，直接触发父智能体与「用户发消息」完全相同的 sendMessage 队列函数，
   // 保证即使父节点此前未运行过、或服务端刚重启，也能用画布最新模型/工具/会话完整唤醒父智能体
   if (hasLiveEventClients()) {
+    const dispatchId = `disp-rep-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     broadcastLivePatches([
       {
         nodeId: parentNodeId,
         key: '__TRIGGER_AGENT_MESSAGE__',
         value: JSON.stringify({
+          dispatchId,
           content: incomingMessage,
           ...(parentSessionId ? { sessionId: parentSessionId } : {}),
           ...(goalSessionId ? { subAgentParams: { __goalSessionId: goalSessionId } } : {}),

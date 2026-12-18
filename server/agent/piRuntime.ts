@@ -1199,7 +1199,11 @@ export function buildPiSystemPrompt(opts: PiSystemPromptOptions = {}): string {
     for (const r of opts.promptGuidelines ?? []) addRule(r)
     if (opts.parallelTools) {
       addRule(
-        '多个互不依赖的工具调用务必在同一轮回复中一次性并发发出（底层自动并行执行），不要逐个串行等待；有批量工具时优先批量调用，多条复杂独立任务优先调用 run_subtasks 并发执行',
+        '多个互不依赖的普通工具调用可在同一轮回复中并发发出；但智能体通信工具（send_agent_message / report_to_parent / 向子智能体派发任务）严禁并发调用，单轮回复最多只能调用 1 次智能体通信工具',
+      )
+    } else {
+      addRule(
+        '智能体通信工具（send_agent_message / report_to_parent / 向子智能体派发任务）严禁并发调用，单轮回复最多只能调用 1 次',
       )
     }
     addRule('Be concise in your responses')

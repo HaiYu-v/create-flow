@@ -140,6 +140,8 @@ export function registerFrontendAgentMessageHandler(
   }
 }
 
+const recentIncomingFingerprints = new Map<string, number>()
+
 /** 外部（如父节点派发任务、子智能体汇报）向指定智能体发送消息：走与用户发消息完全相同的 sendMessage 队列 */
 export function triggerFrontendAgentMessage(
   nodeId: string,
@@ -148,6 +150,19 @@ export function triggerFrontendAgentMessage(
 ): boolean {
   const opts: IncomingAgentMessageOptions | undefined =
     typeof optsOrSessionId === 'string' ? { sessionId: optsOrSessionId } : optsOrSessionId
+  // 3 秒短窗口内对同一节点同一会话的完全相同消息去重，防止双通道或重复触发导致一条消息发两次
+  const now = Date.now()
+  const fp = `${nodeId}::${opts?.sessionId ?? ''}::${content.trim()}`
+  const prevAt = recentIncomingFingerprints.get(fp)
+  if (prevAt && now - prevAt < 3000) {
+    return true
+  }
+  recentIncomingFingerprints.set(fp, now)
+  if (recentIncomingFingerprints.size > 200) {
+    for (const [k, ts] of recentIncomingFingerprints.entries()) {
+      if (now - ts > 10_000) recentIncomingFingerprints.delete(k)
+    }
+  }
   const handler = agentIncomingMessageHandlers.get(nodeId)
   if (!handler) {
     const queue = pendingIncomingMessages.get(nodeId) ?? []
@@ -1226,10 +1241,24 @@ export function useAgentChat(props: UseAgentChatProps) {
       // 仅在正常完成（未被用户打断）且尚未主动汇报/回发时，将结果回发给父节点或互联智能体
       if (opts.reportBackTo && !controller.signal.aborted) {
         const isPeerReply = opts.reportBackTo.relation === 'peer'
+        const calledReportTool = finalToolCalls.some(
+          (tc) =>
+            tc.toolName === 'report_to_parent' &&
+            tc.status !== 'error',
+        )
+        const calledPeerTool = finalToolCalls.some(
+          (tc) =>
+            (tc.toolName === 'send_agent_message' || tc.toolName === 'send_message_to_agent') &&
+            tc.status !== 'error',
+        )
         const alreadyReported = isPeerReply
-          ? finalSteps.some((s) => s.includes('[消息] 向互联智能体'))
-          : finalSteps.some(
-              (s) => s.includes('[汇报已发]') || s.includes('[汇报] 主动向父智能体'),
+          ? calledPeerTool || finalSteps.some((s) => s.includes('[消息] 向互联智能体'))
+          : calledReportTool ||
+            finalSteps.some(
+              (s) =>
+                s.includes('[汇报已发]') ||
+                s.includes('[汇报缓存]') ||
+                s.includes('[汇报] 主动向父智能体'),
             )
         if (!alreadyReported) {
           const prefix = isPeerReply

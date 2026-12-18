@@ -829,6 +829,10 @@ export interface AgentToolHost {
   readonly pendingParentReports: PendingParentReport[]
   egoSkillGuideBlock: string
   emitWidgetSync(nodeId: string, key: string, value: string): void
+  /** 智能体通信工具同轮串行互斥守卫：严禁并发调用智能体通信工具 */
+  acquireAgentCommSlot(
+    toolLabel: string,
+  ): { ok: true; release: () => void } | { ok: false; error: string }
   getForwardedInputs(nodeId: string): Record<string, string>
   pushLog(line: string): void
   updateLastLog(line: string): void

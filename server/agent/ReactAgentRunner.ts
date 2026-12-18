@@ -267,6 +267,9 @@ export class ReactAgentRunner {
   protected readonly generatedImageUrls: string[] = []
   /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
   protected readonly pendingParentReports: PendingParentReport[] = []
+  /** 当前模型回复轮次是否已调用过智能体通信工具（严禁同轮并发调用多个智能体通信工具） */
+  protected agentCommCalledInTurn = false
+  protected agentCommInFlight = false
   protected finishedResult = ''
   protected isFinished = false
   protected egoSkillGuideBlock = ''
@@ -878,6 +881,7 @@ export class ReactAgentRunner {
         self.egoSkillGuideBlock = val
       },
       emitWidgetSync: (nodeId, key, value) => this.emitWidgetSync(nodeId, key, value),
+      acquireAgentCommSlot: (toolLabel) => this.acquireAgentCommSlot(toolLabel),
       getForwardedInputs: (nodeId) => this.getForwardedInputs(nodeId),
       pushLog: (line) => this.pushLog(line),
       updateLastLog: (line) => this.updateLastLog(line),
@@ -2495,6 +2499,30 @@ export class ReactAgentRunner {
     return {}
   }
 
+  protected acquireAgentCommSlot(
+    toolLabel: string,
+  ): { ok: true; release: () => void } | { ok: false; error: string } {
+    if (this.agentCommInFlight || this.agentCommCalledInTurn) {
+      this.pushLog(`[通信拦截] 禁止并发调用智能体通信工具（${toolLabel}）`)
+      return {
+        ok: false,
+        error:
+          '不允许并发调用智能体通信工具（send_agent_message / report_to_parent / 派发子智能体），每次回复最多只能发起 1 次智能体通信，请等待本轮完成后再沟通。',
+      }
+    }
+    this.agentCommCalledInTurn = true
+    this.agentCommInFlight = true
+    let released = false
+    return {
+      ok: true,
+      release: () => {
+        if (released) return
+        released = true
+        this.agentCommInFlight = false
+      },
+    }
+  }
+
   /** 本轮智能体执行彻底结束后，若存在缓存的父节点汇报消息，必须统一发送给父智能体 */
   protected flushPendingParentReports(aborted = false): void {
     if (this.pendingParentReports.length === 0) return
@@ -2504,7 +2532,10 @@ export class ReactAgentRunner {
     const grouped = new Map<string, PendingParentReport[]>()
     for (const item of buffered) {
       const list = grouped.get(item.parentNodeId) ?? []
-      list.push(item)
+      // 同一父节点过滤完全重复的汇报内容，防止重复发送
+      if (!list.some((existing) => existing.message === item.message)) {
+        list.push(item)
+      }
       grouped.set(item.parentNodeId, list)
     }
 
@@ -2541,6 +2572,8 @@ export class ReactAgentRunner {
     this.reasoningSegments.length = 0
     this.currentTurnReasoning = ''
     this.pendingParentReports.length = 0
+    this.agentCommCalledInTurn = false
+    this.agentCommInFlight = false
     const tools = await this.buildTools()
     this.builtTools = tools
     const system = await this.buildSystemPrompt()
@@ -2567,7 +2600,10 @@ export class ReactAgentRunner {
           this.emitReasoningUpdate(turnReasoning)
         },
         onEvent: (ev) => {
-          if (ev.type === 'message_end' && ev.message.role === 'assistant') {
+          if (ev.type === 'message_start' && ev.message.role === 'assistant') {
+            this.agentCommCalledInTurn = false
+            this.agentCommInFlight = false
+          } else if (ev.type === 'message_end' && ev.message.role === 'assistant') {
             const blocks = Array.isArray(ev.message.content) ? ev.message.content : []
             const fullThinking = blocks
               .filter((b): b is { type: 'thinking'; thinking: string } => b?.type === 'thinking' && typeof b.thinking === 'string')
@@ -2885,6 +2921,8 @@ export class ReactAgentRunner {
     this.isFinished = false
     this.finishedResult = ''
     this.pendingParentReports.length = 0
+    this.agentCommCalledInTurn = false
+    this.agentCommInFlight = false
     this.pushLog(`[启动] ${this.startStatusText}`)
     const { text, rounds } = await this.runAcpToolLoop(invokeAcpPrompt, { abortSignal })
     this.flushPendingParentReports(Boolean(abortSignal?.aborted))
