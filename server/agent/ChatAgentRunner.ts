@@ -127,7 +127,7 @@ export interface ChatAgentOptions {
     cardPanMap?: Record<string, { panX: number; panY: number }>
     script?: string
   }
-  /** 「质量判断」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
+  /** 「质量评判」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
   qualityJudgeMode?: {
     passThreshold: number
     /** 为 true 时锁定评分项，不向智能体暴露修改/删除评分项与及格线的工具 */
@@ -2080,7 +2080,7 @@ export default makeScene2D(function* (view) {
       })
     }
 
-    // 「质量判断」节点专属工具：执行评分（始终可用，支持 Jev / Python / AI）+ 编辑评分项（仅未锁定时可用）
+    // 「质量评判」节点专属工具：执行评分（始终可用，支持 Jev / Python / AI）+ 编辑评分项（仅未锁定时可用）
     if (this.chatOpts.qualityJudgeMode) {
       const qjm = this.chatOpts.qualityJudgeMode
       type QjCriterion = NonNullable<ChatAgentOptions['qualityJudgeMode']>['criteria'][number]
@@ -2092,7 +2092,7 @@ export default makeScene2D(function* (view) {
 
       tools.run_quality_judge = tool({
         description:
-          '按本「质量判断」节点当前配置的评分项（支持 Jev 多维/视觉评分、Python 脚本质检、AI 评分）对输入内容或批量素材执行质检，返回逐条逐项得分与通过结果，并同步更新节点结果。支持单条文本/媒体或批量对象数组（对象中可含 mediaUrl / imageUrl / videoUrl / path / title / content 等字段）。',
+          '按本「质量评判」节点当前配置的评分项（支持 Jev 多维/视觉评分、Python 脚本质检、AI 评分）对输入内容或批量素材执行质检，返回逐条逐项得分与通过结果，并同步更新节点结果。支持单条文本/媒体或批量对象数组（对象中可含 mediaUrl / imageUrl / videoUrl / path / title / content 等字段）。',
         inputSchema: z.object({
           content: z
             .string()
@@ -2114,7 +2114,7 @@ export default makeScene2D(function* (view) {
         }),
         execute: async ({ content, items, mediaField, skipHuman }) => {
           if (workingCriteria.length === 0) {
-            return { ok: false, error: '当前没有配置任何评分项，无法执行质量判断' }
+            return { ok: false, error: '当前没有配置任何评分项，无法执行质量评判' }
           }
           const skippedHumanLabels: string[] = []
           const effectiveCriteria =
@@ -2166,12 +2166,12 @@ export default makeScene2D(function* (view) {
             },
           }
 
-          this.pushLog(`[质量判断] 开始执行评分（${effectiveCriteria.length} 组标准）…`)
+          this.pushLog(`[质量评判] 开始执行评分（${effectiveCriteria.length} 组标准）…`)
           const res = await this.ctx.runSubStep(
             judgeStep,
             { in: inputPayload },
             `${this.ctx.runId}-qj-${Date.now().toString(36)}`,
-            (txt) => this.pushLog(`[质量判断] ${txt}`),
+            (txt) => this.pushLog(`[质量评判] ${txt}`),
           )
 
           const outputs = res.outputs ?? {}
@@ -2231,7 +2231,7 @@ export default makeScene2D(function* (view) {
 
       tools.upsert_quality_criterion = tool({
         description:
-          '新增或修改「质量判断」节点的评分项/分组（两层结构：第一层决定判断方式 evaluator，第二层通过 parentId 挂在某第一层分组下，继承其判断方式）。传已有 id 则局部更新，不传 id 或 id 不存在则新增。',
+          '新增或修改「质量评判」节点的评分项/分组（两层结构：第一层决定判断方式 evaluator，第二层通过 parentId 挂在某第一层分组下，继承其判断方式）。传已有 id 则局部更新，不传 id 或 id 不存在则新增。',
         inputSchema: z.object({
           id: z.string().optional().describe('要修改的评分项/分组 ID；新增时可省略自动生成'),
           parentId: z
@@ -2371,7 +2371,7 @@ export default makeScene2D(function* (view) {
       })
 
       tools.delete_quality_criterion = tool({
-        description: '按 ID 删除「质量判断」节点中的一个评分项或分组（若删除第一层分组，其下子项会一并删除）。',
+        description: '按 ID 删除「质量评判」节点中的一个评分项或分组（若删除第一层分组，其下子项会一并删除）。',
         inputSchema: z.object({
           id: z.string().describe('要删除的评分项或分组 ID'),
         }),
@@ -2399,7 +2399,7 @@ export default makeScene2D(function* (view) {
       })
 
       tools.set_quality_pass_threshold = tool({
-        description: '修改「质量判断」节点的综合加权及格线百分比（0~100）。',
+        description: '修改「质量评判」节点的综合加权及格线百分比（0~100）。',
         inputSchema: z.object({
           passThreshold: z.number().min(0).max(100).describe('综合及格线百分比（0~100）'),
         }),
@@ -2505,7 +2505,7 @@ export default makeScene2D(function* (view) {
     const qjm = this.chatOpts.qualityJudgeMode
     const qualityJudgeBlock = qjm
       ? `<quality_judge>\n${[
-          '你当前是「质量判断」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
+          '你当前是「质量评判」智能体，以下是本节点当前配置的完整评分标准、判断脚本与最近一次评分结果：',
           `- **综合通过规则**：先满足全部必过项，且加权综合分 ≥ ${qjm.passThreshold ?? 70}%`,
           `- **执行评分工具**：你已内置 \`run_quality_judge\` 工具，可直接对文本、图片/视频 URL 或本地路径、批量条目列表发起质检（支持 Jev 视觉/多维模型${qjm.jevConfig?.model ? `，全局已配置：\`${qjm.jevConfig.model}\`` : ''}、Python 脚本与 AI 评分），无需等待人工或外部手动触发。`,
           qjm.criteriaLocked

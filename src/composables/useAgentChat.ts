@@ -449,12 +449,12 @@ export function useAgentChat(props: UseAgentChatProps) {
       }
     }
 
-    // 补全 Jev 判断 / 数据过滤 / 质量判断 节点的全局 Jev 配置（endpoint / model / apiKeyEnv）
+    // 补全 Jev 判断 / 数据过滤 / 质量评判 节点的全局 Jev 配置（endpoint / model / apiKeyEnv）
     if (
       (step.type === 'jev-judge' || step.type === 'data-filter' || step.type === 'quality-judge') &&
       settings.jevConfig
     ) {
-      // 质量判断统一走设置里配置好的全局 Jev
+      // 质量评判统一走设置里配置好的全局 Jev
       const rawNodeModel = step.type === 'quality-judge' ? '' : step.params.model
       const nodeModel = typeof rawNodeModel === 'string' ? rawNodeModel.trim() : ''
       const effectiveModel = nodeModel || settings.jevConfig.model || 'gemini-decision-1'
@@ -1200,7 +1200,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       finishRunningStates('done')
-      // 将智能体的最新文本回复同步到节点输出（如质量判断的「详情」文本输出口）
+      // 将智能体的最新文本回复同步到节点输出（如质量评判的「详情」文本输出口）
       if (newVersion.content) {
         const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
         if (selfNode && selfNode.data.kind === 'quality-judge') {

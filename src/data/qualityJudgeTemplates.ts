@@ -36,7 +36,7 @@ export function saveCustomQualityTemplates(list: QualityJudgePresetTemplate[]): 
 
 /**
  * 零依赖 UI 控件宽度像素质检脚本（Python 标准库 + Node 24 原生 WebSocket + 本机 Chrome/Edge 无头 CDP）
- * 支持从上游输入对象读取 { url, selector }，默认检测 http://127.0.0.1:5183 上的质量判断组件。
+ * 支持从上游输入对象读取 { url, selector }，默认检测 http://127.0.0.1:5183 上的质量评判组件。
  */
 export const UI_WIDTH_PIXEL_CHECK_PY = `import json, os, subprocess, sys
 

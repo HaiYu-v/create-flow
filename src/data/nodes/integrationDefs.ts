@@ -356,12 +356,12 @@ export const INTEGRATION_NODE_DEFS = {
   }),
   'quality-judge': defineAgentNode({
     kind: 'quality-judge',
-    title: '质量判断',
+    title: '质量评判',
     typeName: 'QualityJudge',
     category: 'transform',
     icon: ShieldCheck,
     description:
-      '基于智能体的多评分项复合质量判断：每个评分项可独立指定 AI 模型、Jev 模型、Python 脚本或人工判断（支持 AI 预审），自动汇总并分流。',
+      '基于智能体的多评分项复合质量评判：每个评分项可独立指定 AI 模型、Jev 模型、Python 脚本或人工判断（支持 AI 预审），自动汇总并分流。',
     width: 420,
     defaultParallelTools: true,
     inputs: [],

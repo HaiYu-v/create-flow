@@ -1113,7 +1113,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
           :data="data"
           :model="model"
           :extra-payload="buildQualityJudgeExtraPayload"
-          placeholder="直接向质量判断智能体对话、提问或测试评判…"
+          placeholder="直接向质量评判智能体对话、提问或测试评判…"
         />
 
         <!-- 乐观操作撤销条（删除 / AI 覆盖后 6 秒内可一键撤销） -->
@@ -1943,7 +1943,7 @@ async function handleSubmitReview(decisions: QualityJudgeHumanDecision[]) {
 
 <style>
 /*
- * 质量判断节点内统一用「底色」区分控件：去掉下拉、输入框、文本域、数字输入和虚线按钮的多层 1px 边框，
+ * 质量评判节点内统一用「底色」区分控件：去掉下拉、输入框、文本域、数字输入和虚线按钮的多层 1px 边框，
  * 只保留节点自身外框，避免卡片与分割线层层嵌套。
  */
 .vue-flow__node-quality-judge {

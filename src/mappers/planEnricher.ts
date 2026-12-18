@@ -134,7 +134,7 @@ export function enrichExecutionPlan(raw: ExecutionPlan, sources: PlanEnrichSourc
       (step.type === 'jev-judge' || step.type === 'data-filter' || step.type === 'quality-judge') &&
       sources.jevConfig
     ) {
-      // 质量判断统一走设置里配置好的全局 Jev
+      // 质量评判统一走设置里配置好的全局 Jev
       const rawNodeModel = step.type === 'quality-judge' ? '' : step.params.model
       const nodeModel = typeof rawNodeModel === 'string' ? rawNodeModel.trim() : ''
       const effectiveModel = nodeModel || sources.jevConfig.model || 'gemini-decision-1'

@@ -1085,13 +1085,13 @@ export interface QualityJudgeScriptRequest {
   }
 }
 
-/** 根据质量判断分组下的评分项定义，由当前智能体模型编写可复用的 Python 质检脚本 */
+/** 根据质量评判分组下的评分项定义，由当前智能体模型编写可复用的 Python 质检脚本 */
 export async function generateQualityJudgeScript(
   req: QualityJudgeScriptRequest,
 ): Promise<{ pythonCode: string }> {
   const mc = req.modelConfig
   if (!mc?.model) {
-    throw new Error('请先在当前质量判断节点选择一个可用模型')
+    throw new Error('请先在当前质量评判节点选择一个可用模型')
   }
   const list = Array.isArray(req.criteria) ? req.criteria : []
   const isGroup = list.length > 1
@@ -1100,7 +1100,7 @@ export async function generateQualityJudgeScript(
     : `{"results":[{"index":0,"passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}`
 
   const prompt = [
-    `请为质量判断分组「${req.groupLabel || '脚本判断'}」编写一段可直接运行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖）。`,
+    `请为质量评判分组「${req.groupLabel || '脚本判断'}」编写一段可直接运行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖）。`,
     req.groupInstructions ? `分组总体说明：${req.groupInstructions}` : '',
     '',
     '### 评分项要求',

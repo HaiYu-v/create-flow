@@ -225,7 +225,7 @@ export interface QualityJudgeHumanDecision {
   criteriaDecisions: QualityJudgeCriterionDecision[]
 }
 
-/** 提交人工质量判断结果，恢复挂起的工作流节点 */
+/** 提交人工质量评判结果，恢复挂起的工作流节点 */
 export async function submitQualityJudgeReview(
   baseUrl: string,
   runId: string,

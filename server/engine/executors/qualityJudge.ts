@@ -844,7 +844,7 @@ async function runAgentCriteriaBatch(
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error(`智能体质量判断未能输出合法 JSON，原始回复：${rawText.slice(0, 260)}`)
+    throw new Error(`智能体质量评判未能输出合法 JSON，原始回复：${rawText.slice(0, 260)}`)
   }
 
   const leafById = new Map(targetLeaves.map((l) => [l.criterion.id, l]))
@@ -1095,7 +1095,7 @@ async function generatePythonScriptWithCurrentAgent(
     : `{"results":[{"index":0,"passed":true,"score":5,"winner":"选项key或pass","reason":"简短中文原因"}]}`
 
   const prompt = [
-    `请为质量判断分组「${groupLabel}」编写一段可直接执行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖可直接运行）。`,
+    `请为质量评判分组「${groupLabel}」编写一段可直接执行的 Python 3 质检脚本（仅使用 Python 标准库，确保零第三方依赖可直接运行）。`,
     '',
     '### 评分项要求',
     '```json',
@@ -1132,7 +1132,7 @@ async function generatePythonScriptWithCurrentAgent(
   return code
 }
 
-/** 树形复合质量判断主执行器：同组 Jev 一次 multi 请求、AI 一次批量评完、Py 由智能体写好并复用，人工在组件内完成 */
+/** 树形复合质量评判主执行器：同组 Jev 一次 multi 请求、AI 一次批量评完、Py 由智能体写好并复用，人工在组件内完成 */
 export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId } = ctx
   const criteriaTree = parseCriteriaItems(step)

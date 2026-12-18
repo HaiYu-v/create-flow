@@ -241,7 +241,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
         reviewPayload = body.reviewPayload
       }
       if (!reviewPayload) {
-        sendJson(res, 400, { error: '该节点当前没有待审核的质量判断数据' })
+        sendJson(res, 400, { error: '该节点当前没有待审核的质量评判数据' })
         return true
       }
       const decisions = Array.isArray(body?.decisions) ? body.decisions : []
