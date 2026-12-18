@@ -723,7 +723,7 @@ function allotment(c: Brush, t: number, p: number) {
   c.restore()
   const walk = t/(2*beat)
   const stake = 617+70*walk
-  person(c,'妇人',stake,495,.82,t,{right:true,walk,lean:.12,arm:[40,-128]})
+  person(c,'妇人',stake,495,.82,t,{right:true,walk,stride:70/.82,lean:.12,arm:[40,-128]})
   line(c,'#fff2ad',2,`M432 438Q${(432+stake)/2} 452 ${stake-33} 390`)
   grass(c,t,-315,637,1970,99,563,false)
   c.restore()
@@ -862,7 +862,7 @@ function bargain(c: Brush, t: number, p: number) {
     arm:[-99+45*take,-175+42*take],farArm:[-62,-131],
   })
   person(c,'白发',farmerX,565,1.45,t,{
-    walk:walk||undefined,lean:.23+.1*handoff-.14*take,nod:.15-.14*take,
+    walk,stride:104/1.45,lean:.23+.1*handoff-.14*take,nod:.15-.14*take,
     farArm:[-reach,-175+53*take],arm:[(leadX-farmerX)/1.45,(leadY-565)/1.45],
   })
   // 把叠好的零钞递进卖牛人的掌心

@@ -16,13 +16,14 @@ function ground(c:Brush, x:number, y:number, zoom:number, field:Paddy) {
   c.restore()
 }
 
-function team(c:Brush, t:number, x:number, y:number, size:number) {
+function team(c:Brush, t:number, x:number, y:number, size:number, distancePerCycle:number) {
+  const stride = distancePerCycle/size
   c.save()
   c.translate(x,y)
   c.scale(size,size)
   oval(c,'#291f3099',0,4,383,11)
-  farmer(c,t,buffalo(c,t))
-  ripples(c,t)
+  farmer(c,t,buffalo(c,t,stride),stride)
+  ripples(c,t,stride)
   c.restore()
 }
 
@@ -184,13 +185,13 @@ function horizon(c:Brush,t:number,p:number,shot:number) {
   fill(c,'#292738','M0 548Q550 489 1280 530L1280 542Q566 509 0 593Z')
   birds(c,t+1.7)
   if(day) {
-    team(c,t+13,935-413*p,511,.68)
+    team(c,t+13,935-413*p,511,.68,413/3.5)
     c.fillStyle=`rgba(34,32,61,${.28*(1-sin(PI*p))})`
     c.fillRect(0,0,1280,720)
   } else {
     const scale=shot===48? .92-.28*p:.64-.32*p
     const x=shot===48?852-154*p:698-112*p
-    team(c,t+17,x,515,scale)
+    team(c,t+17,x,515,scale,(shot===48?154:112)/3.5)
     c.fillStyle=`rgba(44,28,57,${(evening-.8)*1.6})`
     c.fillRect(0,0,1280,720)
   }
@@ -235,7 +236,7 @@ function book(c:Brush,t:number,p:number,field:Paddy) {
   c.clip()
   c.translate(-648,-303)
   ground(c,0,0,1,field)
-  team(c,t,669-13*t,522,.43)
+  team(c,t,669-13*t,522,.43,13*2*beat)
   c.restore()
   c.fillStyle='#602e2b'
   c.fillRect(-197,-278,22,540)
@@ -284,7 +285,7 @@ export function echo(c:Brush,shot:number,t:number,p:number,field:Paddy) {
       c.scale(zoom,zoom)
       c.translate(-640,-400)
       ground(c,0,0,1,field)
-      team(c,t+16,690-107*p,452,.49)
+      team(c,t+16,690-107*p,452,.49,107/3)
       c.restore()
       reeds(c,t,1)
       reeds(c,t,-1)
@@ -300,7 +301,7 @@ export function echo(c:Brush,shot:number,t:number,p:number,field:Paddy) {
       c.scale(z,z)
       c.translate(-534-106*pull,-453)
       ground(c,0,0,1,field)
-      team(c,t+14,788-182*p,514,.9)
+      team(c,t+14,788-182*p,514,.9,182/3.5)
       c.restore()
       c.save()
       c.textAlign='center'
@@ -319,7 +320,7 @@ export function echo(c:Brush,shot:number,t:number,p:number,field:Paddy) {
     }
     case 45:
       ground(c,0,0,1,field)
-      team(c,t+19,712-p*148,458,.47)
+      team(c,t+19,712-p*148,458,.47,148/3.5)
       person(c,'村民',164-99*p,823,2.18,t,{right:true,nod:.12+.1*p})
       person(c,'妇人',1127+83*p,839,2.08,t,{nod:.26*p,arm:[-58,-225]})
       return

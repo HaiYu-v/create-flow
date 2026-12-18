@@ -34,7 +34,8 @@ function clip(id, type, text, first=0, last=length, props={}) {
   }
 }
 function lane(index,kind,name,...clips) {
-  return {id:data.tracks[index]?.id ?? 'field-sound',kind,name,locked:false,muted:false,clips}
+  const track = data.tracks[index]
+  return {id:track?.id ?? 'field-sound',kind,name,locked:false,muted:false,clips,volume:track?.volume}
 }
 function narration(id,text,first,last) {
   return clip(id,'文字旁白',text,first,last,{y:40.5,scale:68,endY:40.5,endScale:68})

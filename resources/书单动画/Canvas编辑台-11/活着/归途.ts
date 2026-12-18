@@ -194,8 +194,8 @@ function conscription(c: Brush, t: number, p: number) {
     }
   }
   hatching(c,417,315,'#ffdb8e6a')
-  person(c,'妇人',836-60*p,440,.4,t,{walk:t/beat})
-  person(c,'村民',518+90*p,458,.53,t,{right:true,walk:t/beat})
+  person(c,'妇人',836-60*p,440,.4,t,{walk:2*p,stride:75})
+  person(c,'村民',518+90*p,458,.53,t,{right:true,walk:2*p,stride:45/.53})
   medicineShop(c,t,1-grab)
   const x = 555+206*haul
   const y = 568
@@ -206,11 +206,11 @@ function conscription(c: Brush, t: number, p: number) {
     fill(c,'#532e3866',`M${cx-40} 562l-238 99l95 3l182 -99Z`)
     oval(c,'#3927359c',cx,568,66,7)
   }
-  const guardWalk = .25+1.5*grab-2*haul
-  person(c,'士兵',guard+176,548,1.21,t,{walk:guardWalk,arm:[-53,-196],nod:.08})
+  const guardWalk = (152*grab-206*haul)/103
+  person(c,'士兵',guard+176,548,1.21,t,{walk:guardWalk,stride:103/1.21,arm:[-53,-196],nod:.08})
   rifle(c,guard+112,311,1.2,-.34)
-  person(c,'福贵',x,y,s,t,{walk:.25-2*haul,arm:hand,farArm:[-71+62*haul,-160],lean:.12-.21*grab,nod:.23-.34*grab,mouth:grab*.8})
-  person(c,'士兵',guard,572,1.29,t,{lean:.16*grab,walk:guardWalk,arm:[-37-35*grab+12*haul,-148-75*grab],nod:.12})
+  person(c,'福贵',x,y,s,t,{walk:-2*haul,stride:103/s,arm:hand,farArm:[-71+62*haul,-160],lean:.12-.21*grab,nod:.23-.34*grab,mouth:grab*.8})
+  person(c,'士兵',guard,572,1.29,t,{lean:.16*grab,walk:guardWalk,stride:103/1.29,arm:[-37-35*grab+12*haul,-148-75*grab],nod:.12})
   const fall = min(1,max(0,(p-.49)/.19))
   const hit = sin(PI*smooth((p-.68)/.12))
   const px = x+s*hand[0]
@@ -358,12 +358,12 @@ function forcedMarch(c: Brush, t: number, p: number) {
   for(let i=0;i<21;i++) {
     const x = 71*i+sin(i)*16-79*p
     const y = 379+sin(i*.45)*9
-    distant(c,x,y,.24,t/(2*beat)+i*.29,i%4===0)
+    distant(c,x,y,.24,79*p/(.24*70)+i*.29,i%4===0)
     if(i%4===0) rifle(c,x-10,y-46,.25,-.4)
   }
   c.restore()
   snow(c,t,false)
-  const phase = t/(2*beat)
+  const phase = 3*p
   const travel = phase*151
   const lead = 714-travel+242*p
   c.save()
@@ -382,7 +382,7 @@ function forcedMarch(c: Brush, t: number, p: number) {
     const y = 546-7*(i-3)**2/4
     const walk = phase+.17*i
     const bob = cos(walk*4*PI)*3
-    const pose: Pose = {walk,lean:soldier?.1:.28,nod:soldier?.04:.31+.08*sin(walk*PI)}
+    const pose: Pose = {walk,stride:151/scale,lean:soldier?.1:.28,nod:soldier?.04:.31+.08*sin(walk*PI)}
     oval(c,'#2f3747aa',x+28,y,103,8)
     if(soldier) {
       pose.arm = [-48,-188+bob]
@@ -539,7 +539,7 @@ function longing(c: Brush, t: number, p: number) {
   fill(c,wash(c,363,571,'#db8e45','#a95c37','#432d35'),'M-90 384Q210 293 748 418L911 643H-75Z')
   hut(c,372,408,.84,t)
   person(c,'家珍',429,442,.59,t,{lean:.12,nod:.15,arm:[-76,-138]})
-  person(c,'小凤霞',343-72*remember,448,.61,t,{walk:remember*3.6,arm:[-69,-212-22*sin(t*3)],nod:-.14})
+  person(c,'小凤霞',343-72*remember,448,.61,t,{walk:remember*3,stride:24/(.61*.5),arm:[-69,-212-22*sin(t*3)],nod:-.14})
   person(c,'幼有庆',389,451,.56,t,{right:true,arm:[-57,-245],nod:-.27})
   const fade = c.createLinearGradient(414,0,813,0)
   fade.addColorStop(0,'#27374800')
@@ -579,7 +579,8 @@ function dispersal(c: Brush, t: number, p: number) {
     const side = i%2?1:-1
     const x = 639+side*(58+i*38+306*p)
     const y = 390+i*6+9*sin(i*4)
-    distant(c,x,y,.23+i*.022,t/beat+i*.22,true,side>0)
+    const scale = .23+i*.022
+    distant(c,x,y,scale,306*p/(70*scale)+i*.22,true,side>0)
   }
   fill(c,wash(c,432,680,'#b88b6a','#5d4241'),'M-60 441L263 424L582 479L994 441L1350 405V727H-60Z')
   hatching(c,458,274,'#ffdc9144')
@@ -650,11 +651,11 @@ function lane(c: Brush,t: number,u: number) {
   line(c,'#533434',7,'M-12 460L393 420M-15 488L398 449')
   const walk = smooth(min(1,u*1.24))
   const x = 976-328*walk
-  const phase = .25+2.5*walk
+  const phase = 2.5*walk
   const bob = 3*cos(phase*4*PI)
   fill(c,'#562c36a3',`M${x-39} 552l271 122h108l-302 -123Z`)
   oval(c,'#402635a6',x,554,69,8)
-  person(c,'福贵',x,551,1.04,t,{walk:phase,lean:.15-.1*walk,nod:.24-.36*walk,arm:[-41,-198]})
+  person(c,'福贵',x,551,1.04,t,{walk:phase,stride:328/(2.5*1.04),lean:.15-.1*walk,nod:.24-.36*walk,arm:[-41,-198]})
   c.save()
   c.translate(x,551+bob)
   line(c,'#d4a368',7,'M-42 -205L-8 -242L35 -227')
@@ -912,7 +913,7 @@ function stranger(c: Brush,t: number,p: number) {
   oval(c,'#281f29a8',boy,587,76,9)
   person(c,'家珍',mother,590,1.73,t,{lean:.07-.14*retreat,nod:.37,
     arm:[-42+69*retreat,-125-16*retreat],farArm:[-48,-146]})
-  person(c,'幼有庆',boy,585,2.58,t,{walk:.25-retreat*1.5,nod:-.22-.11*retreat,lean:-.15+.32*retreat,
+  person(c,'幼有庆',boy,585,2.58,t,{walk:-retreat*2,stride:123/(2.58*.4),nod:-.22-.11*retreat,lean:-.15+.32*retreat,
     arm:[-35-32*retreat,-170-33*retreat],farArm:[-51,-161],mouth:.47*sin(retreat*PI)})
   light(c,552,279,376,'#ffd07129')
   motes(c,t)

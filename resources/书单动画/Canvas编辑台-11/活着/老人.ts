@@ -2,8 +2,8 @@ import {type Brush, beat, ink, smooth, wash, fill, line, oval} from './水田'
 import {step} from './老牛'
 const {sin, cos, PI} = Math
 
-function bareFoot(c: Brush, cycle: number, near: boolean) {
-  const foot = step(cycle, 21)
+function bareFoot(c: Brush, cycle: number, near: boolean, stride:number) {
+  const foot = step(cycle, 21, stride)
   const x = foot.x+(near?7:-7)
   const knee = x*.5-14+foot.y*.52
   const skin = near ? '#9d543c' : '#613739'
@@ -62,13 +62,13 @@ export function portrait(c: Brush,t: number, mouth=0, eyesClosed=false) {
   c.restore()
 }
 
-export function farmer(c: Brush, t: number, nose: number[]) {
+export function farmer(c: Brush, t: number, nose: number[], stride=70) {
   const cycle = t/(2*beat)
   const bob = 3*sin(4*PI*cycle)
   const hand = 165+5*cos(2*PI*cycle)
   const handY = -183+bob-13*smooth((t-5)/.7)+13*smooth((t-6)/.7)
-  bareFoot(c,cycle+.76,false)
-  bareFoot(c,cycle+.26,true)
+  bareFoot(c,cycle+.76,false,stride)
+  bareFoot(c,cycle+.26,true,stride)
   const rein = `M${nose[0]} ${nose[1]}Q-99 ${-74+6*sin(t*4)} ${hand} ${handY}q11 8 4 38q-8 20 -13 1L${hand} ${handY}`
   line(c,'#402932',3.7,rein)
   line(c,'#de9f5c',1.6,rein)

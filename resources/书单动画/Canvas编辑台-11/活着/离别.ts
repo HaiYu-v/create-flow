@@ -352,7 +352,7 @@ function illness(c: Brush, t: number, p: number) {
   bench(c,492,546,229,117)
   const step = 213*(1-catchUp)
   const reach = smooth((p-.46)/.33)
-  person(c,'中年',806+step,549,1.28,t,{walk:catchUp*2.6,lean:.13+.28*reach,nod:.16,
+  person(c,'中年',806+step,549,1.28,t,{walk:catchUp*2,stride:213/(2*1.28),lean:.13+.28*reach,nod:.16,
     arm:[-23-91*reach,-133-33*reach],farArm:[-23-86*reach,-125-8*reach]})
   const bend = .08+.46*ache-.12*reach
   const release = smooth((p-.23)/.13)
@@ -537,14 +537,14 @@ function maternity(c: Brush, t: number, p: number) {
   line(c,'#e99e55',1.8,`M0 -265Q63 -277 164 ${-233+wave}L0 -178`)
   print(c,'小学',49,-230,27,'#ffdc92')
   c.restore()
-  person(c,'村民',lead,559,1.15,t,{walk:stop*2.3,lean:.09,nod:.12,arm:[-49-53*stop,-150-17*stop],farArm:[21,-137]})
+  person(c,'村民',lead,559,1.15,t,{walk:stop*2,stride:98/1.15,lean:.09,nod:.12,arm:[-49-53*stop,-150-17*stop],farArm:[21,-137]})
   for(let i=0;i<6;i++) {
     const x = 1491+112*i-224*min(1,p*1.11)
     const y = 559+8*cos(i*2)
-    const phase = min(p*1.11,1)*2.48+.19*i
+    const phase = min(p*1.11,1)*3+.5*(i%2)
     const s = 1.08+(i%3)*.047
     oval(c,'#1a24346b',x+15,y,60,6)
-    person(c,i?'学生':'有庆',x,y,s,t,{walk:phase,lean:.08,nod:.08+.09*sin(t*2+i),arm:[-21,-187]})
+    person(c,i?'学生':'有庆',x,y,s,t,{walk:phase,stride:224/(3*s*.74),lean:.08,nod:.08+.09*sin(t*2+i),arm:[-21,-187]})
     satchel(c,x+14,y-83*s+3*sin(phase*4*PI),s*.73,.05+.12*sin(phase*2*PI))
   }
   glow(c,1459,176,352,'#ffda823d')
@@ -643,6 +643,8 @@ function homeward(c: Brush, t: number, p: number) {
   const walk = min(1,p/.76)
   const enter = smooth((p-.82)/.18)
   const x = 525+352*walk+214*enter
+  const size = 1.29-.1*enter
+  const stride = (352+214)/6
   const pan = 121*smooth(p)
   at(c,-pan,0)
   countryside(c)
@@ -699,7 +701,7 @@ function homeward(c: Brush, t: number, p: number) {
   c.beginPath()
   c.rect(0,0,1118,720)
   c.clip()
-  person(c,'中年',x,y,1.29-.1*enter,t,{right:true,walk:walk*4+enter*2,
+  person(c,'中年',x,y,size,t,{right:true,walk:(x-525)/stride,stride:stride/size,
     lean:.18+.12*sin(PI*p),nod:.34+.12*sin(t*1.8),
     arm:[-11-74*smooth((p-.7)/.12)+60*enter,-124-77*smooth((p-.7)/.12)+62*enter]})
   c.restore()

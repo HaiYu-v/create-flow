@@ -1,15 +1,16 @@
 import {type Brush, beat, ink, amber, smooth, wash, fill, line, oval} from './水田'
 const {sin, cos, PI, max} = Math
 
-// 蹄在着地期间匀速后移，抬脚后才向前迈。
-export function step(phase: number, lift: number) {
+// 人和牛都朝局部坐标的左侧前进。支撑期抵消身体的位移，摆动期迈向下一落点。
+export function step(phase: number, lift: number, stride = 70) {
   const u = phase - Math.floor(phase)
   const swing = max(0,(u-.62)/.38)
-  return {x: 70*(u-.31-smooth(swing)), y: -lift*sin(PI*swing)}
+  const offset = u <= .62 ? u-.31 : .31-.62*smooth(swing)
+  return {x: stride*offset, y: -lift*sin(PI*swing)}
 }
 
-function leg(c: Brush, x: number, phase: number, hind: boolean, far: boolean) {
-  const foot = step(phase,17)
+function leg(c: Brush, x: number, phase: number, hind: boolean, far: boolean, stride:number) {
+  const foot = step(phase,17,stride)
   const knee = foot.x*.46 + (hind ? 9 : -6) + foot.y*.25
   const ankle = foot.x + (hind ? 4 : 0)
   const shade = far ? '#17222c' : '#2c3039'
@@ -82,13 +83,13 @@ function oxHead(c: Brush,t: number) {
   return [-232-66*cos(angle)-70*sin(angle), -165+sin(t*PI/beat)*3+nod*6-66*sin(angle)+70*cos(angle)]
 }
 
-export function buffalo(c: Brush,t: number) {
+export function buffalo(c: Brush,t: number,stride=70) {
   const cycle = t/(2*beat)
   const bob = 3*sin(4*PI*cycle)
   c.save()
   c.translate(0,-5)
-  leg(c,58,cycle+.75,true,true)
-  leg(c,-141,cycle+.5,false,true)
+  leg(c,58,cycle+.75,true,true,stride)
+  leg(c,-141,cycle+.5,false,true,stride)
   c.restore()
   c.save()
   c.translate(0,bob)
@@ -106,8 +107,8 @@ export function buffalo(c: Brush,t: number) {
     line(c,'#a56b515c',1,`M${-49+i*5} -171q-9 10 -7 30`)
   }
   c.restore()
-  leg(c,68,cycle+.25,true,false)
-  leg(c,-151,cycle,false,false)
+  leg(c,68,cycle+.25,true,false,stride)
+  leg(c,-151,cycle,false,false,stride)
   // 轭木、犁辕、犁铧
   line(c,'#221e26',10,`M-171 ${-220+bob}Q-154 -172 -142 -117L189 -48`)
   line(c,'#b97242',4,`M-174 ${-220+bob}Q-157 -172 -145 -117L188 -49`)

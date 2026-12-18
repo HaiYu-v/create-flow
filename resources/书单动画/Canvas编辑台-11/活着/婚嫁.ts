@@ -552,7 +552,7 @@ function worksite(c: Brush, t: number, p: number, overcast: boolean) {
   scaffold(c,-88,451,1.1,3)
   scaffold(c,1120,455,.91,3)
   person(c,'村民',364,385,.36,t,{right:true,lean:.31,nod:.24,arm:[-80,-188+28*sin(PI*t/beat)]})
-  person(c,'村民',1050-56*p,450,.49,t,{walk:-t/(2*beat),lean:.15})
+  person(c,'村民',1050-56*p,450,.49,t,{walk:56*p/(.49*70),lean:.15})
   c.restore()
   c.fillStyle = overcast?wash(c,430,704,'#b58b62','#775c51','#29313e'):wash(c,430,708,'#eda15b','#a55a41','#4b3038')
   c.fillRect(-100,430,1510,326)
@@ -604,7 +604,7 @@ function basket(c: Brush, x: number, y: number, swing: number) {
 }
 
 function labor(c: Brush, t: number, p: number) {
-  const cycle = t/(2*beat)
+  const cycle = 2.5*p
   const step = 2*PI*cycle
   const bob = 3*cos(2*step)
   const tilt = .041*sin(step-.33)
@@ -619,7 +619,7 @@ function labor(c: Brush, t: number, p: number) {
   for (const side of [-1,1]) oval(c,'#502e3563',x+side*210,y-7+side*tilt*161,81,8)
   const scale = 1.36
   const lean = .21+.034*cos(2*step-.5)
-  person(c,'二喜',x,y,scale,t,{right:true,walk:-cycle,lean,nod:.12+.04*sin(step),
+  person(c,'二喜',x,y,scale,t,{right:true,walk:cycle,stride:(368+160)/(2.5*scale),lean,nod:.12+.04*sin(step),
     arm:[-92,-224+bob+78*tilt],farArm:[51,-214+bob-69*tilt]})
   c.save()
   c.translate(x+scale*16,y+scale*(-231+bob))
@@ -720,7 +720,7 @@ function accident(c: Brush, t: number, p: number) {
   const hand = -56-44*warn
   const handY = -155-80*warn
   oval(c,'#3c303990',x,572,121,12)
-  person(c,'二喜',x,573,1.46,t,{lean,nod:.17-.54*warn+.58*retreat,walk:retreat,
+  person(c,'二喜',x,573,1.46,t,{lean,nod:.17-.54*warn+.58*retreat,walk:-retreat,stride:112/1.46,
     arm:[hand,handY+15*retreat],farArm:[hand+4,handY+49],mouth:.74*warn})
   c.save()
   c.translate(824,577)

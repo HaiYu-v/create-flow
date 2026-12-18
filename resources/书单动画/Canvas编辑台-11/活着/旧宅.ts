@@ -212,7 +212,8 @@ function manor(c: Brush, t: number, p: number) {
   const s = 1.51
   oval(c,'#211b2b8f',x+56,562,161,13)
   const pose: Pose = {arm:[-75,-200],farArm:[16,-134],nod:.05*sin(t*2)}
-  if (p<.8) pose.walk = (951-x)/(70*s)
+  pose.walk = (951-x)/108
+  pose.stride = 108/s
   person(c,'少爷',x,561,s,t,pose)
   fan(c,x-75*s,561-200*s,t)
   post(c,1166-28*p,102,630)
@@ -380,14 +381,14 @@ function plead(c: Brush, t: number, p: number) {
   gamblers(c,t,p,true)
   const x = 270+318*smooth(p/.79)
   const s = 1.43
-  const walk = (x-270)/(s*70)
+  const walk = (x-270)/106
   const pull = smooth((p-.59)/.27)
   const handY = -148+4*cos(PI*2*walk)
   const childX = x-88*s
-  const approach: Pose = p<.79 ? {walk} : {}
+  const approach: Pose = {walk,stride:106/s}
   oval(c,'#2a1926a6',x-86,565,217,14)
   person(c,'小凤霞',childX,565,s,t,{
-    right:true,walk:p<.79 ? walk*2:undefined,lean:.16,nod:-.24,arm:[-68,2*handY],farArm:[-63,-173]
+    right:true,walk:walk*1.5,stride:106/(1.5*s*.5),lean:.16,nod:-.24,arm:[-68,2*handY],farArm:[-63,-173]
   })
   person(c,'家珍',x,565,s,t,{
     ...approach,right:true,pregnant:true,lean:.07+.18*pull,farArm:[54,handY],
@@ -416,11 +417,11 @@ function outburst(c: Brush, t: number, p: number) {
   const motherX = 485-101*flinch
   const childX = 329-98*flinch
   person(c,'小凤霞',childX,583,1.78,t,{
-    right:true,walk:flinch<1 ? flinch*1.46:undefined,lean:-.21*flinch,
+    right:true,walk:-flinch,stride:98/(1.78*.5),lean:-.21*flinch,
     nod:.29*flinch-.18,arm:[-36,-193-62*flinch],farArm:[-74,-180-65*flinch],eyesClosed:flinch>.15,mouth:flinch*.81
   })
   person(c,'家珍',motherX,676,s,t,{
-    right:true,pregnant:true,walk:flinch>0 && flinch<1 ? flinch:undefined,
+    right:true,pregnant:true,walk:-flinch,stride:101/s,
     lean:.18-.48*flinch+.14*shield,nod:.04-.31*flinch+.58*shield,eyesClosed:flinch>.12,
     arm:[-89+56*flinch+108*shield,-178-88*flinch+113*shield],farArm:[-53,-158]
   })
@@ -556,7 +557,7 @@ function collapse(c: Brush, t: number, p: number) {
     right:true,lean:.24+.46*fall,nod:.11+.35*fall,arm:[-89,-178+28*fall],farArm:[-61,-159],mouth:stagger*.62
   })
   person(c,'母亲',x,548,1.34,t,{
-    walk:catchUp*1.48,lean:.2+.32*catchUp,nod:.3*fall,
+    walk:catchUp,stride:81/1.34,lean:.2+.32*catchUp,nod:.3*fall,
     arm:[-102,-198+54*fall],farArm:[-87,-165+34*fall],mouth:catchUp*.6
   })
   // 父亲先捂胸，再以脚跟为支点倒进母亲怀里
@@ -639,17 +640,17 @@ function bundle(c: Brush, x: number, y: number, s: number) {
 function moveHouse(c: Brush, t: number, p: number) {
   const stride = 378*smooth(p)
   const x = 738-stride
-  const walk = stride/86
+  const walk = stride/126
   const stepUp = 45*smooth((p-.65)/.32)
   oval(c,'#191c2999',x+200,536,381,19)
-  person(c,'母亲',x+423,502,1.05,t,{walk:stride/74,nod:.24,lean:.36,arm:[-81,-154]})
+  person(c,'母亲',x+423,502,1.05,t,{walk:stride/126,stride:126/1.05,nod:.24,lean:.36,arm:[-81,-154]})
   line(c,'#40252b',6,`M${x+338} 337l-31 163`)
-  person(c,'家珍',x+259,530,1.18,t,{walk:stride/83,pregnant:true,nod:.19,lean:.15,arm:[-67,-141],farArm:[-40,-177]})
-  person(c,'小凤霞',x+139,533,1.19,t,{walk:stride/42,lean:.12,nod:.26,arm:[68,-281]})
+  person(c,'家珍',x+259,530,1.18,t,{walk:stride/126,stride:126/1.18,pregnant:true,nod:.19,lean:.15,arm:[-67,-141],farArm:[-40,-177]})
+  person(c,'小凤霞',x+139,533,1.19,t,{walk:stride/63,stride:63/(1.19*.5),lean:.12,nod:.26,arm:[68,-281]})
   c.save()
   c.translate(0,-stepUp)
   bundle(c,x+61,269+6*sin(2*PI*walk),1.62)
-  person(c,'福贵',x,544,1.25,t,{walk,lean:.36,nod:.27,arm:[-56,-201],farArm:[-57,-134]})
+  person(c,'福贵',x,544,1.25,t,{walk,stride:126/1.25,lean:.36,nod:.27,arm:[-56,-201],farArm:[-57,-134]})
   line(c,'#ce8d52',5,`M${x+48} 204L${x-69} 292L${x+56} 292`)
   c.restore()
   reeds(c,t,-1)
@@ -726,7 +727,7 @@ function farming(c: Brush, t: number, p: number) {
   const s = 1.47
   // 远处龙二拿着契纸转身，近处福贵卸衣下地
   const away = 185*smooth(p)
-  person(c,'龙二',330-away,445,.86,t,{walk:away/60,nod:.24,arm:[-64,-170]})
+  person(c,'龙二',330-away,445,.86,t,{walk:away/92.5,stride:92.5/.86,nod:.24,arm:[-64,-170]})
   deed(c,276-away,306,.53,-.13)
   const reach = 77+31*lift+18*chop-15*drag
   const hand = -164-101*lift+114*chop-20*drag

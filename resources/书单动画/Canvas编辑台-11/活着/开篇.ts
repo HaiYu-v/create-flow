@@ -17,7 +17,7 @@ export function birds(c: Brush,t: number) {
   }
 }
 
-export function ripples(c: Brush,t: number) {
+export function ripples(c: Brush,t: number,stride=70) {
   const phase = t/(2*beat)
   const legs = [[-151,0],[-141,.5],[68,.25],[58,.75],[307,.76],[321,.26]]
   for(const [x,offset] of legs) {
@@ -28,13 +28,13 @@ export function ripples(c: Brush,t: number) {
       c.strokeStyle = `rgba(255,193,105,${(1-u)*.84})`
       c.lineWidth = 1.65
       c.beginPath()
-      c.ellipse(x+70*(u-.31),1+i,radius,1+radius*.095,0,.2,PI*1.32)
+      c.ellipse(x+stride*(u-.31),1+i,radius,1+radius*.095,0,.2,PI*1.32)
       c.stroke()
     }
     if(u<.24) {
       for(let j=-4; j<5; j++) {
         const y = -sin(PI*u/.24)*(14+8*cos(13*j))
-        oval(c,amber,x-21+j*31*u,y,1.35,2.5,j*.25)
+        oval(c,amber,x-stride*.31+j*31*u,y,1.35,2.5,j*.25)
       }
     }
   }

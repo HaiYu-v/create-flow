@@ -1,10 +1,13 @@
 import {type Brush, fill, line, oval, wash} from './水田'
 import {portrait} from './老人'
+import {step} from './老牛'
 
 type Point = [number,number]
 export type Pose = {
   right?: boolean
+  // 两步为一个周期，前进递增，后退递减。right 只负责镜像。
   walk?: number
+  stride?: number
   lean?: number
   nod?: number
   sit?: boolean
@@ -144,13 +147,11 @@ function face(c:Brush, role:Role, t:number, pose:Pose) {
   c.restore()
 }
 
-function trouser(c:Brush, near:boolean, hip:number, phase:number, pose:Pose, role:Role) {
-  const walking = pose.walk!==undefined
-  const swing = walking ? sin(phase) : 0
-  const rise = walking ? Math.max(0,cos(phase))*20 : 0
+function trouser(c:Brush, near:boolean, hip:number, foot:ReturnType<typeof step>, pose:Pose, role:Role) {
+  const rise = -foot.y
   const x = near?9:-10
-  const ankleX = pose.sit ? (near?-58:-82) : x+39*swing
-  const kneeX = pose.sit ? (near?-62:-80) : x+19*swing-rise*.82-5
+  const ankleX = pose.sit ? (near?-58:-82) : foot.x
+  const kneeX = pose.sit ? (near?-62:-80) : (x+ankleX)*.5-rise*.92-5
   const kneeY = pose.sit ? -80 : -79-rise*.52
   const pants = near?'#30303c':'#1c2030'
   const small = ['苦根','小凤霞','幼有庆','有庆'].includes(role)
@@ -224,7 +225,14 @@ function sleeve(c:Brush,role:Role,near:boolean,target:Point|undefined,hip:number
 export function person(c:Brush, role:Role, x:number, y:number, scale:number, t:number, pose:Pose={}) {
   const [base,shade,lit] = fabric[role]
   const size = scale*(sizes[role]??1)
-  const phase = (pose.walk??0)*PI*2
+  const cycle = pose.walk ?? 0
+  const phase = cycle*PI*2
+  const stride = pose.stride ?? 70
+  const walking = pose.walk!==undefined && !pose.sit
+  // 双脚交替支撑，髋部随步伐起伏，手臂与同侧脚反向摆动。
+  const near = walking ? step(cycle,21,stride) : {x:9,y:0}
+  const far = walking ? step(cycle+.5,21,stride) : {x:-10,y:0}
+  const swing = walking ? (near.x-far.x)/(stride*.5) : 0
   const breathing = Math.sin(t*2.5+x*.004)
   const hip = (pose.sit?-90:-150) + (pose.walk===undefined?0:3*cos(phase*2))
   const lean = (pose.lean??0)+breathing*.012
@@ -232,10 +240,10 @@ export function person(c:Brush, role:Role, x:number, y:number, scale:number, t:n
   c.save()
   c.translate(x,y)
   c.scale(pose.right?-size:size,size)
-  trouser(c,false,hip,phase+PI,pose,role)
-  trouser(c,true,hip,phase,pose,role)
+  trouser(c,false,hip,far,pose,role)
+  trouser(c,true,hip,near,pose,role)
   if(!pose.sit && (robe||role==='家珍'||role==='母亲')) {
-    const hem = sin(phase)*10+breathing*2
+    const hem = swing*10+breathing*2
     const path = `M-34 -167L34 -167L${46+hem} -41Q-5 -33 ${-51+hem} -43Z`
     fill(c,robe?base:'#383644',path)
     fill(c,robe?shade:'#242433',`M18 -147L35 -151L${46+hem} -41L${12+hem} -39L${22+hem} -69L${4+hem} -58Z`)
@@ -244,7 +252,7 @@ export function person(c:Brush, role:Role, x:number, y:number, scale:number, t:n
   c.translate(0,hip)
   c.rotate(-lean)
   c.translate(0,150)
-  sleeve(c,role,false,pose.farArm,hip,lean,sin(phase))
+  sleeve(c,role,false,pose.farArm,hip,lean,swing)
   fill(c,'#98452f','M-15 -252L13 -255L17 -222L-17 -220Z')
   const coat = pose.pregnant
     ? 'M-11 -238Q-40 -231 -33 -201C-57 -191 -82 -141 -47 -128L37 -135L29 -214Q25 -233 12 -237Z'
@@ -267,6 +275,6 @@ export function person(c:Brush, role:Role, x:number, y:number, scale:number, t:n
   }
   fill(c,lit,'M-19 -243L-2 -235L17 -246L20 -234L-7 -225L-19 -233Z')
   face(c,role,t,pose)
-  sleeve(c,role,true,pose.arm,hip,lean,-sin(phase))
+  sleeve(c,role,true,pose.arm,hip,lean,-swing)
   c.restore()
 }
