@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Code2, Download, Eye, FileCode2, FileText, Film, Globe, Maximize2, Music, Paperclip } from '@lucide/vue'
+import { Code2, Download, Eye, FileCode2, FileText, Film, Globe, Maximize2, Music, Paperclip, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import HtmlFrame from '@/components/HtmlFrame.vue'
 import ResultPreviewModal from '@/components/ResultPreviewModal.vue'
+import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { formatDuration } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
@@ -16,6 +17,7 @@ const props = defineProps<{
   selected?: boolean
 }>()
 
+const graph = useGraphStore()
 const settings = useSettingsStore()
 const scrollBox = ref<HTMLElement | null>(null)
 const modalOpen = ref(false)
@@ -80,6 +82,22 @@ const htmlFile = computed(
   () => parsedText.value.otherFiles.find((f) => f.kind === 'html') ?? null,
 )
 const hasInlineHtml = computed(() => Boolean(htmlOutputUrl.value || rawHtml.value || htmlFile.value))
+const hasContent = computed(() =>
+  Boolean(hasImage.value || videoSrc.value || audioSrc.value || hasInlineHtml.value || hasText.value),
+)
+const locked = computed(() => props.data.locked === true)
+
+function clearPreview() {
+  if (locked.value || !hasContent.value) return
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (!node) return
+  graph.captureHistorySnapshot()
+  node.data.outputs = {}
+  node.data.preview = undefined
+  node.data.previewText = undefined
+  node.data.elapsedMs = undefined
+  graph.touch()
+}
 const showHtmlSource = ref(false)
 const renderedHtml = computed(() =>
   renderMarkdown(parsedText.value.markdownWithLocalImages || textContent.value, settings.normalizedUrl),
@@ -139,6 +157,21 @@ watch(
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 顶部右侧操作：清空预览内容 -->
+    <template #header-actions>
+      <button
+        type="button"
+        class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-danger/15 hover:text-danger disabled:pointer-events-none disabled:opacity-35"
+        :title="locked ? '节点已锁定，请先解锁后再清空' : '清空预览内容'"
+        aria-label="清空预览内容"
+        :disabled="locked || !hasContent || running"
+        @mousedown.stop
+        @click.stop="clearPreview"
+      >
+        <Trash2 :size="11" />
+      </button>
+    </template>
+
     <template #widgets>
       <div class="relative mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-ui-950">
         <!-- 图片预览（支持单张与多张画廊） -->
