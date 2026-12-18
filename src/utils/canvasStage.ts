@@ -5,7 +5,7 @@ type Layers = ReturnType<typeof active>
 
 export interface StageExtraResolvers {
   motionCanvasFor?: (clip: Clip, localTime: number) => HTMLCanvasElement | undefined
-  videoFor?: (clip: Clip, localTime: number) => HTMLVideoElement | undefined
+  videoFor?: (clip: Clip, localTime: number) => HTMLCanvasElement | undefined
 }
 
 function shape(ctx: Context, d: string, color: string) {
@@ -181,10 +181,8 @@ export function drawStage(
 
       // 视频片段渲染通道
       if (kind === 'animation' && (clip.shotType === 'video' || clip.type === '视频') && clip.src) {
-        const video = extra?.videoFor?.(clip, time)
-        if (video && video.readyState >= 2 && video.videoWidth > 0) {
-          drawCoverMedia(ctx, video, video.videoWidth, video.videoHeight, 1280, 720)
-        }
+        const frame = extra?.videoFor?.(clip, time)
+        if (frame) drawCoverMedia(ctx, frame, frame.width, frame.height)
         ctx.restore()
         continue
       }

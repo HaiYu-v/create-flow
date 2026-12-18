@@ -13,6 +13,7 @@ import { loadAudioWaveform } from '@/utils/audioWaveform'
 import type { GraphNodeData } from '@/types/graph'
 import { active, canvasId, emptyBoard, end, kinds, lanes, newClip, newLane, place, resize, round, type Board, type Clip, type Kind, type Lane } from '@/utils/canvasTimeline'
 import { drawStage } from '@/utils/canvasStage'
+import { createCanvasVideo } from '@/utils/canvasVideo'
 import { canvasBoardToShots, shotsToCanvasBoard } from '@/utils/canvasBridge'
 import {
   createMotionCanvasClipRenderer,
@@ -79,7 +80,7 @@ async function clearBoard() {
 }
 const tick = computed(()=>zoom.value<30?5:zoom.value<54?2:1)
 const images = new Map<string,HTMLImageElement>()
-const videos = new Map<string,HTMLVideoElement>()
+const videos = new Map<string,ReturnType<typeof createCanvasVideo>>()
 const sounds = new Map<string,HTMLAudioElement>()
 const mcRenderers = new Map<
   string,
@@ -408,30 +409,15 @@ function motionCanvasFor(c: Clip, localTime: number): HTMLCanvasElement | undefi
   return undefined
 }
 
-function videoFor(c: Clip, localTime: number): HTMLVideoElement | undefined {
-  if (!c.src) return undefined
-  const url = locationOf(c.src)
-  let el = videos.get(url)
-  if (!el) {
-    el = document.createElement('video')
-    el.crossOrigin = 'anonymous'
-    el.muted = true
-    el.playsInline = true
-    el.preload = 'auto'
-    el.onloadeddata = () => paint()
-    el.onseeked = () => paint()
-    el.src = url
-    videos.set(url, el)
+function videoFor(clip: Clip, localTime: number) {
+  const url = locationOf(clip.src)
+  let video = videos.get(clip.id)
+  if (video?.url !== url) {
+    video?.dispose()
+    video = createCanvasVideo(url, paint, () => toast.push('error', '视频播放失败'))
+    videos.set(clip.id, video)
   }
-  const target = Math.max(0, (c.trimStartSec ?? 0) + localTime)
-  if (el.readyState >= 1 && Math.abs(el.currentTime - target) > 0.08) {
-    try {
-      el.currentTime = target
-    } catch {
-      /* ignore seek errors */
-    }
-  }
-  return el
+  return video.frameAt((clip.trimStartSec ?? 0) + localTime, playing.value)
 }
 const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(Math.floor(s*100)%6000/100).toFixed(2).padStart(5,'0')
 
@@ -552,7 +538,13 @@ function imageFor(src:string) {
 }
 function paint() {
   if (canvas.value) {
-    drawStage(canvas.value, active(board.value, clock.value), imageFor, {
+    const layers = active(board.value, clock.value)
+    for (const [id, video] of videos) {
+      if (layers.some(({clip}) => clip.id === id && clip.src && (clip.shotType === 'video' || clip.type === '视频'))) continue
+      video.dispose()
+      videos.delete(id)
+    }
+    drawStage(canvas.value, layers, imageFor, {
       motionCanvasFor,
       videoFor,
     })
@@ -563,6 +555,7 @@ watch(clock,paint,{flush:'post'})
 function stop() {
   cancelAnimationFrame(frame)
   playing.value=false
+  videos.forEach(video=>video.pause())
   sounds.forEach(a=>a.pause())
   sounds.clear()
 }
@@ -627,7 +620,7 @@ onBeforeUnmount(()=>{
   }
   stop()
   destroyMcRenderers()
-  videos.forEach((v)=>{v.pause();v.src=''})
+  videos.forEach(video=>video.dispose())
   videos.clear()
   images.forEach(img=>{img.onload=null;img.onerror=null})
   document.removeEventListener('fullscreenchange',syncFull)
