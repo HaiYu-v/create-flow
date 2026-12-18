@@ -86,6 +86,16 @@ const fullscreen = ref(false)
 const board = ref<Board>(emptyBoard())
 const selectedTrack = ref('')
 const selectedClip = ref('')
+const volumePopoverTrackId = ref<string | null>(null)
+function closeVolumePopover() {
+  volumePopoverTrackId.value = null
+}
+function handleGlobalPointerDown(e: PointerEvent) {
+  if (!volumePopoverTrackId.value) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest('[data-volume-popover]')) return
+  volumePopoverTrackId.value = null
+}
 const track = computed(()=>board.value.tracks.find(t=>t.id===selectedTrack.value))
 const clip = computed(()=>track.value?.clips.find(c=>c.id===selectedClip.value))
 const clock = ref(0)
@@ -530,6 +540,8 @@ watch(
 )
 onMounted(()=>{
   document.addEventListener('fullscreenchange',syncFull)
+  document.addEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.addEventListener('blur', closeVolumePopover)
   paint()
   scheduleSyncBoardToFile(false)
 })
@@ -544,6 +556,8 @@ onBeforeUnmount(()=>{
   videos.clear()
   images.forEach(img=>{img.onload=null;img.onerror=null})
   document.removeEventListener('fullscreenchange',syncFull)
+  document.removeEventListener('pointerdown', handleGlobalPointerDown, true)
+  window.removeEventListener('blur', closeVolumePopover)
 })
 </script>
 
@@ -648,15 +662,22 @@ onBeforeUnmount(()=>{
                 @click="select(row)">
                 <component :is="icons[row.kind]" :size="14" :class="lanes[row.kind].tone"/>
                 <span class="min-w-0 flex-1 truncate" :title="row.name" :class="row.id===track?.id && 'text-accent'">{{ row.name }}</span>
-                <!-- 音效轨：点击音量图标弹出滑动条浮窗 -->
+                <!-- 音效轨：点击音量图标弹出滑动条浮窗（失焦/点击外部自动关闭） -->
                 <a-popover
                   v-if="row.kind === 'audio'"
+                  :open="volumePopoverTrackId === row.id"
                   trigger="click"
                   placement="top"
                   :overlay-inner-style="{ padding: '8px 12px' }"
+                  @open-change="(v: boolean) => { volumePopoverTrackId = v ? row.id : (volumePopoverTrackId === row.id ? null : volumePopoverTrackId) }"
                 >
                   <template #content>
-                    <div class="nodrag nopan flex w-44 items-center gap-2" @mousedown.stop @click.stop>
+                    <div
+                      data-volume-popover
+                      class="nodrag nopan flex w-44 items-center gap-2"
+                      @mousedown.stop
+                      @click.stop
+                    >
                       <button
                         type="button"
                         class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
@@ -682,6 +703,7 @@ onBeforeUnmount(()=>{
                   </template>
                   <button
                     type="button"
+                    data-volume-popover
                     class="flex size-5 items-center justify-center rounded text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
                     :title="`音量 ${trackVolume(row)}%`"
                     @click.stop
