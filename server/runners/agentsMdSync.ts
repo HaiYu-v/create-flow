@@ -7,6 +7,7 @@ export interface CliCanvasEditorRef {
   nodeId: string
   title: string
   filePath: string
+  previewUrl?: string
 }
 
 export interface CliAgentProfile {
@@ -80,9 +81,12 @@ export function buildCliWorkflowSection(nodeId: string, profile: CliAgentProfile
       '',
       '以下 `Canvas编辑台` 已连入你的工具口并开启本地文件双向同步：**直接读写或编辑对应的 `timeline.json` 文件并保存，CreateFlow 画布会实时自动校验并刷新预览**。',
       '',
-      ...canvasEditors.map(
-        (c) => `- **${c.title || 'Canvas编辑台'}**（节点 ID: \`${c.nodeId}\`）：\`${c.filePath}\``,
-      ),
+      ...canvasEditors.map((c) => {
+        const previewLine = c.previewUrl?.trim()
+          ? `\n  - **浏览器预览链接**（AI 质检直接打开，无需从头渲染）：\`${c.previewUrl.trim()}\`（支持 \`?t=秒数\` 定位到指定时间帧，页面暴露 \`window.__canvasPreview.seek(秒数)\`）`
+          : ''
+        return `- **${c.title || 'Canvas编辑台'}**（节点 ID: \`${c.nodeId}\`）：\n  - 时间轴文件：\`${c.filePath}\`${previewLine}`
+      }),
       '',
       '**`timeline.json` 核心结构规范**：',
       '- 顶层 `Board`：`{ aspect: "16:9" | "9:16" | "1:1" | "4:3" | "3:4", fps?: number, background?: string, title?: string, tracks: Lane[] }`',

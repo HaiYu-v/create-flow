@@ -2,14 +2,15 @@ import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
 import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
 import { syncCliAgentsMd, type CliAgentProfile } from '../runners/agentsMdSync'
-import { ensureCanvasEditorFileSync } from '../runners/canvasEditorFileSync'
+import { ensureCanvasEditorFileSync, findCanvasEditorSyncLocation, readCanvasEditorTimeline } from '../runners/canvasEditorFileSync'
+import { buildCanvasEditorPreviewHtml } from '../runners/canvasEditorPreview'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
 import { readJsonBody, sendJson, setCors, type RouteContext } from './router'
 
 export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean> {
-  const { req, res, url, pathname } = ctx
+  const { req, res, url, pathname, host, port } = ctx
 
   // --- Local CLI Detection & Sessions ---
   if (req.method === 'GET' && pathname === '/api/cli/detect') {
@@ -78,7 +79,63 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         timelineJson: body?.timelineJson,
         forceWrite: body?.forceWrite === true,
       })
-      sendJson(res, 200, { ok: true, ...result })
+      const origin = `http://${host}:${port}`
+      const encodedId = encodeURIComponent(nodeId)
+      sendJson(res, 200, {
+        ok: true,
+        ...result,
+        previewUrl: `${origin}/api/canvas-editor/preview/${encodedId}`,
+        timelineUrl: `${origin}/api/canvas-editor/timeline/${encodedId}`,
+      })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Canvas编辑台 浏览器 HTTP 预览页与实时时间轴接口 ---
+  if (req.method === 'GET' && (pathname === '/api/canvas-editor/preview' || pathname.startsWith('/api/canvas-editor/preview/'))) {
+    const rawId =
+      pathname === '/api/canvas-editor/preview'
+        ? url.searchParams.get('nodeId') || ''
+        : decodeURIComponent(pathname.slice('/api/canvas-editor/preview/'.length))
+    const nodeId = rawId.trim()
+    if (!nodeId) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('缺少 nodeId')
+      return true
+    }
+    const loc = findCanvasEditorSyncLocation(nodeId)
+    const html = buildCanvasEditorPreviewHtml({
+      nodeId,
+      nodeTitle: loc?.nodeTitle || 'Canvas编辑台',
+    })
+    setCors(res)
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    })
+    res.end(html)
+    return true
+  }
+
+  if (req.method === 'GET' && (pathname === '/api/canvas-editor/timeline' || pathname.startsWith('/api/canvas-editor/timeline/'))) {
+    const rawId =
+      pathname === '/api/canvas-editor/timeline'
+        ? url.searchParams.get('nodeId') || ''
+        : decodeURIComponent(pathname.slice('/api/canvas-editor/timeline/'.length))
+    const nodeId = rawId.trim()
+    if (!nodeId) {
+      sendJson(res, 400, { ok: false, error: '缺少 nodeId' })
+      return true
+    }
+    try {
+      const data = await readCanvasEditorTimeline(nodeId)
+      if (!data) {
+        sendJson(res, 404, { ok: false, error: '未找到该 Canvas编辑台 的同步时间轴，请先在画布中打开节点' })
+        return true
+      }
+      sendJson(res, 200, { ok: true, ...data })
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
     }

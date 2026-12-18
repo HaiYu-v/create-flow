@@ -404,7 +404,13 @@ async function refreshConnectedCanvasEditors(): Promise<CliCanvasEditorRefPayloa
           forceWrite: false,
         })
         if (res.ok && res.filePath) {
-          return { nodeId: item.nodeId, title: item.title, filePath: res.filePath }
+          const fallbackPreview = `${settings.normalizedUrl.replace(/\/+$/, '')}/api/canvas-editor/preview/${encodeURIComponent(item.nodeId)}`
+          return {
+            nodeId: item.nodeId,
+            title: item.title,
+            filePath: res.filePath,
+            previewUrl: res.previewUrl || fallbackPreview,
+          }
         }
       } catch {
         /* ignore */
@@ -412,7 +418,7 @@ async function refreshConnectedCanvasEditors(): Promise<CliCanvasEditorRefPayloa
       return null
     }),
   )
-  const valid = results.filter((r): r is CliCanvasEditorRefPayload => Boolean(r))
+  const valid: CliCanvasEditorRefPayload[] = results.filter((r): r is NonNullable<typeof r> => Boolean(r))
   connectedCanvasEditors.value = valid
   return valid
 }

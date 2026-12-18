@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser, ExternalLink, Link2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -30,6 +30,25 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+const previewUrl = computed(
+  () => `${cleanBaseUrl(settings.normalizedUrl)}/api/canvas-editor/preview/${encodeURIComponent(props.id)}`,
+)
+
+function openBrowserPreview() {
+  scheduleSyncBoardToFile(true)
+  window.open(previewUrl.value, '_blank', 'noopener,noreferrer')
+}
+
+async function copyPreviewUrl() {
+  scheduleSyncBoardToFile(true)
+  try {
+    await navigator.clipboard.writeText(previewUrl.value)
+    toast.push('success', '已复制预览链接')
+  } catch {
+    toast.push('error', '复制失败')
+  }
+}
 
 function scheduleSyncBoardToFile(forceWrite = true) {
   if (fileSyncTimer) clearTimeout(fileSyncTimer)
@@ -650,17 +669,39 @@ onBeforeUnmount(()=>{
             <RefreshCw :size="11" />
             <span>同步编排</span>
           </button>
-          <!-- 清空当前工程 -->
-          <a-tooltip title="清空工程">
-            <button
-              type="button"
-              class="ml-auto flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
-              aria-label="清空工程"
-              @click="clearBoard()"
-            >
-              <Eraser :size="13" />
-            </button>
-          </a-tooltip>
+          <!-- 浏览器预览链接与清空操作 -->
+          <div class="ml-auto flex items-center gap-1">
+            <a-tooltip title="在浏览器打开预览页">
+              <button
+                type="button"
+                class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-accent/15 hover:text-accent"
+                aria-label="在浏览器打开预览页"
+                @click="openBrowserPreview"
+              >
+                <ExternalLink :size="13" />
+              </button>
+            </a-tooltip>
+            <a-tooltip title="复制浏览器预览链接">
+              <button
+                type="button"
+                class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-accent/15 hover:text-accent"
+                aria-label="复制浏览器预览链接"
+                @click="copyPreviewUrl"
+              >
+                <Link2 :size="13" />
+              </button>
+            </a-tooltip>
+            <a-tooltip title="清空工程">
+              <button
+                type="button"
+                class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
+                aria-label="清空工程"
+                @click="clearBoard()"
+              >
+                <Eraser :size="13" />
+              </button>
+            </a-tooltip>
+          </div>
         </div>
 
         <!-- 已连入的多媒体输入快捷入轨条 -->

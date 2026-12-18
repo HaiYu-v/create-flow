@@ -174,6 +174,7 @@ export interface CliCanvasEditorRefPayload {
   nodeId: string
   title: string
   filePath: string
+  previewUrl?: string
 }
 
 export interface CliAgentProfilePayload {
@@ -194,7 +195,7 @@ export async function syncCanvasEditorFile(
     timelineJson?: string
     forceWrite?: boolean
   },
-): Promise<{ ok: boolean; filePath?: string; synced?: boolean; error?: string }> {
+): Promise<{ ok: boolean; filePath?: string; previewUrl?: string; timelineUrl?: string; synced?: boolean; error?: string }> {
   const root = cleanBaseUrl(baseUrl)
   const response = await fetch(`${root}/api/cli/canvas-editor-sync`, {
     method: 'POST',
@@ -205,6 +206,8 @@ export async function syncCanvasEditorFile(
   return (await response.json().catch(() => ({ ok: false }))) as {
     ok: boolean
     filePath?: string
+    previewUrl?: string
+    timelineUrl?: string
     synced?: boolean
     error?: string
   }

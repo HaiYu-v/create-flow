@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { broadcastLivePatches } from '../agent/livePatchBus'
@@ -10,6 +10,7 @@ const VALID_LANE_KINDS = new Set(['camera', 'animation', 'text', 'audio'])
 
 interface SyncEntry {
   nodeId: string
+  nodeTitle: string
   filePath: string
   dirPath: string
   watcher: FSWatcher | null
@@ -140,6 +141,7 @@ export async function ensureCanvasEditorFileSync(opts: {
   if (!entry) {
     entry = {
       nodeId,
+      nodeTitle: opts.nodeTitle?.trim() || 'Canvas编辑台',
       filePath,
       dirPath,
       watcher: null,
@@ -148,6 +150,8 @@ export async function ensureCanvasEditorFileSync(opts: {
       ignoreUntil: 0,
     }
     activeSyncs.set(nodeId, entry)
+  } else if (opts.nodeTitle?.trim()) {
+    entry.nodeTitle = opts.nodeTitle.trim()
   }
 
   const incomingCompact = opts.timelineJson ? validateAndCompactTimelineJson(opts.timelineJson) : null
@@ -172,4 +176,70 @@ export async function ensureCanvasEditorFileSync(opts: {
 
   startWatchingEntry(entry)
   return { filePath, synced: true }
+}
+
+/**
+ * 定位指定 Canvas编辑台 节点的本地 timeline.json：
+ * 优先使用内存注册表，若服务重启后尚未重新同步，则在素材目录中按 `*-<nodeId>/timeline.json` 兜底查找。
+ */
+export function findCanvasEditorSyncLocation(nodeId: string): {
+  nodeId: string
+  nodeTitle: string
+  dirPath: string
+  filePath: string
+} | null {
+  const id = nodeId.trim()
+  if (!id) return null
+  const active = activeSyncs.get(id)
+  if (active && existsSync(active.filePath)) {
+    return {
+      nodeId: id,
+      nodeTitle: active.nodeTitle,
+      dirPath: active.dirPath,
+      filePath: active.filePath,
+    }
+  }
+  const safeId = sanitizeSegment(id, 'canvas')
+  const suffix = `-${safeId}`
+  const rootDir = resolveMediaDir()
+  if (!existsSync(rootDir)) return null
+  try {
+    for (const wfEntry of readdirSync(rootDir, { withFileTypes: true })) {
+      if (!wfEntry.isDirectory()) continue
+      const wfDir = join(rootDir, wfEntry.name)
+      let compEntries
+      try {
+        compEntries = readdirSync(wfDir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const compEntry of compEntries) {
+        if (!compEntry.isDirectory() || !compEntry.name.endsWith(suffix)) continue
+        const dirPath = join(wfDir, compEntry.name)
+        const filePath = join(dirPath, TIMELINE_FILENAME)
+        if (existsSync(filePath)) {
+          const title = compEntry.name.slice(0, -suffix.length) || 'Canvas编辑台'
+          return { nodeId: id, nodeTitle: title, dirPath, filePath }
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
+/** 读取指定 Canvas编辑台 节点的最新 timeline.json 数据与元信息 */
+export async function readCanvasEditorTimeline(nodeId: string): Promise<{
+  nodeId: string
+  nodeTitle: string
+  dirPath: string
+  filePath: string
+  board: Record<string, unknown>
+} | null> {
+  const loc = findCanvasEditorSyncLocation(nodeId)
+  if (!loc) return null
+  const raw = await readFile(loc.filePath, 'utf-8')
+  const parsed = JSON.parse(raw) as Record<string, unknown>
+  return { ...loc, board: parsed }
 }
