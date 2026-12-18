@@ -80,6 +80,19 @@ const textContent = computed(() => {
   return props.data.outputs?.TEXT ?? props.data.outputs?.OUT ?? props.data.previewText ?? ''
 })
 const hasText = computed(() => Boolean(textContent.value))
+const showTextCharCount = computed(() =>
+  Boolean(
+    editingText.value ||
+      (hasText.value &&
+        !hasImage.value &&
+        !videoSrc.value &&
+        !audioSrc.value &&
+        (!hasInlineHtml.value || showHtmlSource.value)),
+  ),
+)
+const textCharCount = computed(() =>
+  editingText.value ? editDraft.value.length : textContent.value.length,
+)
 const parsedText = computed(() => parseFetchResult(textContent.value, settings.normalizedUrl))
 const rawHtml = computed(() => extractRawHtml(textContent.value))
 const htmlFile = computed(
@@ -444,6 +457,14 @@ watch(
             <span class="text-[10px]">{{ running ? '正在流式生成…' : '等待执行' }}</span>
           </div>
           <div v-if="running" class="shimmer pointer-events-none absolute inset-0" />
+        </div>
+
+        <!-- 文本字数统计 -->
+        <div
+          v-if="showTextCharCount"
+          class="mono flex shrink-0 items-center justify-end bg-ui-950/90 px-2 py-0.5 text-[9.5px] text-ui-500"
+        >
+          <span>{{ textCharCount }} 字</span>
         </div>
       </div>
 
