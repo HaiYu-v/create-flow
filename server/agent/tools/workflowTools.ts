@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
+import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
 import { parseCardListData } from '../../../src/utils/cardListSchema'
 import { extractSchemaCards, parseDirectorTimeline } from '../../../src/utils/directorTimeline'
 import { exportCardsAsImages, exportCardsAsVideos } from '../../runners/cardExportRunner'
@@ -729,7 +730,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           target.nodeKind === 'storyboard' ||
           target.nodeKind === 'canvas-storyboard' ||
           target.nodeKind === 'card-list' ||
-          target.nodeKind === 'director-timeline'
+          target.nodeKind === 'director-timeline' ||
+          isPublishNodeKind(target.nodeKind)
 
         // 对带聊天输入框的互联智能体（且前端画布在线或当前对话流在线），统一走与用户发消息完全相同的 sendMessage 队列：
         // 1. 双方聊天记录完整可见，输入框显示「停止」按钮随时可打断
@@ -1186,7 +1188,8 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             target.nodeKind === 'storyboard' ||
             target.nodeKind === 'canvas-storyboard' ||
             target.nodeKind === 'card-list' ||
-            target.nodeKind === 'director-timeline'
+            target.nodeKind === 'director-timeline' ||
+            isPublishNodeKind(target.nodeKind)
 
           // 对带聊天输入框的子智能体（且前端画布在线或当前对话流在线），直接通过与用户发消息完全相同的 sendMessage 触发：
           // 通过 emitWidgetSync 同时经由父节点自身对话流 + 全局 live-events 双通道下发（前端按 dispatchId 去重），确保子智能体必达

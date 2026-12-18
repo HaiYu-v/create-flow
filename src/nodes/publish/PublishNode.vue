@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { CheckCircle2, Globe, ShieldCheck } from '@lucide/vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import type { PublishMode } from '@/data/publishPlatforms'
 import {
@@ -152,23 +153,6 @@ const scheduleAt = computed({
   set: (v: string) => graph.updateWidget(props.id, 'scheduleAt', v.slice(0, 16)),
 })
 
-const extraPrompt = computed({
-  get: () => String(props.data.widgets.extraPrompt ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'extraPrompt', v),
-})
-
-const timeoutSec = computed({
-  get: () => {
-    const n = Number(props.data.widgets.timeoutSec)
-    return Number.isFinite(n) && n >= 0 ? Math.min(3600, Math.round(n)) : 600
-  },
-  set: (v: number) => {
-    const n = Number(v)
-    const clamped = Number.isFinite(n) ? Math.max(0, Math.min(3600, Math.round(n))) : 600
-    graph.updateWidget(props.id, 'timeoutSec', clamped)
-  },
-})
-
 const MODE_OPTIONS = [
   { label: '立刻', value: 'publish' },
   { label: '保存不发', value: 'draft' },
@@ -215,38 +199,21 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
 </script>
 
 <template>
-  <!-- 继承 AgentNodeShell：复用执行模型、思考强度、工具浮窗、并发开关与实时执行记录面板 -->
+  <!-- 继承 AgentNodeShell：复用工具浮窗、并发开关与智能体多轮对话面板 -->
   <AgentNodeShell
     :id="id"
     :data="data"
     :selected="selected"
+    :show-model-select="false"
     :show-parallel-toggle="false"
     :show-connected-inputs="false"
-    show-execution-log
-    execution-log-height-class="h-[140px]"
-    execution-log-placeholder="等待连入作品预览数据并运行…"
     empty-tools-text="内置 Ego 浏览器自动发布，也可从顶部连入其他工作流工具"
+    v-slot="{ model }"
   >
-    <!-- 模型行右侧扩展：超时(秒) -->
-    <template #model-row-extra>
-      <a-tooltip title="超时时间（秒）">
-        <a-input-number
-          v-model:value="timeoutSec"
-          size="small"
-          class="mono shrink-0"
-          :style="{ width: '64px' }"
-          :min="0"
-          :max="3600"
-          :step="30"
-        />
-      </a-tooltip>
-    </template>
-
-    <!-- 发布专属配置区 -->
-    <div class="nodrag nopan space-y-2" @mousedown.stop>
+    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
       <!-- 上游预览数据状态 -->
       <div
-        class="rounded-lg bg-ui-950/70 px-2.5 py-1.5 text-[10px]"
+        class="shrink-0 rounded-lg bg-ui-950/70 px-2.5 py-1.5 text-[10px]"
         :class="upstreamWork ? 'text-ui-200' : 'text-ui-500'"
       >
         <template v-if="upstreamWork">
@@ -267,7 +234,7 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
       </div>
 
       <!-- 账号会话 -->
-      <div v-if="siteId">
+      <div v-if="siteId" class="shrink-0">
         <div class="mb-0.5 flex items-center justify-between gap-1 text-[9.5px] text-ui-500">
           <span class="inline-flex items-center gap-1">
             <Globe :size="10" />
@@ -311,7 +278,7 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
       </div>
 
       <!-- 发布规则：立刻 / 保存不发 / 定时发 -->
-      <div class="space-y-1.5">
+      <div class="shrink-0 space-y-1.5">
         <a-segmented
           v-model:value="publishMode"
           size="small"
@@ -327,16 +294,17 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
         />
       </div>
 
-      <!-- 发布提示词 -->
-      <div>
-        <div class="mb-0.5 text-[9.5px] text-ui-500">发布提示词</div>
-        <a-textarea
-          v-model:value="extraPrompt"
-          :rows="2"
-          size="small"
-          placeholder="用于指导发布（如：勾选原创、挂商品、选合集…）"
-          spellcheck="false"
-          @wheel.stop
+      <!-- 智能体多轮对话面板 -->
+      <div class="flex min-h-[260px] flex-1 flex-col overflow-hidden">
+        <AgentChatPanel
+          :node-id="id"
+          :node-title="data.title"
+          :data="data"
+          :model="model"
+          compact
+          placeholder="告诉智能体发布要求（如：勾选原创、挂商品、选合集…）"
+          empty-title="发布智能体已就绪"
+          empty-sub="可直接对话沟通发布细节，或点击重新生成自动发布"
         />
       </div>
     </div>

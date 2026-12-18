@@ -1,5 +1,6 @@
 import type { PlanStep } from '../../../src/types/plan'
 import type { CardListWorkspaceData } from '../../../src/types/cardList'
+import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
 import type { DirectorTimelineData, SchemaCardSummary } from '../../../src/types/directorTimeline'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
@@ -1081,7 +1082,8 @@ export async function previewAgentSystemPrompt(req: {
     kind === 'canvas-storyboard' ||
     kind === 'card-list' ||
     kind === 'director-timeline' ||
-    kind === 'storyboard'
+    kind === 'storyboard' ||
+    isPublishNodeKind(kind)
   const runner = isChatRunnerKind
     ? new ChatAgentRunner(baseCtx, {
         history: [],
