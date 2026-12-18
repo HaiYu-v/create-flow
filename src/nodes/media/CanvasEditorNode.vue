@@ -920,11 +920,14 @@ onBeforeUnmount(()=>{
               <span class="sticky left-0 z-30 flex w-[202px] shrink-0 items-center bg-ui-850 px-2">轨道 · {{ board.tracks.length }}</span>
               <div class="relative flex-1 cursor-ew-resize overflow-hidden select-none touch-none" @pointerdown.stop.prevent="startPlayheadDrag($event)">
                 <span v-for="n in Math.ceil(span/tick)" :key="n" class="absolute top-1 border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*zoom+'px'}">{{ (n-1)*tick }}s</span>
-                <!-- 刻度尺顶部的进度杆拖动手柄 -->
+                <!-- 刻度尺顶部的进度杆拖动手柄与贯通竖线 -->
                 <div
-                  class="pointer-events-none absolute top-0 left-0 h-2.5 w-2.5 rounded-b-sm bg-accent will-change-transform [backface-visibility:hidden]"
+                  class="pointer-events-none absolute bottom-0 top-0 left-0 z-10 flex w-2.5 flex-col items-center will-change-transform [backface-visibility:hidden]"
                   :style="{ transform: `translate3d(${clock*zoom-5}px, 0, 0)` }"
-                />
+                >
+                  <div class="h-2.5 w-2.5 shrink-0 rounded-b-sm bg-accent" />
+                  <div class="w-[2px] flex-1 bg-accent" />
+                </div>
               </div>
             </div>
             <div v-for="row in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
