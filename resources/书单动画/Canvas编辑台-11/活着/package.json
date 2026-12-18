@@ -1,11 +1,1 @@
-{
-  "name": "alive-opening",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "render": "node sound.mjs && node render.mjs"
-  },
-  "dependencies": {
-    "@napi-rs/canvas": "1.2.1"
-  }
-}
+{"name":"field-at-dusk","private":true,"type":"module","scripts":{"render":"node render.mjs","board":"node board.mjs"},"dependencies":{"@napi-rs/canvas":"0.1.80"}}

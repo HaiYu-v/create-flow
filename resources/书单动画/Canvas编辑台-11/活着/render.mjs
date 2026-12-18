@@ -1,76 +1,57 @@
-import {createCanvas,Path2D,DOMMatrix,DOMPoint,GlobalFonts} from '@napi-rs/canvas'
-import {readFileSync,writeFileSync} from 'node:fs'
+import {createCanvas, Path2D, loadImage, DOMMatrix} from '@napi-rs/canvas'
+import {build} from 'esbuild'
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {buildSync} from 'esbuild'
-
-process.chdir(import.meta.dirname)
-Object.assign(globalThis,{Path2D,DOMMatrix,DOMPoint})
-GlobalFonts.registerFromPath('C:/Windows/Fonts/simkai.ttf','KaiTi')
-GlobalFonts.registerFromPath('C:/Windows/Fonts/msyh.ttc','Microsoft YaHei')
-const timeline=JSON.parse(readFileSync('../timeline.json','utf8'))
-const source=readFileSync('opening.ts','utf8')
-const preview=process.argv.includes('--sample')
-const width=1920
-const height=1080
-const stage=createCanvas(width,height)
-const frame=createCanvas(width,height)
-const brush=frame.getContext('2d')
-brush.translate(width/2,height/2)
-brush.scale(width/1280,height/720)
-const fps=timeline.fps
-const files=['水田','牛铃']
-const format=['-c:v','libx264','-pix_fmt','yuv420p','-crf','18','-preset','fast','-movflags','+faststart']
-const samples=[0,55,148,152,178,220,280]
-const master=preview?null:spawn('ffmpeg',['-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgba','-s','1920x1080','-r',String(fps),'-i','pipe:0',
-  '-i','Hero.m4a','-i','牛铃.wav','-filter_complex','[1:a][2:a]amix=inputs=2:normalize=0:duration=shortest[audio]',
-  '-map','0:v','-map','[audio]',...format,'-c:a','aac','-b:a','224k','-t','10','活着-前10秒.mp4'],{stdio:['pipe','ignore','inherit']})
-for (const [index,clip] of timeline.tracks.find(track=>track.kind==='animation' && !track.locked).clips.entries()){
-  const scene=source.slice(source.indexOf('const closeUp'),source.indexOf('export default'))
-    .replace('const closeUp = false','const closeUp = '+Boolean(index))
-    .replace("document.createElement('canvas')","createCanvas(1920,1080)")
-  const runtime=buildSync({
-    stdin:{contents:`
-      import {createSignal,linear,Thread} from '@motion-canvas/core'
-      export {active} from '../../../../src/utils/canvasTimeline'
-      export {drawStage} from '../../../../src/utils/canvasStage'
-      ${scene}
-      const clock=createSignal(0)
-      const thread=new Thread((function*(){yield* clock(lengthSec,lengthSec,linear)})())
-      export function step(context,show) {
-        thread.next()
-        if(show) paint(context,clock())
-        thread.update(1/30)
-      }
-    `,resolveDir:process.cwd(),loader:'ts'},write:false,bundle:true,platform:'node',format:'cjs'
-  })
-  const result={exports:{}}
-  new Function('module','createCanvas',runtime.outputFiles[0].text)(result,createCanvas)
-  const {step,drawStage,active}=result.exports
-  const first=Math.round(clip.start*fps)
-  const count=Math.round(clip.duration*fps)
-  const encoder=preview?null:spawn('ffmpeg',['-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgba','-s','1920x1080','-r',String(fps),'-i','pipe:0',...format,'-vf','scale=1280:720','-crf','20','-g','5','-bf','0',files[index]+'.mp4'],{stdio:['pipe','ignore','inherit']})
-  for(let offset=0;offset<count;offset++){
-    const number=first+offset
-    const sample=samples.includes(number)
-    step(brush,sample||!preview)
-    if(sample||encoder) {
-      if(!offset && !preview) writeFileSync(files[index]+'.jpg',frame.toBuffer('image/jpeg',91))
-      const layers=active(timeline,number/fps).filter(layer=>layer.clip.shotType!=='image').map(layer=>layer.kind==='animation'?{...layer,clip:{...layer.clip,type:'MotionCanvas',shotType:'canvas',code:source}}:layer)
-      drawStage(stage,layers,()=>null,{motionCanvasFor:()=>frame})
-      if(preview && sample) writeFileSync('sample-'+number+'.jpg',stage.toBuffer('image/jpeg',95))
-      if(encoder){
-        if(!encoder.stdin.write(frame.data())) await once(encoder.stdin,'drain')
-        if(!master.stdin.write(stage.data())) await once(master.stdin,'drain')
-      }
-    }
+import {fileURLToPath} from 'node:url'
+process.chdir(fileURLToPath(new URL('.',import.meta.url)))
+mkdirSync('检查',{recursive:true})
+const preview=process.argv.includes('--preview')
+const src=readFileSync('field.ts','utf8')
+const lines=JSON.parse(readFileSync('lines.json','utf8'))
+const bg=await loadImage('水田.png')
+const canvas=createCanvas(1920,1080),c=canvas.getContext('2d')
+// 用同一个 Motion Canvas 时钟离屏绘制，跳过仅浏览器需要的 DOM 组件。
+const core=src.slice(src.indexOf('import {createSignal'),src.indexOf('export default'))
+const contents=core+`
+import {threads,startPlayback} from '@motion-canvas/core'
+startPlayback({deltaTime:1/30,fps:30})
+const clock=createSignal(0)
+const timeline=threads(function*(){yield* clock(duration,duration,linear)})
+export function draw(c,bg,visible){
+  timeline.next()
+  if(visible)frame(c,bg,clock())
+  return clock()
+}`
+Object.assign(globalThis,{Path2D,DOMMatrix,document:{createElement:()=>createCanvas(1,1)}})
+const bundle=await build({stdin:{contents,loader:'ts',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'cjs'})
+const mod={}
+new Function('module',bundle.outputFiles[0].text)(mod)
+const encoder=!preview&&spawn('ffmpeg',['-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgba','-s','1920x1080','-r','30','-i','-','-an','-c:v','libx264','-pix_fmt','yuv420p','-crf','15','-preset','fast','检查/画面.mp4'],{stdio:['pipe','ignore','inherit']})
+for(let f=0;f<300;f++){
+  const visible=!preview||[0,39,83,154,164,206,235,282].includes(f)
+  c.save(); c.scale(1.2,1.2)
+  const time=mod.exports.draw(c,bg,visible)
+  c.restore()
+  if(Math.abs(time-f/30)>.001)throw Error('Clock drift '+f+' '+time)
+  if(!visible)continue
+  for(const [a,b,text] of lines){
+    const t=f/30
+    if(t<a||t>=b)continue
+    c.save()
+    c.globalAlpha=Math.min(1,(t-a)*6/(b-a),(b-t)*6/(b-a))
+    c.textAlign='center';c.textBaseline='middle'
+    c.font='52px "Microsoft YaHei"'
+    c.shadowBlur=12;c.shadowColor='#140f16'
+    c.fillStyle='#fff3cf'
+    c.fillText(text,960,950)
+    c.restore()
   }
-  if(encoder){
-    encoder.stdin.end()
-    if((await once(encoder,'exit'))[0]) throw Error('视频生成失败')
-  }
+  if(preview)writeFileSync('检查/'+f+'.jpg',canvas.toBuffer('image/jpeg',92))
+  else if(!encoder.stdin.write(canvas.data()))await once(encoder.stdin,'drain')
 }
-if(master){
-  master.stdin.end()
-  if((await once(master,'exit'))[0]) throw Error('合成失败')
+if(encoder){
+  encoder.stdin.end()
+  const [code]=await once(encoder,'exit')
+  if(code)throw Error('ffmpeg '+code)
 }
