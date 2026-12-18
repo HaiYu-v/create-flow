@@ -2,13 +2,13 @@ import {makeScene2D, Img} from '@motion-canvas/2d'
 import {createSignal, linear} from '@motion-canvas/core'
 
 const source = '/field.png'
-const start = 0, duration = 10
+const start = 0, duration = 30
 const {PI,sin,cos,abs,max,min,pow} = Math
 const beat = 60/79
 const clamp = n=>max(0,min(1,n))
 const smooth = n=>clamp(n)**2*(3-2*clamp(n))
 const blink = (t,a)=>1-.98*Math.exp(-(((t-a)/.073)**2))
-let grain
+let grain,echoes
 function paper(){
   if(grain) return grain
   const g=document.createElement('canvas')
@@ -179,7 +179,7 @@ function frame(c,bg,t){
 
   // 近景的面部轮廓、发丝和衣褶沿各自的骨点运动
   function profile(){
-    const nod=smooth((t-6.14)/1.62)
+    const nod=t<10?smooth((t-6.14)/1.62):.75-.77*smooth((t-10)/1.15)+.5*smooth((t-15)/.9)
     push(40,38+9*sin(t*1.8),.96)
     fill('#522b27','M195 304L428 348L407 593L267 689L61 487Z')
     fill('#342329','M190 367Q262 511 408 537L316 551L391 573L222 538Z')
@@ -202,13 +202,17 @@ function frame(c,bg,t){
     line('#733328',4,'M404 247L448 230L486 233M423 254L461 243L496 245M452 260L488 257M461 395Q477 437 494 446L495 471M456 402L475 435M376 324L429 327M407 349L445 339M427 357L451 342')
     line('#eea255',3,'M445 249L461 245L492 247M483 426L495 439M424 343L433 339')
     fill('#d2b483','M413 308Q444 268 507 277L517 269L507 287L492 289L497 294L469 289L443 293L449 296Z')
-    push(474,321,1,0,blink(t,6.78)*blink(t,9.27))
+    push(474,321,1,0,blink(t,6.78)*blink(t,9.27)*blink(t,11.06)*blink(t,14.28))
     fill('#f9c678','M-30 4Q-4 -13 21 -2Q7 12 -30 4')
     oval('#271e22',8,0,8,8);oval('#ffe6a0',11,-3,2.4,2.4)
     pop()
     line('#452327',5,'M442 326Q468 309 496 320')
     line('#763724',3,'M448 331Q477 344 494 327M454 341Q476 350 489 338')
     fill('#3c2226','M476 446Q496 454 529 444L521 454L500 457Z')
+    if(t>=10){
+      const open=smooth((t-10.45)/.54)*(1-smooth((t-14.94)/.69))
+      oval('#412026',514,452,12,1+open*(4.7+4*sin((t-11.24)*2*PI/beat)))
+    }
     line('#ffc57a',3,'M500 464L523 464')
     fill('#d8b985','M486 417L523 419L535 439L515 428L519 434L504 428L492 435L497 425L482 432Z')
     for(let i=0;i<26;i++){
@@ -309,7 +313,341 @@ function frame(c,bg,t){
     touch()
     pop();pop()
   }
-  if(wide)panorama();else closeup()
+  // 暖色的回忆在水雾里浮现。用独立画布合成，避免透明度在五官上叠加。
+  const names=['家珍','凤霞','有庆','二喜','苦根']
+  function kin(i,a){
+    const woman=i<2, child=i===2||i===4, boy=i===4
+    const ink='#29212a',rim='#ffe8a4'
+    const coat=['#455966','#a33626','#465853','#3c4756','#ad5229'][i]
+    const edge=['#a4a798','#fcab57','#ad9967','#8e9484','#efb555'][i]
+    const headTilt=[.06,-.04,.09,-.1,.13][i]+.055*sin(a*2.3+i)
+    const width=[1,.93,.84,1.1,.72][i]
+    push(0,0,width,0,1)
+    fill(coat,'M-134 415L-122 205Q-113 149 -68 138L-35 121L31 116L107 151Q143 173 158 432Z')
+    fill('#221c293d','M-110 410L-98 203L-73 273L-83 212L-57 281L-25 305L32 269L-16 286L74 186L64 242L97 185L143 421Z')
+    line(rim,4,'M-133 372L-122 205Q-113 149 -68 138L-35 121')
+    fill('#884328','M-40 23L42 39L32 134L-8 164L-51 130Z')
+    if(i===3){
+      fill('#eccc89','M-61 123L-10 158L40 118L-3 264Z')
+      fill('#535f63','M-47 102L-9 160L-48 202L-78 141ZM38 99L-9 160L29 194L72 134Z')
+      line('#29242b',4,'M-7 258L-7 397M31 229l63 -9 -6 73 -57 8Z')
+    }else{
+      fill(edge,'M-57 111L-13 154L35 112L47 131L-13 174L-69 131Z')
+      line('#382531',4,woman?'M-13 169L-67 217V401':'M-13 169V400')
+      for(let k=0;k<4;k++){
+        let x=woman?(k?-67:-18):-13,y=175+k*44
+        line(edge,4,`M${x-11} ${y}h22`);oval('#fbd68b',x+3,y,4,4)
+      }
+      if(i===1)for(let k=0;k<28;k++){
+        const x=7+(k*53)%92,y=200+(k*39)%150
+        oval('#e6a367',x,y,2.3,3.6,.5)
+      }
+    }
+    if(i===2){
+      fill('#972d22','M-61 119L-10 156L47 111L55 133L1 179L25 237L-9 218L-22 246L-25 183L-70 135Z')
+      line('#cf5031',4,'M-61 129L-18 170L38 130M-17 177L-16 212')
+    }
+    pop()
+    push(0,24,boy?.90:1,headTilt)
+    if(i===0){
+      oval(ink,85,-4,51,54)
+      line('#9e7961',4,'M82 -50Q144 -28 112 24M80 -34Q119 -17 102 22')
+      line('#f1bb69',5,'M70 -5L138 -47')
+      oval('#bb442d',140,-48,6,6)
+    }
+    if(i===1){
+      push(59,26,1,.07*sin(t*2))
+      for(let z=0;z<8;z++){
+        oval(ink,8*sin(z*.65),z*23,20-z,24,z%2?.5:-.5)
+        line('#694137',2,`M${8*sin(z*.65)-9} ${z*23-4}l15 14`)
+      }
+      fill('#cd4226','M-19 162L4 168L26 160L16 185L-2 172L-21 185Z')
+      pop()
+    }
+    const skin=grad(-95,0,62,40,'#ffd384',child?'#e59951':'#d27d45','#8b422b')
+    fill(skin,child?'M-76 -44Q-94 -6 -82 22L-96 41L-81 49Q-76 98 -38 101Q30 92 58 49Q102 -63 13 -85Z':'M-69 -64Q-89 -33 -77 1L-99 32Q-100 39 -79 41L-76 54L-72 62Q-77 92 -58 98Q-24 98 28 64L57 27Q85 -73 2 -91Z')
+    fill('#ad54305c','M-3 -47L13 10L-22 57L-5 76L38 58L65 -38Z')
+    line(rim,3,child?'M-76 -44Q-94 -6 -82 22L-96 41L-81 49Q-76 98 -38 101':'M-69 -64Q-89 -33 -77 1L-99 32Q-100 39 -79 41L-76 54L-72 62Q-77 92 -58 98')
+    if(woman){
+      fill(ink,i?'M-80 -26Q-87 -109 2 -107Q108 -103 86 -1L53 59L27 59L27 -13L-9 -51L-13 -26L-33 -40L-35 -23L-59 -31L-67 -19Z':'M-82 -27Q-83 -97 12 -109Q105 -101 92 -18L67 47L36 71L18 -5L-11 -60Q-45 -36 -82 -27')
+      line('#815a46',4,'M-71 -48Q-47 -98 19 -95M1 -73Q21 -53 57 -44')
+    }else{
+      fill(ink,boy?'M-81 -20Q-97 -64 -50 -89Q-4 -129 41 -86Q94 -66 80 1L49 35L21 25L15 -23L-20 -20L-29 -34L-32 -19Z':'M-80 -28L-92 -68L-77 -65L-81 -83L-20 -105L-31 -115L43 -100L59 -112L59 -96Q100 -73 82 -12L65 51L27 36L11 -26L-29 -36L-25 -26L-64 -42Z')
+      if(i===3){
+        fill('#586361','M-90 -51L-76 -95L-3 -126L68 -112L92 -57L35 -38Z')
+        fill('#302b32','M-147 -45L-82 -64L51 -53L44 -39Z')
+        line('#ddb67c',3,'M-144 -45L-83 -64L41 -54')
+      }
+    }
+    line('#ffcf7d',3,i===3?'M-90 -65L-76 -95L-3 -126':woman?'M-81 -41Q-67 -99 -5 -105':'M-80 -52L-83 -76L-24 -102')
+    oval('#cc7543',31,17,18,26,.33)
+    line('#8e442e',4,'M24 12Q46 -6 39 23L28 33')
+    if(i===1)oval('#ffd98a',27,43,5,6)
+    push(-51,10,1,0,blink(a,.93+i*.3))
+    fill('#fff0b2','M-19 0Q-6 -15 22 0Q-2 14 -19 0')
+    oval('#34202a',-7,0,8,8);oval('#fffdda',-10,-3,2,2)
+    pop()
+    line('#45202a',woman?3.2:5,'M-71 9Q-55 -3 -28 10L-21 7')
+    line('#51302a',woman?4:7,'M-70 -9Q-56 -18 -27 -10')
+    line('#84382c',4,'M-77 56Q-64 60 -45 50')
+    line('#a94e34',2,'M-82 39l9 -2M-70 65l14 -1')
+    if(i===0)line('#a45738',2,'M-67 21Q-48 27 -31 17M-28 11l15 5M-58 42l18 19')
+    if(i===3)for(let j=0;j<13;j++)line('#5f3227',1.8,`M${-62+j*5} ${86-j*1.3}l1 5`)
+    pop()
+    if(boy){
+      line('#573221',6,'M-80 229L-146 55')
+      oval('#c36b3b',-88,209,21,25,-.4)
+      push(-146,55,1,t*4)
+      for(const col of ['#b43822','#f2ab32','#39716f','#f1c06b']){
+        fill(col,'M0 0Q-37 -15 -16 -57L13 -27Z');c.rotate(PI/2)
+      }
+      oval('#ffe69e',0,0,7,7);pop()
+    }
+  }
+  function memory(){
+    const u=t-10,fade=1-smooth((t-15.46)/.51)
+    c.drawImage(bg,-1180+u*10,-188,2800,1575)
+    c.fillStyle=grad(0,0,0,900,'#ef933832','#ffe1a68c','#db7436b3')
+    c.fillRect(0,0,1600,900)
+    if(!echoes){
+      echoes=document.createElement('canvas')
+      echoes.width=1600;echoes.height=900
+    }
+    const main=c
+    c=echoes.getContext('2d')
+    c.clearRect(0,0,1600,900);c.lineJoin='round';c.lineCap='round'
+    const family=[[671,388,1.08],[953,346,1.02],[1089,507,.94],[1300,306,1.15],[1441,522,.94]]
+    for(const i of [0,1,3,2,4]){
+      const [x,y,s]=family[i],a=t-(11.29+beat*i)
+      const opacity=smooth(a/.35)
+      if(!opacity) continue
+      push(x+14*(1-opacity),y+37*(1-opacity)+3*sin(t*2+i),s)
+      c.globalAlpha=opacity
+      kin(i,a)
+      pop()
+    }
+    c.globalCompositeOperation='destination-in'
+    c.fillStyle=grad(0,474,0,734,'#000','#000c','#0000')
+    c.fillRect(0,0,1600,900)
+    c.globalCompositeOperation='source-over'
+    c=main
+    c.save();c.globalAlpha=.89*fade;c.drawImage(echoes,0,0);c.restore()
+    for(let i=0;i<55;i++){
+      let x=525+rand()*1075-45*u,y=736-rand()*128+18*sin(i+t)
+      oval('#ffd99033',x,y,60+rand()*160,1+rand()*6)
+    }
+    push(-60-u*7,101+u*2,.91)
+    profile();pop()
+  }
+  // 回到极远景，让风声与空水面接住上一镜的呼喊
+  function alone(){
+    const u=t-479/30,q=1-pow(1-u/4.56,3)
+    const z=1.26-.25*q
+    push(800,507,z);push(-800,-507)
+    c.drawImage(bg,0,-42,1600,945)
+    c.fillStyle=grad(0,0,0,900,'#29325240','#ffffcc08','#35435562')
+    c.fillRect(0,0,1600,900)
+    const x=561+37*u,y=596
+    push(x,y+12,.409,0,-.35);c.globalAlpha=.37;pair();pop()
+    for(let j=0;j<285;j++){
+      const x=rand()*1600,y=531+rand()*350
+      oval(j%4?'#fff6ae70':'#98473370',x+12*sin(t+j),y,1+rand()*23,.25+rand())
+    }
+    fill('#543529','M-8 590Q224 604 530 595L1050 595Q1340 591 1610 556V566Q1290 603 1050 605L530 605Q217 615 -8 596Z')
+    for(let i=0;i<530;i++)oval('#382428',180+rand()*950,596+rand()*7,rand()*5,rand()*2)
+    push(x,y+2,.409);pair();pop()
+    for(let j=0;j<7;j++){
+      const w=100+113*j+26*sin(t*.5+j)
+      line('#ffecae9c',2,`M${1150-w/2} ${637+j*32}h${w*.25}`)
+    }
+    pop();pop()
+    for(let k=0;k<42;k++){
+      const x=rand()*1820-u*12
+      push(x,922,.4+abs(x-800)*.001,.14*sin(t*2+k)+.28)
+      fill('#252328','M0 10Q-6 -60 -72 -153Q-47 -130 -5 -46Q4 -142 -14 -221Q17 -153 3 -60Q13 -119 56 -156Q11 -98 4 10')
+      pop()
+    }
+  }
+  function leaves(u,count){
+    for(let i=0;i<count;i++){
+      const v=rand(), x=(rand()*2110+u*(82+v*64))%2110-210
+      const y=(rand()*1180+u*(71+v*51))%1180-150+32*sin(i+u*2)
+      push(x,y,.4+v*.91,1.3*i+u*1.9)
+      c.scale(1,.18+.82*abs(cos(i+3.1*u)))
+      fill(i%2?'#d8872c':'#efb94e','M-20 0Q-6 -15 21 1Q-2 13 -20 0')
+      line('#834227',1.3,'M-24 0L11 1')
+      pop()
+    }
+  }
+  function graves(){
+    const u=t-615/30
+    c.drawImage(bg,-227-u*6,-91,1960,1103)
+    c.fillStyle=grad(0,0,0,750,'#20344e91','#84383838','#37263899')
+    c.fillRect(0,0,1600,900)
+    // 稻田上方的土坡，石碑和起伏的草冢
+    push(800,466,1+.018*u);push(-800,-466)
+    fill(grad(0,430,0,900,'#8f5730','#593826','#21222b'),'M-60 445Q550 385 1030 430Q1240 454 1670 356V950H-60Z')
+    function grass(x,y,h,k){
+      push(x,y,h,.23*sin(k+2*t)+.26)
+      fill(k%2?'#4b3526':'#94622f','M0 0Q-2 -50 -20 -65Q-11 -64 1 -26Q6 -65 1 -89Q14 -68 4 -23Q22 -51 38 -55Q15 -43 4 0Z')
+      line('#f5af52',1.8,'M2 -88Q12 -65 6 -47')
+      pop()
+    }
+    for(let k=0;k<150;k++)grass(rand()*1700,444+rand()*24,.19+rand()*.65,k)
+    for(let i=0;i<5;i++){
+      const x=[216,497,802,1090,1376][i]
+      push(x,[522,493,457,483,521][i],[1.08,1,.95,.99,1.04][i])
+      fill(grad(0,-144,0,37,'#c28742','#774626','#433024'),'M-168 6Q-120 -42 -89 -88Q-47 -153 42 -131Q106 -112 127 -45L174 1L50 32L-136 21Z')
+      line('#f7b450',4,'M-84 -97Q-47 -153 42 -131Q106 -112 127 -45')
+      for(let j=0;j<83;j++){
+        let xx=rand()*240-120,yy=-125+.0075*xx*xx+rand()*37
+        oval(j%2?'#5b4028':'#aa6f32',xx,yy,rand()*11,rand()*4)
+        if(j%3===0)grass(xx,yy,rand()*.47,j)
+      }
+      push(-7,12,1,[.05,-.06,.015,.047,-.06][i])
+      fill('#282831','M-46 0L-51 -190L-42 -212L-21 -227L28 -226L56 -209L57 0Z')
+      fill(grad(-33,-205,9,-8,'#948570','#6d6154','#413b3a'),'M-46 0L-51 -190L-42 -212L-21 -227L17 -225L40 -206L43 -5Z')
+      line('#efb86e',3.6,'M-47 -196L-42 -212L-21 -227L21 -225L40 -206L43 -5')
+      line('#433938',2,'M-32 -35L-34 -187Q-9 -216 25 -189L26 -34M-50 -163l16 11 -11 20M40 -81l-8 14 8 15')
+      c.font='bold 42px KaiTi';c.textAlign='center';c.textBaseline='middle'
+      for(let j=0;j<2;j++){
+        c.fillStyle='#bb996d';c.fillText(names[i][j],-3,-149+53*j)
+        c.fillStyle='#241d20';c.fillText(names[i][j],-5,-152+53*j)
+      }
+      pop()
+      for(let j=0;j<26;j++)grass(rand()*235-117,14+rand()*12,rand()*.78,j)
+      pop()
+    }
+    for(let k=0;k<530;k++){
+      const x=rand()*1650,y=557+rand()*360
+      oval(k%3?'#35272988':'#97653980',x,y,rand()*23,rand()*5)
+      if(k%6===0)grass(x,y,rand()*1.52,k)
+    }
+    pop();pop()
+    // 枝条在风里轻微颤动
+    fill('#27222a','M-30 256Q113 89 340 50L514 -16H-40Z')
+    for(let i=0;i<19;i++){
+      push(i*41-35,-75,1,.31+.05*sin(t*2+i))
+      let len=295-i*11+rand()*70
+      line('#2b2127',2.4,`M0 0Q11 90 0 ${len}`)
+      for(let j=0;j<12;j++){
+        const y=len*(.36+.052*j)
+        push(5,y,.55+rand()*.6,(j%2?1:-1)*.63+.08*sin(3*t+i))
+        fill(j%4?'#392831':'#834125','M0 0Q-18 27 0 66Q14 27 0 0');pop()
+      }
+      pop()
+    }
+    const raise=smooth((u-.6)/1.12),tip=smooth((u-1.75)/1.16),drop=smooth((u-3.37)/1.08)
+    const hx=314+224*raise-249*drop,hy=1020-393*raise+413*drop
+    push(hx,hy,1,-.23+.58*tip)
+    fill(grad(-235,-40,-226,121,'#58606a','#252f3c','#191c29'),'M-830 12L-187 -82L-125 109L-804 355Z')
+    fill('#657071','M-253 -71L-185 -89L-126 112L-194 133Z')
+    line('#c0a16e',3,'M-242 -62L-197 -71L-151 90')
+    fill(grad(-18,-65,20,75,'#d18244','#9d4b2b','#4f2926'),'M-176 -42Q-85 -45 -42 -68L51 -127Q79 -134 69 -106L28 -67Q101 -57 228 -92Q251 -94 248 -75L215 -54Q255 -65 257 -43L202 -15Q235 -17 224 2L163 26Q179 43 149 55L49 78Q-26 83 -71 65L-139 84Z')
+    line('#ffd077',5,'M-176 -42Q-85 -45 -42 -68L51 -127Q79 -134 69 -106L28 -67Q101 -57 228 -92Q251 -94 248 -75')
+    line('#652e22',4,'M217 -55L109 -23M202 -15L110 6M163 26L92 39M-66 -26Q-13 -51 33 8M-108 -22L-89 39M-123 -25L-107 27M174 -53L181 -42M151 -41L157 -35M184 -19L188 -11M74 27L40 43')
+    for(let i=0;i<305;i++){
+      const f=rand(),a=rand(),s=rand()*7+2,d=max(0,u-1.69-a*1.34)
+      const x=-15+200*f+(254-200*f)*smooth(d/.35)+min(.6,d)*47,y=-57-57*sin(PI*f)*a+max(0,d-.28)**2*1440
+      if(y<518)oval(i%4?'#402722':'#734326',x,y,s,s*.74,i)
+    }
+    pop()
+    leaves(u,16)
+    const glow=smooth((u-4.24)/.37)
+    c.fillStyle='rgba(255,224,154,'+glow*.84+')';c.fillRect(0,0,1600,900)
+  }
+
+  // 青年身着深色绸缎马褂，折扇按竹骨的转角展开
+  function estate(){
+    const u=t-752/30,q=smooth(u/4.94)
+    c.drawImage(bg,-48*q,-18*q,1600+75*q,900+42*q)
+    for(let i=0;i<58;i++){
+      const x=893+rand()*177,y=407+rand()*209
+      oval('rgba(255,252,184,'+max(0,.7*sin(i+u*3))+')',x-(y-432)*.74,y,rand()*8+2,1)
+    }
+    push(497-26*q,469+5*sin(u*2),.99+.047*q)
+    fill('#924325','M-73 -143L112 -98L82 78L-83 66Z')
+    fill('#452429','M-16 -70L98 -65L81 42Z')
+    push(12,-104,1,-.09-.073*smooth((u-.78)/1.3)+.026*sin(2*u))
+    fill(grad(10,-174,199,-94,'#944426','#dea15c','#ffcb7e'),'M-119 -116Q-139 -228 30 -242Q149 -246 156 -132L150 -88L182 -43Q193 -31 159 -29L155 -7L148 1Q155 13 147 17L139 45Q118 67 29 38L-26 4Z')
+    fill('#9b492b','M-108 -139L52 -167L35 -85L8 -45L30 23L68 49L4 31L-61 2Z')
+    fill('#bc6836','M82 -68L131 -76L159 -31L129 -42L108 -32L112 1L67 -33Z')
+    fill('#6c3226','M139 -37Q144 -46 164 -32L155 -27Z')
+    line('#ffecad',5,'M149 -166L156 -131L150 -88L182 -43Q193 -31 159 -29M152 11L139 45L122 50')
+    // 后梳的头发
+    fill(grad(-111,-219,-56,-65,'#171924','#38313a','#181825'),'M-127 -3Q-192 -73 -165 -189L-177 -167Q-160 -260 -81 -266Q13 -299 126 -263L108 -282Q195 -253 172 -201Q159 -174 119 -173L94 -185L38 -149L3 -75L-54 -64L-58 -17L-89 -2Z')
+    for(let j=0;j<16;j++){
+      const k=j*5
+      line(j%3?'#685044':'#a4764b',1.9,`M${159-k} ${-226+j*2}Q${93-k} ${-301+k} ${-86-j*3} ${-214+6*j}`)
+    }
+    line('#ffc66e',4,'M-128 -235Q-48 -310 128 -261M158 -252Q209 -202 146 -178')
+    oval('#b26237',-24,-48,30,45,-.38)
+    line('#743728',6,'M-40 -61Q-22 -91 -4 -48L-23 -39L-15 -21')
+    line('#ffc977',3,'M-48 -64Q-37 -100 -9 -80')
+    fill('#351f25','M59 -107Q91 -133 145 -111L135 -101L91 -108Z')
+    push(113,-83,1,0,blink(u,1.11)*blink(u,3.98))
+    fill('#ffe4aa','M-34 -2Q-10 -16 24 -2Q4 12 -34 -2')
+    oval('#221b24',9,-3,10,9);oval('#fffacb',12,-6,3,3)
+    pop()
+    line('#39222a',5,'M76 -88Q101 -96 136 -85')
+    line('#8c432e',3,'M96 -72L121 -69')
+    fill('#843523','M93 -16Q116 -5 156 -9L147 1Q121 5 93 -16')
+    line('#ffcc80',3,'M122 10L145 8')
+    pop()
+    // 立领、滚边、盘扣与织金暗纹
+    fill('#f9d997','M-105 -82L99 3L123 89L-144 7Z')
+    fill(grad(-128,-67,134,438,'#393c48','#1f293a','#111a2b'),'M-91 -73L90 13L114 51Q195 67 252 153L316 522H-364L-341 188Q-326 98 -231 48L-130 1Z')
+    fill('#121827','M-335 358Q-256 67 -126 152L-46 280L-89 248L-58 369L-5 374L-103 478L-356 503Z')
+    line('#b88c55',5,'M-99 -70L83 24L106 62L139 485M-126 3L104 67')
+    line('#806246',2,'M-128 11L97 74L126 483M-66 82L-44 162L-84 208')
+    for(let i=0;i<4;i++){
+      push(110+i*7,102+i*89)
+      line('#a88354',5,'M-43 0Q-30 -13 -5 0Q23 -13 37 0Q25 12 0 0Q-28 13 -43 0')
+      oval('#dfbb76',-4,0,8,7);pop()
+    }
+    for(let i=0;i<5;i++){
+      push(-228+(i%2)*120,154+i*68,.67,.21*i)
+      for(let j=0;j<8;j++){
+        line('#c792473d',2.8,'M0 0Q-31 -35 0 -61Q31 -35 0 0')
+        c.rotate(PI/4)
+      }
+      pop()
+    }
+    const opened=smooth((u-1.44)/.51),swing=opened*sin((u-1.95)*4.1)
+    push(284,342-55*opened+14*swing,1,.39+.23*swing-.35*opened)
+    for(let j=0;j<17;j++){
+      const spread=.06+opened*1.91,delta=spread/17
+      push(0,0,1,-spread*.5+j*delta)
+      fill(j%2?'#f8d88c':'#e0b86d',`M0 -107L0 -340L${341*sin(delta+.006)} ${-340*cos(delta)}L${109*sin(delta+.006)} ${-107*cos(delta)}Z`)
+      line('#5e3423',j===0?10:3,'M0 15V-342')
+      line('#a44424',4,`M0 -322L${325*sin(delta)} ${-322*cos(delta)}`)
+      line('#6c4430',3,`M0 -124L${126*sin(delta)} ${-124*cos(delta)}`)
+      if(opened>.25){
+        const h=215+32*sin(j*.8)+19*cos(j*.6),w=sin(delta)*h
+        fill('#495853bc',`M0 -${h}l${w*.5} -13L${w} ${-215-32*sin((j+1)*.8)-19*cos((j+1)*.6)}L${w*.74} -162L0 -162Z`)
+        if(j===12)oval('#b44221',9,-271,12,12)
+      }
+      pop()
+    }
+    push(0,0,1,(.06+opened*1.91)/2)
+    line('#693122',11,'M0 28V-342');line('#f3b355',2,'M3 9V-342');pop()
+    oval('#efb454',0,5,10,10)
+    fill('#c8793e','M-108 35L-56 -55L-43 -108Q-28 -121 -24 -99L-25 -70L18 -88Q34 -82 20 -64L34 -69Q49 -62 30 -44Q53 -39 32 -22L38 -14L11 6L-72 82Z')
+    line('#ffce79',4,'M-97 16L-56 -55L-43 -108Q-28 -121 -24 -99M-25 -70L18 -88Q34 -82 20 -64')
+    line('#814027',4,'M-19 -46L20 -64M-10 -26L30 -44M0 -8L32 -22')
+    fill('#e9c884','M-142 -7L-85 -46L-9 55L-77 99Z')
+    fill(grad(-120,0,-240,235,'#344355','#111926'),'M-438 178L-104 -42L-29 78L-252 330L-443 383Z')
+    line('#a57d4c',4,'M-438 178L-104 -42L-29 78')
+    pop();pop()
+    leaves(u,7)
+    c.fillStyle='rgba(255,233,172,'+(1-smooth(u/.44))*.84+')';c.fillRect(0,0,1600,900)
+  }
+  if(wide)panorama()
+  else if(t<9.9999)closeup()
+  else if(t<479/30-.0001)memory()
+  else if(t<615/30-.0001)alone()
+  else if(t<752/30-.0001)graves()
+  else estate()
   for(let i=0;i<82;i++){
     let x=(rand()*1840+t*31)%1840-80,y=rand()*800+sin(i+t*1.3)*16
     oval('rgba(255,234,158,'+(.31+.3*sin(i+t*2))+')',x,y,1+rand()*1.7,rand()*2+.5)
