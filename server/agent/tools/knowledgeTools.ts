@@ -1150,6 +1150,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         return {
           ok: true,
           nodeName: target.name,
+          locked: target.locked,
           mediaKind,
           ...(fullText
             ? {
@@ -1167,6 +1168,161 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         }
       },
     })
+
+    if (host.previewTools.some((t) => !t.locked)) {
+      const isSingleImageRef = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          low.startsWith('data:image/') ||
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/(?:ima|img)-[a-z0-9_-]+$/i.test(clean) ||
+          /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(clean)
+        )
+      }
+      const isSingleVideoRef = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          low.startsWith('data:video/') ||
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/vid-[a-z0-9_-]+$/i.test(clean) ||
+          /\.(mp4|webm|mov|m4v)$/.test(clean)
+        )
+      }
+      const isSingleAudioRef = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          low.startsWith('data:audio/') ||
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/aud-[a-z0-9_-]+$/i.test(clean) ||
+          /\.(mp3|wav|ogg|m4a|flac)$/.test(clean)
+        )
+      }
+      const isSingleHtmlRef = (raw: string): boolean => {
+        const t = raw.trim()
+        if (!t || /\s/.test(t)) return false
+        const low = t.toLowerCase()
+        const clean = low.split(/[?#]/)[0]
+        return (
+          /^(?:https?:\/\/[^\s]+)?\/api\/media\/htm-[a-z0-9_-]+$/i.test(clean) ||
+          /\.html?$/.test(clean)
+        )
+      }
+
+      tools.write_preview = tool({
+        description:
+          '修改已连入「预览」节点的展示内容并实时同步到画布（支持文本、图片/多图链接、视频/音频/HTML 链接）。支持全量覆盖（replace）、末尾追加（append）或局部文本替换（patch）。',
+        inputSchema: z.object({
+          nodeName: z.string().optional().describe('预览节点名称；仅连接 1 个时可省略'),
+          mode: z
+            .enum(['replace', 'append', 'patch'])
+            .optional()
+            .describe('修改模式：replace 全量覆盖（默认），append 末尾追加，patch 局部替换'),
+          content: z.string().optional().describe('replace/append 模式下要写入的内容（文本或媒体 URL）'),
+          search: z.string().optional().describe('patch 模式下要查找替换的原片段'),
+          replaceWith: z.string().optional().describe('patch 模式下替换后的新片段'),
+        }),
+        execute: async ({ nodeName, mode, content, search, replaceWith }) => {
+          const target = resolvePreview(nodeName)
+          if (!target) return { ok: false, error: '未找到已连入的预览节点' }
+          if (target.locked) {
+            return { ok: false, error: `预览节点「${target.name}」为只读或已锁定，不可修改` }
+          }
+          const writeMode = mode ?? 'replace'
+          const prevUnified =
+            target.text ||
+            (target.images.length > 1 ? target.images.join('\n') : '') ||
+            target.image ||
+            target.video ||
+            target.audio ||
+            target.html ||
+            ''
+
+          let nextUnified = ''
+          if (writeMode === 'patch') {
+            if (!search) {
+              return { ok: false, error: 'patch 模式必须提供 search 参数' }
+            }
+            if (!prevUnified.includes(search)) {
+              return { ok: false, error: '未在当前预览内容中找到指定的 search 文本' }
+            }
+            nextUnified = prevUnified.replace(search, replaceWith ?? '')
+          } else if (writeMode === 'append') {
+            const extra = content ?? ''
+            nextUnified = prevUnified ? `${prevUnified}\n${extra}` : extra
+          } else {
+            nextUnified = content ?? ''
+          }
+
+          const trimmed = nextUnified.trim()
+          const lines = trimmed
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+
+          let nextImage = ''
+          let nextImages: string[] = []
+          let nextVideo = ''
+          let nextAudio = ''
+          let nextHtml = ''
+          let nextText = ''
+
+          if (lines.length > 1 && lines.every((l) => isSingleImageRef(l))) {
+            nextImages = lines
+            nextImage = lines[0]
+          } else if (isSingleVideoRef(trimmed)) {
+            nextVideo = trimmed
+          } else if (isSingleAudioRef(trimmed)) {
+            nextAudio = trimmed
+          } else if (isSingleHtmlRef(trimmed)) {
+            nextHtml = trimmed
+          } else if (isSingleImageRef(trimmed)) {
+            nextImage = trimmed
+          } else {
+            nextText = nextUnified
+          }
+
+          target.text = nextText
+          target.image = nextImage
+          target.images = nextImages
+          target.video = nextVideo
+          target.audio = nextAudio
+          target.html = nextHtml
+
+          const nextOutputs: Record<string, string> = {}
+          if (trimmed) nextOutputs.OUT = nextUnified
+          if (nextImage) nextOutputs.IMAGE = nextImage
+          if (nextImages.length > 0) nextOutputs.IMAGES = JSON.stringify(nextImages)
+          if (nextVideo) nextOutputs.VIDEO = nextVideo
+          if (nextAudio) nextOutputs.AUDIO = nextAudio
+          if (nextHtml) nextOutputs.HTML = nextHtml
+          if (nextText) nextOutputs.TEXT = nextText
+
+          host.emitWidgetSync(
+            target.nodeId,
+            '__NODE_OUTPUTS__',
+            JSON.stringify({
+              outputs: nextOutputs,
+              replaceOutputs: true,
+              previewUrl: nextImage || null,
+              previewText: nextText || null,
+            }),
+          )
+          host.pushLog(`[预览] 已更新「${target.name}」（${nextUnified.length} 字符）`)
+          return {
+            ok: true,
+            nodeName: target.name,
+            mode: writeMode,
+            length: nextUnified.length,
+          }
+        },
+      })
+    }
   }
 
   // 2.11 Skill Library reference tool (read resource files inside mounted skills)

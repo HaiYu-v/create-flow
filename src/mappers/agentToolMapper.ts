@@ -689,6 +689,8 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
           previewData: {
             ...(text ? { text } : {}),
             ...(image ? { image } : {}),

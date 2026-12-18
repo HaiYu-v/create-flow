@@ -743,6 +743,7 @@ export interface AgentToolHost {
   readonly previewTools: Array<{
     nodeId: string
     name: string
+    locked: boolean
     text: string
     image: string
     images: string[]

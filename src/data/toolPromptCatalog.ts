@@ -476,6 +476,11 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       label: '查看预览内容',
       description: '查看已连入的「预览」节点当前展示的文本、图片、视频、音频或 HTML 内容。',
     },
+    {
+      name: 'write_preview',
+      label: '修改预览内容',
+      description: '覆写、追加或局部替换未锁定的「预览」节点内容并实时同步到画布。',
+    },
   ],
   'skill-ref': [
     {

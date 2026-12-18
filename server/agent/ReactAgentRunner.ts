@@ -150,6 +150,7 @@ export class ReactAgentRunner {
   protected readonly previewTools: Array<{
     nodeId: string
     name: string
+    locked: boolean
     text: string
     image: string
     images: string[]
@@ -616,6 +617,7 @@ export class ReactAgentRunner {
         this.previewTools.push({
           nodeId: t.nodeId,
           name: t.name,
+          locked: t.locked === true || t.readOnly === true,
           text: String(pd.text ?? ''),
           image: String(pd.image ?? ''),
           images: Array.isArray(pd.images) ? pd.images.map(String).filter(Boolean) : [],
@@ -1617,9 +1619,9 @@ export class ReactAgentRunner {
       const summary = kinds.length > 0 ? kinds.join(' / ') : '暂无内容'
       const details = [
         `### 预览 · ${pv.name}`,
-        `- 当前内容：${summary}（只读查看）。`,
+        `- 当前内容：${summary}（${pv.locked ? '只读 · 仅可查看' : '可查看并实时修改内容'}）。`,
         pv.usageNote ? `- **使用备注**：${pv.usageNote}` : '',
-        `- **调用**：\`read_preview({ nodeName: "${pv.name}" })\``,
+        `- **调用**：\`read_preview({ nodeName: "${pv.name}" })\`${pv.locked ? '' : ` / \`write_preview({ nodeName: "${pv.name}", content?, mode?, search?, replaceWith? })\``}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -2081,7 +2083,7 @@ export class ReactAgentRunner {
       { label: '文本输入', tools: ['read_text_input', 'write_text_input'] },
       { label: '图片输入', tools: ['read_image_input', 'write_image_input'] },
       { label: '提示词模板', tools: ['read_prompt_template', 'write_prompt_template'] },
-      { label: '预览', tools: ['read_preview'] },
+      { label: '预览', tools: ['read_preview', 'write_preview'] },
       { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
       {
         label: 'Python 脚本',
