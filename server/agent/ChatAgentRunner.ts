@@ -127,6 +127,23 @@ export interface ChatAgentOptions {
     cardPanMap?: Record<string, { panX: number; panY: number }>
     script?: string
   }
+  /** 发布组件上下文：由上游「作品预览」实时透传并已解析为本机真实绝对路径 */
+  publishContext?: {
+    platformName: string
+    uploadUrl: string
+    sop: string
+    publishMode: 'draft' | 'publish' | 'schedule'
+    scheduleAt?: string
+    siteSessionName?: string
+    timeoutSec?: number
+    sourceNodeTitle?: string
+    title?: string
+    content?: string
+    tags?: string[]
+    cover?: string
+    mediaList?: string[]
+    rawWork?: string
+  }
   /** 「质量评判」模式上下文：完整两层评分标准、Python 脚本与最近评分结果 */
   qualityJudgeMode?: {
     enableScoreThreshold?: boolean
@@ -245,6 +262,20 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private questionCard: AgentQuestionCard | null = null
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
+    if (chatOpts.publishContext && !ctx.boundTools.some((t) => t.toolKind === 'ego-skill')) {
+      const timeoutSec =
+        typeof chatOpts.publishContext.timeoutSec === 'number' && chatOpts.publishContext.timeoutSec > 0
+          ? Math.min(180, Math.max(30, Math.round(chatOpts.publishContext.timeoutSec / 2)))
+          : 90
+      ctx.boundTools.push({
+        toolKind: 'ego-skill',
+        nodeId: `${ctx.step.id}-builtin-ego`,
+        name: 'Ego 浏览器',
+        nodeKind: 'ego-skill',
+        timeoutSec,
+        note: `用于自动操作「${chatOpts.publishContext.platformName}」创作者后台上传与发布作品`,
+      })
+    }
     super(ctx)
     this.chatOpts = chatOpts
     this.workingRows = (chatOpts.storyboard?.items ?? []).map((r) => ({
@@ -2580,11 +2611,44 @@ export default makeScene2D(function* (view) {
           .join('\n\n')}\n</quality_judge>`
       : ''
 
+    const pub = this.chatOpts.publishContext
+    const publishBlock = pub
+      ? `<publish_task>\n${[
+          `你当前挂载在「${pub.platformName}」自动发布智能体节点，已内置 \`Ego 浏览器\` 工具操控用户本机已登录的 Ego 浏览器完成上传与发布。`,
+          `- **目标平台**：${pub.platformName}${pub.uploadUrl ? `（发布页：${pub.uploadUrl}）` : ''}`,
+          pub.sop ? `- **推荐操作流程**：${pub.sop}` : '',
+          pub.siteSessionName ? `- **目标账号**：${pub.siteSessionName}` : '',
+          `- **发布策略（必须严格遵守）**：${
+            pub.publishMode === 'publish'
+              ? '正式发布（上传并填好信息后点击「发布」按钮）。'
+              : pub.publishMode === 'schedule'
+                ? pub.scheduleAt
+                  ? `定时发布（精确设为「${pub.scheduleAt}」后确认排期）。`
+                  : '定时发布（若未指定具体时间请提示用户）。'
+                : '仅保存草稿（点击「保存草稿 / 存草稿」，严禁直接正式发布）。'
+          }`,
+          '### 上游「作品预览」已传入的待发布成品数据（无需再去 list_run_files 查找）',
+          pub.sourceNodeTitle ? `- 来源节点：${pub.sourceNodeTitle}` : '',
+          `- 作品文件（本机绝对路径，供 FileChooser 直接上传）：${
+            pub.mediaList && pub.mediaList.length > 0
+              ? `\n  - ${pub.mediaList.join('\n  - ')}`
+              : '（未提供）'
+          }`,
+          `- 封面图片（本机绝对路径）：${pub.cover?.trim() || '（未提供，使用平台默认封面）'}`,
+          `- 作品标题：${pub.title?.trim() || '（未单独指定，请从正文中提炼）'}`,
+          `- 话题标签：${pub.tags && pub.tags.length > 0 ? pub.tags.map((t) => `#${t.replace(/^#+/, '')}`).join(' ') : '（无）'}`,
+          `- 正文/文案：${pub.content?.trim() || pub.rawWork?.trim() || '（无）'}`,
+          '- **风控要求**：若遇到扫码登录、短信验证或滑块/图形验证码，立即停止并告知用户卡在哪一步等待人工处理。',
+        ]
+          .filter(Boolean)
+          .join('\n')}\n</publish_task>`
+      : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -2598,7 +2662,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildGenerateInput(): {

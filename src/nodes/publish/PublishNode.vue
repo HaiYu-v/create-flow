@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { CheckCircle2, Globe, ShieldCheck } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
-import type { PublishMode } from '@/data/publishPlatforms'
+import { PUBLISH_PLATFORM_MAP, isPublishNodeKind, type PublishMode } from '@/data/publishPlatforms'
 import {
   BROWSER_SPECS,
   siteIdForPublishKind,
@@ -20,9 +20,13 @@ interface UpstreamPreviewSummary {
   nodeTitle: string
   title?: string
   content?: string
+  tags: string[]
+  cover?: string
+  mediaList: string[]
   mediaCount: number
   tagCount: number
   hasCover: boolean
+  rawWork: string
 }
 
 const props = defineProps<{
@@ -159,7 +163,7 @@ const MODE_OPTIONS = [
   { label: '定时发', value: 'schedule' },
 ]
 
-// 读取上游「作品预览」输出的作品摘要
+// 读取上游「作品预览」输出的作品数据（供界面摘要与智能体发布上下文共用）
 const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   const edge = graph.edges.find(
     (e) => e.target === props.id && (e.targetHandle === 'work' || !e.targetHandle),
@@ -167,8 +171,8 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   if (!edge) return null
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return null
-  const raw = src.data.outputs?.OUT ?? src.data.outputs?.TEXT ?? src.data.previewText ?? ''
-  if (raw.trim().startsWith('{')) {
+  const raw = String(src.data.outputs?.OUT ?? src.data.outputs?.TEXT ?? src.data.previewText ?? '').trim()
+  if (raw.startsWith('{')) {
     try {
       const p = JSON.parse(raw) as {
         title?: string
@@ -177,13 +181,24 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
         cover?: string
         mediaList?: string[]
       }
+      const mediaList = Array.isArray(p.mediaList)
+        ? p.mediaList.map((m) => String(m ?? '').trim()).filter(Boolean)
+        : []
+      const tags = Array.isArray(p.tags)
+        ? p.tags.map((t) => String(t ?? '').trim().replace(/^#+/, '')).filter(Boolean)
+        : []
+      const cover = typeof p.cover === 'string' ? p.cover.trim() : ''
       return {
         nodeTitle: src.data.title,
         title: p.title?.trim(),
         content: p.content?.trim(),
-        mediaCount: Array.isArray(p.mediaList) ? p.mediaList.length : 0,
-        tagCount: Array.isArray(p.tags) ? p.tags.length : 0,
-        hasCover: Boolean(p.cover?.trim()),
+        tags,
+        cover,
+        mediaList,
+        mediaCount: mediaList.length,
+        tagCount: tags.length,
+        hasCover: Boolean(cover),
+        rawWork: raw,
       }
     } catch {
       /* fallback */
@@ -191,11 +206,44 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   }
   return {
     nodeTitle: src.data.title,
+    tags: [],
+    mediaList: [],
     mediaCount: 0,
     tagCount: 0,
     hasCover: false,
+    rawWork: raw,
   }
 })
+
+function buildPublishChatExtra() {
+  const platform = isPublishNodeKind(props.data.kind)
+    ? PUBLISH_PLATFORM_MAP[props.data.kind]
+    : null
+  const work = upstreamWork.value
+  const rawTimeoutSec = Number(props.data.widgets?.timeoutSec)
+  const timeoutSec =
+    Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0
+      ? Math.min(3600, Math.round(rawTimeoutSec))
+      : 600
+  return {
+    publishContext: {
+      platformName: platform?.platformName || props.data.title || '目标平台',
+      uploadUrl: platform?.uploadUrl || '',
+      sop: platform?.sop || '',
+      publishMode: publishMode.value,
+      scheduleAt: scheduleAt.value.replace('T', ' '),
+      siteSessionName: selectedSession.value?.name || '',
+      timeoutSec,
+      sourceNodeTitle: work?.nodeTitle || '',
+      title: work?.title || '',
+      content: work?.content || '',
+      tags: work?.tags || [],
+      cover: work?.cover || '',
+      mediaList: work?.mediaList || [],
+      rawWork: work?.rawWork || '',
+    },
+  }
+}
 </script>
 
 <template>
@@ -305,6 +353,7 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
           placeholder="告诉智能体发布要求（如：勾选原创、挂商品、选合集…）"
           empty-title="发布智能体已就绪"
           empty-sub="可直接对话沟通发布细节，或点击重新生成自动发布"
+          :extra-payload="buildPublishChatExtra"
         />
       </div>
     </div>

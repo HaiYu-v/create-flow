@@ -1,6 +1,8 @@
 import type { PlanStep } from '../../../src/types/plan'
 import type { CardListWorkspaceData } from '../../../src/types/cardList'
 import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
+import { resolveArtifactPath } from '../../storage/artifactStore'
+import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
 import type { DirectorTimelineData, SchemaCardSummary } from '../../../src/types/directorTimeline'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
@@ -90,6 +92,22 @@ export interface ChatAgentTurnRequest {
     cards: SchemaCardSummary[]
     cardPanMap?: Record<string, { panX: number; panY: number }>
     script?: string
+  }
+  publishContext?: {
+    platformName: string
+    uploadUrl: string
+    sop: string
+    publishMode: 'draft' | 'publish' | 'schedule'
+    scheduleAt?: string
+    siteSessionName?: string
+    timeoutSec?: number
+    sourceNodeTitle?: string
+    title?: string
+    content?: string
+    tags?: string[]
+    cover?: string
+    mediaList?: string[]
+    rawWork?: string
   }
   /** 「提示词调优」模式上下文（所连子智能体及其当前系统提示词） */
   tunerMode?: {
@@ -729,6 +747,42 @@ async function executeChatAgentTurnInner(
   if (mc.modelProtocol === 'local-cli') {
     throw new Error('智能体 ReAct 对话需要支持工具调用的在线 API 模型或 ACP Agent，请在模型下拉框中选择')
   }
+  const resolvePublishLocalPath = (raw?: string): string => {
+    const val = String(raw ?? '').trim()
+    if (!val) return ''
+    if (val.includes('/api/local-file')) {
+      try {
+        const u = new URL(val, 'http://127.0.0.1')
+        const p = u.searchParams.get('path')
+        if (p) return p
+      } catch {
+        /* ignore */
+      }
+    }
+    const art = resolveArtifactPath(val)
+    if (art) return art
+    const cached = resolveCachedMediaLocalPath(val)
+    if (cached) return cached
+    return val
+  }
+
+  const resolvedPublishContext = req.publishContext
+    ? {
+        ...req.publishContext,
+        cover: req.publishContext.cover
+          ? req.publishContext.cover
+              .split(/\r?\n/)
+              .map((line) => resolvePublishLocalPath(line))
+              .filter(Boolean)
+              .join('\n')
+          : '',
+        mediaList: (req.publishContext.mediaList ?? [])
+          .flatMap((m) => String(m ?? '').split(/\r?\n/))
+          .map((line) => resolvePublishLocalPath(line))
+          .filter(Boolean),
+      }
+    : undefined
+
   if (mc.modelProtocol === 'acp') {
     const acp = parseAcpConfig(mc.acpConfig ?? '')
     if (!acp) throw new Error('所选 ACP Agent 缺少配置')
@@ -794,6 +848,7 @@ async function executeChatAgentTurnInner(
         canvasStoryboard: req.canvasStoryboard,
         cardList: req.cardList,
         directorTimeline: req.directorTimeline,
+        publishContext: resolvedPublishContext,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
         qualityJudgeMode: req.qualityJudgeMode,
@@ -973,6 +1028,7 @@ async function executeChatAgentTurnInner(
         canvasStoryboard: req.canvasStoryboard,
         cardList: req.cardList,
         directorTimeline: req.directorTimeline,
+        publishContext: resolvedPublishContext,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
         qualityJudgeMode: req.qualityJudgeMode,
