@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2 } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -9,6 +9,7 @@ import { useToastStore } from '@/stores/useToastStore'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { cleanBaseUrl } from '@/services/http'
 import { syncCanvasEditorFile } from '@/services/cloudApi'
+import { uploadMediaCacheFile } from '@/services/mediaApi'
 import type { GraphNodeData } from '@/types/graph'
 import { active, emptyBoard, end, lanes, round, type Board, type Clip, type Lane } from '@/utils/canvasTimeline'
 import { drawStage } from '@/utils/canvasStage'
@@ -412,11 +413,14 @@ const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(M
 
 let frame=0
 let audioCtx: AudioContext | null = null
+let recordDest: MediaStreamAudioDestinationNode | null = null
+let activeRecorder: MediaRecorder | null = null
+let recordChunks: BlobPart[] = []
+const exporting = ref(false)
+const exportPercent = ref(0)
 const soundGains = new Map<string, GainNode>()
 
-function ensureAudioGainNode(clipId: string, audio: HTMLAudioElement): GainNode | null {
-  const existing = soundGains.get(clipId)
-  if (existing) return existing
+function ensureAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -426,10 +430,25 @@ function ensureAudioGainNode(clipId: string, audio: HTMLAudioElement): GainNode 
     if (audioCtx.state === 'suspended') {
       void audioCtx.resume().catch(() => {})
     }
-    const source = audioCtx.createMediaElementSource(audio)
-    const gain = audioCtx.createGain()
+    return audioCtx
+  } catch {
+    return null
+  }
+}
+
+function ensureAudioGainNode(clipId: string, audio: HTMLAudioElement): GainNode | null {
+  const existing = soundGains.get(clipId)
+  if (existing) return existing
+  try {
+    const ctx = ensureAudioContext()
+    if (!ctx) return null
+    const source = ctx.createMediaElementSource(audio)
+    const gain = ctx.createGain()
     source.connect(gain)
-    gain.connect(audioCtx.destination)
+    gain.connect(ctx.destination)
+    if (recordDest) {
+      gain.connect(recordDest)
+    }
     soundGains.set(clipId, gain)
     return gain
   } catch {
@@ -687,7 +706,158 @@ function seek(time:number) {
   stop()
   clock.value=Math.max(0,time)
 }
-function play() {
+function syncNodeVideoOutput(videoUrl?: string) {
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (!node) return
+  const prev = node.data.outputs ?? {}
+  if (videoUrl) {
+    node.data.outputs = { ...prev, VIDEO: videoUrl }
+  }
+}
+
+function pickRecorderMimeType(): string {
+  const candidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4',
+  ]
+  for (const mime of candidates) {
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
+      return mime
+    }
+  }
+  return ''
+}
+
+function finishActiveRecorder() {
+  const rec = activeRecorder
+  activeRecorder = null
+  if (rec && rec.state !== 'inactive') {
+    try {
+      rec.stop()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function cancelVideoExport() {
+  if (!exporting.value) return
+  exporting.value = false
+  exportPercent.value = 0
+  stop()
+  finishActiveRecorder()
+  recordChunks = []
+  recordDest = null
+  toast.push('info', '已取消导出')
+}
+
+async function exportVideoToDownstream() {
+  if (exporting.value) {
+    cancelVideoExport()
+    return
+  }
+  if (!duration.value || duration.value <= 0) {
+    toast.push('info', '当前时间轴为空，无法导出')
+    return
+  }
+  const el = canvas.value
+  if (!el || typeof el.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    toast.push('error', '当前环境不支持导出视频')
+    return
+  }
+
+  stop()
+  exporting.value = true
+  exportPercent.value = 0
+  recordChunks = []
+
+  const fps = Math.max(15, Math.min(60, Math.round(board.value.fps || 30)))
+  const videoStream = el.captureStream(fps)
+  const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()]
+
+  const ctx = ensureAudioContext()
+  if (ctx) {
+    recordDest = ctx.createMediaStreamDestination()
+    tracks.push(...recordDest.stream.getAudioTracks())
+  }
+
+  const combined = new MediaStream(tracks)
+  const mimeType = pickRecorderMimeType()
+  let recorder: MediaRecorder
+  try {
+    recorder = mimeType
+      ? new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 6_000_000 })
+      : new MediaRecorder(combined)
+  } catch (err) {
+    exporting.value = false
+    recordDest = null
+    toast.push('error', `无法创建录制器：${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+
+  activeRecorder = recorder
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) recordChunks.push(ev.data)
+  }
+
+  const stoppedPromise = new Promise<void>((resolve) => {
+    recorder.onstop = () => resolve()
+  })
+
+  try {
+    recorder.start(250)
+  } catch (err) {
+    exporting.value = false
+    activeRecorder = null
+    recordDest = null
+    toast.push('error', `启动导出失败：${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+
+  clock.value = 0
+  paint()
+  play(() => {
+    if (!exporting.value) return
+    exportPercent.value = 100
+    finishActiveRecorder()
+  })
+
+  await stoppedPromise
+  const wasActive = exporting.value
+  const chunks = recordChunks
+  recordChunks = []
+  recordDest = null
+  activeRecorder = null
+
+  if (!wasActive) return
+
+  try {
+    const finalMime = recorder.mimeType || mimeType || 'video/webm'
+    const ext = finalMime.includes('mp4') ? 'mp4' : 'webm'
+    const blob = new Blob(chunks, { type: finalMime })
+    if (blob.size === 0) {
+      throw new Error('导出的视频为空')
+    }
+    const safeTitle = (props.data.title || 'canvas').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 40)
+    const file = new File([blob], `${safeTitle}-${Date.now()}.${ext}`, { type: finalMime })
+    const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+    if (!res.ok || !res.url) {
+      throw new Error(res.error || '上传视频失败')
+    }
+    graph.updateWidget(props.id, 'videoUrl', res.url)
+    syncNodeVideoOutput(res.url)
+    toast.push('success', '已导出视频到下游')
+  } catch (err) {
+    toast.push('error', err instanceof Error ? err.message : '导出视频失败')
+  } finally {
+    exporting.value = false
+    exportPercent.value = 0
+  }
+}
+
+function play(onEnded?: () => void) {
   if(playing.value)return stop()
   if(!duration.value)return
   if(clock.value>=duration.value-.01)clock.value=0
@@ -695,9 +865,13 @@ function play() {
   playing.value=true
   function update() {
     clock.value=Math.min(duration.value,(performance.now()-zero)/1000)
+    if (exporting.value && duration.value > 0) {
+      exportPercent.value = Math.min(99, Math.round((clock.value / duration.value) * 100))
+    }
     if(clock.value>=duration.value){
       stop()
       clock.value=Math.max(0,duration.value-.01)
+      onEnded?.()
       return
     }
     const used=new Set<string>()
@@ -761,12 +935,19 @@ onMounted(()=>{
   window.addEventListener('blur', closeVolumePopover)
   window.addEventListener('focus', handleWindowFocus)
   paint()
+  syncNodeVideoOutput(String(props.data.widgets?.videoUrl || '').trim() || undefined)
   scheduleSyncBoardToFile(false)
   diskPollTimer = setInterval(() => {
     void pullTimelineFromDisk()
   }, 2500)
 })
 onBeforeUnmount(()=>{
+  if (exporting.value) {
+    exporting.value = false
+    finishActiveRecorder()
+    recordChunks = []
+    recordDest = null
+  }
   if (fileSyncTimer) {
     clearTimeout(fileSyncTimer)
     fileSyncTimer = null
@@ -810,8 +991,22 @@ onBeforeUnmount(()=>{
             <RefreshCw :size="11" />
             <span>同步编排</span>
           </button>
-          <!-- 浏览器预览链接与清空操作 -->
+          <!-- 导出视频、浏览器预览链接与清空操作 -->
           <div class="ml-auto flex items-center gap-1">
+            <a-tooltip :title="exporting ? `导出中 ${exportPercent}%（点击取消）` : '导出视频到下游'">
+              <button
+                type="button"
+                class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-ui-300 transition hover:bg-accent/15 hover:text-accent disabled:opacity-40"
+                :class="exporting ? 'bg-accent/15 text-accent' : 'bg-[var(--overlay-soft)]'"
+                :disabled="!exporting && !duration"
+                :aria-label="exporting ? '取消导出' : '导出视频到下游'"
+                @click="exportVideoToDownstream"
+              >
+                <Loader2 v-if="exporting" :size="13" class="animate-spin" />
+                <Download v-else :size="13" />
+                <span v-if="exporting" class="font-mono text-[10px]">{{ exportPercent }}%</span>
+              </button>
+            </a-tooltip>
             <a-tooltip title="在浏览器打开预览页">
               <button
                 type="button"
@@ -866,7 +1061,7 @@ onBeforeUnmount(()=>{
             </span>
             <button class="flex items-center justify-center" title="回到开头" @click="seek(0);reveal()"><SkipBack :size="14"/></button>
             <button class="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
-              :title="playing?'暂停':'播放'" :disabled="!duration" @click="play">
+              :title="playing?'暂停':'播放'" :disabled="!duration" @click="play()">
               <component :is="playing?Pause:Play" :size="14" />
             </button>
             <span class="whitespace-nowrap font-mono tabular-nums">{{ timeLabel(clock) }} / {{ timeLabel(duration) }}</span>
