@@ -194,13 +194,19 @@ export async function syncCanvasEditorFile(
     workflowName?: string
     timelineJson?: string
     forceWrite?: boolean
+    appOrigin?: string
   },
 ): Promise<{ ok: boolean; filePath?: string; previewUrl?: string; timelineUrl?: string; synced?: boolean; error?: string }> {
   const root = cleanBaseUrl(baseUrl)
+  const appOrigin =
+    payload.appOrigin ??
+    (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
+      ? window.location.origin
+      : undefined)
   const response = await fetch(`${root}/api/cli/canvas-editor-sync`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, appOrigin }),
     signal: AbortSignal.timeout(5000),
   })
   return (await response.json().catch(() => ({ ok: false }))) as {

@@ -31,9 +31,14 @@ const toast = useToastStore()
 const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
 
-const previewUrl = computed(
-  () => `${cleanBaseUrl(settings.normalizedUrl)}/api/canvas-editor/preview/${encodeURIComponent(props.id)}`,
-)
+const previewUrl = computed(() => {
+  const api = cleanBaseUrl(settings.normalizedUrl)
+  const id = encodeURIComponent(props.id)
+  if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
+    return `${window.location.origin}/?canvasPreview=${id}&api=${encodeURIComponent(api)}`
+  }
+  return `${api}/api/canvas-editor/preview/${id}`
+})
 
 function openBrowserPreview() {
   scheduleSyncBoardToFile(true)

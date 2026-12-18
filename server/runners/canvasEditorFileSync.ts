@@ -20,6 +20,19 @@ interface SyncEntry {
 }
 
 const activeSyncs = new Map<string, SyncEntry>()
+let rememberedAppOrigin = (process.env.CREATEFLOW_APP_ORIGIN || 'http://127.0.0.1:5183').replace(/\/+$/, '')
+
+export function rememberCanvasPreviewOrigin(origin?: string): string {
+  const raw = (origin ?? '').trim().replace(/\/+$/, '')
+  if (/^https?:\/\//i.test(raw)) {
+    rememberedAppOrigin = raw
+  }
+  return rememberedAppOrigin
+}
+
+export function getCanvasPreviewAppOrigin(): string {
+  return rememberedAppOrigin
+}
 
 function sanitizeSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? '')
@@ -125,7 +138,9 @@ export async function ensureCanvasEditorFileSync(opts: {
   workflowName?: string
   timelineJson?: string
   forceWrite?: boolean
+  appOrigin?: string
 }): Promise<{ filePath: string; synced: boolean }> {
+  if (opts.appOrigin) rememberCanvasPreviewOrigin(opts.appOrigin)
   const nodeId = opts.nodeId.trim()
   const { dirPath, filePath } = resolveCanvasEditorSyncPath({
     workflowName: opts.workflowName,

@@ -2,8 +2,11 @@ import type { AcpConfig, CliConfig } from '../../src/types/model'
 import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../runners/acpRunner'
 import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
 import { syncCliAgentsMd, type CliAgentProfile } from '../runners/agentsMdSync'
-import { ensureCanvasEditorFileSync, findCanvasEditorSyncLocation, readCanvasEditorTimeline } from '../runners/canvasEditorFileSync'
-import { buildCanvasEditorPreviewHtml } from '../runners/canvasEditorPreview'
+import {
+  ensureCanvasEditorFileSync,
+  getCanvasPreviewAppOrigin,
+  readCanvasEditorTimeline,
+} from '../runners/canvasEditorFileSync'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
@@ -65,6 +68,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       workflowName?: string
       timelineJson?: string
       forceWrite?: boolean
+      appOrigin?: string
     } | null
     const nodeId = String(body?.nodeId ?? '').trim()
     if (!nodeId) {
@@ -78,13 +82,15 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         workflowName: body?.workflowName,
         timelineJson: body?.timelineJson,
         forceWrite: body?.forceWrite === true,
+        appOrigin: body?.appOrigin,
       })
       const origin = `http://${host}:${port}`
+      const appOrigin = getCanvasPreviewAppOrigin()
       const encodedId = encodeURIComponent(nodeId)
       sendJson(res, 200, {
         ok: true,
         ...result,
-        previewUrl: `${origin}/api/canvas-editor/preview/${encodedId}`,
+        previewUrl: `${appOrigin}/?canvasPreview=${encodedId}&api=${encodeURIComponent(origin)}`,
         timelineUrl: `${origin}/api/canvas-editor/timeline/${encodedId}`,
       })
     } catch (err) {
@@ -93,7 +99,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     return true
   }
 
-  // --- Canvas编辑台 浏览器 HTTP 预览页与实时时间轴接口 ---
+  // --- Canvas编辑台 浏览器预览入口（302 重定向到前端真实 Canvas 预览页）与实时时间轴接口 ---
   if (req.method === 'GET' && (pathname === '/api/canvas-editor/preview' || pathname.startsWith('/api/canvas-editor/preview/'))) {
     const rawId =
       pathname === '/api/canvas-editor/preview'
@@ -105,17 +111,20 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
       res.end('缺少 nodeId')
       return true
     }
-    const loc = findCanvasEditorSyncLocation(nodeId)
-    const html = buildCanvasEditorPreviewHtml({
-      nodeId,
-      nodeTitle: loc?.nodeTitle || 'Canvas编辑台',
-    })
+    const target = new URL(getCanvasPreviewAppOrigin() + '/')
+    target.searchParams.set('canvasPreview', nodeId)
+    target.searchParams.set('api', `http://${host}:${port}`)
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k !== 'nodeId' && k !== 'canvasPreview' && k !== 'api') {
+        target.searchParams.set(k, v)
+      }
+    }
     setCors(res)
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
+    res.writeHead(302, {
+      Location: target.toString(),
       'Cache-Control': 'no-store',
     })
-    res.end(html)
+    res.end()
     return true
   }
 

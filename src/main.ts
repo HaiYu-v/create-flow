@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, defineAsyncComponent, h } from 'vue'
 import { createPinia } from 'pinia'
 import Antd from 'ant-design-vue'
 
@@ -11,8 +11,20 @@ import './assets/main.css'
 import App from './App.vue'
 import { useLoadingStore } from './stores/useLoadingStore'
 
+const previewNodeId = new URLSearchParams(window.location.search).get('canvasPreview')?.trim() || ''
+const RootComponent = previewNodeId
+  ? {
+      render() {
+        return h(
+          defineAsyncComponent(() => import('./components/CanvasPreviewPage.vue')),
+          { nodeId: previewNodeId },
+        )
+      },
+    }
+  : App
+
 const pinia = createPinia()
-const app = createApp(App).use(pinia).use(Antd)
+const app = createApp(RootComponent).use(pinia).use(Antd)
 
 // 全局 fetch 进度条兜底（忽略 SSE 长连接，成功/失败/异常均会收尾）
 const loading = useLoadingStore(pinia)
