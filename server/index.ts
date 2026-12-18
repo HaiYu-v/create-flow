@@ -1,4 +1,7 @@
+import { installSystemProxyFetch } from './utils/systemProxyFetch'
 import { createServer } from 'node:http'
+
+installSystemProxyFetch()
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import {
   setAutoCompactTokens,

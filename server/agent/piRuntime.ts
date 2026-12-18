@@ -118,7 +118,7 @@ export function isRetryableNetworkError(err: unknown, signal?: AbortSignal): boo
   ) {
     return false
   }
-  return /fetch failed|econnreset|econnrefused|etimedout|enotfound|epipe|eai_again|und_err|socket hang up|other side closed|network|timeout|timed out|terminated|premature close|connection closed|connection reset|stream|eof|tls|ssl|\b(429|500|502|503|504|520|522|524)\b|overloaded|rate[\s_-]?limit|bad gateway|service unavailable|gateway timeout|temporarily unavailable|aborted/.test(
+  return /fetch failed|econnreset|econnrefused|etimedout|enotfound|epipe|eai_again|und_err|socket hang up|other side closed|network|timeout|timed out|terminated|premature close|connection[\s_-]?(closed|reset|error|refused|timed[\s_-]?out)|stream|eof|tls|ssl|\b(429|500|502|503|504|520|522|524)\b|overloaded|rate[\s_-]?limit|bad gateway|service unavailable|gateway timeout|temporarily unavailable|aborted/.test(
     msg,
   )
 }
