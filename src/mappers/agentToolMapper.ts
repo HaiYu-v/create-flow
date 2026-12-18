@@ -1052,6 +1052,7 @@ export function renderPromptTemplateLive(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const varMap = new Map<string, string>()
 
+  let defaultInput = ''
   for (const edge of edges) {
     if (edge.target !== tplNode.id) continue
     const src = byId.get(edge.source)
@@ -1062,7 +1063,9 @@ export function renderPromptTemplateLive(
       if (items.length >= 2) {
         items.forEach((it, idx) => {
           const k = it.key.trim() || `${src.data.title.trim() || src.id}_${idx + 1}`
-          if (k) varMap.set(k, it.value.trim())
+          const v = it.value.trim()
+          if (k) varMap.set(k, v)
+          if (!defaultInput && v) defaultInput = v
         })
         continue
       }
@@ -1085,6 +1088,7 @@ export function renderPromptTemplateLive(
       val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
     }
 
+    if (!defaultInput && val) defaultInput = val
     const keys = exposedInputKeysOfNode(src)
     for (const k of keys) {
       if (k && val) varMap.set(k, val)
@@ -1095,16 +1099,27 @@ export function renderPromptTemplateLive(
     }
   }
 
+  let hasPlaceholder = false
   let hasUnresolved = false
   const rendered = rawTemplate.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (full, rawKey: string) => {
     const key = rawKey.trim()
-    if (varMap.has(key)) return varMap.get(key)!
+    if (key === '输入' && defaultInput) {
+      hasPlaceholder = true
+      return defaultInput
+    }
+    if (varMap.has(key)) {
+      hasPlaceholder = true
+      return varMap.get(key)!
+    }
     hasUnresolved = true
     return full
   })
 
   if (hasUnresolved && cachedOut && !/\{\{[^{}]+\}\}/.test(cachedOut)) {
     return cachedOut
+  }
+  if (!hasPlaceholder && defaultInput) {
+    return `${rawTemplate}\n${defaultInput}`
   }
   return rendered
 }
@@ -1117,7 +1132,14 @@ export function extractUpstreamInputsForNode(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const result: UpstreamInputPayload[] = []
   for (const edge of edges) {
-    if (edge.target !== nodeId || (edge.targetHandle !== 'prompt' && edge.targetHandle !== 'script')) continue
+    if (
+      edge.target !== nodeId ||
+      (edge.targetHandle !== 'prompt' &&
+        edge.targetHandle !== 'script' &&
+        edge.targetHandle !== 'input')
+    ) {
+      continue
+    }
     const src = byId.get(edge.source)
     if (!src) continue
     const def = NODE_DEFS[src.data.kind]

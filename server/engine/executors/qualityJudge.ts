@@ -230,11 +230,27 @@ function buildItemPreview(item: unknown, mediaField?: string): QualityItemPrevie
 }
 
 function parseInputItems(resolvedInputs: Record<string, string>): { batch: boolean; items: unknown[] } {
-  const rawText = Object.values(resolvedInputs)
-    .map((v) => String(v ?? '').trim())
+  const entries = Object.entries(resolvedInputs)
+  // multiple 端口在 stepBuilder 中会同时生成 input#<srcId> 槽位键与 <节点名>/input 别名，优先按槽位键取值避免重复拼接
+  const slotValues = entries
+    .filter(([k]) => k.startsWith('input#'))
+    .map(([, v]) => String(v ?? '').trim())
     .filter(Boolean)
-    .join('\n\n')
-    .trim()
+
+  let values: string[]
+  if (slotValues.length > 0) {
+    values = slotValues
+  } else if (String(resolvedInputs.input ?? '').trim()) {
+    values = [String(resolvedInputs.input).trim()]
+  } else if (String(resolvedInputs.in ?? '').trim()) {
+    values = [String(resolvedInputs.in).trim()]
+  } else {
+    values = Array.from(
+      new Set(entries.map(([, v]) => String(v ?? '').trim()).filter(Boolean)),
+    )
+  }
+
+  const rawText = values.join('\n\n').trim()
   if (!rawText) return { batch: false, items: [''] }
   try {
     const parsed = JSON.parse(rawText) as unknown
