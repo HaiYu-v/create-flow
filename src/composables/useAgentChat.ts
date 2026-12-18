@@ -972,6 +972,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     replaceAssistantId?: string
     resetSessionHistory?: boolean
     truncateToUserTurns?: number
+    upstreamUpdated?: boolean
     goalTreeNodeId?: string
     subAgentParams?: Record<string, string | number | boolean>
     reportBackTo?: IncomingAgentMessageOptions['reportBackTo']
@@ -1016,9 +1017,10 @@ export function useAgentChat(props: UseAgentChatProps) {
         extractBoundToolsForNode(graph.nodes, graph.edges, props.nodeId),
       )
       const curUpstream = upstreamInputs.value
-      const upstreamInjectedInHistory = Boolean(
-        activeSession.value?.messages.some((m) => m.source === 'upstream'),
-      )
+      // 若本轮上游输入有新增/变更，传 false 让后端把最新上游输入随本轮消息一起发给模型（兼容持久会话）
+      const upstreamInjectedInHistory = opts.upstreamUpdated
+        ? false
+        : Boolean(activeSession.value?.messages.some((m) => m.source === 'upstream'))
       const extra = props.extraPayload ? props.extraPayload() : {}
       let finalReply = ''
       let finalSteps: string[] = []
@@ -1406,23 +1408,17 @@ export function useAgentChat(props: UseAgentChatProps) {
       return
     }
 
-    // 记忆已统一注入系统提示词；每次发送仅刷新「上游输入（含已渲染的提示词模板）」为当前最新版本
+    // 记忆已统一注入系统提示词；每次发送对比最新「上游输入（含已渲染的提示词模板）」：
+    // 首次注入或上游内容发生变化时，作为新的「上游输入」消息追加进消息列表，并同步发给模型
     const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
-    const refreshedExisting = cur.messages
-      .filter((m) => m.source !== 'memory')
-      .map((m) => {
-        if (m.source === 'upstream' && upSeed) {
-          return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
-        }
-        return m
-      })
-    const seedHead: ChatMessageItem[] = []
-    if (upSeed && !refreshedExisting.some((m) => m.source === 'upstream')) {
-      seedHead.push(upSeed)
-    }
+    const existingMessages = cur.messages.filter((m) => m.source !== 'memory')
+    const lastUpstream = [...existingMessages].reverse().find((m) => m.source === 'upstream')
+    const upstreamUpdated = Boolean(
+      upSeed && (!lastUpstream || lastUpstream.upstreamSignature !== upSeed.upstreamSignature),
+    )
 
-    const baseMessages = [...seedHead, ...refreshedExisting]
-    const historySnapshot = baseMessages.map((m) => ({ role: m.role, content: m.content }))
+    // 历史快照不包含本轮刚追加的 upSeed，由后端通过 upstreamInputs 随本轮消息精准注入一次（避免持久会话漏收、无状态会话重复）
+    const historySnapshot = existingMessages.map((m) => ({ role: m.role, content: m.content }))
     const summarySnapshot = cur.summary
     const msgText = text || `（发送了 ${atts.length} 个附件）`
     const attPreviews = atts.map((a) => ({
@@ -1452,15 +1448,8 @@ export function useAgentChat(props: UseAgentChatProps) {
       ...s,
       title: shouldAutoTitle ? autoTitle : s.title,
       messages: [
-        ...seedHead,
-        ...s.messages
-          .filter((m) => m.source !== 'memory')
-          .map((m) => {
-            if (m.source === 'upstream' && upSeed) {
-              return { ...m, content: upSeed.content, upstreamSignature: upSeed.upstreamSignature }
-            }
-            return m
-          }),
+        ...s.messages.filter((m) => m.source !== 'memory'),
+        ...(upstreamUpdated && upSeed ? [upSeed] : []),
         userMsg,
       ],
     }))
@@ -1476,6 +1465,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       history: historySnapshot,
       summary: summarySnapshot,
       attachments: atts,
+      upstreamUpdated,
       ...(incomingOpts?.goalTreeNodeId ? { goalTreeNodeId: incomingOpts.goalTreeNodeId } : {}),
       ...(incomingOpts?.subAgentParams ? { subAgentParams: incomingOpts.subAgentParams } : {}),
       ...(incomingOpts?.reportBackTo ? { reportBackTo: incomingOpts.reportBackTo } : {}),

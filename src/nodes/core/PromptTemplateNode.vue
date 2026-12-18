@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { renderPromptTemplateLive } from '@/mappers/workflowMapper'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
 import type { GraphNodeData } from '@/types/graph'
@@ -20,6 +21,29 @@ const template = computed(() =>
   String(
     props.data.widgets.template ?? def.widgets.find((w) => w.key === 'template')?.default ?? '',
   ),
+)
+
+// 实时渲染模板输出并自动缓存到节点 outputs.TEXT / previewText，上游任意变化立即同步
+const renderedOutput = computed(() => {
+  const selfNode = graph.nodes.find((n) => n.id === props.id)
+  if (!selfNode) return template.value.trim()
+  return renderPromptTemplateLive(selfNode, graph.nodes, graph.edges)
+})
+
+watch(
+  renderedOutput,
+  (nextText) => {
+    const selfNode = graph.nodes.find((n) => n.id === props.id)
+    if (!selfNode) return
+    const prevOut = selfNode.data.outputs?.TEXT ?? ''
+    if (prevOut === nextText && (selfNode.data.previewText ?? '') === nextText) return
+    selfNode.data.outputs = {
+      ...(selfNode.data.outputs ?? {}),
+      TEXT: nextText,
+    }
+    selfNode.data.previewText = nextText
+  },
+  { immediate: true },
 )
 
 const upstreamNames = computed(() => {
