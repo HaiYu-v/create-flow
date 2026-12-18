@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Plus, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Lock, Unlock, Trash2, ChevronUp, ChevronDown, Volume2, VolumeX, RefreshCw, Image as ImageIcon, Film, FileText, Eraser, ExternalLink, Link2 } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -9,9 +9,8 @@ import { useToastStore } from '@/stores/useToastStore'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { cleanBaseUrl } from '@/services/http'
 import { syncCanvasEditorFile } from '@/services/cloudApi'
-import { loadAudioWaveform } from '@/utils/audioWaveform'
 import type { GraphNodeData } from '@/types/graph'
-import { active, canvasId, emptyBoard, end, kinds, lanes, newClip, newLane, place, resize, round, type Board, type Clip, type Kind, type Lane } from '@/utils/canvasTimeline'
+import { active, emptyBoard, end, lanes, round, type Board, type Clip, type Lane } from '@/utils/canvasTimeline'
 import { drawStage } from '@/utils/canvasStage'
 import { createCanvasVideo } from '@/utils/canvasVideo'
 import { canvasBoardToShots, shotsToCanvasBoard } from '@/utils/canvasBridge'
@@ -295,109 +294,6 @@ watch(
   { immediate: true },
 )
 
-/* ── 上游「多媒体输入」口解析（图片 / 视频 / 音频 / 文本一键入轨） ── */
-interface UpstreamMediaItem {
-  id: string
-  label: string
-  kind: 'image' | 'video' | 'audio' | 'text'
-  src: string
-  text?: string
-}
-
-function guessMediaKind(url: string): 'image' | 'video' | 'audio' {
-  const lower = url.toLowerCase()
-  if (/\.(mp4|webm|mov|m4v|mkv)(\?|$)/i.test(lower) || lower.includes('/vid-')) return 'video'
-  if (/\.(mp3|wav|ogg|m4a|aac|flac)(\?|$)/i.test(lower) || lower.includes('/aud-')) return 'audio'
-  return 'image'
-}
-
-const connectedMediaItems = computed<UpstreamMediaItem[]>(() => {
-  const out: UpstreamMediaItem[] = []
-  const edges = graph.edges.filter((e) => e.target === props.id && e.targetHandle === 'media')
-  for (const edge of edges) {
-    const src = graph.nodes.find((n) => n.id === edge.source)
-    if (!src) continue
-    const title = src.data.title?.trim() || src.id
-    if (src.data.kind === 'material-list') {
-      try {
-        const raw = String(src.data.widgets?.selectedAssets ?? '[]')
-        const arr = JSON.parse(raw) as Array<{ id?: number | string; title?: string; link?: string }>
-        if (Array.isArray(arr)) {
-          for (const a of arr) {
-            if (!a?.link) continue
-            out.push({
-              id: `${edge.id}-${a.id ?? out.length}`,
-              label: a.title?.trim() || title,
-              kind: guessMediaKind(a.link),
-              src: a.link,
-            })
-          }
-          continue
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    const outputs = src.data.outputs ?? {}
-    const widgets = src.data.widgets ?? {}
-    const videoUrl = String(outputs.VIDEO || widgets.videoUrl || '').trim()
-    const audioUrl = String(outputs.AUDIO || widgets.audioUrl || '').trim()
-    const imageUrl = String(outputs.IMAGE || src.data.preview || widgets.file || '').trim()
-    const textVal = String(outputs.TEXT || src.data.previewText || widgets.text || '').trim()
-    if (videoUrl) {
-      out.push({ id: edge.id, label: title, kind: 'video', src: videoUrl })
-    } else if (audioUrl) {
-      out.push({ id: edge.id, label: title, kind: 'audio', src: audioUrl })
-    } else if (imageUrl) {
-      out.push({ id: edge.id, label: title, kind: 'image', src: imageUrl })
-    } else if (textVal) {
-      out.push({ id: edge.id, label: title, kind: 'text', src: '', text: textVal })
-    }
-  }
-  return out
-})
-
-async function insertUpstreamMedia(item: UpstreamMediaItem) {
-  const targetKind: Kind = item.kind === 'audio' ? 'audio' : item.kind === 'text' ? 'text' : 'animation'
-  let targetTrack = board.value.tracks.find((t) => t.kind === targetKind && !t.locked)
-  if (!targetTrack) {
-    targetTrack = newLane(targetKind, board.value.tracks)
-    board.value.tracks.push(targetTrack)
-  }
-  const c = newClip(targetKind, round(clock.value))
-  if (item.kind === 'video') {
-    c.type = '视频'
-    c.shotType = 'video'
-    c.src = item.src
-    c.text = item.label
-  } else if (item.kind === 'image') {
-    c.type = '图片'
-    c.shotType = 'image'
-    c.imageEffect = 'zoom-in'
-    c.src = item.src
-    c.text = item.label
-  } else if (item.kind === 'audio') {
-    c.type = '音效'
-    c.src = item.src
-    c.text = item.label
-    try {
-      const info = await loadAudioWaveform(locationOf(item.src))
-      if (info && info.durationMs > 0) c.duration = Math.max(0.5, round(info.durationMs / 1000))
-    } catch {
-      /* ignore */
-    }
-  } else {
-    c.type = '字幕'
-    c.text = item.text || item.label
-  }
-  c.start = place(targetTrack, c, c.start)
-  targetTrack.clips.push(c)
-  select(targetTrack, c)
-  seek(c.start)
-  save()
-  reveal()
-}
-
 function destroyMcRenderers() {
   mcRenderers.forEach((entry) => entry.renderer?.destroy())
   mcRenderers.clear()
@@ -470,17 +366,42 @@ function videoFor(clip: Clip, localTime: number) {
 const timeLabel = (s:number)=>Math.floor(s/60).toString().padStart(2,'0')+':'+(Math.floor(s*100)%6000/100).toFixed(2).padStart(5,'0')
 
 let frame=0
-function actions(row: Lane, i: number) {
-  const audio = row.kind === 'audio'
-  const rows = board.value.tracks
-  return [
-    {title:'添加片段',icon:Plus,disabled:row.locked,run:()=>addClip(row)},
-    {title:audio?(row.muted?'取消静音':'静音'):(row.muted?'显示':'隐藏'),icon:audio?(row.muted?VolumeX:Volume2):(row.muted?EyeOff:Eye),disabled:false,run:()=>{row.muted=!row.muted;save()}},
-    {title:row.locked?'解锁':'锁定',icon:row.locked?Lock:Unlock,disabled:false,run:()=>{row.locked=!row.locked;save()}},
-    {title:'上移',icon:ChevronUp,disabled:row.locked||i===0||rows[i-1].locked,run:()=>reorder(row,-1)},
-    {title:'下移',icon:ChevronDown,disabled:row.locked||i===rows.length-1||rows[i+1].locked,run:()=>reorder(row,1)},
-    {title:'删除轨道',icon:Trash2,disabled:row.locked,run:()=>removeTrack(row)},
-  ]
+function trackVolume(row: Lane): number {
+  if (row.muted) return 0
+  return Math.max(0, Math.min(100, Math.round(row.volume ?? 100)))
+}
+
+function applyLiveAudioVolume(row: Lane) {
+  const trackGain = row.muted ? 0 : Math.max(0, Math.min(1, (row.volume ?? 100) / 100))
+  for (const c of row.clips) {
+    const sound = sounds.get(c.id)
+    if (sound) {
+      sound.volume = trackGain * Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+    }
+  }
+}
+
+function setTrackVolume(row: Lane, val: number | [number, number]) {
+  const num = Math.max(0, Math.min(100, Math.round(Array.isArray(val) ? val[0] : val)))
+  row.volume = num
+  row.muted = num === 0
+  applyLiveAudioVolume(row)
+}
+
+function toggleTrackMute(row: Lane) {
+  if (row.muted || (row.volume ?? 100) === 0) {
+    row.muted = false
+    if ((row.volume ?? 100) === 0) row.volume = 100
+  } else {
+    row.muted = true
+  }
+  applyLiveAudioVolume(row)
+  save()
+}
+
+function toggleTrackVisibility(row: Lane) {
+  row.muted = !row.muted
+  save()
 }
 function save() {
   graph.updateWidget(props.id, 'timelineJson', JSON.stringify(board.value))
@@ -505,42 +426,6 @@ function select(t?:Lane,c?:Clip) {
   selectedTrack.value=t?.id??''
   selectedClip.value=c?.id??''
 }
-function addTrack(kind:Kind) {
-  const tracks=board.value.tracks
-  const next=newLane(kind,tracks)
-  const later=tracks.findIndex(t=>kinds.indexOf(t.kind)>kinds.indexOf(kind))
-  tracks.splice(later<0?tracks.length:later,0,next)
-  select(next)
-  save()
-  requestAnimationFrame(()=>timeline.value?.querySelector('[data-selected="true"]')?.scrollIntoView({block:'nearest'}))
-}
-function reorder(t:Lane,delta:number) {
-  const tracks=board.value.tracks
-  const idx=tracks.indexOf(t)
-  if(t.locked||!tracks[idx+delta]||tracks[idx+delta].locked)return
-  tracks.splice(idx,1)
-  tracks.splice(idx+delta,0,t)
-  save()
-}
-function removeTrack(t:Lane) {
-  if(t.locked|| (t.clips.length&&!window.confirm('删除「'+t.name+'」和其中的所有片段？')))return
-  board.value.tracks=board.value.tracks.filter(a=>a.id!==t.id)
-  if(selectedTrack.value===t.id) select(board.value.tracks[0])
-  save()
-}
-function addClip(t:Lane,from?:Clip) {
-  if(t.locked)return
-  const c=from?{...from,id:canvasId()}:newClip(t.kind,round(clock.value))
-  if (!from && t.kind==='animation' && active(board.value,c.start).some(l=>l.clip.type==='背景')) {
-    c.type='人物'
-  }
-  c.start=place(t,c,from?end(from):c.start)
-  t.clips.push(c)
-  select(t,c)
-  seek(c.start)
-  save()
-  reveal()
-}
 function reveal() {
   const el=timeline.value
   if(!el)return
@@ -552,25 +437,6 @@ function scrub(e:MouseEvent,t?:Lane) {
   const x=(e.clientX-el.getBoundingClientRect().left)/el.getBoundingClientRect().width
   if(t)select(t)
   seek(round(x*span.value))
-}
-function drag(e:PointerEvent,t:Lane,c:Clip,trim=false) {
-  select(t,c)
-  seek(c.start)
-  if(t.locked)return
-  const el=e.currentTarget as HTMLElement
-  const ratio=el.parentElement!.offsetWidth/el.parentElement!.getBoundingClientRect().width
-  const initial=trim?c.duration:c.start
-  el.setPointerCapture(e.pointerId)
-  el.onpointermove=event=>{
-    const next=initial+(event.clientX-e.clientX)*ratio/zoom.value
-    if(trim)c.duration=resize(t,c,next)
-    else clock.value=c.start=place(t,c,next)
-  }
-  el.onlostpointercapture=()=>{
-    el.onpointermove=null
-    el.onlostpointercapture=null
-    save()
-  }
 }
 
 function imageFor(src:string) {
@@ -625,7 +491,7 @@ function play() {
       return
     }
     const used=new Set<string>()
-    for(const {kind,clip:c} of active(board.value,clock.value)){
+    for(const {kind,track:lane,clip:c} of active(board.value,clock.value)){
       if(kind!=='audio'||!c.src)continue
       used.add(c.id)
       let sound=sounds.get(c.id)
@@ -640,7 +506,9 @@ function play() {
           if(error.name!=='AbortError')toast.push('error','音频播放失败')
         })
       }
-      sound.volume=c.volume/100
+      const trackGain = lane.muted ? 0 : Math.max(0, Math.min(1, (lane.volume ?? 100) / 100))
+      const clipGain = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+      sound.volume = trackGain * clipGain
       if(!sound.ended&&sound.readyState>=2&&Math.abs(sound.currentTime-local)>.12)sound.currentTime=local
     }
     sounds.forEach((audio,id)=>{if(!used.has(id)){audio.pause();sounds.delete(id)}})
@@ -737,42 +605,18 @@ onBeforeUnmount(()=>{
           </div>
         </div>
 
-        <!-- 已连入的多媒体输入快捷入轨条 -->
-        <div
-          v-if="connectedMediaItems.length > 0"
-          class="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg bg-[var(--overlay-faint)] px-2 py-1"
-        >
-          <span class="text-[10px] text-ui-400">多媒体输入（点击入轨）：</span>
-          <button
-            v-for="m in connectedMediaItems"
-            :key="m.id"
-            type="button"
-            class="inline-flex max-w-[160px] items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-200 transition hover:bg-accent/20 hover:text-accent-hi"
-            :title="`点击将「${m.label}」添加到当前时间点轨道`"
-            @click="insertUpstreamMedia(m)"
-          >
-            <span class="flex shrink-0 items-center justify-center">
-              <Film v-if="m.kind === 'video'" :size="11" class="text-sky-400" />
-              <Music v-else-if="m.kind === 'audio'" :size="11" class="text-emerald-400" />
-              <FileText v-else-if="m.kind === 'text'" :size="11" class="text-amber-400" />
-              <ImageIcon v-else :size="11" class="text-fuchsia-400" />
-            </span>
-            <span class="truncate">{{ m.label }}</span>
-            <Plus :size="10" class="shrink-0 opacity-70" />
-          </button>
-        </div>
         <!-- 画面预览区 -->
         <div class="flex min-h-[294px] flex-1 flex-col overflow-hidden rounded-lg bg-black">
           <div class="relative flex-1">
             <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
             <div v-if="!duration" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
-              <Sparkles :size="24" /> 在轨道上点击 ＋ 添加片段
+              <Sparkles :size="24" /> 暂无时间轴内容
             </div>
           </div>
           <div class="flex h-9 items-center gap-2 bg-ui-850 px-3">
-            <select v-model="board.aspect" class="field h-6 w-20 shrink-0 px-1" title="画面比例" @change="save">
-              <option v-for="(_,ratio) in sizes" :key="ratio">{{ ratio }}</option>
-            </select>
+            <span class="rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 font-mono text-[10px] text-ui-300" title="画面比例">
+              {{ board.aspect }}
+            </span>
             <button class="flex items-center justify-center" title="回到开头" @click="seek(0);reveal()"><SkipBack :size="14"/></button>
             <button class="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
               :title="playing?'暂停':'播放'" :disabled="!duration" @click="play">
@@ -785,17 +629,12 @@ onBeforeUnmount(()=>{
           </div>
         </div>
 
-        <!-- 时间轴工具栏：每次点击都创建独立轨道 -->
+        <!-- 时间轴缩放栏 -->
         <div class="flex flex-wrap items-center gap-2">
-          <span class="font-medium text-ui-100">添加轨道</span>
-          <button v-for="kind in kinds" :key="kind" :title="'添加'+lanes[kind].title+'轨道'"
-            class="flex h-6 items-center justify-center gap-1 rounded-md bg-[var(--overlay-soft)] px-2 hover:bg-[var(--overlay-hover)]"
-            :class="lanes[kind].tone" @click="addTrack(kind)">
-            <component :is="icons[kind]" :size="13"/>{{ lanes[kind].title }}<Plus :size="11"/>
-          </button>
+          <span class="font-medium text-ui-100">时间轴</span>
           <label class="ml-auto flex items-center gap-2">缩放<input class="w-24" v-model.number="zoom" type="range" min="10" max="120"/></label>
         </div>
-        <!-- 轨道区：横向滚动时保留轨道控制和时间标尺 -->
+        <!-- 轨道区（只读预览模式，音频轨支持音量调节） -->
         <div ref="timeline" class="relative shrink-0 overflow-auto rounded-lg bg-[var(--overlay-faint)]" :class="fullscreen?'h-[36vh]':'h-[238px]'">
           <div :style="{width:(span*zoom+202)+'px'}" class="relative">
             <div class="sticky top-0 z-20 flex h-7 bg-ui-850">
@@ -804,25 +643,73 @@ onBeforeUnmount(()=>{
                 <span v-for="n in Math.ceil(span/tick)" :key="n" class="absolute top-1 border-l border-line pl-1 font-mono text-ui-400" :style="{left:(n-1)*tick*zoom+'px'}">{{ (n-1)*tick }}s</span>
               </div>
             </div>
-            <div v-for="(row,i) in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
-              <div class="sticky left-0 z-10 flex w-[202px] shrink-0 cursor-pointer items-center gap-1 bg-ui-850 px-1"
+            <div v-for="row in board.tracks" :key="row.id" class="flex h-11 items-stretch" :data-selected="row.id===track?.id">
+              <div class="sticky left-0 z-10 flex w-[202px] shrink-0 cursor-pointer items-center gap-1.5 bg-ui-850 px-2"
                 @click="select(row)">
                 <component :is="icons[row.kind]" :size="14" :class="lanes[row.kind].tone"/>
                 <span class="min-w-0 flex-1 truncate" :title="row.name" :class="row.id===track?.id && 'text-accent'">{{ row.name }}</span>
-                <button v-for="op in actions(row,i)" :key="op.title" :title="op.title" :disabled="op.disabled"
-                  class="flex size-4 items-center justify-center hover:text-accent disabled:opacity-25" @click.stop="op.run()">
-                  <component :is="op.icon" :size="13"/>
+                <!-- 音效轨：点击音量图标弹出滑动条浮窗 -->
+                <a-popover
+                  v-if="row.kind === 'audio'"
+                  trigger="click"
+                  placement="top"
+                  :overlay-inner-style="{ padding: '8px 12px' }"
+                >
+                  <template #content>
+                    <div class="nodrag nopan flex w-44 items-center gap-2" @mousedown.stop @click.stop>
+                      <button
+                        type="button"
+                        class="flex size-6 shrink-0 items-center justify-center rounded-md text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
+                        :title="trackVolume(row) === 0 ? '取消静音' : '静音'"
+                        @click="toggleTrackMute(row)"
+                      >
+                        <VolumeX v-if="trackVolume(row) === 0" :size="14" />
+                        <Volume2 v-else :size="14" />
+                      </button>
+                      <a-slider
+                        class="m-0 flex-1"
+                        :min="0"
+                        :max="100"
+                        :tooltip-open="false"
+                        :value="trackVolume(row)"
+                        @change="(v: number | [number, number]) => setTrackVolume(row, v)"
+                        @after-change="save"
+                      />
+                      <span class="w-8 shrink-0 text-right font-mono text-[11px] text-ui-300">
+                        {{ trackVolume(row) }}%
+                      </span>
+                    </div>
+                  </template>
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
+                    :title="`音量 ${trackVolume(row)}%`"
+                    @click.stop
+                  >
+                    <VolumeX v-if="trackVolume(row) === 0" :size="13" />
+                    <Volume2 v-else :size="13" />
+                  </button>
+                </a-popover>
+                <!-- 非音效轨：显示/隐藏切换 -->
+                <button
+                  v-else
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-accent"
+                  :title="row.muted ? '显示' : '隐藏'"
+                  @click.stop="toggleTrackVisibility(row)"
+                >
+                  <EyeOff v-if="row.muted" :size="13" />
+                  <Eye v-else :size="13" />
                 </button>
               </div>
               <div class="relative my-0.5 flex-1 cursor-crosshair rounded bg-[var(--overlay-faint)]"
                 :class="[lanes[row.kind].tone,row.muted && 'opacity-40', row.id===track?.id && 'bg-[var(--overlay-soft)]']"
                 @click="scrub($event,row)">
-                <div v-for="item in row.clips" :key="item.id" class="absolute inset-y-0.5 flex touch-none select-none items-center overflow-hidden rounded-md border border-current px-2"
-                  :class="[row.locked?'cursor-default':'cursor-grab',item.id===clip?.id?'ring-1 ring-current':'opacity-80']"
+                <div v-for="item in row.clips" :key="item.id" class="absolute inset-y-0.5 flex cursor-pointer select-none items-center overflow-hidden rounded-md border border-current px-2"
+                  :class="item.id===clip?.id?'ring-1 ring-current':'opacity-80'"
                   :style="{left:item.start*zoom+'px',width:item.duration*zoom+'px',background:'color-mix(in srgb,currentColor 19%,transparent)'}"
-                  :title="item.type+' · '+item.text" @pointerdown.stop="drag($event,row,item)" @click.stop>
+                  :title="item.type+' · '+item.text" @click.stop="select(row,item);seek(item.start)">
                   <span class="truncate">{{ item.type+' '+item.text }}</span>
-                  <span v-if="!row.locked" class="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-current opacity-40" @pointerdown.stop="drag($event,row,item,true)"/>
                 </div>
               </div>
             </div>

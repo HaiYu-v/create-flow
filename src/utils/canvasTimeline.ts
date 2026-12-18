@@ -48,6 +48,7 @@ export interface Lane {
   name: string
   locked: boolean
   muted: boolean
+  volume?: number
   clips: Clip[]
 }
 export interface Board {
@@ -104,6 +105,6 @@ export function active(board: Board, time: number) {
   return board.tracks.flatMap(track => {
     if (track.muted) return []
     const clip = track.clips.find(c => c.start <= time && time < end(c))
-    return clip ? [{ kind: track.kind, clip, progress: (time - clip.start) / clip.duration }] : []
+    return clip ? [{ kind: track.kind, track, clip, progress: (time - clip.start) / clip.duration }] : []
   })
 }

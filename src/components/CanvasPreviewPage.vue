@@ -205,7 +205,7 @@ function play() {
       return
     }
     const used = new Set<string>()
-    for (const { kind, clip: c } of active(board.value, clock.value)) {
+    for (const { kind, track: lane, clip: c } of active(board.value, clock.value)) {
       if (kind !== 'audio' || !c.src) continue
       used.add(c.id)
       let sound = sounds.get(c.id)
@@ -218,7 +218,9 @@ function play() {
         sound.currentTime = local
         sound.play().catch(() => {})
       }
-      sound.volume = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+      const trackGain = Math.max(0, Math.min(1, (lane.volume ?? 100) / 100))
+      const clipGain = Math.max(0, Math.min(1, (c.volume ?? 100) / 100))
+      sound.volume = trackGain * clipGain
       if (!sound.ended && sound.readyState >= 2 && Math.abs(sound.currentTime - local) > 0.12) {
         sound.currentTime = local
       }
