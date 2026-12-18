@@ -7,6 +7,7 @@ import ResultPreviewModal from '@/components/ResultPreviewModal.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { formatDuration } from '@/utils/format'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import { renderMarkdown } from '@/utils/markdown'
 import { extractRawHtml, parseFetchResult } from '@/utils/resultParser'
 import type { GraphNodeData } from '@/types/graph'
@@ -20,6 +21,9 @@ const props = defineProps<{
 const graph = useGraphStore()
 const settings = useSettingsStore()
 const scrollBox = ref<HTMLElement | null>(null)
+const editTextareaEl = ref<HTMLTextAreaElement | null>(null)
+const editingText = ref(false)
+const editDraft = ref('')
 const modalOpen = ref(false)
 const modalAssetSource = ref<string | null>(null)
 
@@ -82,13 +86,66 @@ const htmlFile = computed(
   () => parsedText.value.otherFiles.find((f) => f.kind === 'html') ?? null,
 )
 const hasInlineHtml = computed(() => Boolean(htmlOutputUrl.value || rawHtml.value || htmlFile.value))
+const isPlainTextEditable = computed(() =>
+  Boolean(
+    hasText.value &&
+      !hasImage.value &&
+      !videoSrc.value &&
+      !audioSrc.value &&
+      !hasInlineHtml.value &&
+      !running.value &&
+      !locked.value,
+  ),
+)
 const hasContent = computed(() =>
   Boolean(hasImage.value || videoSrc.value || audioSrc.value || hasInlineHtml.value || hasText.value),
 )
 const locked = computed(() => props.data.locked === true)
 
+function startTextEdit(ev: MouseEvent) {
+  if (!isPlainTextEditable.value) return
+  if ((ev.target as HTMLElement | null)?.closest('button, a')) return
+  const raw = textContent.value
+  const offset = resolveDblClickOffset(ev, raw)
+  editDraft.value = raw
+  editingText.value = true
+  nextTick(() => {
+    focusTextareaAtOffset(editTextareaEl.value, offset)
+  })
+}
+
+function cancelTextEdit() {
+  editingText.value = false
+  editDraft.value = ''
+}
+
+function commitTextEdit() {
+  if (!editingText.value) return
+  const nextVal = editDraft.value
+  editingText.value = false
+  if (nextVal === textContent.value) return
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (!node || node.data.locked === true) return
+  graph.captureHistorySnapshot()
+  if (nextVal.trim()) {
+    node.data.outputs = {
+      OUT: nextVal,
+      TEXT: nextVal,
+    }
+    node.data.preview = undefined
+    node.data.previewText = nextVal
+  } else {
+    node.data.outputs = {}
+    node.data.preview = undefined
+    node.data.previewText = undefined
+  }
+  graph.propagateStaticFrom([props.id])
+  graph.touch()
+}
+
 function clearPreview() {
   if (locked.value || !hasContent.value) return
+  editingText.value = false
   const node = graph.nodes.find((n) => n.id === props.id)
   if (!node) return
   graph.captureHistorySnapshot()
@@ -96,6 +153,7 @@ function clearPreview() {
   node.data.preview = undefined
   node.data.previewText = undefined
   node.data.elapsedMs = undefined
+  graph.propagateStaticFrom([props.id])
   graph.touch()
 }
 const showHtmlSource = ref(false)
@@ -276,13 +334,31 @@ watch(
           />
         </div>
 
+        <!-- 纯文本编辑态：双击进入，失焦保存 -->
+        <textarea
+          v-else-if="editingText"
+          ref="editTextareaEl"
+          v-model="editDraft"
+          class="nodrag nopan min-h-[120px] w-full flex-1 resize-none bg-transparent px-2.5 py-2 text-[11px] leading-[1.65] text-ui-100 focus:outline-none"
+          :class="!data.height && 'h-[220px]'"
+          spellcheck="false"
+          @mousedown.stop
+          @wheel.stop
+          @blur="commitTextEdit"
+          @keydown.escape.prevent="cancelTextEdit"
+          @keydown.ctrl.enter.prevent="commitTextEdit"
+          @keydown.meta.enter.prevent="commitTextEdit"
+        />
+
         <div
           v-else-if="hasText"
           ref="scrollBox"
           class="group/prev md-preview nodrag nopan relative min-h-[48px] flex-1 select-text overflow-y-auto px-2.5 py-2 text-[11px] leading-[1.65] text-ui-200"
-          :class="!data.height && 'max-h-[260px]'"
+          :class="[!data.height && 'max-h-[260px]', isPlainTextEditable && 'cursor-text']"
+          :title="isPlainTextEditable ? '双击编辑文本' : undefined"
           @mousedown.stop
           @wheel.stop
+          @dblclick.stop="startTextEdit"
         >
           <div class="sticky float-right right-0 top-0 z-10 ml-1 flex items-center gap-1">
             <button
