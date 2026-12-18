@@ -1,0 +1,250 @@
+{
+  "aspect": "16:9",
+  "tracks": [
+    {
+      "id": "1335817395-1230867790-1102118084-745808414",
+      "kind": "camera",
+      "name": "镜头",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "wide",
+          "type": "运镜",
+          "text": "水田慢推",
+          "start": 0,
+          "duration": 5.033333333333333,
+          "src": "",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": -1,
+          "endY": 0,
+          "endScale": 106
+        },
+        {
+          "id": "macro",
+          "type": "运镜",
+          "text": "铜铃拉远",
+          "start": 5.033333333333333,
+          "duration": 4.966666666666667,
+          "src": "",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": -2,
+          "y": 0,
+          "scale": 112,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100
+        }
+      ]
+    },
+    {
+      "id": "first-frames",
+      "kind": "animation",
+      "name": "首帧预览",
+      "locked": true,
+      "muted": false,
+      "clips": [
+        {
+          "id": "still-0",
+          "type": "图片",
+          "text": "一头牛",
+          "start": 0,
+          "duration": 5.033333333333333,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2F%E6%B0%B4%E7%94%B0.jpg",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100,
+          "shotType": "image",
+          "animated": true,
+          "keepAudio": false,
+          "trimStartSec": 0,
+          "imageEffect": "none"
+        },
+        {
+          "id": "still-1",
+          "type": "图片",
+          "text": "一声铃",
+          "start": 5.033333333333333,
+          "duration": 4.966666666666667,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2F%E7%89%9B%E9%93%83.jpg",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100,
+          "shotType": "image",
+          "animated": true,
+          "keepAudio": false,
+          "trimStartSec": 0,
+          "imageEffect": "none"
+        }
+      ]
+    },
+    {
+      "id": "1371043760-788192422-3779137154-773110842",
+      "kind": "animation",
+      "name": "江南暮色",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "field",
+          "type": "视频",
+          "text": "一头牛",
+          "start": 0,
+          "duration": 5.033333333333333,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2F%E6%B0%B4%E7%94%B0.mp4",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100,
+          "shotType": "video",
+          "animated": true,
+          "keepAudio": false,
+          "trimStartSec": 0
+        },
+        {
+          "id": "bronze",
+          "type": "视频",
+          "text": "一声铃",
+          "start": 5.033333333333333,
+          "duration": 4.966666666666667,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2F%E7%89%9B%E9%93%83.mp4",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100,
+          "shotType": "video",
+          "animated": true,
+          "keepAudio": false,
+          "trimStartSec": 0
+        }
+      ]
+    },
+    {
+      "id": "2170018210-3497232033-3279281441-143037411",
+      "kind": "text",
+      "name": "文字旁白",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "line0",
+          "type": "文字旁白",
+          "text": "老人只赶着一头牛，却喊了六个名字。",
+          "start": 0.22,
+          "duration": 4.77,
+          "src": "",
+          "color": "#fff1d4",
+          "action": "淡入淡出",
+          "volume": 100,
+          "x": 0,
+          "y": 37,
+          "scale": 74,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 74
+        },
+        {
+          "id": "line1",
+          "type": "文字旁白",
+          "text": "他叫福贵，牛也叫福贵。",
+          "start": 5.13,
+          "duration": 4.77,
+          "src": "",
+          "color": "#fff1d4",
+          "action": "淡入淡出",
+          "volume": 100,
+          "x": 0,
+          "y": 37,
+          "scale": 74,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 74
+        }
+      ]
+    },
+    {
+      "id": "2892559566-3447022949-1356809255-2135246021",
+      "kind": "audio",
+      "name": "配乐",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "hero",
+          "type": "BGM",
+          "text": "Hero · Meego",
+          "start": 0,
+          "duration": 10,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2FHero.m4a",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100
+        }
+      ]
+    },
+    {
+      "id": "brass",
+      "kind": "audio",
+      "name": "田间拟音",
+      "locked": false,
+      "muted": false,
+      "clips": [
+        {
+          "id": "chime",
+          "type": "音效",
+          "text": "牛铃",
+          "start": 0,
+          "duration": 10,
+          "src": "/api/local-file?path=E%3A%2Fprojects%2Fcreate-flow%2Fresources%2F%E4%B9%A6%E5%8D%95%E5%8A%A8%E7%94%BB%2FCanvas%E7%BC%96%E8%BE%91%E5%8F%B0-11%2F%E6%B4%BB%E7%9D%80%2F%E7%89%9B%E9%93%83.wav",
+          "color": "#fff1d4",
+          "action": "静止",
+          "volume": 100,
+          "x": 0,
+          "y": 0,
+          "scale": 100,
+          "endX": 0,
+          "endY": 0,
+          "endScale": 100
+        }
+      ]
+    }
+  ],
+  "fps": 30,
+  "title": "活着 · 六个名字",
+  "background": "#201e1b"
+}

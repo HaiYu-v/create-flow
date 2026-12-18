@@ -1,0 +1,11 @@
+{
+  "name": "alive-opening",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node sound.mjs && node render.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  }
+}
