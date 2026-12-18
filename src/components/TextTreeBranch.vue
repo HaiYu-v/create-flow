@@ -4,11 +4,10 @@ import {
   ChevronDown,
   ChevronRight,
   Eye,
-  LoaderCircle,
+  FilePlus2,
   Lock,
   Pencil,
   Plus,
-  Sparkles,
   Trash2,
   Unlock,
 } from '@lucide/vue'
@@ -30,7 +29,6 @@ const props = defineProps<{
   node: TextTreeItem
   depth: number
   editingId: string | null
-  regeneratingId: string | null
 }>()
 
 const emit = defineEmits<{
@@ -41,7 +39,6 @@ const emit = defineEmits<{
   'set-editing': [id: string | null]
   'add-child': [parentId: string]
   'remove-node': [id: string]
-  'regenerate': [id: string]
 }>()
 
 function isSubtreeAllLocked(item: TextTreeItem): boolean {
@@ -65,8 +62,8 @@ function countSubtreeChars(item: TextTreeItem): number {
 const subtreeChars = computed(() => countSubtreeChars(props.node))
 const allLocked = computed(() => isSubtreeAllLocked(props.node))
 const partialLocked = computed(() => !allLocked.value && hasAnyLocked(props.node))
+const hasContent = computed(() => Boolean(props.node.content?.trim()))
 const isEditing = computed(() => props.editingId === props.node.id && !props.node.locked)
-const isRegenerating = computed(() => props.regeneratingId === props.node.id)
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const pendingScrollRatio = ref<number | null>(null)
@@ -215,20 +212,20 @@ const lockTitle = computed(() => {
             />
           </button>
 
-          <!-- AI 重新生成 -->
+          <!-- 无内容时：添加内容图标按钮；有内容或编辑中：预览 / 编辑切换 -->
           <button
+            v-if="!hasContent && !isEditing"
             type="button"
-            class="flex size-5 items-center justify-center rounded bg-accent/15 text-accent-hi transition hover:bg-accent/30 disabled:opacity-35"
-            :title="node.locked ? '节点已锁定，请先解锁再重新生成' : 'AI 重新生成本节点文本'"
-            :disabled="node.locked || Boolean(regeneratingId)"
-            @click.stop="emit('regenerate', node.id)"
+            class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi disabled:opacity-35"
+            :title="node.locked ? '节点已锁定，请先解锁再添加内容' : '添加内容'"
+            :disabled="node.locked"
+            @mousedown.prevent
+            @click.stop="emit('set-editing', node.id)"
           >
-            <LoaderCircle v-if="isRegenerating" :size="10" class="animate-spin-slow" />
-            <Sparkles v-else :size="10" />
+            <FilePlus2 :size="10.5" />
           </button>
-
-          <!-- 预览 / 编辑切换 -->
           <button
+            v-else
             type="button"
             class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-35"
             :title="isEditing ? '切换为 Markdown 预览' : node.locked ? '节点已锁定（只读预览）' : '编辑 Markdown 文本'"
@@ -263,8 +260,8 @@ const lockTitle = computed(() => {
         </div>
       </div>
 
-      <!-- 节点正文：默认 Markdown 预览 / 可切为编辑态 -->
-      <div class="mt-1.5 pl-6">
+      <!-- 节点正文：无内容且未编辑时不显示；编辑态或有内容时展示 -->
+      <div v-if="isEditing || hasContent" class="mt-1.5 pl-6">
         <textarea
           v-if="isEditing"
           ref="textareaRef"
@@ -285,10 +282,7 @@ const lockTitle = computed(() => {
           :class="!node.locked && 'cursor-text'"
           @dblclick.stop="onPreviewDblClick"
         >
-          <MarkdownRenderer v-if="node.content.trim()" :source="node.content" />
-          <div v-else class="py-1 text-[10px] text-ui-600">
-            暂无内容，双击编辑或点击右上角星星重新生成
-          </div>
+          <MarkdownRenderer :source="node.content" />
         </div>
       </div>
     </div>
@@ -304,7 +298,6 @@ const lockTitle = computed(() => {
         :node="child"
         :depth="depth + 1"
         :editing-id="editingId"
-        :regenerating-id="regeneratingId"
         @toggle-lock="emit('toggle-lock', $event)"
         @toggle-collapse="emit('toggle-collapse', $event)"
         @update-title="(id, t) => emit('update-title', id, t)"
@@ -312,7 +305,6 @@ const lockTitle = computed(() => {
         @set-editing="emit('set-editing', $event)"
         @add-child="emit('add-child', $event)"
         @remove-node="emit('remove-node', $event)"
-        @regenerate="emit('regenerate', $event)"
       />
     </div>
   </div>

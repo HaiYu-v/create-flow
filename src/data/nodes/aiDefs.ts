@@ -341,7 +341,7 @@ export const AI_NODE_DEFS = {
     typeName: 'TextTree',
     category: 'generate',
     icon: ListTree,
-    description: '树形结构长文本创作与管理，每个节点支持 Markdown 预览、独立/级联锁定与 AI 重新生成，输出完整 Markdown 文档。',
+    description: '树形结构长文本创作与管理，每个节点支持 Markdown 预览与独立/级联锁定，输出完整 Markdown 文档。',
     width: 560,
     inputs: [
       { id: 'prompt', label: '提示词', type: 'TEXT', optional: true },
