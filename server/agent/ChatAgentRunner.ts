@@ -2200,6 +2200,22 @@ export default makeScene2D(function* (view) {
           if (outputs.RESULT) {
             this.emitWidgetSync(this.ctx.step.id, 'lastResultJson', outputs.RESULT)
           }
+          // 将通过/未通过分支输出（原样保留送入质检的数据）及未命中分支实时同步到画布节点与下游
+          const cleanOutputs: Record<string, string> = {}
+          for (const [k, v] of Object.entries(outputs)) {
+            if (k.startsWith('__')) continue
+            if (typeof v === 'string') cleanOutputs[k] = v
+          }
+          if (Object.keys(cleanOutputs).length > 0 || (res.inactivePorts && res.inactivePorts.length > 0)) {
+            this.emitWidgetSync(
+              this.ctx.step.id,
+              '__NODE_OUTPUTS__',
+              JSON.stringify({
+                outputs: cleanOutputs,
+                inactivePorts: res.inactivePorts ?? [],
+              }),
+            )
+          }
 
           let parsedResult: unknown = resultRaw
           if (resultRaw) {

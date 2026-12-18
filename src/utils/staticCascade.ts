@@ -80,22 +80,29 @@ function syncStaticNodeOutput(
 
     const srcCached = collectCachedOutputs(src)
     const outPort = outputPortId(src, inEdge.sourceHandle)
+    const isBranchPort =
+      outPort.startsWith('qj-branch-') ||
+      outPort.startsWith('jev-branch-') ||
+      outPort === 'PASSED' ||
+      outPort === 'FAILED'
     const unified =
       src.data.kind === 'prompt-template'
         ? renderPromptTemplateLive(src, nodes, edges)
-        : String(
-            srcCached[outPort] ??
-              srcCached.VIDEO ??
-              srcCached.IMAGE ??
-              srcCached.AUDIO ??
-              srcCached.HTML ??
-              srcCached.TEXT ??
-              srcCached.JSON ??
-              srcCached.OUT ??
-              src.data.preview ??
-              src.data.previewText ??
-              '',
-          ).trim()
+        : isBranchPort
+          ? String(srcCached[outPort] ?? '').trim()
+          : String(
+              srcCached[outPort] ??
+                srcCached.VIDEO ??
+                srcCached.IMAGE ??
+                srcCached.AUDIO ??
+                srcCached.HTML ??
+                srcCached.TEXT ??
+                srcCached.JSON ??
+                srcCached.OUT ??
+                src.data.preview ??
+                src.data.previewText ??
+                '',
+            ).trim()
 
     if (!unified) return false
 
@@ -164,9 +171,16 @@ function syncStaticNodeOutput(
     if (!src) return false
     const srcCached = collectCachedOutputs(src)
     const outPort = outputPortId(src, inEdge.sourceHandle)
-    const raw = String(
-      srcCached[outPort] ?? srcCached.JSON ?? srcCached.TEXT ?? srcCached.OUT ?? src.data.previewText ?? '',
-    ).trim()
+    const isBranchPort =
+      outPort.startsWith('qj-branch-') ||
+      outPort.startsWith('jev-branch-') ||
+      outPort === 'PASSED' ||
+      outPort === 'FAILED'
+    const raw = isBranchPort
+      ? String(srcCached[outPort] ?? '').trim()
+      : String(
+          srcCached[outPort] ?? srcCached.JSON ?? srcCached.TEXT ?? srcCached.OUT ?? src.data.previewText ?? '',
+        ).trim()
     if (!raw) return false
     if (node.data.outputs?.JSON === raw && node.data.previewText === raw) return false
     node.data.outputs = { ...(node.data.outputs ?? {}), JSON: raw, OUT: raw }

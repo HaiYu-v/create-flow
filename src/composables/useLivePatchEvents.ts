@@ -356,12 +356,17 @@ export function applyNodeWidgetPatches(
         const outMap = parsed?.outputs
         const inactive = new Set(Array.isArray(parsed?.inactivePorts) ? parsed.inactivePorts : [])
         if (outMap && typeof outMap === 'object') {
-          target.data.outputs = parsed.replaceOutputs
+          const merged: Record<string, string> = parsed.replaceOutputs
             ? { ...outMap }
             : {
                 ...(target.data.outputs ?? {}),
                 ...outMap,
               }
+          // 清除未命中分支口的历史残留，避免后续静态级联误读旧分支数据
+          for (const portId of inactive) {
+            delete merged[portId]
+          }
+          target.data.outputs = merged
           if (parsed.previewUrl !== undefined) {
             target.data.preview = parsed.previewUrl || undefined
           }
@@ -386,14 +391,20 @@ export function applyNodeWidgetPatches(
             const down = graph.nodes.find((n) => n.id === edge.target)
             if (!down) continue
             if (down.data.kind !== 'json-preview' && down.data.kind !== 'preview') continue
-            const val =
-              outMap[outKey] ??
-              outMap.OUT ??
-              outMap.JSON ??
-              outMap.TEXT ??
-              outMap.IMAGE ??
-              outMap.VIDEO ??
-              outMap.AUDIO
+            const isBranchPort =
+              outKey.startsWith('qj-branch-') ||
+              outKey.startsWith('jev-branch-') ||
+              outKey === 'PASSED' ||
+              outKey === 'FAILED'
+            const val = isBranchPort
+              ? outMap[outKey]
+              : (outMap[outKey] ??
+                outMap.OUT ??
+                outMap.JSON ??
+                outMap.TEXT ??
+                outMap.IMAGE ??
+                outMap.VIDEO ??
+                outMap.AUDIO)
             if (typeof val !== 'string' || !val.trim()) continue
             let finalVal = val
             if (down.data.kind === 'json-preview') {
