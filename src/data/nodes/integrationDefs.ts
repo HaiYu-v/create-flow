@@ -364,7 +364,9 @@ export const INTEGRATION_NODE_DEFS = {
       '基于智能体的多评分项复合质量评判：每个评分项可独立指定 AI 模型、Jev 模型、Python 脚本或人工判断（支持 AI 预审），自动汇总并分流。',
     width: 420,
     defaultParallelTools: true,
-    inputs: [],
+    inputs: [
+      { id: 'input', label: '输入', type: 'MEDIA', optional: true, multiple: true },
+    ],
     outputs: [
       { id: 'RESULT', label: '详情', type: 'TEXT' },
     ],
