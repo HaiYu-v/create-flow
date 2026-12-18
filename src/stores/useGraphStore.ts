@@ -172,12 +172,6 @@ export const useGraphStore = defineStore('graph', () => {
       .map((edge) => {
         const sourceNode = validNodes.find((node) => node.id === edge.source)
         const targetNode = validNodes.find((node) => node.id === edge.target)
-        const sourceHandle =
-          sourceNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.sourceHandle)
-            ? `${storyboardLoopBase(edge.sourceHandle)}-out`
-            : sourceNode?.type === 'preview'
-              ? 'OUT'
-              : edge.sourceHandle
         const targetHandle =
           edge.targetHandle === 'visualConfig'
             ? 'VISUAL_CONFIG'
@@ -186,6 +180,14 @@ export const useGraphStore = defineStore('graph', () => {
               : targetNode?.type === 'preview'
                 ? 'in'
                 : edge.targetHandle
+        const sourceHandle =
+          sourceNode?.type === 'storyboard' && isStoryboardLoopHandle(edge.sourceHandle)
+            ? `${storyboardLoopBase(edge.sourceHandle)}-out`
+            : sourceNode?.type === 'preview'
+              ? edge.sourceHandle === 'PREVIEW_TOOL' || targetHandle === 'tools'
+                ? 'PREVIEW_TOOL'
+                : 'OUT'
+              : edge.sourceHandle
         const portType: PortType = sourceNode
           ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
             ? 'TEXT'
