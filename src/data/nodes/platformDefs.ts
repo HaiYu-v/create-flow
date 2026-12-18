@@ -23,14 +23,13 @@ export const PUBLISH_NODE_DEFS: Record<PublishNodeKind, NodeDefinition> = Object
       category: 'output' as NodeCategory,
       icon: PUBLISH_PLATFORM_ICONS[p.kind] ?? Send,
       description: `接收「作品预览」输出的完整作品数据，自动向「${p.platformName}」发布（串行防抢焦点）。`,
-      width: 296,
+      width: 340,
       inputs: [
         { id: 'work', label: '预览数据', type: 'MEDIA' as PortType },
       ],
       outputs: [{ id: 'TEXT', label: '发布结果', type: 'TEXT' as PortType }],
       widgets: [
         { key: 'siteSessionId', label: '账号会话', kind: 'text' as const, default: '' },
-        { key: 'agentModel', label: '执行智能体', kind: 'model' as const, modelKind: 'text' as const, default: '' },
         { key: 'publishMode', label: '发布规则', kind: 'select' as const, default: 'draft', options: ['publish', 'draft', 'schedule'] },
         { key: 'scheduleAt', label: '定时发布时间', kind: 'text' as const, default: '' },
         { key: 'extraPrompt', label: '发布提示词', kind: 'textarea' as const, rows: 2, default: '', placeholder: '用于指导发布（如：勾选原创、挂商品、选合集…）' },

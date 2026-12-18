@@ -109,7 +109,9 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
 
   if (isPublishNodeKind(step.type)) {
         const platform = PUBLISH_PLATFORM_MAP[step.type]
-        const agentModelId = paramStr(step, 'agentModel')
+        // 统一复用智能体 model 字段，兼容历史工作流保存的 agentModel 字段
+        const agentModelId = paramStr(step, 'model', paramStr(step, 'agentModel'))
+        const maxSteps = Math.max(2, Math.min(500, Math.round(Number(step.params?.maxSteps ?? 200) || 200)))
         // Primary input: structured JSON payload from `作品预览` (`work` port)
         let previewPayload: {
           title?: string
@@ -208,7 +210,7 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
               : '完成上传与信息填写后，点击「保存草稿 / 存草稿」，严禁直接正式发布。'
 
         const res = await withPublishMutex(async () => {
-          const agentProtocol = paramStr(step, 'agentModelProtocol', paramStr(step, 'modelProtocol', 'openai-completions'))
+          const agentProtocol = paramStr(step, 'modelProtocol', paramStr(step, 'agentModelProtocol', 'openai-completions'))
 
           const publishPrompt = [
             `你正在执行「${platform.platformName}」作品发布任务，请通过 ego-browser 直接操控本机已登录的 Ego 浏览器完成以下发布流程：`,
@@ -248,12 +250,16 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
               length: 8192,
               temperature: 0.2,
               timeoutMs,
-              modelProvider: paramStr(step, 'agentModelProvider', paramStr(step, 'modelProvider')),
+              modelProvider: paramStr(step, 'modelProvider', paramStr(step, 'agentModelProvider')),
               modelProtocol: agentProtocol,
-              apiBaseUrl: paramStr(step, 'agentApiBaseUrl', paramStr(step, 'apiBaseUrl')),
-              apiKeyEnv: paramStr(step, 'agentApiKeyEnv', paramStr(step, 'apiKeyEnv')),
-              ...(paramStr(step, 'agentCliConfig') ? { cliConfig: paramStr(step, 'agentCliConfig') } : {}),
-              ...(paramStr(step, 'agentAcpConfig') ? { acpConfig: paramStr(step, 'agentAcpConfig') } : {}),
+              apiBaseUrl: paramStr(step, 'apiBaseUrl', paramStr(step, 'agentApiBaseUrl')),
+              apiKeyEnv: paramStr(step, 'apiKeyEnv', paramStr(step, 'agentApiKeyEnv')),
+              ...(paramStr(step, 'cliConfig') || paramStr(step, 'agentCliConfig')
+                ? { cliConfig: paramStr(step, 'cliConfig', paramStr(step, 'agentCliConfig')) }
+                : {}),
+              ...(paramStr(step, 'acpConfig') || paramStr(step, 'agentAcpConfig')
+                ? { acpConfig: paramStr(step, 'acpConfig', paramStr(step, 'agentAcpConfig')) }
+                : {}),
             },
           }
 
@@ -294,7 +300,7 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
               resolvedInputs,
               runId,
               model: null as unknown as Parameters<typeof compactChatHistory>[0]['model'],
-              maxSteps: 200,
+              maxSteps,
               userPrompt: publishPrompt,
               systemPromptExtra: publishSystemExtra,
               boundTools,
@@ -329,7 +335,7 @@ export async function executeFallbackNode(ctx: ExecutorContext): Promise<AutoExe
             resolvedInputs,
             runId,
             model,
-            maxSteps: 200,
+            maxSteps,
             userPrompt: publishPrompt,
             systemPromptExtra: publishSystemExtra,
             boundTools,

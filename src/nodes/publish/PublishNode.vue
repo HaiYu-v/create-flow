@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, CheckCircle2, Copy, Globe, Monitor, ShieldCheck } from '@lucide/vue'
-import BaseNode from '@/nodes/core/BaseNode.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
-import ModelEffortPicker from '@/components/common/ModelEffortPicker.vue'
-import { useReactNode } from '@/composables/useReactNode'
+import { CheckCircle2, Globe, ShieldCheck } from '@lucide/vue'
+import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import type { PublishMode } from '@/data/publishPlatforms'
 import {
   BROWSER_SPECS,
@@ -14,7 +11,6 @@ import {
 } from '@/data/siteSessions'
 import { checkSiteSessionStatus } from '@/services/cloudApi'
 import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
@@ -35,11 +31,23 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
-const models = useModelStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
 const checkingSession = ref(false)
+
+// 兼容历史工作流：若仅保存了旧字段 agentModel 且 model 为空，则自动迁移到智能体统一字段 model
+watch(
+  () => [props.data.widgets?.agentModel, props.data.widgets?.model] as const,
+  ([legacyModel, currentModel]) => {
+    const legacy = String(legacyModel ?? '').trim()
+    const current = String(currentModel ?? '').trim()
+    if (legacy && !current) {
+      graph.updateWidget(props.id, 'model', legacy)
+    }
+  },
+  { immediate: true },
+)
 
 const siteId = computed(() => siteIdForPublishKind(props.data.kind))
 
@@ -119,11 +127,6 @@ async function checkSelectedSession() {
   }
 }
 
-const agentModel = computed({
-  get: () => String(props.data.widgets.agentModel ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'agentModel', v),
-})
-
 function defaultScheduleValue(): string {
   const d = new Date(Date.now() + 2 * 60 * 60 * 1000)
   d.setMinutes(Math.ceil(d.getMinutes() / 10) * 10, 0, 0)
@@ -166,27 +169,13 @@ const timeoutSec = computed({
   },
 })
 
-const agentGroups = computed(() => models.groupedModelsFor('text'))
-
-watch(
-  agentGroups,
-  (groups) => {
-    if (!agentModel.value) {
-      const apiGroup = groups.find((g) => g.id !== 'local-cli' && g.models.length > 0)
-      const first = apiGroup?.models[0]?.id ?? groups[0]?.models[0]?.id
-      if (first) agentModel.value = first
-    }
-  },
-  { immediate: true },
-)
-
 const MODE_OPTIONS = [
   { label: '立刻', value: 'publish' },
   { label: '保存不发', value: 'draft' },
   { label: '定时发', value: 'schedule' },
 ]
 
-// Read connected upstream WorkPreview payload summary (live display, zero manual input needed)
+// 读取上游「作品预览」输出的作品摘要
 const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   const edge = graph.edges.find(
     (e) => e.target === props.id && (e.targetHandle === 'work' || !e.targetHandle),
@@ -223,230 +212,133 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
     hasCover: false,
   }
 })
-
-const {
-  connectedTools,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-  reasoningEffort,
-  statusLabel,
-} = useReactNode(
-  () => props.id,
-  () => props.data,
-  { toolHandles: ['tools'], preferOnlineModel: true },
-)
-
-const executionLog = computed(() => props.data.previewText ?? props.data.outputs?.TEXT ?? '')
-
-const copied = ref(false)
-let copyTimer: ReturnType<typeof setTimeout> | null = null
-
-async function copyLog() {
-  if (!executionLog.value) return
-  try {
-    await navigator.clipboard.writeText(executionLog.value)
-    copied.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copied.value = false
-    }, 1500)
-  } catch {
-    /* ignore */
-  }
-}
 </script>
 
 <template>
-  <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：已连接工具浮窗 -->
-    <template #header-actions>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        :is-tool-read-only="isToolReadOnly"
-        :set-tool-read-only="setToolReadOnly"
-        :can-create-task="canCreateTask"
-        :set-can-create-task="setCanCreateTask"
-        :get-task-exclude-input-fields="getTaskExcludeInputFields"
-        :set-task-exclude-input-fields="setTaskExcludeInputFields"
-        :can-manage-json="canManageJson"
-        :set-can-manage-json="setCanManageJson"
-      />
+  <!-- 继承 AgentNodeShell：复用执行模型、思考强度、工具浮窗、并发开关与实时执行记录面板 -->
+  <AgentNodeShell
+    :id="id"
+    :data="data"
+    :selected="selected"
+    :show-parallel-toggle="false"
+    :show-connected-inputs="false"
+    show-execution-log
+    execution-log-height-class="h-[140px]"
+    execution-log-placeholder="等待连入作品预览数据并运行…"
+    empty-tools-text="内置 Ego 浏览器自动发布，也可从顶部连入其他工作流工具"
+  >
+    <!-- 模型行右侧扩展：超时(秒) -->
+    <template #model-row-extra>
+      <a-tooltip title="超时时间（秒）">
+        <a-input-number
+          v-model:value="timeoutSec"
+          size="small"
+          class="mono shrink-0"
+          :style="{ width: '64px' }"
+          :min="0"
+          :max="3600"
+          :step="30"
+        />
+      </a-tooltip>
     </template>
 
-    <template #widgets>
-      <div class="nodrag nopan mt-2 space-y-2" @mousedown.stop>
-        <!-- 上游预览数据状态 -->
-        <div
-          class="rounded-lg bg-ui-950/70 px-2.5 py-1.5 text-[10px]"
-          :class="upstreamWork ? 'text-ui-200' : 'text-ui-500'"
-        >
-          <template v-if="upstreamWork">
-            <div class="flex items-center justify-between gap-1.5">
-              <span class="inline-flex items-center gap-1 truncate font-medium text-emerald-400">
-                <CheckCircle2 :size="11" class="shrink-0" />
-                <span class="truncate">已连入：{{ upstreamWork.nodeTitle }}</span>
-              </span>
-              <span class="mono shrink-0 text-[9px] text-ui-400">
-                {{ upstreamWork.mediaCount }} 媒体 · {{ upstreamWork.tagCount }} 标签
-              </span>
-            </div>
-            <div v-if="upstreamWork.title || upstreamWork.content" class="mt-0.5 truncate text-ui-400">
-              {{ upstreamWork.title || upstreamWork.content }}
-            </div>
-          </template>
-          <span v-else>请连入「作品预览」的预览数据</span>
-        </div>
-
-        <!-- 账号会话 -->
-        <div v-if="siteId">
-          <div class="mb-0.5 flex items-center justify-between gap-1 text-[9.5px] text-ui-500">
-            <span class="inline-flex items-center gap-1">
-              <Globe :size="10" />
-              账号会话
+    <!-- 发布专属配置区 -->
+    <div class="nodrag nopan space-y-2" @mousedown.stop>
+      <!-- 上游预览数据状态 -->
+      <div
+        class="rounded-lg bg-ui-950/70 px-2.5 py-1.5 text-[10px]"
+        :class="upstreamWork ? 'text-ui-200' : 'text-ui-500'"
+      >
+        <template v-if="upstreamWork">
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="inline-flex items-center gap-1 truncate font-medium text-emerald-400">
+              <CheckCircle2 :size="11" class="shrink-0" />
+              <span class="truncate">已连入：{{ upstreamWork.nodeTitle }}</span>
             </span>
-            <span
-              v-if="selectedSession"
-              class="inline-flex items-center gap-1 text-[9.5px]"
-              :class="
-                selectedSession.loginStatus === 'logged_in'
-                  ? 'text-emerald-400'
-                  : selectedSession.loginStatus === 'logged_out'
-                    ? 'text-amber-400'
-                    : selectedSession.loginStatus === 'error'
-                      ? 'text-danger'
-                      : 'text-ui-500'
-              "
-            >
-              <span class="inline-block size-1.5 rounded-full" :class="statusDotClass(selectedSession.loginStatus)" />
-              {{ statusBadgeLabel(selectedSession.loginStatus) }}
+            <span class="mono shrink-0 text-[9px] text-ui-400">
+              {{ upstreamWork.mediaCount }} 媒体 · {{ upstreamWork.tagCount }} 标签
             </span>
           </div>
-          <div class="flex items-center gap-1">
-            <a-select
-              v-model:value="siteSessionId"
-              size="small"
-              class="min-w-0 flex-1"
-              :options="sessionSelectOptions"
-            />
-            <a-tooltip v-if="selectedSession" title="检查登录状态">
-              <a-button
-                size="small"
-                class="size-6 shrink-0 p-0"
-                :loading="checkingSession"
-                @click.stop="checkSelectedSession"
-              >
-                <ShieldCheck v-if="!checkingSession" :size="11" />
-              </a-button>
-            </a-tooltip>
+          <div v-if="upstreamWork.title || upstreamWork.content" class="mt-0.5 truncate text-ui-400">
+            {{ upstreamWork.title || upstreamWork.content }}
           </div>
-        </div>
+        </template>
+        <span v-else>请连入「作品预览」的预览数据</span>
+      </div>
 
-        <!-- 执行模型 + 超时 -->
-        <div class="grid grid-cols-[minmax(0,1fr)_72px] gap-1.5">
-          <div class="min-w-0">
-            <div class="mb-0.5 inline-flex items-center gap-1 text-[9.5px] text-ui-500">
-              <Monitor :size="10" />
-              执行模型
-            </div>
-            <ModelEffortPicker
-              :model="agentModel"
-              :reasoning-effort="reasoningEffort"
-              variant="field"
-              allow-empty-label="等待外部 MCP Agent 认领"
-              @update:model="(v) => (agentModel = v)"
-              @update:reasoning-effort="(v) => (reasoningEffort = v)"
-            />
-          </div>
-          <div class="min-w-0">
-            <div class="mb-0.5 text-[9.5px] text-ui-500">超时(秒)</div>
-            <a-input-number
-              v-model:value="timeoutSec"
-              size="small"
-              class="mono"
-              style="width: 100%"
-              :min="0"
-              :max="3600"
-              :step="30"
-            />
-          </div>
+      <!-- 账号会话 -->
+      <div v-if="siteId">
+        <div class="mb-0.5 flex items-center justify-between gap-1 text-[9.5px] text-ui-500">
+          <span class="inline-flex items-center gap-1">
+            <Globe :size="10" />
+            账号会话
+          </span>
+          <span
+            v-if="selectedSession"
+            class="inline-flex items-center gap-1 text-[9.5px]"
+            :class="
+              selectedSession.loginStatus === 'logged_in'
+                ? 'text-emerald-400'
+                : selectedSession.loginStatus === 'logged_out'
+                  ? 'text-amber-400'
+                  : selectedSession.loginStatus === 'error'
+                    ? 'text-danger'
+                    : 'text-ui-500'
+            "
+          >
+            <span class="inline-block size-1.5 rounded-full" :class="statusDotClass(selectedSession.loginStatus)" />
+            {{ statusBadgeLabel(selectedSession.loginStatus) }}
+          </span>
         </div>
-
-        <!-- 发布规则：立刻 / 保存不发 / 定时发 -->
-        <div class="space-y-1.5">
-          <a-segmented
-            v-model:value="publishMode"
+        <div class="flex items-center gap-1">
+          <a-select
+            v-model:value="siteSessionId"
             size="small"
-            block
-            :options="MODE_OPTIONS"
+            class="min-w-0 flex-1"
+            :options="sessionSelectOptions"
           />
-          <input
-            v-if="publishMode === 'schedule'"
-            v-model="scheduleAt"
-            type="datetime-local"
-            class="field mono h-[24px] w-full px-2 text-[10.5px] text-ui-200"
-            title="选择定时发布日期与时间（精确到分钟）"
-          />
-        </div>
-
-        <!-- 发布提示词 -->
-        <div>
-          <div class="mb-0.5 text-[9.5px] text-ui-500">发布提示词</div>
-          <a-textarea
-            v-model:value="extraPrompt"
-            :rows="2"
-            size="small"
-            placeholder="用于指导发布（如：勾选原创、挂商品、选合集…）"
-            spellcheck="false"
-            @wheel.stop
-          />
-        </div>
-
-        <!-- 执行情况（实时同步 ReAct 执行日志） -->
-        <div
-          class="nodrag nopan flex flex-col overflow-hidden rounded-lg bg-ui-950/95"
-          :class="data.height ? 'min-h-[84px] flex-1' : 'h-[120px]'"
-          @mousedown.stop
-          @wheel.stop
-        >
-          <div class="flex shrink-0 items-center justify-between bg-ui-900/70 px-2 py-1 text-[9px] text-ui-400">
-            <span class="mono">执行情况 · {{ statusLabel }}</span>
-            <button
-              v-if="executionLog"
-              type="button"
-              class="flex size-4 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              :title="copied ? '已复制' : '复制执行日志'"
-              @click.stop="copyLog"
+          <a-tooltip v-if="selectedSession" title="检查登录状态">
+            <a-button
+              size="small"
+              class="flex size-6 shrink-0 items-center justify-center p-0"
+              :loading="checkingSession"
+              @click.stop="checkSelectedSession"
             >
-              <Check v-if="copied" :size="9.5" class="text-emerald-400" />
-              <Copy v-else :size="9.5" />
-            </button>
-          </div>
-          <div class="min-h-0 flex-1 select-text overflow-auto px-2 py-1.5">
-            <pre
-              v-if="executionLog"
-              class="mono m-0 whitespace-pre-wrap break-all text-[9.5px] leading-relaxed text-ui-200"
-            >{{ executionLog }}</pre>
-            <div v-else-if="data.error" class="text-[9.5px] leading-relaxed text-danger">
-              {{ data.error }}
-            </div>
-            <div v-else class="flex h-full items-center justify-center text-[9.5px] text-ui-600">
-              等待连入作品预览数据并运行…
-            </div>
-          </div>
+              <ShieldCheck v-if="!checkingSession" :size="11" />
+            </a-button>
+          </a-tooltip>
         </div>
       </div>
-    </template>
-  </BaseNode>
+
+      <!-- 发布规则：立刻 / 保存不发 / 定时发 -->
+      <div class="space-y-1.5">
+        <a-segmented
+          v-model:value="publishMode"
+          size="small"
+          block
+          :options="MODE_OPTIONS"
+        />
+        <input
+          v-if="publishMode === 'schedule'"
+          v-model="scheduleAt"
+          type="datetime-local"
+          class="field mono h-[24px] w-full px-2 text-[10.5px] text-ui-200"
+          title="选择定时发布日期与时间（精确到分钟）"
+        />
+      </div>
+
+      <!-- 发布提示词 -->
+      <div>
+        <div class="mb-0.5 text-[9.5px] text-ui-500">发布提示词</div>
+        <a-textarea
+          v-model:value="extraPrompt"
+          :rows="2"
+          size="small"
+          placeholder="用于指导发布（如：勾选原创、挂商品、选合集…）"
+          spellcheck="false"
+          @wheel.stop
+        />
+      </div>
+    </div>
+  </AgentNodeShell>
 </template>
