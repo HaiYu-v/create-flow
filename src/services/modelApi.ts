@@ -248,6 +248,7 @@ export async function sendCliMessageStream(
       tool: 'agy' | 'codex' | 'dsh' | 'custom'
       command: string
       model?: string
+      reasoningEffort?: string
       sessionMode: 'new' | 'continue' | 'specific'
       sessionId: string
       extraArgs?: string

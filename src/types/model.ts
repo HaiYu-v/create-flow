@@ -41,6 +41,8 @@ export interface CliConfig {
   command: string
   /** Optional model override (`gemini-4-neon-high`, `gpt-5.4`, `magpie::opencode-go/deepseek-v4.1-flash`, …). Empty = CLI default. */
   model?: string
+  /** Optional reasoning effort (`none` | `low` | `medium` | `high` | `xhigh` | `max`). Empty = CLI default. */
+  reasoningEffort?: string
   /** 'new' = fresh session, 'continue' = latest session, 'specific' = chosen sessionId */
   sessionMode: CliSessionMode
   /** Selected session / conversation ID when sessionMode === 'specific' */

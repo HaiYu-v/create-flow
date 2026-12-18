@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
+  Brain,
   ChevronDown,
   Copy,
   FolderOpen,
@@ -76,6 +77,16 @@ const TOOL_OPTIONS: Array<{ tool: CliToolId; shortLabel: string; label: string; 
   { tool: 'codex', shortLabel: 'Codex', label: 'OpenAI Codex (codex)', command: 'codex' },
   { tool: 'dsh', shortLabel: 'DSH', label: 'DSH (dsh)', command: 'dsh' },
   { tool: 'custom', shortLabel: '自定义', label: '自定义 CLI', command: '' },
+]
+
+const EFFORT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: '默认' },
+  { value: 'none', label: '关闭' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '超高' },
+  { value: 'max', label: '极高' },
 ]
 
 const props = defineProps<{
@@ -183,11 +194,12 @@ const sharedChatRecords = computed<SharedChatRecord[]>(() =>
 
 function createDefaultCli(): CliConfig {
   const firstSaved = models.providers.find((p) => p.protocol === 'local-cli' && p.cli)?.cli
-  if (firstSaved) return { ...firstSaved }
+  if (firstSaved) return { ...firstSaved, reasoningEffort: firstSaved.reasoningEffort ?? '' }
   return {
     tool: 'codex',
     command: 'codex',
     model: '',
+    reasoningEffort: '',
     sessionMode: 'new',
     sessionId: '',
     extraArgs: '',
@@ -205,6 +217,7 @@ function parseStoredCli(): CliConfig {
           tool: parsed.tool,
           command: parsed.command ?? (parsed.tool === 'custom' ? '' : parsed.tool),
           model: parsed.model ?? '',
+          reasoningEffort: parsed.reasoningEffort ?? String(props.data.widgets.reasoningEffort ?? ''),
           sessionMode: parsed.sessionMode ?? 'new',
           sessionId: parsed.sessionId ?? '',
           extraArgs: parsed.extraArgs ?? '',
@@ -269,6 +282,11 @@ const activeModelLabel = computed(() => {
   if (!mId) return '默认模型'
   const found = localModels.value.find((m) => m.id === mId)
   return found?.name || mId
+})
+
+const activeEffortLabel = computed(() => {
+  const val = (cliConfig.reasoningEffort ?? '').trim().toLowerCase()
+  return EFFORT_OPTIONS.find((o) => o.value === val)?.label ?? val
 })
 
 const cwdShortName = computed(() => {
@@ -988,6 +1006,10 @@ watch(
     if (props.data.widgets.cliConfigJson !== serialized) {
       graph.updateWidget(props.id, 'cliConfigJson', serialized)
     }
+    const eff = cliConfig.reasoningEffort ?? ''
+    if (String(props.data.widgets.reasoningEffort ?? '') !== eff) {
+      graph.updateWidget(props.id, 'reasoningEffort', eff)
+    }
   },
   { deep: true, immediate: true },
 )
@@ -1483,6 +1505,45 @@ onBeforeUnmount(() => {
                 </template>
               </a-dropdown>
 
+              <!-- 思考强度快切 -->
+              <a-dropdown
+                :trigger="['click']"
+                :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+              >
+                <button
+                  type="button"
+                  class="flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10px] transition"
+                  :class="
+                    cliConfig.reasoningEffort
+                      ? 'bg-accent/15 text-accent-hi hover:bg-accent/25'
+                      : 'bg-[var(--overlay-faint)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="`思考强度：${activeEffortLabel}`"
+                >
+                  <span class="flex shrink-0 items-center justify-center">
+                    <Brain :size="10" />
+                  </span>
+                  <span>{{ activeEffortLabel }}</span>
+                </button>
+                <template #overlay>
+                  <a-menu
+                    @click="({ key }: { key: string }) => { cliConfig.reasoningEffort = key === '__default__' ? '' : key }"
+                  >
+                    <a-menu-item v-for="opt in EFFORT_OPTIONS" :key="opt.value || '__default__'">
+                      <div class="flex items-center justify-between gap-3 text-[11px]">
+                        <span>{{ opt.label }}</span>
+                        <span
+                          v-if="(cliConfig.reasoningEffort ?? '') === opt.value"
+                          class="text-[10px] text-accent-hi"
+                        >
+                          ✓
+                        </span>
+                      </div>
+                    </a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
+
               <!-- 工作目录快捷指定弹窗 -->
               <a-popover
                 v-model:open="cwdPopoverOpen"
@@ -1764,6 +1825,35 @@ onBeforeUnmount(() => {
                   <Sparkles :size="11" class="text-accent-hi" />
                   {{ activeModelLabel }}
                 </span>
+                <a-dropdown
+                  :trigger="['click']"
+                  :get-popup-container="(trigger: HTMLElement) => trigger.ownerDocument.body"
+                >
+                  <button
+                    type="button"
+                    class="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition"
+                    :class="
+                      cliConfig.reasoningEffort
+                        ? 'bg-accent/15 text-accent-hi hover:bg-accent/25'
+                        : 'bg-[var(--overlay-faint)] text-ui-300 hover:bg-[var(--overlay-hover)]'
+                    "
+                    title="思考强度"
+                  >
+                    <span class="flex items-center justify-center">
+                      <Brain :size="11" />
+                    </span>
+                    <span>思考: {{ activeEffortLabel }}</span>
+                  </button>
+                  <template #overlay>
+                    <a-menu
+                      @click="({ key }: { key: string }) => { cliConfig.reasoningEffort = key === '__default__' ? '' : key }"
+                    >
+                      <a-menu-item v-for="opt in EFFORT_OPTIONS" :key="opt.value || '__default__'">
+                        {{ opt.label }}
+                      </a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
                 <span
                   class="inline-flex items-center gap-1 rounded-md px-2 py-0.5"
                   :class="mcpOutputValue ? 'bg-emerald-500/15 text-emerald-300' : 'bg-[var(--overlay-faint)] text-ui-400'"

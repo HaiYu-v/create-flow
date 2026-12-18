@@ -68,9 +68,20 @@ const SESSION_MODES: Array<{ id: CliSessionMode; label: string }> = [
   { id: 'specific', label: '指定会话' },
 ]
 
+const EFFORT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: '默认' },
+  { value: 'none', label: '关闭' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '超高' },
+  { value: 'max', label: '极高' },
+]
+
 function ensureCli(): CliConfig {
   if (props.cli) {
     if (props.cli.model === undefined) props.cli.model = ''
+    if (props.cli.reasoningEffort === undefined) props.cli.reasoningEffort = ''
     return props.cli
   }
   if (!props.draft!.cli) {
@@ -78,13 +89,15 @@ function ensureCli(): CliConfig {
       tool: 'agy',
       command: 'agy',
       model: '',
+      reasoningEffort: '',
       sessionMode: 'new',
       sessionId: '',
       extraArgs: '',
       cwd: '',
     }
-  } else if (props.draft!.cli.model === undefined) {
-    props.draft!.cli.model = ''
+  } else {
+    if (props.draft!.cli.model === undefined) props.draft!.cli.model = ''
+    if (props.draft!.cli.reasoningEffort === undefined) props.draft!.cli.reasoningEffort = ''
   }
   return props.draft!.cli
 }
@@ -308,6 +321,27 @@ watch(
         "
         spellcheck="false"
       />
+    </div>
+
+    <!-- 思考强度 -->
+    <div>
+      <span class="label-cap mb-1 block">思考强度</span>
+      <div class="grid grid-cols-7 gap-0.5 rounded-lg bg-ui-950 p-0.5">
+        <button
+          v-for="opt in EFFORT_OPTIONS"
+          :key="opt.value || 'default'"
+          type="button"
+          class="h-6 rounded-md text-[10px] transition"
+          :class="
+            (activeCli.reasoningEffort ?? '') === opt.value
+              ? 'bg-ui-750 text-ui-100'
+              : 'text-ui-400 hover:text-ui-200'
+          "
+          @click="activeCli.reasoningEffort = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
     </div>
 
     <div v-if="showSession">

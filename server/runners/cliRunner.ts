@@ -1355,6 +1355,8 @@ export async function runCliPrompt(options: {
   const extra = splitArgs(cli.extraArgs)
 
   const chosenModel = cli.model?.trim() || ''
+  const rawEffort = (cli.reasoningEffort ?? '').trim().toLowerCase()
+  const chosenEffort = rawEffort === 'off' ? 'none' : rawEffort
   let args: string[] = []
   let pipeStdin = true
   let structuredJsonMode = false
@@ -1362,6 +1364,7 @@ export async function runCliPrompt(options: {
 
   if (cli.tool === 'agy') {
     const hasModelOverride = extra.some((a) => a === '--model' || a.startsWith('--model='))
+    const hasEffortOverride = extra.some((a) => a === '--effort' || a.startsWith('--effort='))
     const hasFormatOverride = extra.some(
       (a) => a === '--output-format' || a.startsWith('--output-format='),
     )
@@ -1371,6 +1374,9 @@ export async function runCliPrompt(options: {
     structuredJsonMode = !hasFormatOverride
     if (chosenModel && !hasModelOverride) {
       args.push('--model', chosenModel)
+    }
+    if (chosenEffort && !hasEffortOverride) {
+      args.push('--effort', chosenEffort)
     }
     if (cli.sessionMode === 'continue') {
       args.push('--continue')
@@ -1394,9 +1400,14 @@ export async function runCliPrompt(options: {
       (a) => a === '-m' || a === '--model' || a.startsWith('--model='),
     )
     const hasJsonOverride = extra.some((a) => a === '--json')
+    const hasEffortOverride = extra.some((a) => a.includes('model_reasoning_effort'))
     const hasCreateFlowMcpOverride = extra.some((a) => a.includes('mcp_servers.createflow'))
     const sandboxArgs = hasSandboxOverride ? [] : ['--dangerously-bypass-approvals-and-sandbox']
     const modelArgs = chosenModel && !hasModelOverride ? ['-m', chosenModel] : []
+    const effortArgs =
+      chosenEffort && !hasEffortOverride
+        ? ['-c', `model_reasoning_effort=${JSON.stringify(chosenEffort)}`]
+        : []
     const jsonArgs = hasJsonOverride ? [] : ['--json']
     const mcpArgs =
       effectiveMcpNodeId && !hasCreateFlowMcpOverride
@@ -1411,6 +1422,7 @@ export async function runCliPrompt(options: {
         '--skip-git-repo-check',
         ...jsonArgs,
         ...mcpArgs,
+        ...effortArgs,
         ...imageArgs,
         ...sandboxArgs,
         ...modelArgs,
@@ -1426,6 +1438,7 @@ export async function runCliPrompt(options: {
         '--last',
         ...jsonArgs,
         ...mcpArgs,
+        ...effortArgs,
         ...imageArgs,
         ...sandboxArgs,
         ...modelArgs,
@@ -1438,6 +1451,7 @@ export async function runCliPrompt(options: {
         '--skip-git-repo-check',
         ...jsonArgs,
         ...mcpArgs,
+        ...effortArgs,
         ...imageArgs,
         ...sandboxArgs,
         ...modelArgs,
@@ -1452,11 +1466,18 @@ export async function runCliPrompt(options: {
     )
     const hasJsonOverride = extra.some((a) => a === '--json')
     const patchBlocks: string[] = []
-    if (chosenModel) {
-      const sepIdx = chosenModel.indexOf('::')
-      const providerLine = sepIdx > 0 ? `    provider: ${JSON.stringify(chosenModel.slice(0, sepIdx))}\n` : ''
-      const modelId = sepIdx > 0 ? chosenModel.slice(sepIdx + 2) : chosenModel
-      patchBlocks.push(`- id: agent-default-model\n  config:\n${providerLine}    model: ${JSON.stringify(modelId)}\n`)
+    if (chosenModel || chosenEffort) {
+      const cfgLines: string[] = []
+      if (chosenModel) {
+        const sepIdx = chosenModel.indexOf('::')
+        if (sepIdx > 0) cfgLines.push(`    provider: ${JSON.stringify(chosenModel.slice(0, sepIdx))}`)
+        const modelId = sepIdx > 0 ? chosenModel.slice(sepIdx + 2) : chosenModel
+        cfgLines.push(`    model: ${JSON.stringify(modelId)}`)
+      }
+      if (chosenEffort) {
+        cfgLines.push(`    reasoningEffort: ${JSON.stringify(chosenEffort)}`)
+      }
+      patchBlocks.push(`- id: agent-default-model\n  config:\n${cfgLines.join('\n')}\n`)
     }
     const mcpPatch = await buildDshMaterialMcpPatch()
     if (mcpPatch) patchBlocks.push(mcpPatch)
@@ -1501,6 +1522,9 @@ export async function runCliPrompt(options: {
       }
       if (arg.includes('{model}')) {
         return arg.replaceAll('{model}', chosenModel)
+      }
+      if (arg.includes('{effort}')) {
+        return arg.replaceAll('{effort}', chosenEffort)
       }
       return arg
     })
