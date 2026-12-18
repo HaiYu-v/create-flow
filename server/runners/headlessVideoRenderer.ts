@@ -125,6 +125,7 @@ export function startHeadlessParallelRender(opts: {
   title?: string
   serverOrigin: string
   workerCount?: number
+  workerPageUrlBuilder?: (seg: number, workerCount: number, jobId: string) => string
 }): HeadlessRenderStatus {
   pruneOldJobs()
   const exe = resolveHeadlessBrowserExe()
@@ -172,7 +173,9 @@ export function startHeadlessParallelRender(opts: {
   for (let i = 0; i < workerCount; i++) {
     const profileDir = createMediaTempDir(`cf-mc-wp-${jobId}-${i}-`)
     job.profileDirs.push(profileDir)
-    const workerUrl = `${origin}/api/motion-canvas/render-worker?jobId=${encodeURIComponent(jobId)}&seg=${i}&workers=${workerCount}`
+    const workerUrl = opts.workerPageUrlBuilder
+      ? opts.workerPageUrlBuilder(i, workerCount, jobId)
+      : `${origin}/api/motion-canvas/render-worker?jobId=${encodeURIComponent(jobId)}&seg=${i}&workers=${workerCount}`
     const child = spawn(
       exe,
       [

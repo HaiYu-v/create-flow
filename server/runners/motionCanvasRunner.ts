@@ -1495,12 +1495,24 @@ export async function finishMotionCanvasVideoSession(
       for (const t of audioTracks) {
         const rawUrl = String(t?.url ?? '').trim()
         if (!rawUrl) continue
-        const cleanUrl = rawUrl.split('?')[0]
-        const local = resolveCachedMediaLocalPath(cleanUrl) ?? (existsSync(cleanUrl) ? cleanUrl : null)
+        let local: string | null = null
+        if (rawUrl.includes('/api/local-file')) {
+          try {
+            const parsedUrl = new URL(rawUrl, 'http://127.0.0.1')
+            const p = parsedUrl.searchParams.get('path')
+            if (p && existsSync(p)) local = p
+          } catch {
+            /* ignore */
+          }
+        }
+        if (!local) {
+          const cleanUrl = rawUrl.split('?')[0]
+          local = resolveCachedMediaLocalPath(cleanUrl) ?? (existsSync(cleanUrl) ? cleanUrl : null)
+        }
         if (local && existsSync(local)) {
           const vol =
             typeof t.volume === 'number' && Number.isFinite(t.volume)
-              ? Math.max(0, Math.min(3, t.volume))
+              ? Math.max(0, Math.min(4, t.volume))
               : 1
           resolvedAudio.push({
             path: local,
@@ -1664,12 +1676,24 @@ export async function muxH264AnnexBToMp4(opts: {
       for (const t of opts.audioTracks) {
         const rawUrl = String(t?.url ?? '').trim()
         if (!rawUrl) continue
-        const cleanUrl = rawUrl.split('?')[0]
-        const local = resolveCachedMediaLocalPath(cleanUrl) ?? (existsSync(cleanUrl) ? cleanUrl : null)
+        let local: string | null = null
+        if (rawUrl.includes('/api/local-file')) {
+          try {
+            const parsedUrl = new URL(rawUrl, 'http://127.0.0.1')
+            const p = parsedUrl.searchParams.get('path')
+            if (p && existsSync(p)) local = p
+          } catch {
+            /* ignore */
+          }
+        }
+        if (!local) {
+          const cleanUrl = rawUrl.split('?')[0]
+          local = resolveCachedMediaLocalPath(cleanUrl) ?? (existsSync(cleanUrl) ? cleanUrl : null)
+        }
         if (local && existsSync(local)) {
           const vol =
             typeof t.volume === 'number' && Number.isFinite(t.volume)
-              ? Math.max(0, Math.min(3, t.volume))
+              ? Math.max(0, Math.min(4, t.volume))
               : 1
           resolvedAudio.push({
             path: local,

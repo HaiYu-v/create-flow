@@ -23,7 +23,14 @@ const sizes: Record<string, [number, number]> = {
 
 const settings = useSettingsStore()
 const params = new URLSearchParams(window.location.search)
-const apiBase = computed(() => cleanBaseUrl(settings.normalizedUrl))
+const renderJobId = (params.get('renderJobId') || '').trim()
+const renderSeg = Math.max(0, Number(params.get('seg') ?? 0) || 0)
+const renderWorkers = Math.max(1, Number(params.get('workers') ?? 1) || 1)
+const renderMasterVolume = Number(params.get('masterVolume') ?? 100)
+const apiBaseOverride = (params.get('apiBase') || '').trim()
+const apiBase = computed(() =>
+  apiBaseOverride ? cleanBaseUrl(apiBaseOverride) : cleanBaseUrl(settings.normalizedUrl),
+)
 
 const canvas = ref<HTMLCanvasElement>()
 const board = ref<Board>(emptyBoard())
@@ -334,7 +341,322 @@ async function reload(silent = false) {
   }
 }
 
+async function ensureImagesLoaded() {
+  const urls = new Set<string>()
+  for (const lane of board.value.tracks) {
+    if (lane.muted) continue
+    for (const c of lane.clips) {
+      if (!c.src) continue
+      if (c.shotType === 'video' || c.type === '视频' || lane.kind === 'audio') continue
+      const u = locationOf(c.src)
+      if (u) urls.add(u)
+    }
+  }
+  await Promise.all(
+    Array.from(urls).map(
+      (url) =>
+        new Promise<void>((resolve) => {
+          const existing = images.get(url)
+          if (existing && existing.complete) return resolve()
+          const img = existing ?? new Image()
+          img.crossOrigin = 'anonymous'
+          if (!existing) images.set(url, img)
+          let settled = false
+          const done = () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(done, 8000)
+          img.onload = done
+          img.onerror = done
+          if (!existing) img.src = url
+        }),
+    ),
+  )
+}
+
+async function ensureActiveClipsReadyAt(tSec: number) {
+  const layers = active(board.value, tSec)
+  const [w, h] = dimensions.value
+  const fps = Math.max(10, Math.min(60, Math.round(board.value.fps ?? 30)))
+  for (const { clip: c } of layers) {
+    const localTime = Math.max(0, tSec - c.start)
+    if (c.code?.trim()) {
+      const code = c.code.trim()
+      const sig = `${code}|${w}x${h}|${fps}|${board.value.background ?? ''}`
+      let entry = mcRenderers.get(c.id)
+      if (!entry || entry.sig !== sig) {
+        entry?.renderer?.destroy()
+        entry = { sig, loading: true }
+        mcRenderers.set(c.id, entry)
+        try {
+          const renderer = await createMotionCanvasClipRenderer({
+            apiBaseUrl: apiBase.value,
+            name: c.text || 'MotionCanvas',
+            code,
+            width: w,
+            height: h,
+            fps,
+            durationSec: c.duration,
+            animated: c.animated !== false,
+            cues: c.cues,
+            triggers: c.triggers,
+            background: board.value.background ?? null,
+          })
+          entry.renderer = renderer
+          entry.loading = false
+        } catch (err) {
+          entry.loading = false
+          entry.error = err instanceof Error ? err.message : String(err)
+        }
+      }
+      if (entry.renderer) {
+        await entry.renderer.seekAndWaitSec(localTime)
+      }
+    } else if (c.src && (c.shotType === 'video' || c.type === '视频')) {
+      const url = locationOf(c.src)
+      let video = videos.get(c.id)
+      if (video?.url !== url) {
+        video?.dispose()
+        video = createCanvasVideo(url, () => {}, () => {})
+        videos.set(c.id, video)
+      }
+      await video.seekAndWait((c.trimStartSec ?? 0) + localTime)
+    }
+  }
+}
+
+async function runHeadlessGpuRenderWorker() {
+  const reportError = async (msg: string) => {
+    try {
+      await fetch(`${apiBase.value}/api/motion-canvas/render-worker/error`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: renderJobId, seg: renderSeg, error: String(msg || '未知渲染错误') }),
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+
+  try {
+    if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+      throw new Error('当前无头浏览器不支持 WebCodecs VideoEncoder')
+    }
+    const ok = await reload(false)
+    if (!ok) throw new Error('未能加载时间轴数据')
+    if (!duration.value || duration.value <= 0) throw new Error('当前时间轴为空')
+
+    const fps = Math.max(10, Math.min(60, Math.round(board.value.fps || 30)))
+    const totalFrames = Math.max(1, Math.ceil(duration.value * fps))
+    const [rawW, rawH] = dimensions.value
+    const encW = rawW & ~1
+    const encH = rawH & ~1
+
+    const baseChunk = Math.floor(totalFrames / renderWorkers)
+    const rem = totalFrames % renderWorkers
+    let start = 0
+    for (let i = 0; i < renderSeg; i++) start += baseChunk + (i < rem ? 1 : 0)
+    const len = baseChunk + (renderSeg < rem ? 1 : 0)
+    const endFrame = start + len
+
+    if (len <= 0) {
+      await fetch(
+        `${apiBase.value}/api/motion-canvas/render-worker/done?jobId=${encodeURIComponent(renderJobId)}&seg=${renderSeg}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: new Uint8Array(0),
+        },
+      )
+      return
+    }
+
+    await ensureImagesLoaded()
+
+    const is4k = encW * encH > 1920 * 1080
+    const codecs = is4k
+      ? ['avc1.640033', 'avc1.4d0033', 'avc1.420033']
+      : fps > 30
+        ? ['avc1.64002a', 'avc1.4d002a', 'avc1.42002a']
+        : ['avc1.640028', 'avc1.64002a', 'avc1.4d0028', 'avc1.420028']
+    const bitrate = Math.max(2_000_000, Math.min(20_000_000, Math.round(encW * encH * fps * 0.12)))
+
+    let chosenCfg: VideoEncoderConfig | null = null
+    for (const accel of ['prefer-hardware', 'no-preference'] as const) {
+      for (const codec of codecs) {
+        const cfg: VideoEncoderConfig = {
+          codec,
+          width: encW,
+          height: encH,
+          bitrate,
+          framerate: fps,
+          hardwareAcceleration: accel,
+          avc: { format: 'annexb' },
+        }
+        try {
+          const sup = await VideoEncoder.isConfigSupported(cfg)
+          if (sup.supported) {
+            chosenCfg = cfg
+            break
+          }
+        } catch {
+          /* try next codec */
+        }
+      }
+      if (chosenCfg) break
+    }
+    if (!chosenCfg) throw new Error('无头浏览器无可用的 H.264 编码器')
+
+    const chunks: Uint8Array[] = []
+    let totalBytes = 0
+    let encodeErr: Error | null = null
+    const encoder = new VideoEncoder({
+      output: (chunk) => {
+        const buf = new Uint8Array(chunk.byteLength)
+        chunk.copyTo(buf)
+        chunks.push(buf)
+        totalBytes += buf.byteLength
+      },
+      error: (err) => {
+        encodeErr = err instanceof Error ? err : new Error(String(err))
+      },
+    })
+    encoder.configure(chosenCfg)
+
+    let evenCanvas: HTMLCanvasElement | null = null
+    let evenCtx: CanvasRenderingContext2D | null = null
+    if (encW !== rawW || encH !== rawH) {
+      evenCanvas = document.createElement('canvas')
+      evenCanvas.width = encW
+      evenCanvas.height = encH
+      evenCtx = evenCanvas.getContext('2d')
+    }
+
+    const frameDurationUs = Math.round(1_000_000 / Math.max(1, fps))
+    const keyInterval = Math.max(1, Math.round(fps * 2))
+    let lastReportAt = 0
+
+    for (let f = start; f < endFrame; f++) {
+      if (encodeErr) throw encodeErr
+      while (encoder.encodeQueueSize > 8) {
+        await new Promise((r) => setTimeout(r, 4))
+        if (encodeErr) throw encodeErr
+      }
+      const tSec = Math.min(duration.value, f / fps)
+      clock.value = tSec
+      await ensureActiveClipsReadyAt(tSec)
+      paint()
+
+      const srcCanvas = canvas.value
+      if (!srcCanvas) throw new Error('Canvas 未就绪')
+      let src: HTMLCanvasElement = srcCanvas
+      if (evenCanvas && evenCtx) {
+        evenCtx.clearRect(0, 0, encW, encH)
+        evenCtx.drawImage(srcCanvas, 0, 0, encW, encH)
+        src = evenCanvas
+      }
+      const localIdx = f - start
+      const vf = new VideoFrame(src, {
+        timestamp: Math.round((localIdx * 1_000_000) / Math.max(1, fps)),
+        duration: frameDurationUs,
+      })
+      try {
+        encoder.encode(vf, { keyFrame: localIdx === 0 || localIdx % keyInterval === 0 })
+      } finally {
+        vf.close()
+      }
+
+      const doneInSeg = localIdx + 1
+      const now = Date.now()
+      if (now - lastReportAt >= 200 || doneInSeg === len) {
+        lastReportAt = now
+        void fetch(`${apiBase.value}/api/motion-canvas/render-worker/progress`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jobId: renderJobId,
+            seg: renderSeg,
+            rendered: doneInSeg,
+            totalFrames,
+            fps,
+          }),
+        }).catch(() => {})
+      }
+    }
+
+    await encoder.flush()
+    encoder.close()
+    if (encodeErr) throw encodeErr
+
+    const masterGain = Number.isFinite(renderMasterVolume)
+      ? Math.max(0, Math.min(2, renderMasterVolume / 100))
+      : 1
+    const audioTracks: Array<{
+      url: string
+      startSec: number
+      volume: number
+      trimStartSec?: number
+      trimEndSec?: number
+    }> = []
+    if (renderSeg === 0 && masterGain > 0) {
+      for (const lane of board.value.tracks) {
+        if (lane.kind !== 'audio' || lane.muted) continue
+        const trackGain = Math.max(0, Math.min(2, (lane.volume ?? 100) / 100))
+        if (trackGain <= 0) continue
+        for (const c of lane.clips) {
+          if (!c.src) continue
+          const clipGain = Math.max(0, Math.min(2, (c.volume ?? 100) / 100))
+          const vol = masterGain * trackGain * clipGain
+          if (vol <= 0) continue
+          const resolvedUrl = locationOf(c.src)
+          if (!resolvedUrl) continue
+          const trimStart = c.trimStartSec && c.trimStartSec > 0 ? c.trimStartSec : undefined
+          const trimEnd = c.duration > 0 ? (trimStart ?? 0) + c.duration : undefined
+          audioTracks.push({
+            url: resolvedUrl,
+            startSec: Math.max(0, c.start),
+            volume: vol,
+            ...(trimStart !== undefined ? { trimStartSec: trimStart } : {}),
+            ...(trimEnd !== undefined ? { trimEndSec: trimEnd } : {}),
+          })
+        }
+      }
+    }
+
+    const metaBytes = new TextEncoder().encode(
+      JSON.stringify(renderSeg === 0 ? { fps, totalFrames, audioTracks } : { fps, totalFrames }),
+    )
+    const packet = new Uint8Array(4 + metaBytes.byteLength + totalBytes)
+    new DataView(packet.buffer).setUint32(0, metaBytes.byteLength, true)
+    packet.set(metaBytes, 4)
+    let offset = 4 + metaBytes.byteLength
+    for (const c of chunks) {
+      packet.set(c, offset)
+      offset += c.byteLength
+    }
+
+    const doneResp = await fetch(
+      `${apiBase.value}/api/motion-canvas/render-worker/done?jobId=${encodeURIComponent(renderJobId)}&seg=${renderSeg}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: packet,
+      },
+    )
+    if (!doneResp.ok) throw new Error(`上传分片 H.264 失败 (${doneResp.status})`)
+  } catch (err) {
+    await reportError(err instanceof Error ? err.message : String(err))
+  }
+}
+
 onMounted(async () => {
+  if (renderJobId) {
+    await runHeadlessGpuRenderWorker()
+    return
+  }
   await reload(false)
   const tParam = Number(params.get('t'))
   if (Number.isFinite(tParam) && tParam >= 0) {

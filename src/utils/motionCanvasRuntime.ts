@@ -1203,6 +1203,7 @@ export interface MotionCanvasClipRenderer {
   getDurationSec: () => number
   getError: () => string
   seekSec: (localSec: number) => void
+  seekAndWaitSec: (localSec: number) => Promise<void>
   destroy: () => void
 }
 
@@ -1271,11 +1272,16 @@ export async function createMotionCanvasClipRenderer(opts: {
   let lastRequestedFrame = -1
   let lastError = ''
   let destroyed = false
+  const renderWaiters: Array<() => void> = []
 
   const unsubRender = player.onRender.subscribe(async () => {
     if (destroyed) return
     await stage.render(player.playback.currentScene, player.playback.previousScene)
     opts.onFrameReady?.()
+    while (renderWaiters.length > 0) {
+      const fn = renderWaiters.shift()
+      fn?.()
+    }
   })
   const unsubDur = player.onDurationChanged.subscribe((dur) => {
     currentDurationFrames = Math.max(1, dur)
@@ -1324,6 +1330,27 @@ export async function createMotionCanvasClipRenderer(opts: {
       if (targetFrame === lastRequestedFrame) return
       lastRequestedFrame = targetFrame
       player.requestSeek(targetFrame)
+    },
+    seekAndWaitSec: async (localSec: number) => {
+      if (destroyed) return
+      const targetFrame = Math.max(
+        0,
+        Math.min(currentDurationFrames - 1, Math.round(Math.max(0, localSec) * opts.fps)),
+      )
+      if (targetFrame === lastRequestedFrame) return
+      lastRequestedFrame = targetFrame
+      await new Promise<void>((resolve) => {
+        let done = false
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(finish, 800)
+        renderWaiters.push(finish)
+        player.requestSeek(targetFrame)
+      })
     },
     destroy: () => {
       destroyed = true

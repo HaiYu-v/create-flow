@@ -415,9 +415,12 @@ let frame=0
 let audioCtx: AudioContext | null = null
 let recordDest: MediaStreamAudioDestinationNode | null = null
 let activeRecorder: MediaRecorder | null = null
+let activeExportJobId = ''
+let exportPollTimer: ReturnType<typeof setInterval> | null = null
 let recordChunks: BlobPart[] = []
 const exporting = ref(false)
 const exportPercent = ref(0)
+const exportMessage = ref('')
 const soundGains = new Map<string, GainNode>()
 
 function ensureAudioContext(): AudioContext | null {
@@ -742,15 +745,126 @@ function finishActiveRecorder() {
   }
 }
 
+function stopExportPoll() {
+  if (exportPollTimer) {
+    clearInterval(exportPollTimer)
+    exportPollTimer = null
+  }
+}
+
 function cancelVideoExport() {
   if (!exporting.value) return
   exporting.value = false
   exportPercent.value = 0
+  exportMessage.value = ''
+  stopExportPoll()
+  if (activeExportJobId) {
+    const jobId = activeExportJobId
+    activeExportJobId = ''
+    const api = cleanBaseUrl(settings.normalizedUrl)
+    void fetch(`${api}/api/motion-canvas/render-mp4-parallel/abort?jobId=${encodeURIComponent(jobId)}`, {
+      method: 'POST',
+    }).catch(() => {})
+  }
   stop()
   finishActiveRecorder()
   recordChunks = []
   recordDest = null
   toast.push('info', '已取消导出')
+}
+
+async function exportVideoViaGpuParallel(): Promise<boolean> {
+  const api = cleanBaseUrl(settings.normalizedUrl)
+  const appOrigin =
+    typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
+      ? window.location.origin
+      : 'http://127.0.0.1:5183'
+
+  const startResp = await fetch(`${api}/api/canvas-editor/export-mp4`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodeId: props.id,
+      nodeTitle: props.data.title,
+      workflowName: projects.active?.name,
+      timelineJson: JSON.stringify(board.value),
+      appOrigin,
+      masterVolume: masterMuted.value ? 0 : masterVolume.value,
+    }),
+  })
+  const startData = (await startResp.json().catch(() => ({}))) as {
+    ok?: boolean
+    jobId?: string
+    progress?: number
+    message?: string
+    workerCount?: number
+    error?: string
+  }
+  if (!startResp.ok || !startData.jobId) {
+    // 若未检测到 Chrome/Edge，返回 false 以回退到浏览器本地录制
+    if (startData.error && /未检测到本机 Chrome|无法启动多进程渲染/.test(startData.error)) {
+      return false
+    }
+    throw new Error(startData.error || `启动 GPU 并发导出失败 (${startResp.status})`)
+  }
+
+  const jobId = startData.jobId
+  activeExportJobId = jobId
+  exportPercent.value = Math.max(2, Number(startData.progress ?? 4))
+  exportMessage.value = startData.message || `已启动 ${startData.workerCount ?? 2} 进程 GPU 并发导出…`
+
+  await new Promise<void>((resolve, reject) => {
+    let finished = false
+    const done = (fn: () => void) => {
+      if (finished) return
+      finished = true
+      stopExportPoll()
+      fn()
+    }
+    exportPollTimer = setInterval(async () => {
+      if (!exporting.value || activeExportJobId !== jobId) {
+        done(() => resolve())
+        return
+      }
+      try {
+        const stResp = await fetch(
+          `${api}/api/motion-canvas/render-mp4-parallel/status?jobId=${encodeURIComponent(jobId)}&_=${Date.now()}`,
+          { cache: 'no-store' },
+        )
+        const st = (await stResp.json().catch(() => ({}))) as {
+          status?: string
+          progress?: number
+          message?: string
+          url?: string
+          error?: string
+        }
+        if (!stResp.ok) {
+          done(() => reject(new Error(st.error || `查询导出进度失败 (${stResp.status})`)))
+          return
+        }
+        if (typeof st.progress === 'number') {
+          exportPercent.value = Math.max(exportPercent.value, Math.min(99, Math.round(st.progress)))
+        }
+        if (st.message) exportMessage.value = st.message
+        if (st.status === 'done' && st.url) {
+          exportPercent.value = 100
+          graph.updateWidget(props.id, 'videoUrl', st.url)
+          syncNodeVideoOutput(st.url)
+          toast.push('success', st.message || '已导出视频到下游')
+          done(() => resolve())
+        } else if (st.status === 'error') {
+          done(() => reject(new Error(st.error || 'GPU 并发导出失败')))
+        } else if (st.status === 'aborted') {
+          done(() => resolve())
+        }
+      } catch (err) {
+        done(() => reject(err instanceof Error ? err : new Error(String(err))))
+      }
+    }, 350)
+  })
+
+  activeExportJobId = ''
+  return true
 }
 
 async function exportVideoToDownstream() {
@@ -762,15 +876,43 @@ async function exportVideoToDownstream() {
     toast.push('info', '当前时间轴为空，无法导出')
     return
   }
+
+  stop()
+  exporting.value = true
+  exportPercent.value = 2
+  exportMessage.value = '正在启动多进程 GPU 并发导出…'
+
+  // 优先走后端多进程 GPU 硬件编码 + FFmpeg 并发无损封装 MP4
+  try {
+    const usedParallel = await exportVideoViaGpuParallel()
+    if (usedParallel) {
+      exporting.value = false
+      exportPercent.value = 0
+      exportMessage.value = ''
+      return
+    }
+  } catch (err) {
+    exporting.value = false
+    exportPercent.value = 0
+    exportMessage.value = ''
+    activeExportJobId = ''
+    stopExportPoll()
+    toast.push('error', err instanceof Error ? err.message : '导出视频失败')
+    return
+  }
+
+  // 兜底回退：本机无 Chrome/Edge 时使用当前页面 MediaRecorder 实时录制
   const el = canvas.value
   if (!el || typeof el.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    exporting.value = false
+    exportPercent.value = 0
+    exportMessage.value = ''
     toast.push('error', '当前环境不支持导出视频')
     return
   }
 
-  stop()
-  exporting.value = true
   exportPercent.value = 0
+  exportMessage.value = '正在本地录制导出…'
   recordChunks = []
 
   const fps = Math.max(15, Math.min(60, Math.round(board.value.fps || 30)))
@@ -944,6 +1086,14 @@ onMounted(()=>{
 onBeforeUnmount(()=>{
   if (exporting.value) {
     exporting.value = false
+    stopExportPoll()
+    if (activeExportJobId) {
+      const api = cleanBaseUrl(settings.normalizedUrl)
+      void fetch(`${api}/api/motion-canvas/render-mp4-parallel/abort?jobId=${encodeURIComponent(activeExportJobId)}`, {
+        method: 'POST',
+      }).catch(() => {})
+      activeExportJobId = ''
+    }
     finishActiveRecorder()
     recordChunks = []
     recordDest = null
@@ -993,7 +1143,7 @@ onBeforeUnmount(()=>{
           </button>
           <!-- 导出视频、浏览器预览链接与清空操作 -->
           <div class="ml-auto flex items-center gap-1">
-            <a-tooltip :title="exporting ? `导出中 ${exportPercent}%（点击取消）` : '导出视频到下游'">
+            <a-tooltip :title="exporting ? `${exportMessage || '导出中'} ${exportPercent}%（点击取消）` : 'GPU 并发导出 MP4 到下游'">
               <button
                 type="button"
                 class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-ui-300 transition hover:bg-accent/15 hover:text-accent disabled:opacity-40"

@@ -7,6 +7,7 @@ import {
   getCanvasPreviewAppOrigin,
   readCanvasEditorTimeline,
 } from '../runners/canvasEditorFileSync'
+import { startHeadlessParallelRender } from '../runners/headlessVideoRenderer'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveCredential } from '../storage/credentials'
 import { listEdgeVoices, synthesizeEdgeTts, synthesizeOpenAiTts } from '../runners/ttsRunner'
@@ -115,6 +116,53 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         return true
       }
       sendJson(res, 200, { ok: true, ...data })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Canvas编辑台 多进程 GPU 并发导出 MP4 ---
+  if (req.method === 'POST' && pathname === '/api/canvas-editor/export-mp4') {
+    const body = (await readJsonBody(req)) as {
+      nodeId?: string
+      nodeTitle?: string
+      workflowName?: string
+      timelineJson?: string
+      appOrigin?: string
+      masterVolume?: number
+      workerCount?: number
+    } | null
+    const nodeId = String(body?.nodeId ?? '').trim()
+    if (!nodeId) {
+      sendJson(res, 400, { ok: false, error: '缺少 nodeId' })
+      return true
+    }
+    try {
+      await ensureCanvasEditorFileSync({
+        nodeId,
+        nodeTitle: body?.nodeTitle,
+        workflowName: body?.workflowName,
+        timelineJson: body?.timelineJson,
+        forceWrite: Boolean(body?.timelineJson),
+        appOrigin: body?.appOrigin,
+      })
+      const appOrigin = getCanvasPreviewAppOrigin()
+      const serverOrigin = `http://${host}:${port}`
+      const masterVol =
+        typeof body?.masterVolume === 'number' && Number.isFinite(body.masterVolume)
+          ? Math.max(0, Math.min(200, Math.round(body.masterVolume)))
+          : 100
+      const previewBase = `${appOrigin}/?canvasPreview=${encodeURIComponent(nodeId)}`
+      const status = startHeadlessParallelRender({
+        htmlUrl: previewBase,
+        title: body?.nodeTitle?.trim() || 'Canvas编辑台',
+        serverOrigin,
+        workerCount: typeof body?.workerCount === 'number' ? body.workerCount : undefined,
+        workerPageUrlBuilder: (seg, workers, jobId) =>
+          `${previewBase}&renderJobId=${encodeURIComponent(jobId)}&seg=${seg}&workers=${workers}&apiBase=${encodeURIComponent(serverOrigin)}&masterVolume=${masterVol}`,
+      })
+      sendJson(res, 200, { ok: true, ...status })
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
     }

@@ -40,6 +40,55 @@ export function createCanvasVideo(url: string, repaint: () => void, onError: () 
     return hasFrame ? buffer : undefined
   }
 
+  async function seekAndWait(seconds: number): Promise<HTMLCanvasElement | undefined> {
+    if (failed) return undefined
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          video.removeEventListener('loadeddata', finish)
+          video.removeEventListener('error', finish)
+          resolve()
+        }
+        const timer = setTimeout(finish, 5000)
+        video.addEventListener('loadeddata', finish, { once: true })
+        video.addEventListener('error', finish, { once: true })
+      })
+    }
+    if (failed || video.readyState < 2) return hasFrame ? buffer : undefined
+    const limit = Number.isFinite(video.duration) ? video.duration : Infinity
+    const target = Math.max(0, Math.min(seconds, limit))
+    if (Math.abs(video.currentTime - target) > 0.008) {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          video.removeEventListener('seeked', finish)
+          video.removeEventListener('error', finish)
+          resolve()
+        }
+        const timer = setTimeout(finish, 1500)
+        video.addEventListener('seeked', finish, { once: true })
+        video.addEventListener('error', finish, { once: true })
+        video.currentTime = target
+      })
+    }
+    if (context && video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+      if (buffer.width !== video.videoWidth || buffer.height !== video.videoHeight) {
+        buffer.width = video.videoWidth
+        buffer.height = video.videoHeight
+      }
+      context.drawImage(video, 0, 0)
+      hasFrame = true
+    }
+    return hasFrame ? buffer : undefined
+  }
+
   function pause() {
     video.pause()
   }
@@ -51,5 +100,5 @@ export function createCanvasVideo(url: string, repaint: () => void, onError: () 
     video.load()
   }
 
-  return { url, frameAt, pause, dispose }
+  return { url, frameAt, seekAndWait, pause, dispose }
 }
