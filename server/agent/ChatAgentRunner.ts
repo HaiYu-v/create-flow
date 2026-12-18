@@ -262,20 +262,6 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private questionCard: AgentQuestionCard | null = null
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
-    if (chatOpts.publishContext && !ctx.boundTools.some((t) => t.toolKind === 'ego-skill')) {
-      const timeoutSec =
-        typeof chatOpts.publishContext.timeoutSec === 'number' && chatOpts.publishContext.timeoutSec > 0
-          ? Math.min(180, Math.max(30, Math.round(chatOpts.publishContext.timeoutSec / 2)))
-          : 90
-      ctx.boundTools.push({
-        toolKind: 'ego-skill',
-        nodeId: `${ctx.step.id}-builtin-ego`,
-        name: 'Ego 浏览器',
-        nodeKind: 'ego-skill',
-        timeoutSec,
-        note: `用于自动操作「${chatOpts.publishContext.platformName}」创作者后台上传与发布作品`,
-      })
-    }
     super(ctx)
     this.chatOpts = chatOpts
     this.workingRows = (chatOpts.storyboard?.items ?? []).map((r) => ({
@@ -2614,7 +2600,7 @@ export default makeScene2D(function* (view) {
     const pub = this.chatOpts.publishContext
     const publishBlock = pub
       ? `<publish_task>\n${[
-          `你当前挂载在「${pub.platformName}」自动发布智能体节点，已内置 \`Ego 浏览器\` 工具操控用户本机已登录的 Ego 浏览器完成上传与发布。`,
+          `你当前挂载在「${pub.platformName}」发布智能体节点。`,
           `- **目标平台**：${pub.platformName}${pub.uploadUrl ? `（发布页：${pub.uploadUrl}）` : ''}`,
           pub.sop ? `- **推荐操作流程**：${pub.sop}` : '',
           pub.siteSessionName ? `- **目标账号**：${pub.siteSessionName}` : '',

@@ -255,7 +255,7 @@ function buildPublishChatExtra() {
     :show-model-select="false"
     :show-parallel-toggle="false"
     :show-connected-inputs="false"
-    empty-tools-text="内置 Ego 浏览器自动发布，也可从顶部连入其他工作流工具"
+    empty-tools-text="请从顶部连入 Ego 浏览器或其他需要使用的工作流工具"
     v-slot="{ model }"
   >
     <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
