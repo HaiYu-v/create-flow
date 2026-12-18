@@ -1,10 +1,10 @@
 import { makeScene2D, Node } from '@motion-canvas/2d'
 import { createSignal, linear } from '@motion-canvas/core'
 
+import score from './节拍.json'
 const beat = 60 / 79
-const onset = (n: number) => Math.round((0.03 + n * beat) * 30) / 30
-const [cut, memory, silence, graves, past] = [6, 18, 22, 28, 34].map(onset)
-const sameName = cut + 6
+const [, cut, sameName, memory, silence, graves, past, story] = score.map((item) => item.frame / 30)
+const duration = 232.5
 const names = ['福贵', '家珍', '凤霞', '有庆', '二喜', '苦根']
 const tau = 2 * Math.PI
 const { sin, cos, sqrt, max, min } = Math
@@ -671,7 +671,7 @@ export default makeScene2D(function* (view) {
     }
   }
   view.add(new Paddy({}))
-  yield* time(30, 30, linear)
+  yield* time(duration, duration, linear)
 })
 
 // 两张侧脸在落日两侧相对，角与白发都沿用远景的造型。
@@ -729,13 +729,13 @@ function lantern(c: Context, x: number, y: number, size: number, t: number) {
 }
 
 // 以身高、发式和衣领区分五个亲人。第 0 号是回忆中的年轻人。
-function portrait(c: Context, id: number, t: number) {
+function portrait(c: Context, id: number, t: number, mood = 'happy', fabric = '', age = 0) {
   const { oval, line, path, wash } = brush(c)
   const lady = id === 1 || id === 2
   const child = id === 3 || id === 5
   const colors = ['#ccd0c3', '#53616b', '#b65439', '#586f75', '#34474b', '#ac753d']
-  const cloth = colors[id]
-  const hair = '#222327'
+  const cloth = fabric || colors[id]
+  const hair = age === 2 ? '#ece1bf' : age === 1 ? '#585554' : '#222327'
   const skin = id === 4 ? '#ac5835' : '#dc8553'
   const light = id === 4 ? '#d3834c' : '#ffc688'
   const breadth = id === 4 ? 1.16 : lady ? 0.91 : 1
@@ -743,7 +743,7 @@ function portrait(c: Context, id: number, t: number) {
   c.scale(breadth, 1)
   path(
     'M-87 178 L-77 92 Q-76 66 -55 57 L-18 44 L18 44 L55 57 Q76 66 77 92 L87 178Z',
-    wash(48, 178, cloth, id === 0 ? '#929e9a' : '#172e34'),
+    wash(48, 178, cloth, fabric || (id === 0 ? '#929e9a' : '#172e34')),
     dark,
     2,
   )
@@ -796,18 +796,26 @@ function portrait(c: Context, id: number, t: number) {
       'M-36 4 L-45 -29 L-39 -27 L-44 -40 L-34 -37 Q-29 -62 5 -61 L24 -66 L20 -59 Q49 -53 38 -7 L34 1 L27 -28 Q-7 -21 -18 -32 L-30 -20Z',
       hair,
     )
-    path('M-31 -41 Q-13 -58 15 -54 L3 -48 L26 -48 Q5 -37 -31 -41', '#444244')
+    path('M-31 -41 Q-13 -58 15 -54 L3 -48 L26 -48 Q5 -37 -31 -41', age === 2 ? '#fff2c7' : '#444244')
   }
-  const blink = 1 - smooth((0.074 - Math.abs(((t + 0.42 * id) % 3.3) - 1.7)) / 0.05)
+  const blink = mood === 'rest' ? 0 : 1 - smooth((0.074 - Math.abs(((t + 0.42 * id) % 3.3) - 1.7)) / 0.05)
   for (const side of [-1, 1]) {
     c.save()
     c.translate(side * 16, 0)
-    path('M-9 1 Q-2 -4 8 0', '', hair, 1.7)
-    oval(1, 1, child ? 3.6 : 2.8, blink * (child ? 4.2 : 3.6), hair)
-    line(-8, -9, 7, -10 + side * 1.6, hair, lady ? 2.1 : 3.4)
+    path('M-9 1 Q-2 -4 8 0', '', '#332628', 1.7)
+    oval(1, 1, child ? 3.6 : 2.8, blink * (child ? 4.2 : 3.6), '#292124')
+    line(-8, -9, 7, -10 + side * (mood === 'angry' ? -6 : mood === 'sad' ? 5 : 1.6), hair, lady ? 2.1 : 3.4)
     c.restore()
   }
-  path('M-1 2 L-5 14 L2 15 M-10 22 Q1 28 12 21', '', '#94472f', 2.1)
+  path(
+    'M-1 2 L-5 14 L2 15 M-10 22 Q1 ' + (mood === 'happy' ? 28 : mood === 'sad' ? 15 : 21) + ' 12 21',
+    '',
+    '#94472f',
+    2.1,
+  )
+  if (mood === 'angry') oval(1, 23, 10, 3 + 2 * sin(t * 18), '#65322a')
+  if (age)
+    path('M-28 4 l6 2 M27 5 l-5 2 M-13 13 l-5 10 M14 13 l5 10 M-12 -20 Q0 -18 14 -22', '', '#94472f', 1.1)
   if (id === 4) path('M-16 21 Q-1 13 15 21 L4 20 L-1 22 L-6 20Z', hair)
   c.restore()
 }
@@ -1153,7 +1161,8 @@ function frame(c: Context, t: number) {
   else if (t < silence) reunion(c, t - memory)
   else if (t < graves) distant(c, t)
   else if (t < past) burialGround(c, t - graves)
-  else estate(c, t - past)
+  else if (t < story) estate(c, t - past)
+  else sequence(c, t)
   c.restore()
   if (t >= sameName) {
     c.fillStyle = brush(c).wash(500, 720, '#0b182000', '#0a151bb0', '#091518ec')
@@ -1165,4 +1174,1384 @@ function frame(c: Context, t: number) {
   c.globalCompositeOperation = 'overlay'
   c.drawImage(grain, 0, 0)
   c.globalCompositeOperation = 'source-over'
+}
+
+// 后续分镜共用的舞台与骨架。头部为局部原点，手腕目标跟随躯干。
+type Point = [number, number]
+type Costume =
+  | 'young'
+  | 'father'
+  | 'mother'
+  | 'wife'
+  | 'daughter'
+  | 'boy'
+  | 'worker'
+  | 'grandson'
+  | 'dealer'
+  | 'peasant'
+  | 'middle'
+  | 'old'
+  | 'guard'
+  | 'army'
+  | 'doctor'
+  | 'patient'
+  | 'butcher'
+type Pose = {
+  mood?: string
+  left?: Point
+  right?: Point
+  walk?: number
+  tilt?: number
+  bend?: number
+  robe?: boolean
+  pregnant?: boolean
+  wedding?: boolean
+  fever?: boolean
+  coat?: string
+  hat?: boolean
+}
+const wardrobe: Record<Costume, [number, string, number]> = {
+  young: [0, '#dbd6c0', 0],
+  father: [0, '#633329', 1],
+  mother: [1, '#5a4c43', 2],
+  wife: [1, '#466071', 0],
+  daughter: [2, '#b34e36', 0],
+  boy: [3, '#4e6c7b', 0],
+  worker: [4, '#344d51', 0],
+  grandson: [5, '#b57736', 0],
+  dealer: [4, '#702927', 0],
+  peasant: [0, '#796048', 0],
+  middle: [0, '#405966', 1],
+  old: [0, '#294b5a', 2],
+  guard: [4, '#71664a', 0],
+  army: [0, '#657460', 0],
+  doctor: [0, '#e4e3d2', 0],
+  patient: [1, '#917a82', 0],
+  butcher: [4, '#67513b', 1],
+}
+
+function place(c: Context, x: number, y: number, size: number, draw: () => void, angle = 0) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(size, size)
+  draw()
+  c.restore()
+}
+function label(c: Context, text: string, x: number, y: number, size: number, color = '#442722') {
+  c.save()
+  c.textAlign = 'center'
+  c.fillStyle = color
+  c.font = 'bold ' + size + 'px KaiTi,serif'
+  c.fillText(text, x, y)
+  c.restore()
+}
+function block(c: Context, x: number, y: number, w: number, h: number, fill: Paint) {
+  c.fillStyle = fill
+  c.fillRect(x, y, w, h)
+}
+function fade(c: Context, color: string, amount: number) {
+  c.save()
+  c.globalAlpha *= min(1, max(0, amount))
+  block(c, -70, -80, 1420, 880, color)
+  c.restore()
+}
+function actor(c: Context, who: Costume, x: number, y: number, size: number, t: number, pose: Pose = {}) {
+  const [id, fabric, age] = wardrobe[who]
+  const cloth = pose.coat || (pose.wedding ? '#b5241d' : fabric)
+  const { line, path, oval, wash } = brush(c)
+  const phase = pose.walk ?? 0
+  const bounce = pose.walk === undefined ? 0 : -4 * Math.abs(sin(phase))
+  const bend = pose.bend ?? 0
+  const hip = 174 + bounce
+  const skin = id === 4 ? '#bd6d3f' : '#e49a63'
+  c.save()
+  c.translate(x, y)
+  c.scale(size, size)
+  c.rotate(pose.tilt ?? 0)
+  oval(0, 366, 117, 12, '#0b18273b')
+  for (const side of [-1, 1]) {
+    const dx = side * 30 + side * sin(phase) * 14
+    const lift = pose.walk === undefined ? 0 : max(0, side * cos(phase)) * 27
+    const knee = side * (34 + lift * 0.4)
+    const pant = who === 'guard' || who === 'army' ? cloth : '#20313a'
+    line(side * 33, hip, knee, 270 - lift * 0.56, pant, 55)
+    line(knee, 268 - lift * 0.56, dx, 352 - lift, pant, 40)
+    line(dx - 19, 330 - lift, dx + 18, 330 - lift, '#526061', 9)
+    oval(dx + side * 8, 358 - lift, 28, 10, dark)
+    line(dx + side * 8 - 24, 365 - lift, dx + side * 8 + 24, 365 - lift, '#bcad8b', 3)
+  }
+  if (
+    pose.robe ||
+    ['young', 'dealer', 'father', 'mother', 'doctor', 'wife', 'patient'].includes(who) ||
+    pose.wedding
+  ) {
+    path('M-70 150 H70 L96 324 Q21 343 -93 326Z', wash(154, 330, cloth, cloth, '#354044'), dark, 2)
+    path('M-63 194 L-34 190 L-72 317 L-52 317Z M48 207 L72 320 L53 321Z', '#152b3438')
+    line(14, 163, 19, 329, '#6b5c49', 1.6)
+  }
+  c.translate(0, hip)
+  c.rotate(bend)
+  c.translate(0, -174)
+  portrait(c, id, t, pose.mood ?? 'calm', cloth, age)
+  if (pose.pregnant) {
+    oval(21, 154, 71, 65, cloth)
+    path('M56 103 Q122 165 64 202', '', '#c5946c', 3)
+  }
+  if (who === 'guard' || who === 'army' || who === 'doctor' || who === 'dealer') {
+    const cap = who === 'dealer' ? '#1b1b21' : cloth
+    path('M-45 -36 Q-55 -71 -34 -73 L32 -73 Q50 -70 43 -34Z', cap, dark, 2)
+    line(-46, -36, 46, -36, cap, 12)
+    if (who === 'army') path('M0 -67 L4 -57 H15 L6 -51 L9 -42 L0 -48 L-9 -42 L-6 -51 L-15 -57 H-4Z', '#ab2921')
+    if (who === 'doctor') {
+      line(-9, -56, 9, -56, '#a83c2d', 6)
+      line(0, -65, 0, -47, '#a83c2d', 6)
+      path('M-32 60 L-20 104 H18 L32 60 L0 81Z', '#f4f1de')
+    }
+  }
+  if (pose.hat) path('M-114 -26 L-8 -104 Q0 -108 9 -104 L114 -26 Q0 -15 -114 -26', '#b28443', dark, 3)
+  if (pose.wedding) {
+    for (const a of [0, 1, 2, 3, 4, 5])
+      oval(15 * cos((a * tau) / 6), 89 + 14 * sin((a * tau) / 6), 12, 11, '#ec3a22')
+    oval(0, 89, 9, 9, '#ffd478')
+    if (id === 2) for (let i = 0; i < 8; i++) oval(-44 + i * 12, -46 - 9 * sin(i * 0.5), 10, 10, '#ce2b20')
+  }
+  if (pose.fever) {
+    for (const side of [-1, 1]) oval(side * 20, 11, 11, 6, '#cc3c297d')
+    path('M-32 -23 Q-14 -37 30 -28 L29 -13 L-30 -12Z', '#d1ded4')
+  }
+  for (const side of [-1, 1]) {
+    const shoulder = side * (id === 4 ? 66 : 57)
+    const target = side < 0 ? pose.left : pose.right
+    const [hx, hy] = target ?? [side * 85, 214 + side * 17 * sin(phase)]
+    const vx = hx - shoulder,
+      vy = hy - 80
+    const len = Math.hypot(vx, vy) || 1
+    const joint = sqrt(max(0, 74 ** 2 - (len / 2) ** 2))
+    const ex = shoulder + vx / 2 + side * joint * min(0.86, Math.abs(vy) / len)
+    const ey = 80 + vy / 2 + (Math.abs(vx) * joint) / len
+    line(shoulder, 80, ex, ey, dark, 41)
+    line(shoulder, 80, ex, ey, cloth, 38)
+    line(ex, ey, hx, hy, dark, 35)
+    line(ex, ey, hx, hy, cloth, 32)
+    line(shoulder + side * 13, 79, ex + side * 13, ey, '#fff1bd40', 3)
+    const angle = Math.atan2(hy - ey, hx - ex)
+    place(
+      c,
+      hx,
+      hy,
+      1,
+      () => {
+        block(c, -23, -17, 12, 34, '#c6bda5')
+        oval(2, 0, 17, 12, skin)
+        for (let i = -1; i < 2; i++) line(7, i * 5, 15, i * 5, '#aa6445', 1)
+        oval(2, side * 9, 9, 4, skin, 0.33)
+      },
+      angle,
+    )
+  }
+  c.restore()
+}
+
+function infant(c: Context, x: number, y: number, s: number, t: number) {
+  const { path, oval, line } = brush(c)
+  place(
+    c,
+    x,
+    y,
+    s,
+    () => {
+      oval(0, 14, 53, 93, '#e3b86f')
+      oval(0, -27, 41, 44, '#ffe4b3')
+      oval(0, -27, 33, 31, '#e79a68')
+      oval(-6, -53, 16, 5, '#3f312a')
+      path('M-23 -26 q7 6 14 0 M8 -26 q7 6 14 0 M-4 -12 q4 2 9 0', '', '#5e372c', 3)
+      path('M-49 -2 Q8 13 49 58 Q16 131 -29 92Z', '#f1d09e')
+      line(-29, 61, 42, 28, '#9c3727', 9)
+    },
+    -0.84 + 0.05 * sin(t * 3),
+  )
+}
+
+function flakes(c: Context, t: number, color: string, amount: number, rain = false) {
+  const { line, oval } = brush(c)
+  const rand = randomSequence(92)
+  for (let i = 0; i < amount; i++) {
+    const speed = rand() + 0.55
+    const x = 1390 - ((rand() * 1540 + speed * t * 80) % 1540)
+    const y = ((rand() * 840 + t * speed * (rain ? 495 : 90)) % 840) - 65
+    if (rain) line(x, y, x - 6, y + 34, color, 1.5)
+    else oval(x, y, 3.6 * speed, 1.9 * speed, color, i + t * 2)
+  }
+}
+
+function timber(c: Context, night = false) {
+  const { line, wash } = brush(c)
+  const wood = night ? '#352327' : '#61362a'
+  block(c, 0, 0, 1280, 720, wash(0, 640, wood, night ? '#ac5934' : '#da9c5f', wood))
+  for (let i = 0; i < 22; i++) line(61 * i, 0, 61 * i, 720, '#190f1b49', 4)
+  for (const x of [97, 824]) {
+    block(c, x - 17, 56, 391, 329, wood)
+    block(c, x, 71, 355, 297, wash(76, 370, night ? '#253c50' : '#f3b269', night ? '#849798' : '#ffdf9b'))
+    for (let k = 0; k < 10; k++) line(x + k * 39, 68, x + k * 39, 368, wood, 7)
+    for (let k = 0; k < 5; k++) line(x, 78 + k * 70, x + 355, 78 + k * 70, wood, 6)
+    for (let k = 0; k < 9; k++) {
+      const a = x + k * 39
+      line(a, 80, a + 39, 146, wood, 3)
+      line(a, 290, a + 39, 356, wood, 3)
+    }
+  }
+  line(0, 34, 1280, 34, '#221a1a', 32)
+  line(0, 49, 1280, 49, '#9e603c', 4)
+  block(c, 0, 480, 1280, 240, wash(476, 715, '#683e30', '#ac7044', '#372124'))
+  for (let i = 0; i < 13; i++) line(0, 487 + i * i * 2, 1280, 487 + i * i * 2, '#36201d7d', 2)
+  for (const x of [45, 507, 773, 1235]) line(x, 0, x, 494, wood, 34)
+}
+
+function rural(c: Context, late = false) {
+  const { line, oval, path, wash } = brush(c)
+  c.drawImage(late ? hills : village, -100, -12, 1490, 671)
+  block(c, 0, 318, 1280, 402, wash(321, 720, '#d0ab58', '#808339', '#263f35'))
+  const rand = randomSequence(111)
+  for (let i = 0; i < 1200; i++) {
+    const x = rand() * 1280,
+      y = 323 + rand() * 399
+    line(x, y, x + rand() * 20, y - 1, i % 3 ? '#efd87f67' : '#4254398c', 2)
+  }
+  for (let i = 0; i < 6; i++) {
+    const y = 326 + i * i * 8
+    line(0, y, 1280, y + 3, '#424c29', 3 + i)
+    line(i * 218, y, i * 250, y + 22, '#667332', 4)
+  }
+  path(
+    'M783 326 Q568 390 713 421 Q953 478 1110 729 H-110 Q127 524 578 457 Q408 372 783 326',
+    wash(326, 720, '#d69d62', '#bb814d', '#785236'),
+  )
+  for (let i = 0; i < 155; i++) oval(262 + rand() * 625, 540 + rand() * 161, rand() * 13, 2, '#7047347d')
+}
+
+function cottage(c: Context, x: number, y: number, s: number, open = 0, tiled = false) {
+  const { line, path, oval, wash } = brush(c)
+  const rand = randomSequence(163)
+  place(c, x, y, s, () => {
+    block(
+      c,
+      -288,
+      -215,
+      576,
+      215,
+      wash(-215, 0, '#5c3527', tiled ? '#bf6e47' : '#d5a966', tiled ? '#9b4934' : '#b78951'),
+    )
+    for (let j = 0; j < 13; j++) {
+      const y = -197 + j * 16
+      if (tiled) line(-288, y, 288, y, '#7b402c', 1.7)
+      for (let i = 0; i < 12; i++) {
+        const x = -281 + i * 46 + (j % 2) * 19
+        if (tiled) line(x, y, x, y + 16, '#773e2a', 1.4)
+        else oval(x, y, rand() * 17, rand() * 5, '#6b442322')
+      }
+    }
+    path('M-340 -183 L-224 -314 H224 L340 -183Z', tiled ? '#25363e' : '#786037')
+    for (let i = 0; i < 124; i++) {
+      const x = i * 5.4 - 334
+      line(
+        x * 0.66,
+        -309,
+        x,
+        -181 + (tiled ? 0 : rand() * 23),
+        tiled ? (i % 2 ? '#354e55' : '#748079') : i % 3 ? '#a37842' : '#dfb863',
+        tiled ? 4 : 2.5,
+      )
+    }
+    line(-228, -312, 228, -312, tiled ? '#0f3036' : '#5d3f29', 12)
+    for (const x of [-202, 190]) {
+      block(c, x - 54, -152, 108, 93, '#312527')
+      block(c, x - 45, -143, 90, 75, '#e39b51')
+      for (let j = -2; j <= 2; j++) line(x + j * 16, -144, x + j * 16, -68, '#382727', 6)
+      line(x - 46, -106, x + 46, -106, '#382727', 6)
+    }
+    block(c, -83, -175, 166, 175, '#382325')
+    block(c, -72, -164, 144, 164, wash(-160, 0, '#e29344', '#ffdd84'))
+    for (const side of [-1, 1]) {
+      const w = 72 * (1 - 0.84 * open)
+      const x = side === 1 ? 72 - w : -72
+      block(c, x, -163, w, 163, '#70422e')
+      for (let j = 0; j < 4; j++) line(x + (j * w) / 4, -160, x + (j * w) / 4, 0, '#4a2e25', 2)
+      oval(side * (78 - w), -68, 4, 5, '#dc9c42')
+    }
+    line(-96, -1, 96, -1, '#6c6760', 12)
+  })
+}
+function table(c: Context, y = 470) {
+  const { line, path, wash } = brush(c)
+  path('M88 ' + y + 'h1104l170 210H-82Z', wash(y, y + 190, '#623424', '#b87340', '#673225'))
+  for (let i = 0; i < 44; i++) line(79 - i * 4, y + i * 4, 1211 + i * 4, y + i * 4, '#ffc8862b', 1.5)
+  block(c, 0, y + 185, 1280, 185, '#371f20')
+}
+function bowl(c: Context, x: number, y: number, s: number, beans = false) {
+  const { path, oval, line } = brush(c)
+  place(c, x, y, s, () => {
+    path('M-60 0 Q-54 52 0 53 Q54 51 60 0Z', '#dfd4aa', dark, 2)
+    oval(0, 0, 60, 16, '#fff2ca')
+    oval(0, 0, 55, 12, '#704029')
+    path('M-52 14 Q0 33 52 14 M-45 26 Q0 46 45 26', '', '#236070', 4)
+    line(-19, 51, 19, 51, '#e7daba', 6)
+    if (beans)
+      for (let j = 0; j < 33; j++)
+        oval(sin(j * 60) * (j % 3 === 0 ? 25 : 46), cos(j * 30) * 8 - 5, 7, 5, j % 2 ? '#a05630' : '#d99a48', j)
+  })
+}
+function steam(c: Context, x: number, y: number, u: number, s = 1) {
+  const { path } = brush(c)
+  for (let j = 0; j < 6; j++) {
+    const r = (j / 6 + u * 0.55) % 1
+    c.save()
+    c.globalAlpha = 0.35 * sin(r * Math.PI)
+    place(
+      c,
+      x + sin(j * 5) * 38 * s,
+      y - 125 * r * s,
+      s,
+      () => path('M0 0 Q26 -23 0 -44 T0 -89', '', '#fff0d2', 5),
+      0.16 * sin(u * 4 + j),
+    )
+    c.restore()
+  }
+}
+
+function coin(c: Context, x: number, y: number, s: number, gold = false) {
+  const { oval } = brush(c)
+  oval(x, y + 4 * s, s * 23, s * 11, gold ? '#885522' : '#56544c')
+  oval(x, y, s * 23, s * 11, gold ? '#fcca62' : '#d0ccad')
+  oval(x, y, s * 17, s * 8, gold ? '#b1803e' : '#9f977e')
+  block(c, x - s * 4, y - s * 3, 8 * s, 6 * s, '#514238')
+}
+function dice(c: Context, x: number, y: number, size: number, n: number, angle: number) {
+  const { path, oval } = brush(c)
+  place(
+    c,
+    x,
+    y,
+    size,
+    () => {
+      path('M-34 -34 L34 -34 L45 -21 L45 42 L-20 42 L-34 34Z', '#ad835a', '#452526', 2)
+      block(c, -34, -34, 68, 68, '#ffedbe')
+      if (n % 2) oval(0, 0, n === 1 ? 10 : 6, n === 1 ? 10 : 6, '#bb3121')
+      for (let j = 0; j < Math.floor(n / 2); j++) {
+        for (const sign of [-1, 1]) oval(18 * sign, [18, -18, 0][j] * sign, 6, 6, n === 4 ? '#ba2d22' : dark)
+      }
+    },
+    angle,
+  )
+}
+function deed(c: Context, x: number, y: number, s: number, heading: string, stamp: number, angle = 0) {
+  place(
+    c,
+    x,
+    y,
+    s,
+    () => {
+      block(c, -102, -126, 220, 271, '#37202155')
+      block(c, -110, -135, 220, 270, '#f3d297')
+      c.strokeStyle = '#95432c'
+      c.lineWidth = 3
+      c.strokeRect(-99, -125, 198, 249)
+      label(c, heading, 0, -76, 38)
+      for (let j = 0; j < 8; j++) {
+        for (let k = 0; k < 10; k++) {
+          const dx = -78 + j * 22,
+            dy = -54 + k * 15
+          block(c, dx, dy, 10, 2, '#785039')
+          block(c, dx + 3, dy - 3, 2, 10, '#785039')
+          block(c, dx + 4, dy + 5, 6 - ((j + k) % 4), 2, '#785039')
+        }
+      }
+      if (stamp > 0) {
+        c.globalAlpha *= stamp
+        block(c, 18, 42, 69, 68, '#ad271ceb')
+        label(c, '印', 52, 96, 54, '#f8c682')
+      }
+    },
+    angle,
+  )
+}
+function lamp(c: Context, x: number, y: number, u: number) {
+  const { oval, path } = brush(c)
+  place(c, x, y, 1, () => {
+    const glow = c.createRadialGradient(0, -85, 5, 0, -85, 208)
+    glow.addColorStop(0, '#ffca5eb3')
+    glow.addColorStop(1, '#ff9b3b00')
+    oval(0, -85, 208, 208, glow)
+    path(
+      'M-18 -152 Q-10 -132 -29 -95 Q-42 -54 0 -50 Q42 -54 29 -95 Q10 -132 18 -152Z',
+      '#ffda882a',
+      '#fadc9980',
+      3,
+    )
+    oval(0, -80, 10, 23 + sin(u * 19) * 4, '#fff1aa', 0.1 * sin(u * 10))
+    path('M-16 -59 H16 L18 -35 Q71 -24 39 0 H-39 Q-71 -24 -18 -35Z', '#3b2922', '#b78040', 3)
+    oval(0, -14, 29, 6, '#9e5d31')
+  })
+}
+function gambling(c: Context, n: number, u: number, p: number) {
+  const { oval, line, path } = brush(c)
+  timber(c, true)
+  lantern(c, 142, 121, 1.26, u)
+  lantern(c, 1118, 116, 1.24, u)
+  if (n === 9) {
+    label(c, '賭 坊', 640, 143, 62, '#ffd393')
+    actor(c, 'dealer', 941, 237, 1.32, u, { left: [-128, 150], mood: 'happy' })
+    actor(c, 'young', 461, 239, 1.55, u, { right: [117, 116 + 71 * smooth((u - 0.51) / 0.41)], mood: 'happy' })
+  }
+  if (n === 10 || n === 11) {
+    const recoil = n === 11 ? smooth((u - 0.43) / 0.29) : 0
+    const wifeX = 495 - 64 * recoil
+    const sway = sin(u * 3) * 3
+    actor(c, 'daughter', wifeX - 171, 390, 0.65, u, { right: [109, 54], mood: 'sad', tilt: -0.05 * recoil })
+    actor(c, 'wife', wifeX, 209, 1.08, u, {
+      left: [-94, 199],
+      right: [105, 115 + sway],
+      pregnant: true,
+      mood: 'sad',
+      bend: -0.17 * recoil,
+    })
+    const hit = n === 11 ? sin(Math.PI * smooth(u / 0.93)) : 0
+    actor(c, 'young', 757 - 72 * hit, 179 + 101 * recoil, 1.33, u, {
+      left: [-112 - 43 * hit, 124 - 82 * hit],
+      right: [78, 145],
+      mood: n === 10 ? 'calm' : 'angry',
+      bend: -0.15 * hit,
+    })
+    if (n === 10) {
+      table(c, 594)
+      dice(c, 868, 592, 0.81, 4, 0.28)
+      lamp(c, 1131, 592, u)
+      return
+    }
+  }
+  if (n === 12) {
+    actor(c, 'dealer', 657, 204, 1.9, u, { right: [96, 147], left: [-81, 125], mood: 'happy' })
+  }
+  table(c, 438)
+  path('M192 450 H1087 L1240 598 H38Z', '#234f49', '#bd914e', 5)
+  for (let i = 0; i < 21; i++) coin(c, 808 + (i % 3) * 57, 559 - Math.floor(i / 3) * 7, 0.96, i % 2 === 0)
+  const roll = n === 9 || n === 12 ? smooth((u - 0.56) / 1.12) : 1
+  for (let i = 0; i < 3; i++) {
+    dice(
+      c,
+      452 + roll * (i * 93 + 31),
+      435 + roll * (82 + 23 * sin(i * 33)) - sin(roll * Math.PI) * 132,
+      0.82,
+      [1, 4, 6][i],
+      i + roll * 11,
+    )
+  }
+  if (n === 12) {
+    const pull = smooth((u - 1.42) / 1.09)
+    deed(c, 277 + pull * 208, 546 - pull * 97, 0.69, '田契', 1, -0.19)
+    deed(c, 407 + pull * 215, 562 - pull * 77, 0.69, '房契', 1, 0.16)
+  }
+  lamp(c, 1060, 530, u)
+  for (let i = 0; i < 8; i++) line(188 + i * 11, 494, 211 + i * 11, 526, '#f6d295', 8)
+  oval(650, 607, 378, 4, '#57262261')
+}
+function grave(c: Context, x: number, y: number, s: number, name: string, u: number) {
+  const { line, oval, path, wash } = brush(c)
+  place(c, x, y, s, () => {
+    oval(0, 4, 185, 25, '#0c182651')
+    path(
+      'M-181 0 Q-131 -24 -104 -95 Q-66 -153 9 -151 Q113 -151 139 -45 L183 0Z',
+      wash(-151, 0, '#b48a4a', '#664d35', '#393530'),
+    )
+    for (let i = 0; i < 116; i++) {
+      const x = 143 * sin(i * 38),
+        y = -134 + x * x * 0.005 + 17 * cos(i)
+      line(x, y, x - 9 + sin(i + u * 2) * 6, y - 15, i % 3 ? '#635833' : '#b7a05d', 2)
+    }
+    path('M-38 4 V-183 L-27 -201 H28 L37 -182 V4Z', wash(-200, 0, '#d9b582', '#946a41'), dark, 2)
+    for (let i = 0; i < name.length; i++) label(c, name[i], 0, -123 + i * 52, 42)
+  })
+}
+function resting(c: Context, id: Costume, u: number, mood: string, clinic = false, small = false) {
+  const { line, path, oval, wash } = brush(c)
+  const color = clinic ? '#d7e4d6' : '#8f5032'
+  block(c, 49, 438, 1170, 167, clinic ? '#6d9291' : '#563324')
+  for (const x of [69, 1201]) line(x, 294, x, 626, clinic ? '#739594' : '#522d20', 26)
+  block(c, 78, 403, 1111, 83, '#dcc18c')
+  oval(280, 401, 185, 58, '#eee2bc')
+  c.save()
+  c.beginPath()
+  c.rect(90, 110, 1079, 337)
+  c.clip()
+  place(
+    c,
+    293,
+    332,
+    small ? 1.06 : 1.36,
+    () => {
+      const [i, fabric, age] = wardrobe[id]
+      portrait(c, i, u, mood, fabric, age)
+      if (id === 'grandson' || id === 'mother') {
+        path('M-31 -29 L31 -22 L28 -11 H-31Z', '#e3e2c4')
+        oval(22, 11, 10, 7, '#b7493480')
+      }
+    },
+    -1.11,
+  )
+  c.restore()
+  const lift = mood === 'rest' ? 0 : 6 * sin(u * 3)
+  path(
+    'M365 478 Q335 ' + (235 + lift) + ' 524 263 Q682 248 834 324 Q1143 303 1172 416 L1163 478Z',
+    wash(252, 482, color, clinic ? '#9ebeb4' : '#7d4140'),
+    dark,
+    2,
+  )
+  for (let i = 0; i < 9; i++)
+    path(
+      'M' + (437 + i * 71) + ' ' + (287 + min(i * 12, 57)) + ' q-32 43 -24 116',
+      '',
+      clinic ? '#f8efd94f' : '#ebc48066',
+      4,
+    )
+  line(73, 469, 1202, 469, clinic ? '#d1d8c4' : '#794530', 23)
+  line(72, 485, 1202, 485, '#273031', 6)
+}
+
+function ruin(c: Context, n: number, u: number, p: number) {
+  const { line, oval, path } = brush(c)
+  if (n === 8) {
+    distant(c, silence + 2.1 + u * 0.49)
+    fade(c, '#0d1925', smooth(p) * 0.43)
+    return
+  }
+  if (n <= 12) return gambling(c, n, u, p)
+  if (n === 13) {
+    estate(c, 2.3)
+    fade(c, '#172427', 0.57)
+    const fly = smooth((u - 1.95) / 1.02)
+    deed(c, 459 + fly * 1260, 317, 1.58, '田契', smooth((u - 0.38) / 0.12), -0.15 + fly)
+    deed(c, 772 + fly * 1010, 353, 1.62, '房契', smooth((u - 1.17) / 0.1), 0.09 + fly * 0.8)
+    return
+  }
+  if (n === 14) {
+    timber(c, true)
+    actor(c, 'young', 933, 288, 1.49, u, { mood: 'sad', left: [-121, 128] })
+    const drop = smooth((u - 0.95) / 1.11)
+    place(
+      c,
+      576,
+      580,
+      1,
+      () => actor(c, 'father', 0, -352, 1.05, u, { mood: drop > 0.35 ? 'rest' : 'angry', right: [-7, 98] }),
+      -1.39 * drop,
+    )
+    fade(c, '#120e18', smooth((p - 0.69) / 0.31) * 0.74)
+    return
+  }
+  if (n === 15 || n === 16) {
+    rural(c)
+    cottage(c, 931, 448, 0.92, 0.57)
+    if (n === 15) {
+      actor(c, 'daughter', 798, 409, 0.57, u, { left: [-106, 41], mood: 'sad' })
+      actor(c, 'wife', 639, 240, 1.03, u, { right: [95, 191], pregnant: true })
+      actor(c, 'peasant', 394, 211, 1.12, u, { left: [-132, 129], mood: 'sad' })
+      const fall = smooth((u - 1.13) / 1.34)
+      place(
+        c,
+        247,
+        359 + fall * 194,
+        1,
+        () => {
+          c.scale(1, 1 - 0.73 * fall)
+          path(
+            'M-51 0 L-101 45 L-76 88 L-46 71 L-71 216 L65 216 L48 66 L75 87 L104 39 L42 0Z',
+            '#e4deca',
+            dark,
+            2,
+          )
+          line(-26, 1, 22, 51, '#85755c', 3)
+          line(22, 51, 24, 208, '#85755c', 3)
+        },
+        -0.18,
+      )
+    } else {
+      const sway = sin((u * tau) / (beat * 2))
+      const bend = 0.25 + 0.18 * sway
+      actor(c, 'peasant', 304, 305, 0.75, u, { hat: true, bend, left: [27, 137], right: [119, 167] })
+      place(c, 304, 305 + 174 * 0.75, 0.75, () => hoe(c, 76, -21, 1.31, 0.315), bend)
+      actor(c, 'wife', 871, 169, 1.49, u, { left: [-53, 145], right: [42, 163], mood: 'happy' })
+      infant(c, 859, 375, 1.21, u)
+      actor(c, 'daughter', 650, 385, 0.67, u, { mood: 'happy' })
+    }
+    return
+  }
+  timber(c, true)
+  actor(c, 'peasant', 765, 178, 1.1, u, { mood: 'sad', bend: -0.19 })
+  resting(c, 'mother', u, 'sad')
+  lamp(c, 1015, 517, u)
+  bowl(c, 936, 509, 1.1)
+  steam(c, 936, 493, u)
+}
+
+function rifle(c: Context, x: number, y: number, s: number, angle: number) {
+  const { line, path } = brush(c)
+  place(
+    c,
+    x,
+    y,
+    s,
+    () => {
+      line(0, -124, 0, 65, '#19232b', 10)
+      line(3, -76, 3, 59, '#814426', 12)
+      path('M-3 36 L9 32 L19 119 H-9Z', '#794023', dark, 2)
+      path('M-3 -58 Q-47 -24 -4 102', '', '#52372c', 4)
+    },
+    angle,
+  )
+}
+function battlefield(c: Context, u: number) {
+  const { line, oval, path, wash } = brush(c)
+  block(c, 0, 0, 1280, 720, wash(0, 400, '#343e4e', '#adb1a8', '#dad0b4'))
+  oval(954, 139, 69, 69, '#e0b997')
+  for (let k = 0; k < 4; k++) {
+    const x = 154 + k * 295
+    const h = 26 * sin(u * 2 + k)
+    for (let j = 0; j < 49; j++)
+      oval(x - j * 3 + sin(j) * 24 + h, 317 - j * 6, 31 + j * 1.14, 21 + j, '#3e424731')
+    for (let j = 0; j < 13; j++) oval(x + sin(j * 5) * 63, 317, 12, 20 + sin(u * 9 + j) * 15, '#dd763a9c')
+  }
+  path('M0 291 Q254 237 513 342 Q876 376 1280 260 V720 H0Z', wash(282, 705, '#d4d3c7', '#9ba9ac', '#5c717a'))
+  const rand = randomSequence(67)
+  for (let i = 0; i < 430; i++)
+    oval(rand() * 1280, 338 + rand() * 380, rand() * 47, rand() * 5, i % 2 ? '#32444952' : '#f2e6ce82')
+  for (let i = 0; i < 11; i++) {
+    const x = 57 + i * 113,
+      y = 340 + 31 * sin(i)
+    line(x, y, x - 21, y - 121, '#34393b', 7)
+    line(x - 9, y - 54, x + 32, y - 105, '#34393b', 4)
+    line(x - 15, y - 77, x - 43, y - 104, '#34393b', 4)
+    if (i % 3 === 0) line(x - 12, y + 2, x + 86, y - 53, '#674737', 14)
+  }
+}
+function bag(c: Context, x: number, y: number, s: number) {
+  place(c, x, y, s, () => {
+    const { path, line } = brush(c)
+    path('M-58 -22 L9 -53 L68 -20 L59 31 L-8 51 L-61 14Z', '#c39c60', '#674129', 2)
+    path('M-58 -22 L-6 -1 L68 -20 L59 31 L-8 51 L-61 14Z', '#9f7141')
+    line(-33, -32, 23, 2, '#59361f', 3)
+    line(23, 2, 19, 43, '#59361f', 3)
+    line(-30, 36, -30, -7, '#f9d699', 2)
+  })
+}
+function war(c: Context, n: number, u: number, p: number) {
+  const { path, oval, line, wash } = brush(c)
+  if (n === 18) {
+    timber(c)
+    block(c, 295, 40, 690, 93, '#392524')
+    label(c, '仁 和 藥 鋪', 640, 111, 61, '#eaba69')
+    for (let j = 0; j < 8; j++)
+      for (let k = 0; k < 6; k++) {
+        const x = 350 + j * 74,
+          y = 149 + k * 46
+        block(c, x, y, 70, 43, '#734632')
+        block(c, x + 18, y + 6, 34, 13, '#d3b476')
+        oval(x + 35, y + 30, 6, 4, '#281c1b')
+      }
+    const march = smooth((u - 0.62) / 1.79)
+    actor(c, 'peasant', 531 + 99 * march, 208, 1.08, u, { mood: 'sad', left: [-36, 150] })
+    bag(c, 494 + 96 * march, 394, 0.87)
+    for (const side of [-1, 1]) {
+      const x = 632 + side * (562 - 340 * march)
+      actor(c, 'guard', x, 183, 1.16, u, {
+        walk: u * 5,
+        left: side > 0 ? [-111, 116] : [-78, 173],
+        right: side < 0 ? [111, 116] : [78, 173],
+      })
+      rifle(c, x + side * 94, 367, 1.28, side * 0.26)
+    }
+    return
+  }
+  battlefield(c, u)
+  if (n === 19) {
+    for (let i = 0; i < 5; i++) {
+      const x = 147 + i * 208 + u * 41,
+        y = 233 + i * 21
+      const s = 0.68 + i * 0.065
+      actor(c, i === 2 ? 'peasant' : 'guard', x, y, s, u, {
+        coat: '#615942',
+        walk: u * 4.14 + i,
+        mood: 'sad',
+        bend: 0.13,
+      })
+      rifle(c, x - 78 * s, y + 144 * s, s, -0.23)
+    }
+    block(c, 0, 537, 1280, 178, wash(537, 680, '#404942', '#1f303a'))
+    for (let j = 0; j < 14; j++) oval(j * 100, 540 + sin(j) * 18, 84, 29, '#7d7963')
+  } else if (n === 20) {
+    for (let i = 0; i < 6; i++) {
+      const x = 116 + i * 188,
+        y = 376 + (i % 3) * 69
+      place(
+        c,
+        x,
+        y,
+        0.47 + 0.065 * i,
+        () => {
+          actor(c, 'guard', 0, 0, 1, u, { mood: 'rest' })
+        },
+        i % 2 ? 1.49 : -1.57,
+      )
+      oval(x + 4, y + 38, 161, 17, '#d9dcd5da')
+    }
+    rifle(c, 636, 544, 1.23, 1.24)
+    fade(c, '#182d3c', 0.29)
+  } else if (n === 21) {
+    actor(c, 'peasant', 530, 211, 1.94, u, { coat: '#575444', mood: 'sad', left: [-71, 102], right: [65, 105] })
+    place(
+      c,
+      520,
+      434,
+      1.04,
+      () => {
+        block(c, -133, -84, 270, 176, '#502c2580')
+        block(c, -141, -93, 270, 176, '#ead3a3')
+        c.drawImage(village, 510, 141, 780, 341, -129, -81, 247, 111)
+        label(c, '家', 0, 70, 38)
+      },
+      0.08 * sin(u * 2),
+    )
+    fade(c, '#152637', 0.16)
+  } else {
+    const pass = smooth((u - 0.48) / 1.2)
+    actor(c, 'army', 808, 206, 1.1, u, { left: [-139, 124], mood: 'happy' })
+    actor(c, 'peasant', 519 - 206 * smooth((p - 0.54) / 0.45), 231, 1.08, u, {
+      coat: '#726044',
+      walk: max(0, u - 2.4) * 5,
+      right: [124, 105],
+    })
+    place(
+      c,
+      771 - 137 * pass - 205 * smooth((p - 0.54) / 0.45),
+      345,
+      0.78,
+      () => {
+        block(c, -87, -43, 174, 86, '#e5cd9b')
+        label(c, '路條', 0, 13, 36)
+        block(c, 54, 14, 22, 22, '#ba3929')
+      },
+      -0.09,
+    )
+    for (let j = 0; j < 2; j++) actor(c, 'guard', 125 + j * 110, 295, 0.44, u, { walk: u * 5, mood: 'sad' })
+  }
+  flakes(c, u, '#f1f2e496', n === 22 ? 98 : 369)
+}
+
+function hoe(c: Context, x: number, y: number, s: number, angle: number) {
+  const { line, path } = brush(c)
+  place(
+    c,
+    x,
+    y,
+    s,
+    () => {
+      line(-85, 0, 154, 0, '#62391e', 11)
+      line(-85, -3, 154, -3, '#bb7840', 3)
+      path('M128 -6 H158 L135 51 H112Z', '#2a3a3c', dark, 2)
+    },
+    angle,
+  )
+}
+function homecoming(c: Context, n: number, u: number, p: number) {
+  const { oval, line, path, wash } = brush(c)
+  if (n === 25) {
+    timber(c, true)
+    actor(c, 'wife', 845, 235, 1.28, u, { mood: 'happy' })
+    actor(c, 'peasant', 431, 214, 1.38, u, { mood: 'happy', right: [97, 160] })
+    actor(c, 'daughter', 645, 336, 0.91, u, { mood: 'happy' })
+    actor(c, 'boy', 251, 372, 0.62, u, { mood: 'happy' })
+    table(c, 464)
+    for (const x of [256, 436, 641, 848]) bowl(c, x, 494, 0.74)
+    bowl(c, 565, 535, 1.32, true)
+    steam(c, 560, 528, u)
+    lamp(c, 1012, 527, u)
+    return
+  }
+  rural(c)
+  if (n === 23) {
+    cottage(c, 1003, 390, 0.63)
+    grave(c, 826, 532, 1.26, '母亲', u)
+    actor(c, 'peasant', 372 + 68 * smooth(p), 238, 1.09, u, { mood: 'sad', bend: 0.34 * smooth(p) })
+    fade(c, '#143343', 0.32)
+    flakes(c, u, '#cf9948', 35)
+  }
+  if (n === 24) {
+    cottage(c, 646, 470, 1.37, 0.83)
+    actor(c, 'peasant', 275, 201, 1.19, u, { mood: 'sad', right: [142, 112], bend: 0.32 })
+    actor(c, 'daughter', 582, 309, 0.83, u, { left: [-49, 7], right: [14, 47], mood: 'sad', fever: true })
+    actor(c, 'wife', 897, 226, 1.07, u, { mood: 'sad', left: [-115, 178] })
+    actor(c, 'boy', 790 + 162 * smooth(p), 414, 0.53, u, { mood: 'sad', left: [-47, 30] })
+  }
+  if (n === 26 || n === 51) {
+    block(c, 131, 53, 1032, 103, n === 26 ? '#8e2f22' : '#963325')
+    label(c, n === 26 ? '土 地 改 革' : '分 田 到 户', 646, 128, 61, '#ffdda0')
+    for (const x of [130, 259, 1044, 1166])
+      actor(c, x % 2 ? 'wife' : 'peasant', x, 285, 0.72, u, { hat: x % 2 === 0 })
+    actor(c, n === 26 ? 'peasant' : 'old', 459, 216, 1.13, u, { right: [141, 125] })
+    actor(c, 'army', 837, 209, 1.12, u, { left: [-142, 122], coat: '#435665' })
+    table(c, 471)
+    deed(c, 681 - 101 * smooth(p), 380, 0.74, n === 26 ? '土地证' : '承包证', smooth((p - 0.3) * 6), -0.08)
+    for (let i = 0; i < 4; i++) deed(c, 856 + i * 3, 503 - i * 3, 0.55, '田地', 1, 0.22)
+  }
+  if (n === 27) {
+    actor(c, 'dealer', 822, 246, 1.01, u, { mood: 'sad', bend: -0.2 })
+    line(740, 370, 905, 383, '#aa8348', 10)
+    line(752, 400, 895, 337, '#bc9d5e', 9)
+    const hit = smooth((p - 0.5) * 10)
+    actor(c, 'army', 259, 209, 1.16, u, { right: [132, 59] })
+    rifle(c, 414 - 14 * hit, 281, 1.45, 1.57)
+    fade(c, '#182333', 0.48)
+    fade(c, '#fff0b6', max(0, 1 - Math.abs(p - 0.51) * 22))
+    if (p > 0.52) {
+      fade(c, '#14202a', smooth((p - 0.52) * 12))
+      for (let i = 0; i < 13; i++) {
+        const x = 668 + sin(i * 111) * 380 + (p - 0.52) * 261,
+          y = 405 - 490 * (p - 0.52) + cos(i) * 139
+        const dy = sin(u * 11 + i) * 20
+        path(
+          'M' +
+            (x - 31) +
+            ' ' +
+            (y + dy) +
+            ' Q' +
+            (x - 8) +
+            ' ' +
+            (y - 5) +
+            ' ' +
+            x +
+            ' ' +
+            y +
+            ' q14 -13 32 ' +
+            dy,
+          '',
+          '#adaca0',
+          3,
+        )
+      }
+    }
+  }
+  if (n === 28 || n === 29) {
+    cottage(c, 921, 423, 0.88)
+    actor(c, 'peasant', 452, 198, 1.64, u, {
+      mood: 'sad',
+      right: n === 28 ? [65, 126] : [97, 107],
+      left: n === 28 ? [-55, 122] : [-13, 161],
+      bend: n === 29 ? 0.22 * smooth(p) : 0,
+    })
+    if (n === 28) deed(c, 461, 405, 0.79, '贫农', 1, 0.08)
+    else {
+      place(c, 452, 198 + 174 * 1.64, 1.64, () => hoe(c, 42, -40, 1.31, -0.46), 0.22 * smooth(p))
+      flakes(c, u, '#efb254', 52)
+    }
+  }
+  if (n === 30 || n === 31) {
+    cottage(c, 914, 419, 0.92)
+    if (n === 31) {
+      block(c, 636, 211, 536, 73, '#9c3825')
+      label(c, '人 民 公 社', 898, 264, 47, '#fbe0a0')
+    }
+    const swing = sin((u * tau) / (2 * beat))
+    const woman = n === 31
+    const x = woman ? 466 : 418
+    const bend = woman ? 0.28 + 0.49 * smooth(p) : 0.28 + 0.17 * swing
+    actor(c, woman ? 'wife' : 'peasant', x, 215, 1.08, u, {
+      hat: !woman,
+      mood: woman ? 'sad' : 'calm',
+      bend,
+      left: [27, 137],
+      right: [119, 167],
+    })
+    place(c, x, 215 + 174 * 1.08, 1.08, () => hoe(c, 76, -21, 1.08, 0.315), bend)
+    if (woman) actor(c, 'middle', 728, 304, 0.83, u, { mood: 'sad', left: [-132, 113] })
+    else {
+      actor(c, 'wife', 838, 265, 0.86, u, { mood: 'happy' })
+      actor(c, 'boy', 1025, 375, 0.61, u, { walk: u * 5, mood: 'happy' })
+    }
+    for (let j = 0; j < 65; j++) {
+      const x = 110 + j * 18,
+        y = 581 + sin(j) * 19
+      line(x, y, x - 9 + 5 * sin(u * 4 + j), y - 39, '#54602a', 5)
+      oval(x - 6, y - 35, 6, 14, '#d99d42', -0.39)
+    }
+  }
+}
+
+function ward(c: Context, u: number) {
+  const { line, oval, wash } = brush(c)
+  block(c, 0, 0, 1280, 720, wash(0, 720, '#b3ccc4', '#d3d9bb', '#5c807d'))
+  block(c, 0, 328, 1280, 392, '#477372')
+  line(0, 320, 1280, 320, '#315c5d', 7)
+  for (const x of [66, 861]) {
+    block(c, x, 38, 356, 275, '#456261')
+    block(c, x + 12, 51, 332, 250, wash(47, 301, '#cee7d5', '#f8e7b8'))
+    for (let i = 1; i < 4; i++) line(x + i * 89, 46, x + i * 89, 309, '#779385', 8)
+    line(x, 134, x + 355, 134, '#668582', 9)
+  }
+  line(606, 112, 679, 112, '#b83629', 23)
+  line(642, 76, 642, 148, '#b83629', 23)
+  block(c, 0, 524, 1280, 196, wash(524, 720, '#507070', '#28414a'))
+  for (let i = 0; i < 45; i++) oval((i * 683 + u * 12) % 1280, 242 + sin(i) * 201, 1.6, 1.6, '#fff8ca91')
+}
+function bottle(c: Context, x: number, y: number, s: number, amount: number) {
+  const { path, line } = brush(c)
+  place(c, x, y, s, () => {
+    const shape = 'M-16 -86 H16 V-68 Q49 -60 49 -36 V74 Q49 85 36 85 H-36 Q-49 85 -49 74 V-36 Q-49 -60 -16 -68Z'
+    path(shape, '#f5ffe44f', '#305154', 3)
+    c.save()
+    c.clip(new Path2D(shape))
+    block(c, -50, 84 - amount * 143, 100, 146, '#8b2824')
+    for (let i = 0; i < 8; i++) line(-49, 65 - i * 16, -29, 65 - i * 16, '#f1edce', 2)
+    line(35, -30, 35, 63, '#fffbe77d', 6)
+    c.restore()
+    block(c, -24, -94, 48, 16, '#253f44')
+    block(c, -14, -33, 39, 44, '#fff4cf')
+    line(-6, -12, 17, -12, '#ba3b2b', 7)
+    line(5, -23, 5, 0, '#ba3b2b', 7)
+  })
+}
+function hospital(c: Context, n: number, u: number, p: number) {
+  const { path, oval, line } = brush(c)
+  ward(c, u)
+  if (n === 32 || n === 42) {
+    actor(c, 'doctor', 730, 198, 1.3, u, { bend: -0.19, mood: 'sad' })
+    actor(c, n === 42 ? 'worker' : 'middle', 1086, 221, 1.1, u, { coat: '#475c69', mood: 'sad' })
+    const loss = n === 42
+    resting(c, loss ? 'daughter' : 'patient', u, loss && p > 0.35 ? 'rest' : 'sad', true)
+    line(135, 50, 135, 480, '#37585a', 8)
+    line(138, 55, 260, 55, '#37585a', 8)
+    line(220, 55, 220, 94, '#456163', 3)
+    bottle(c, 220, 163, 0.87, loss ? 0.72 * (1 - p) : 0.1)
+    path('M220 237 Q149 398 431 436', '', '#aa5235', 3)
+    if (loss) fade(c, '#173542', 0.64 * smooth(p))
+    else label(c, '急救室', 524, 206, 35, '#783d31')
+  }
+  if (n === 33) {
+    for (let j = 0; j < 3; j++) {
+      const x = 133 + j * 136
+      actor(c, 'boy', x, 282, 0.84, u, { coat: ['#4f656b', '#9a6844', '#52675a'][j] })
+      path('M' + (x - 28) + ' 322 l28 38 28 -38 -24 13 -4 36 -6 -35Z', '#ab2820')
+    }
+    actor(c, 'boy', 654, 262, 1.11, u, { right: [93, 155], mood: 'happy' })
+    actor(c, 'doctor', 946, 193, 1.33, u, { left: [-115, 112] })
+    table(c, 461)
+    block(c, 568, 445, 550, 130, '#d5e0c6')
+    label(c, '配血相合', 827, 533, 65, '#924027')
+    bottle(c, 314, 468, 1.22, 0.47)
+  }
+  if (n === 34) {
+    actor(c, 'boy', 306, 211, 1.82, u, { mood: p > 0.54 ? 'rest' : 'sad', right: [146, 117] })
+    actor(c, 'doctor', 1027, 201, 1.51, u, { mood: 'calm', left: [-137, 163] })
+    table(c, 447)
+    path('M559 426 C630 602 569 174 750 262', '', '#f4dbb1', 10)
+    path('M559 426 C630 602 569 174 750 262', '', '#992c24', 5)
+    bottle(c, 750, 405, 1.65, 0.13 + 0.86 * smooth(p))
+    fade(c, '#123547', 0.27 * smooth(p))
+  }
+  if (n === 35) {
+    resting(c, 'boy', u, 'rest', true, true)
+    block(c, 451, 520, 308, 51, '#553427')
+    block(c, 455, 514, 300, 46, '#b18554')
+    path('M451 519 L737 489 L629 553 L452 563Z', '#a92a1f')
+    for (const x of [824, 918]) {
+      oval(x, 554, 61, 23, '#1a2e34')
+      line(x - 41, 569, x + 38, 569, '#eee1c4', 7)
+      line(x - 3, 537, x + 21, 548, '#b7b190', 5)
+    }
+    fade(c, '#0d2535', 0.68 * smooth(p))
+  }
+  if (n === 41) {
+    actor(c, 'daughter', 459, 236, 1.59, u, { mood: 'happy', left: [-33, 150], right: [79, 121] })
+    actor(c, 'worker', 835, 193, 1.51, u, { mood: 'happy', left: [-124, 119], bend: -0.16 })
+    infant(c, 560, 405, 1.51, u)
+    flakes(c, u, '#fff0cdad', 42)
+  }
+}
+function kin(c: Context, n: number, u: number, p: number) {
+  const { line, path, oval, wash } = brush(c)
+  if (n === 36) {
+    rural(c)
+    cottage(c, 1007, 350, 0.44)
+    grave(c, 312, 524, 1.18, '有庆', u)
+    actor(c, 'middle', 675, 243, 1.01, u, { bend: -0.37, mood: 'sad', left: [-84, 139] })
+    hoe(c, 584, 404, 1.14, 1.42)
+    fade(c, '#11233a', 0.33 + p * 0.26)
+    flakes(c, u, '#deaa65', 34)
+  }
+  if (n === 37) {
+    rural(c)
+    const open = smooth((p - 0.67) / 0.3)
+    cottage(c, 863, 483, 1.28, open)
+    fade(c, '#07192f', 0.33 + 0.53 * smooth(p))
+    const glow = c.createRadialGradient(860, 407, 5, 860, 407, 244)
+    glow.addColorStop(0, '#ffce6c')
+    glow.addColorStop(1, '#e5832800')
+    c.globalAlpha = open
+    oval(860, 407, 244, 244, glow)
+    path('M788 482 H940 L1120 713 H590Z', '#ffd07352')
+    c.globalAlpha = 1
+    const progress = min(1, p / 0.77)
+    actor(c, 'middle', 232 + 486 * progress, 256 - 73 * progress, 1.03 - progress * 0.12, u, {
+      walk: progress * 28,
+      right: [93, 196 - open * 73],
+      mood: 'sad',
+    })
+  }
+  if (n === 38 || n === 43 || n === 47) {
+    timber(c, true)
+    const gone = n === 43
+    actor(c, gone ? 'middle' : n === 47 ? 'old' : 'middle', 751, 191, 1.25, u, {
+      mood: 'sad',
+      bend: -0.23,
+      left: [-123, 133],
+    })
+    resting(c, n === 47 ? 'grandson' : 'wife', u, gone ? 'rest' : 'sad', false, n === 47)
+    lamp(c, 1040, 530, u)
+    bowl(c, 877, 550, 1.04)
+    if (n === 47) {
+      bowl(c, 678, 550, 0.75)
+      bowl(c, 525, 549, 0.81)
+    }
+    if (gone) fade(c, '#111927', 0.82 * smooth(p))
+    else flakes(c, u, '#f1c16b44', 35)
+  }
+  if (n === 39) {
+    rural(c)
+    cottage(c, 974, 426, 0.93)
+    const grow = smooth(p)
+    const size = 0.69 + 0.54 * grow
+    actor(c, 'daughter', 573, 598 - 365 * size, size, u, { mood: 'happy', left: [-65, 146], right: [62, 138] })
+    actor(c, 'middle', 271, 245, 0.98, u, { mood: 'happy' })
+    path('M1280 24 Q1164 95 1030 91 T714 167 M1030 91 L952 27 M1178 70 L1109 164', '', '#4d3726', 9)
+    for (let j = 0; j < 42; j++) {
+      const x = 735 + j * 13,
+        y = 132 - 1.8 * j + sin(j * 51) * 46
+      line(x + 34, 128 - j * 1.8, x, y, '#4d3726', 2)
+      for (let k = 0; k < 5; k++)
+        oval(x + cos(k * 1.26) * 10, y + sin(k * 1.26) * 10, 9, 7, '#edbd9c', k * 1.26)
+      oval(x, y, 4, 4, '#feeba4')
+    }
+    flakes(c, u, '#ffceab', 152)
+  }
+  if (n === 40) {
+    timber(c)
+    fade(c, '#a22014', 0.37)
+    lantern(c, 164, 138, 1.42, u)
+    lantern(c, 1119, 138, 1.42, u)
+    block(c, 553, 38, 174, 156, '#ad201b')
+    label(c, '囍', 640, 164, 124, '#ffcb70')
+    const bow = 0.19 * sin(Math.PI * p)
+    actor(c, 'daughter', 428, 229, 1.35, u, { wedding: true, mood: 'happy', right: [114, 148], bend: bow })
+    actor(c, 'worker', 840, 192, 1.45, u, { wedding: true, mood: 'happy', left: [-116, 159], bend: -bow })
+    path('M559 422 Q645 508 699 417', '', '#f23a22', 22)
+    for (let i = 0; i < 9; i++)
+      oval(638 + 26 * cos(i * 0.7), 440 + 26 * sin(i * 0.7), 28, 17, i % 2 ? '#f64721' : '#be261b', i)
+    flakes(c, u, '#ffda7eca', 75)
+  }
+}
+function building(c: Context, n: number, u: number, p: number) {
+  const { line, oval, path, wash } = brush(c)
+  block(c, 0, 0, 1280, 720, wash(0, 660, '#5b868b', '#e6b47d', '#654436'))
+  for (let i = 0; i < 4; i++) {
+    const x = i * 380 - 78,
+      y = 95 + 126 * sin(i) ** 2
+    block(c, x, y, 333, 513, '#885143')
+    for (let j = 0; j < 30; j++) {
+      line(x, y + 14 * j, x + 331, y + 14 * j, '#cf835a', 2)
+      for (let k = 0; k < 7; k++)
+        line(x + 44 * k + (j % 2) * 21, y + 14 * j, x + 44 * k + (j % 2) * 21, y + 14 * j + 14, '#b07c5e', 2)
+    }
+    for (let j = 0; j < 2; j++)
+      for (let k = 0; k < 3; k++) block(c, x + 42 + j * 141, y + 38 + k * 145, 104, 94, '#2a393c')
+  }
+  for (let x = 14; x < 1340; x += 211) {
+    line(x, 0, x, 602, '#514131', 14)
+    line(x, 532, x + 211, 94, '#705336', 9)
+    for (const y of [107, 273, 466]) line(x - 12, y, x + 221, y, '#ad824b', 11)
+  }
+  block(c, 0, 512, 1280, 208, wash(512, 720, '#947662', '#423334'))
+  function slab(x: number, y: number, s: number, a: number) {
+    place(
+      c,
+      x,
+      y,
+      s,
+      () => {
+        path('M-350 -45 H348 L375 -64 V15 L348 40 H-350Z', '#646762', '#333b3c', 3)
+        path('M-350 -45 L-312 -65 H375 L348 -44Z', '#d2c7a5')
+        block(c, -346, -40, 690, 76, '#a19c89')
+        for (let j = 0; j < 71; j++) oval(sin(j * 41) * 331, cos(j * 68) * 29, 4, 2, '#64635796')
+      },
+      a,
+    )
+  }
+  if (n === 44) {
+    const x = 410 + 98 * u
+    slab(x - 93, 239 - 4 * Math.abs(sin(u * 4.15)), 0.85, 0.11)
+    actor(c, 'worker', x, 229, 1.03, u, { walk: u * 4.15, left: [-135, 29], right: [129, 28], bend: 0.1 })
+  } else {
+    const fall = smooth((p - 0.29) / 0.26)
+    slab(611, 498, 1.44, 0)
+    actor(c, 'worker', 636, 226, 0.93, u, { mood: 'sad', left: [-98, -21], right: [103, -14] })
+    slab(721 - 79 * fall, 42 + 334 * fall, 1.41, -0.09 + 0.09 * fall)
+    fade(c, '#231d20', smooth((p - 0.36) / 0.14))
+    if (p > 0.45) {
+      c.globalAlpha = smooth((p - 0.45) / 0.11)
+      const floor = wash(388, 630, '#231d20', '#614734')
+      block(c, 0, 388, 1280, 369, floor)
+      path('M471 503 Q523 474 598 510 Q674 531 801 483 L832 518 Q709 621 456 532Z', '#bbae8f')
+      line(495, 507, 492, 535, '#744534', 8)
+      flakes(c, u, '#daa66388', 148)
+      c.globalAlpha = 1
+    }
+  }
+}
+
+function grandson(c: Context, n: number, u: number, p: number) {
+  const { line, path, oval, wash } = brush(c)
+  if (n === 50) {
+    rural(c)
+    for (let i = 0; i < 4; i++) grave(c, 172 + i * 210, 394, 0.65, names[i + 1], u)
+    grave(c, 830, 541, 1.13, '苦根', u)
+    actor(c, 'old', 380, 271, 0.93, u, { mood: 'sad', bend: 0.54 * smooth(p) })
+    hoe(c, 486, 441, 0.91, 1.4)
+    fade(c, '#162942', 0.41)
+    flakes(c, u, '#f2d29759', 296, true)
+    return
+  }
+  if (n === 46) {
+    rural(c)
+    cottage(c, 649, 493, 1.35, 1)
+    actor(c, 'old', 571, 223, 1.07, u, { right: [98, 184], bend: 0.1 })
+    actor(c, 'grandson', 740, 393, 0.62, u, { left: [-102, 49], mood: 'happy' })
+    fade(c, '#653525', 0.14)
+    flakes(c, u, '#f4d984', 49)
+    return
+  }
+  timber(c, true)
+  if (n === 48) {
+    actor(c, 'old', 400, 180, 1.59, u, { right: [136, 101], left: [54, 175], mood: 'sad' })
+    const pour = smooth((u - 0.3) / 0.84) - smooth((u - 2.48) / 0.7)
+    place(
+      c,
+      657,
+      302,
+      0.93,
+      () => {
+        path('M-53 -53 H53 L51 -21 C131 69 -126 99 -51 -21Z', '#6f3623', '#372023', 4)
+        oval(0, -52, 56, 15, '#c78345')
+        oval(0, -52, 45, 11, '#39241d')
+        path('M-62 0 Q0 29 62 0', '', '#db8c51', 6)
+      },
+      pour * 2.56,
+    )
+    table(c, 471)
+    oval(741, 575, 250, 73, '#301f1b')
+    for (let j = 0; j < 22; j++)
+      oval(742 + cos(j * 13) * 142, 563, 13, 37 + 20 * sin(j + u * 19), '#f37829', sin(j) * 0.34)
+    path(
+      'M536 428 Q562 573 737 568 Q915 573 938 428Z',
+      wash(419, 572, '#425351', '#172831', '#a4421c'),
+      dark,
+      4,
+    )
+    oval(737, 428, 205, 53, '#182d34')
+    oval(737, 428, 183, 44, '#be7839')
+    for (let i = 0; i < 62; i++) {
+      const x = 739 + sin(i * 33) * 154,
+        y = 428 + cos(i * 17) * 22
+      if (i / 74 < p) oval(x, y, 10, 6, i % 2 ? '#8e3821' : '#edaa50', i)
+      if (pour > 0.74) {
+        const r = (u * 2.3 + i * 0.218) % 1
+        if (i < 13) oval(689 + 39 * r + 12 * sin(i), 337 + 91 * r * r, 10, 6, '#da9341', u * 5 + i)
+      }
+    }
+    steam(c, 744, 402, u, 1.45)
+  } else {
+    const drop = smooth((p - 0.5) / 0.32)
+    const scoop = (1 + sin(u * 8)) * 0.5 * (1 - drop)
+    const lift = -64 * scoop
+    actor(c, 'grandson', 602, 214 + 67 * drop, 1.91, u, {
+      fever: true,
+      mood: drop > 0.19 ? 'rest' : 'sad',
+      left: [-48, 101 + lift / 1.91 + 26 * drop],
+      right: [69, 69 - 29 * scoop + 47 * drop],
+    })
+    table(c, 464)
+    bowl(c, 611, 379 + lift + 118 * drop, 1.72, drop < 0.5)
+    const spoonX = 665 - 55 * scoop,
+      spoonY = 371 - 109 * scoop + 119 * drop
+    line(spoonX, spoonY, 756, 335 - 44 * scoop + 164 * drop, '#c69256', 11)
+    oval(spoonX, spoonY, 20, 10, '#d09b61')
+    if (scoop > 0.17) oval(spoonX, spoonY - 6, 9, 5, '#78321e')
+    if (drop > 0.13)
+      for (let j = 0; j < 16; j++)
+        oval(602 + cos(j) * 238 * drop, 520 + sin(j * 10) * 33 * drop, 10, 6, '#78321e', j)
+    lamp(c, 982, 487, u)
+    fade(c, '#13202c', smooth((p - 0.59) / 0.4) * 0.89)
+  }
+}
+
+function evening(c: Context, n: number, u: number, p: number) {
+  const { path, line, oval, wash } = brush(c)
+  if (n === 52) {
+    rural(c, true)
+    cottage(c, 313, 441, 0.91, 0, true)
+    cottage(c, 1037, 404, 0.72, 0.2, true)
+    actor(c, 'old', 668, 188, 1.42, u, { left: [-52, 130], right: [25, 133] })
+    flakes(c, u, '#f5d4819a', 62)
+    return
+  }
+  if (n === 53) {
+    rural(c, true)
+    actor(c, 'butcher', 430, 214, 1.09, u, { left: [-128, 135], coat: '#704632' })
+    actor(c, 'old', 187, 209, 1.12, u, { right: [108, 133] })
+    for (let i = 0; i < 5; i++) coin(c, 294 + 27 * smooth(p), 360 - i * 7, 0.75)
+    // 牛市上交接缰绳。
+    place(c, 884, 555, 1.26, () => buffalo(c, u * 0.18, 10 + u), 0)
+    path('M321 359 Q550 521 1120 325', '', '#432720', 4)
+    return
+  }
+  if (n === 54) {
+    c.drawImage(hills, -155, 0)
+    const sit = smooth((p - 0.32) / 0.41)
+    const walk = 1 - sit
+    path('M0 469 Q329 379 1280 488 V725 H0Z', wash(418, 720, '#8b863d', '#324636', '#172d31'))
+    const ox = 675 + 90 * smooth(p / 0.7)
+    place(c, ox, 532, 1.01, () => buffalo(c, min(u, 2.34) / (2 * beat), 11 + u))
+    const man = 262 + 66 * smooth(p / 0.7)
+    const head = 147 + 106 * sit + walk * 4 * sin(u * 8)
+    path(
+      'M' + (man + 136) + ' ' + (head + 154) + ' Q603 ' + (539 + 78 * sit) + ' ' + (ox + 186) + ' 354',
+      '',
+      '#5f3924',
+      4,
+    )
+    place(
+      c,
+      man,
+      head,
+      1.11,
+      () => {
+        for (const side of [-1, 1]) {
+          const kx = (94 + side * 20) * sit + (side * 32 + 14) * walk
+          const ky = 261 * walk + (153 + side * 18) * sit
+          const footX = side * (31 + 19 * sin(4.14 * u)) * walk + (124 + side * 25) * sit
+          const footY = walk * (351 - 21 * max(0, side * cos(u * 4.14))) + 253 * sit
+          line(31 * side, 161, kx, ky, '#233e4c', 48)
+          line(kx, ky, footX, footY, '#223841', 38)
+          oval(footX + 8, footY + 5, 28, 10, '#875132')
+        }
+        portrait(c, 0, u, 'happy', '#345465', 2)
+        line(-54, 78, -82, 141, '#345465', 34)
+        line(-82, 141, -51, 203, '#29404a', 28)
+        oval(-48, 210, 14, 16, '#aa6840')
+        line(49, 83, 91, 131, '#345465', 37)
+        line(91, 131, 134, 153, '#a7643c', 22)
+        oval(134, 153, 15, 13, '#ce8853')
+      },
+      -0.09 * sit,
+    )
+    foreground(c, u, true)
+    return
+  }
+  if (n === 55) {
+    opening(c, cut + 0.21 + p * 5.52)
+    return
+  }
+  if (n === 56) {
+    distant(c, silence + 2.29 + u * 0.48)
+    // 近处田埂上回望的两个背影。
+    for (const x of [113, 1171]) {
+      oval(x, 684, 177, 258, '#162d36')
+      oval(x, 382, 84, 101, '#15232a')
+      path('M' + (x - 177) + ' 365 l166 -117 186 117Z', '#4e422a')
+      line(x - 158, 364, x + 159, 364, '#887040', 6)
+    }
+    return
+  }
+  if (n === 57) {
+    const dusk = smooth((p - 0.49) / 0.51)
+    c.drawImage(hills, -178, 0)
+    team(c, u + 21, 391 + 387 * p, 524, 0.89)
+    fade(c, p < 0.5 ? '#f9b34f' : '#082d49', p < 0.5 ? 0.48 * (1 - 2 * p) : 0.78 * dusk)
+    c.globalAlpha = dusk
+    for (let j = 0; j < 43; j++) oval((j * 357) % 1280, 17 + sin(j * 4.7) ** 2 * 145, 1.6, 1.6, '#ffe4a9')
+    for (const x of [128, 212, 254, 1064, 1101, 1183]) block(c, x, 334, 9, 11, '#ffb95d')
+    c.globalAlpha = 1
+    foreground(c, u, false)
+    return
+  }
+  // 书封升起，随后回到田野。
+  if (n === 58) {
+    c.drawImage(hills, -97, 0)
+    fade(c, '#1f2b30', 0.65)
+    const rise = smooth(p * 2.2)
+    place(
+      c,
+      640,
+      320 + 93 * (1 - rise),
+      0.87 + 0.13 * rise,
+      () => {
+        block(c, -187, -241, 399, 519, '#0f202698')
+        block(c, -198, -257, 398, 515, '#873524')
+        block(c, -182, -266, 394, 515, '#f4db9e')
+        block(c, -177, -272, 392, 511, '#efcf90')
+        block(c, -201, -257, 396, 514, '#bd4928')
+        block(c, -201, -257, 27, 514, '#793027')
+        c.strokeStyle = '#f8cb80'
+        c.lineWidth = 2
+        c.strokeRect(-157, -240, 335, 477)
+        oval(6, -80, 113, 112, '#f5d899')
+        label(c, '活着', 6, -47, 97, '#57271e')
+        label(c, '余 华', 8, 104, 44, '#ffe9b7')
+        path('M-156 207 Q-68 112 4 187 Q82 128 177 199 V236 H-156Z', '#793428')
+      },
+      -0.08 * (1 - rise),
+    )
+    return
+  }
+  c.drawImage(hills, -168 - (n === 60 ? 26 : 0) - u * 4, 0)
+  const walkTime = tau * 4 + (n === 60 ? score[59].frame / 30 - score[58].frame / 30 : 0) + u
+  const center = n === 59 ? 440 + 57 * u : 631 + 31 * u
+  team(c, walkTime, center, n === 59 ? 523 : 490, n === 59 ? 0.91 : 0.56 - 0.19 * smooth(p))
+  for (let i = 0; i < 290; i++) {
+    const x = 813 + sin(i * 23) * 175,
+      y = 355 + ((i * 31) % 238)
+    line(x, y, x + 22 + 13 * sin(u * 3 + i), y, '#ffcc7475', 1.3)
+  }
+  foreground(c, u, false)
+  if (n === 60) fade(c, '#0b1e24', smooth((p - 0.71) / 0.29))
+}
+
+function sequence(c: Context, t: number) {
+  const frameNumber = Math.round(t * 30)
+  const index = score.findLastIndex((item) => item.frame <= frameNumber)
+  const n = index + 1
+  const u = max(0, t - score[index].frame / 30)
+  const length = ((score[n]?.frame ?? duration * 30) - score[index].frame) / 30
+  const p = min(1, u / length)
+  // 运镜以画面中部为锚点。小幅推进，换场时保留字幕安全区。
+  const zoom = 1 + 0.063 * (n % 3 === 0 ? 1 - p : p)
+  c.translate(640, 343)
+  c.scale(zoom, zoom)
+  c.translate(-640, -343)
+  if (n <= 17) ruin(c, n, u, p)
+  else if (n <= 22) war(c, n, u, p)
+  else if (n <= 31 || n === 51) homecoming(c, n, u, p)
+  else if (n <= 35 || n === 41 || n === 42) hospital(c, n, u, p)
+  else if (n <= 43 || n === 47) kin(c, n, u, p)
+  else if (n <= 45) building(c, n, u, p)
+  else if (n <= 50) grandson(c, n, u, p)
+  else evening(c, n, u, p)
+  if ([8, 14, 17, 22, 25, 31, 35, 38, 43, 45, 49, 50, 58].includes(n))
+    fade(c, '#0f1f2a', smooth((p - 0.88) / 0.12) * 0.75)
 }
