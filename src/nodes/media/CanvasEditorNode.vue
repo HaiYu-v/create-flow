@@ -29,6 +29,8 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
+let diskPollTimer: ReturnType<typeof setInterval> | null = null
+let isForceWriting = false
 const syncDirPath = ref('')
 
 const previewUrl = computed(() => {
@@ -55,8 +57,8 @@ async function copyPreviewUrl() {
 }
 
 function scheduleSyncBoardToFile(forceWrite = true) {
-  if (!forceWrite && !projects.active?.name) return
   if (fileSyncTimer) clearTimeout(fileSyncTimer)
+  if (forceWrite) isForceWriting = true
   fileSyncTimer = setTimeout(() => {
     fileSyncTimer = null
     void syncCanvasEditorFile(settings.normalizedUrl, {
@@ -77,7 +79,40 @@ function scheduleSyncBoardToFile(forceWrite = true) {
       .catch(() => {
         /* ignore background sync errors */
       })
+      .finally(() => {
+        if (forceWrite) isForceWriting = false
+      })
   }, 260)
+}
+
+/** 兜底从后端读取磁盘最新 timeline.json（与浏览器预览页同源，防止后端重启或 Windows fs.watch 漏事件导致编辑台不同步） */
+async function pullTimelineFromDisk() {
+  if (isForceWriting || fileSyncTimer) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  try {
+    const api = cleanBaseUrl(settings.normalizedUrl)
+    const resp = await fetch(
+      `${api}/api/canvas-editor/timeline/${encodeURIComponent(props.id)}?_=${Date.now()}`,
+      { cache: 'no-store' },
+    )
+    if (!resp.ok) return
+    const data = (await resp.json()) as {
+      ok?: boolean
+      dirPath?: string
+      board?: Board
+    }
+    if (!data.ok || !data.board) return
+    if (data.dirPath && data.dirPath !== syncDirPath.value) {
+      syncDirPath.value = data.dirPath
+    }
+    const normalized = normalizeBoardPayload(data.board)
+    const nextRaw = JSON.stringify(normalized)
+    if (nextRaw !== JSON.stringify(board.value)) {
+      graph.updateWidget(props.id, 'timelineJson', nextRaw)
+    }
+  } catch {
+    /* ignore background poll errors */
+  }
 }
 const workspace = ref<HTMLElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -103,7 +138,7 @@ const playing = ref(false)
 const zoom = ref(46)
 const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clips.map(end))))
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
-const dimensions = computed(()=>sizes[board.value.aspect])
+const dimensions = computed(()=>sizes[board.value.aspect] ?? sizes['16:9'])
 async function clearBoard() {
   if (document.fullscreenElement) {
     await document.exitFullscreen().catch(() => {})
@@ -418,12 +453,30 @@ function save() {
   pushBoardToUpstreamStoryboard()
   scheduleSyncBoardToFile(true)
 }
+function normalizeBoardPayload(raw: unknown): Board {
+  const parsed = (typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : emptyBoard()) : raw) as Partial<Board>
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tracks)) {
+    throw new Error('invalid board')
+  }
+  const aspect = parsed.aspect && sizes[parsed.aspect] ? parsed.aspect : '16:9'
+  const tracks = parsed.tracks
+    .filter((t): t is Lane => Boolean(t && typeof t === 'object' && lanes[t.kind]))
+    .map((t) => ({
+      ...t,
+      clips: Array.isArray(t.clips) ? t.clips : [],
+    }))
+  return {
+    ...parsed,
+    aspect,
+    tracks: tracks.length > 0 ? tracks : emptyBoard().tracks,
+  } as Board
+}
+
 watch(()=>props.data.widgets.timelineJson, value=>{
   if (value===JSON.stringify(board.value)) return
   stop()
   try {
-    const next:Board = value?JSON.parse(String(value)):emptyBoard()
-    if (!Array.isArray(next.tracks)||!sizes[next.aspect]||next.tracks.some(t=>!lanes[t.kind]||!Array.isArray(t.clips))) throw Error()
+    const next = normalizeBoardPayload(value)
     board.value=next
     if (!track.value) select(next.tracks[0])
     clock.value=Math.min(clock.value,duration.value)
@@ -453,9 +506,13 @@ function imageFor(src:string) {
   const url=locationOf(src)
   if(!images.has(url)){
     const image=new Image()
+    image.crossOrigin='anonymous'
     images.set(url,image)
     image.onload=paint
-    image.onerror=()=>toast.push('error','图片加载失败')
+    image.onerror=()=>{
+      // syncDirPath 尚未同步到位时先静默，等 dirPath 到位后会自动清空缓存并重绘
+      if (syncDirPath.value) toast.push('error','图片加载失败')
+    }
     image.src=url
   }
   return images.get(url)!
@@ -534,21 +591,43 @@ async function toggleFull(){
     else await workspace.value?.requestFullscreen()
   }catch{toast.push('error','当前窗口无法全屏')}
 }
+watch(syncDirPath, (next, prev) => {
+  if (!next || next === prev) return
+  images.forEach((img) => {
+    img.onload = null
+    img.onerror = null
+  })
+  images.clear()
+  videos.forEach((video) => video.dispose())
+  videos.clear()
+  paint()
+})
 watch(
   () => [projects.active?.name, props.data.title],
   () => scheduleSyncBoardToFile(false),
 )
+function handleWindowFocus() {
+  void pullTimelineFromDisk()
+}
 onMounted(()=>{
   document.addEventListener('fullscreenchange',syncFull)
   document.addEventListener('pointerdown', handleGlobalPointerDown, true)
   window.addEventListener('blur', closeVolumePopover)
+  window.addEventListener('focus', handleWindowFocus)
   paint()
   scheduleSyncBoardToFile(false)
+  diskPollTimer = setInterval(() => {
+    void pullTimelineFromDisk()
+  }, 2500)
 })
 onBeforeUnmount(()=>{
   if (fileSyncTimer) {
     clearTimeout(fileSyncTimer)
     fileSyncTimer = null
+  }
+  if (diskPollTimer) {
+    clearInterval(diskPollTimer)
+    diskPollTimer = null
   }
   stop()
   destroyMcRenderers()
@@ -558,6 +637,7 @@ onBeforeUnmount(()=>{
   document.removeEventListener('fullscreenchange',syncFull)
   document.removeEventListener('pointerdown', handleGlobalPointerDown, true)
   window.removeEventListener('blur', closeVolumePopover)
+  window.removeEventListener('focus', handleWindowFocus)
 })
 </script>
 

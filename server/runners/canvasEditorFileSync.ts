@@ -68,17 +68,24 @@ function validateAndCompactTimelineJson(raw: string): string | null {
   try {
     const parsed = JSON.parse(trimmed) as {
       aspect?: unknown
-      tracks?: Array<{ kind?: unknown; clips?: unknown }>
+      tracks?: Array<Record<string, unknown>>
     }
-    if (!parsed || typeof parsed !== 'object') return null
-    if (typeof parsed.aspect !== 'string' || !VALID_ASPECTS.has(parsed.aspect)) return null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     if (!Array.isArray(parsed.tracks)) return null
-    for (const t of parsed.tracks) {
-      if (!t || typeof t !== 'object') return null
-      if (typeof t.kind !== 'string' || !VALID_LANE_KINDS.has(t.kind)) return null
-      if (!Array.isArray(t.clips)) return null
-    }
-    return JSON.stringify(parsed)
+    const aspect = typeof parsed.aspect === 'string' && VALID_ASPECTS.has(parsed.aspect)
+      ? parsed.aspect
+      : '16:9'
+    const normalizedTracks = parsed.tracks
+      .filter((t) => t && typeof t === 'object' && typeof t.kind === 'string' && VALID_LANE_KINDS.has(t.kind))
+      .map((t) => ({
+        ...t,
+        clips: Array.isArray(t.clips) ? t.clips : [],
+      }))
+    return JSON.stringify({
+      ...parsed,
+      aspect,
+      tracks: normalizedTracks,
+    })
   } catch {
     return null
   }
@@ -142,11 +149,19 @@ export async function ensureCanvasEditorFileSync(opts: {
 }): Promise<{ filePath: string; dirPath: string; timelineJson?: string; synced: boolean }> {
   if (opts.appOrigin) rememberCanvasPreviewOrigin(opts.appOrigin)
   const nodeId = opts.nodeId.trim()
-  const { dirPath, filePath } = resolveCanvasEditorSyncPath({
+  let { dirPath, filePath } = resolveCanvasEditorSyncPath({
     workflowName: opts.workflowName,
     nodeTitle: opts.nodeTitle,
     nodeId,
   })
+  // 被动同步时若按当前名称拼出的路径尚无文件，先兜底查找素材目录下是否已有同 nodeId 的旧 timeline.json（防止改名后新建空文件导致看不到内容）
+  if (!existsSync(filePath) && !opts.forceWrite) {
+    const existingLoc = findCanvasEditorSyncLocation(nodeId)
+    if (existingLoc) {
+      dirPath = existingLoc.dirPath
+      filePath = existingLoc.filePath
+    }
+  }
 
   let entry = activeSyncs.get(nodeId)
   if (entry && entry.filePath !== filePath) {
