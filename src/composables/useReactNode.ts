@@ -219,6 +219,7 @@ export function useReactNode(
     if (kind === 'shell-cli' || kind === 'cli-client') return 'bg-emerald-500/15 text-emerald-300'
     if (kind === 'web-search') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'json-preview') return 'bg-teal-500/15 text-teal-300'
+    if (kind === 'preview') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'vector-kb') return 'bg-indigo-500/15 text-indigo-300'
     if (kind === 'api-request') return 'bg-emerald-500/15 text-emerald-300'
     return 'bg-sky-500/15 text-sky-300'

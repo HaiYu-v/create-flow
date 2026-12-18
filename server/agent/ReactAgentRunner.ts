@@ -147,6 +147,17 @@ export class ReactAgentRunner {
     upstreamVariables: string[]
     usageNote?: string
   }> = []
+  protected readonly previewTools: Array<{
+    nodeId: string
+    name: string
+    text: string
+    image: string
+    images: string[]
+    video: string
+    audio: string
+    html: string
+    usageNote?: string
+  }> = []
   protected readonly skillRefTools: Array<{
     nodeId: string
     name: string
@@ -600,6 +611,19 @@ export class ReactAgentRunner {
             : [],
           usageNote: t.usageNote?.trim() || undefined,
         })
+      } else if (t.toolKind === 'preview') {
+        const pd = t.previewData ?? {}
+        this.previewTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          text: String(pd.text ?? ''),
+          image: String(pd.image ?? ''),
+          images: Array.isArray(pd.images) ? pd.images.map(String).filter(Boolean) : [],
+          video: String(pd.video ?? ''),
+          audio: String(pd.audio ?? ''),
+          html: String(pd.html ?? ''),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
       } else if (t.toolKind === 'skill-ref') {
         this.skillRefTools.push({
           nodeId: t.nodeId,
@@ -832,6 +856,7 @@ export class ReactAgentRunner {
       textInputTools: this.textInputTools,
       imageInputTools: this.imageInputTools,
       promptTemplateTools: this.promptTemplateTools,
+      previewTools: this.previewTools,
       skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
       mediaCaptureTools: this.mediaCaptureTools,
@@ -1581,6 +1606,23 @@ export class ReactAgentRunner {
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
+    for (const pv of this.previewTools) {
+      const kinds: string[] = []
+      if (pv.text) kinds.push(`文本(${pv.text.length}字)`)
+      if (pv.images.length > 1) kinds.push(`多图(${pv.images.length}张)`)
+      else if (pv.image) kinds.push('图片')
+      if (pv.video) kinds.push('视频')
+      if (pv.audio) kinds.push('音频')
+      if (pv.html) kinds.push('HTML')
+      const summary = kinds.length > 0 ? kinds.join(' / ') : '暂无内容'
+      const details = [
+        `### 预览 · ${pv.name}`,
+        `- 当前内容：${summary}（只读查看）。`,
+        pv.usageNote ? `- **使用备注**：${pv.usageNote}` : '',
+        `- **调用**：\`read_preview({ nodeName: "${pv.name}" })\``,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
     for (const asr of this.subtitleAsrTools) {
       const m = String(asr.step.params?.model ?? 'small')
       const lang = String(asr.step.params?.language ?? 'auto')
@@ -2039,6 +2081,7 @@ export class ReactAgentRunner {
       { label: '文本输入', tools: ['read_text_input', 'write_text_input'] },
       { label: '图片输入', tools: ['read_image_input', 'write_image_input'] },
       { label: '提示词模板', tools: ['read_prompt_template', 'write_prompt_template'] },
+      { label: '预览', tools: ['read_preview'] },
       { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
       {
         label: 'Python 脚本',

@@ -109,6 +109,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'text-input') return '文本输入'
   if (kind === 'image-input') return '图片输入'
   if (kind === 'prompt-template') return '提示词模板'
+  if (kind === 'preview') return '预览'
   if (kind === 'json-preview') return 'JSON 预览'
   if (kind === 'task-list') return '任务列表'
   if (kind === 'vector-kb') return '知识库'
@@ -181,6 +182,7 @@ function onNoteUpdate(toolId: string, value: string) {
                   <Terminal v-else-if="t.kind === 'python-scripts' || t.kind === 'shell-cli' || t.kind === 'cli-client'" :size="9" />
                   <Globe v-else-if="t.kind === 'ego-skill' || t.kind === 'web-search'" :size="9" />
                   <Braces v-else-if="t.kind === 'json-preview'" :size="9" />
+                  <Eye v-else-if="t.kind === 'preview'" :size="9" />
                   <Database v-else-if="t.kind === 'vector-kb'" :size="9" />
                   <Webhook v-else-if="t.kind === 'api-request'" :size="9" />
                   <Film v-else-if="t.kind === 'video-read' || t.kind === 'media-capture' || t.kind === 'ffmpeg-skill'" :size="9" />

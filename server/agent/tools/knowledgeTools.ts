@@ -1106,6 +1106,69 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
   }
 
 
+  // 2.10e Preview (预览) read-only viewing tool
+  if (host.previewTools.length > 0) {
+    const resolvePreview = (nodeName?: string) =>
+      (nodeName ? host.previewTools.find((t) => t.name === nodeName) : undefined) ??
+      host.previewTools[0]
+
+    tools.read_preview = tool({
+      description:
+        '查看已连入「预览」节点当前展示的内容（支持文本、图片、多图、视频、音频与 HTML）。大文本可通过 offset/limit 分段查看。',
+      inputSchema: z.object({
+        nodeName: z.string().optional().describe('预览节点名称；仅连接 1 个时可省略'),
+        offset: z.number().int().min(0).optional().describe('文本起始字符偏移（默认 0）'),
+        limit: z
+          .number()
+          .int()
+          .min(100)
+          .max(40000)
+          .optional()
+          .describe('单次返回的最大字符数（默认 16000）'),
+      }),
+      execute: async ({ nodeName, offset, limit }) => {
+        const target = resolvePreview(nodeName)
+        if (!target) return { ok: false, error: '未找到已连入的预览节点' }
+        const start = Math.max(0, offset ?? 0)
+        const maxLen = Math.min(40000, Math.max(100, limit ?? 16000))
+        const fullText = target.text
+        const slicedText = fullText ? fullText.slice(start, start + maxLen) : ''
+        const hasMore = start + slicedText.length < fullText.length
+        const mediaKind = target.video
+          ? 'video'
+          : target.audio
+            ? 'audio'
+            : target.images.length > 1
+              ? 'images'
+              : target.image
+                ? 'image'
+                : target.html
+                  ? 'html'
+                  : fullText
+                    ? 'text'
+                    : 'empty'
+        return {
+          ok: true,
+          nodeName: target.name,
+          mediaKind,
+          ...(fullText
+            ? {
+                text: slicedText,
+                totalChars: fullText.length,
+                offset: start,
+                hasMore,
+              }
+            : {}),
+          ...(target.image ? { image: target.image } : {}),
+          ...(target.images.length > 0 ? { images: target.images } : {}),
+          ...(target.video ? { video: target.video } : {}),
+          ...(target.audio ? { audio: target.audio } : {}),
+          ...(target.html ? { html: target.html } : {}),
+        }
+      },
+    })
+  }
+
   // 2.11 Skill Library reference tool (read resource files inside mounted skills)
   if (host.skillRefTools.length > 0) {
     const skillDirMap = new Map<string, string | undefined>()

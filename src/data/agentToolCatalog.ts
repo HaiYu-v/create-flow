@@ -179,6 +179,10 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'write_prompt_template', label: '修改提示词模板' },
     ],
   },
+  preview: {
+    label: '预览',
+    tools: [{ name: 'read_preview', label: '查看预览内容' }],
+  },
   'api-request': {
     label: 'API 请求',
     tools: [{ name: 'call_api', label: '调用 HTTP 接口' }],

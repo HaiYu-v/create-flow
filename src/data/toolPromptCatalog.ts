@@ -470,6 +470,13 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '覆写、追加或局部替换未锁定的「提示词模板」节点内容。',
     },
   ],
+  preview: [
+    {
+      name: 'read_preview',
+      label: '查看预览内容',
+      description: '查看已连入的「预览」节点当前展示的文本、图片、视频、音频或 HTML 内容。',
+    },
+  ],
   'skill-ref': [
     {
       name: 'load_skill',

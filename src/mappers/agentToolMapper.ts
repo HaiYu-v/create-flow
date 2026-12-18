@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -26,6 +26,15 @@ export interface AgentToolEntry {
   writePrompt?: string
   items?: string
   content?: string
+  /** 预览节点当前内容快照 */
+  previewData?: {
+    text?: string
+    image?: string
+    images?: string[]
+    video?: string
+    audio?: string
+    html?: string
+  }
   /** 工具管理节点禁用（取消勾选）的 tool 名称列表 */
   disabledTools?: string[]
   maxItems?: number
@@ -624,6 +633,70 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(toolReadOnly ? { readOnly: true } : {}),
           content: String(src.data.widgets?.file ?? ''),
           items: String(src.data.widgets?.items ?? ''),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'preview') {
+        const cached = collectCachedOutputs(src)
+        let images: string[] = []
+        if (cached.IMAGES) {
+          try {
+            const parsed = JSON.parse(cached.IMAGES) as unknown
+            if (Array.isArray(parsed)) {
+              images = parsed.map((x) => String(x ?? '').trim()).filter(Boolean)
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        let image = String(cached.IMAGE || src.data.preview || '').trim()
+        let video = String(cached.VIDEO || '').trim()
+        let audio = String(cached.AUDIO || '').trim()
+        let html = String(cached.HTML || '').trim()
+        let text = String(cached.TEXT || cached.OUT || src.data.previewText || '').trim()
+
+        // 若预览节点尚未运行缓存，回退读取直连上游节点的最新输出
+        if (!text && !image && images.length === 0 && !video && !audio && !html) {
+          const inEdge = edges.find((e) => e.target === src.id && e.targetHandle === 'in')
+          const up = inEdge ? byId.get(inEdge.source) : undefined
+          if (up) {
+            if (up.data.kind === 'prompt-template') {
+              text = renderPromptTemplateLive(up, Array.from(byId.values()), edges).trim()
+            } else {
+              const upCached = collectCachedOutputs(up)
+              const upPort = outputPortId(up, inEdge?.sourceHandle)
+              image = String(upCached.IMAGE || up.data.preview || '').trim()
+              video = String(upCached.VIDEO || '').trim()
+              audio = String(upCached.AUDIO || '').trim()
+              html = String(upCached.HTML || '').trim()
+              text = String(
+                upCached[upPort] ||
+                  upCached.TEXT ||
+                  upCached.JSON ||
+                  upCached.OUT ||
+                  up.data.previewText ||
+                  '',
+              ).trim()
+            }
+          }
+        }
+
+        entries.push({
+          toolKind: 'preview',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          previewData: {
+            ...(text ? { text } : {}),
+            ...(image ? { image } : {}),
+            ...(images.length > 0 ? { images } : {}),
+            ...(video ? { video } : {}),
+            ...(audio ? { audio } : {}),
+            ...(html ? { html } : {}),
+          },
           forwardedInputs: {},
         })
         continue

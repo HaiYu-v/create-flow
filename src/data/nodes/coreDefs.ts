@@ -93,7 +93,10 @@ export const CORE_NODE_DEFS = {
     description: '查看并透传任意图片、视频、语音或文本结果，配合锁定可作为工作流缓存节点。',
     width: 320,
     inputs: [{ id: 'in', label: '输入', type: 'MEDIA', optional: true }],
-    outputs: [{ id: 'OUT', label: '输出', type: 'MEDIA' }],
+    outputs: [
+      { id: 'OUT', label: '输出', type: 'MEDIA' },
+      { id: 'PREVIEW_TOOL', label: '预览工具', type: 'TOOL', placement: 'top' },
+    ],
     widgets: [],
   },
   'json-preview': {
