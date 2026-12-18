@@ -23,7 +23,7 @@ const sizes: Record<string, [number, number]> = {
 
 const settings = useSettingsStore()
 const params = new URLSearchParams(window.location.search)
-const apiBase = computed(() => cleanBaseUrl(params.get('api') || settings.normalizedUrl))
+const apiBase = computed(() => cleanBaseUrl(settings.normalizedUrl))
 
 const canvas = ref<HTMLCanvasElement>()
 const board = ref<Board>(emptyBoard())

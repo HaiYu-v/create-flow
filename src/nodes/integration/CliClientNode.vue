@@ -404,7 +404,11 @@ async function refreshConnectedCanvasEditors(): Promise<CliCanvasEditorRefPayloa
           forceWrite: false,
         })
         if (res.ok && res.filePath) {
-          const fallbackPreview = `${settings.normalizedUrl.replace(/\/+$/, '')}/api/canvas-editor/preview/${encodeURIComponent(item.nodeId)}`
+          const appOrigin =
+            typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
+              ? window.location.origin
+              : 'http://127.0.0.1:5183'
+          const fallbackPreview = `${appOrigin}/?canvasPreview=${encodeURIComponent(item.nodeId)}`
           return {
             nodeId: item.nodeId,
             title: item.title,

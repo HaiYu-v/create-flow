@@ -32,12 +32,11 @@ const confirm = useConfirmStore()
 let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
 
 const previewUrl = computed(() => {
-  const api = cleanBaseUrl(settings.normalizedUrl)
-  const id = encodeURIComponent(props.id)
-  if (typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)) {
-    return `${window.location.origin}/?canvasPreview=${id}&api=${encodeURIComponent(api)}`
-  }
-  return `${api}/api/canvas-editor/preview/${id}`
+  const origin =
+    typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
+      ? window.location.origin
+      : 'http://127.0.0.1:5183'
+  return `${origin}/?canvasPreview=${encodeURIComponent(props.id)}`
 })
 
 function openBrowserPreview() {

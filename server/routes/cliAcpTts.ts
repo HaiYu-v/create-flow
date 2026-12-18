@@ -84,14 +84,12 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         forceWrite: body?.forceWrite === true,
         appOrigin: body?.appOrigin,
       })
-      const origin = `http://${host}:${port}`
       const appOrigin = getCanvasPreviewAppOrigin()
       const encodedId = encodeURIComponent(nodeId)
       sendJson(res, 200, {
         ok: true,
         ...result,
-        previewUrl: `${appOrigin}/?canvasPreview=${encodedId}&api=${encodeURIComponent(origin)}`,
-        timelineUrl: `${origin}/api/canvas-editor/timeline/${encodedId}`,
+        previewUrl: `${appOrigin}/?canvasPreview=${encodedId}`,
       })
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
@@ -99,35 +97,7 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
     return true
   }
 
-  // --- Canvas编辑台 浏览器预览入口（302 重定向到前端真实 Canvas 预览页）与实时时间轴接口 ---
-  if (req.method === 'GET' && (pathname === '/api/canvas-editor/preview' || pathname.startsWith('/api/canvas-editor/preview/'))) {
-    const rawId =
-      pathname === '/api/canvas-editor/preview'
-        ? url.searchParams.get('nodeId') || ''
-        : decodeURIComponent(pathname.slice('/api/canvas-editor/preview/'.length))
-    const nodeId = rawId.trim()
-    if (!nodeId) {
-      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end('缺少 nodeId')
-      return true
-    }
-    const target = new URL(getCanvasPreviewAppOrigin() + '/')
-    target.searchParams.set('canvasPreview', nodeId)
-    target.searchParams.set('api', `http://${host}:${port}`)
-    for (const [k, v] of url.searchParams.entries()) {
-      if (k !== 'nodeId' && k !== 'canvasPreview' && k !== 'api') {
-        target.searchParams.set(k, v)
-      }
-    }
-    setCors(res)
-    res.writeHead(302, {
-      Location: target.toString(),
-      'Cache-Control': 'no-store',
-    })
-    res.end()
-    return true
-  }
-
+  // --- Canvas编辑台 实时时间轴接口 ---
   if (req.method === 'GET' && (pathname === '/api/canvas-editor/timeline' || pathname.startsWith('/api/canvas-editor/timeline/'))) {
     const rawId =
       pathname === '/api/canvas-editor/timeline'
