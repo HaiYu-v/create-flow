@@ -456,6 +456,78 @@ const manuscriptStill = (() => {
   }
   const rest=layer(550,316,464,223,1.6,c=>leaf(c,0))
 
+  // 纸背透出上一页的字迹，纤维和折痕固定在纸面上。
+  const stock=layer(-8,-12,456,302,1.6,c=>{
+    const rand=seedRandom(328)
+    c.fillStyle=ramp(c,27,268,381,3,['#775039','#c59259','#e8bf7e','#f6d99d','#c49358'])
+    c.fillRect(-8,-12,456,302)
+    aura(c,207,105,219,196,'#fff0bf',.65)
+    c.save()
+    c.globalAlpha=.075
+    c.globalCompositeOperation='multiply'
+    c.scale(-1,1)
+    c.drawImage(handwriting,-446,-13,458,309)
+    c.restore()
+    for(let i=0;i<220;i++) {
+      aura(c,rand()*440,rand()*280,3+rand()*26,2+rand()*10,i%3?'#733914':'#fff7d6',rand()*.085)
+    }
+    for(const y of [77,134]) line(c,33,y,411,y-2,'#94533245',.8)
+    flecks(c,833,8100,0,-5,440,291,'#6a361622','#fff5cb46',3)
+  })
+
+  function draft(c,pulse,lift) {
+    c.save()
+    c.transform(1,.106,-.26,.89,354,325)
+    const curl=7+13*lift+2*Math.sin(pulse*2.7)
+    const page=new Path2D('M3 1 Q57 -4 128 0 L328 2 Q398 4 439 -5 L434 271 Q341 267 256 271 L149 274')
+    page.bezierCurveTo(89,275,27,274-curl,-6,269-curl*1.6)
+    page.quadraticCurveTo(7,184,3,1)
+    c.save()
+    c.translate(-6,10)
+    c.shadowColor='#10090a'
+    c.shadowBlur=15
+    mark(c,page,'#190e0c9c')
+    c.restore()
+    aura(c,64,271,108,14,'#1c100e',.82)
+    c.clip(page)
+    stock(c)
+    aura(c,46,242-curl,113,19,'#713815',.42,.16)
+    aura(c,42,265-curl,105,13,'#fff2ba',.84,.16)
+    shape(c,'M350 2 Q413 10 439 -5 L439 18 Q414 10 350 2','#ffedb95c')
+    mark(c,page,null,'#ffeab2ac',2)
+
+    // 手稿随桌面移动，末行给左侧书名号留出推镜后的余量。
+    function row(text,x,y,size,step,start,interval,color='#34221c') {
+      Array.from(text).forEach((glyph,i)=>{
+        const p=smooth01((pulse-start-i*interval)/(interval*1.28))
+        if(p<=0) return
+        c.save()
+        c.translate(x+i*step,y+1.6*Math.sin(i*2.4+x)-i*.65)
+        if(p<1) {
+          c.beginPath()
+          c.rotate(-.27)
+          c.rect(-size,-size,2*size,size*(.24+1.52*p))
+          c.clip()
+          c.rotate(.27)
+        }
+        letter(c,glyph,0,0,size+1.8*Math.sin(i*5+x),color,.05*Math.cos(i*3+x))
+        c.restore()
+      })
+    }
+    const sentence=shotLines[0]
+    row(sentence.slice(0,7),94,48,45,45,1.43,.14)
+    row(sentence.slice(7,9),207,105,39,43,2.5,.16)
+    row(sentence.slice(9),89,185,35,31.5,2.9,.11,'#171c26')
+    const stroke=smooth01((pulse-4.19)/.43)
+    if(stroke>0) {
+      c.beginPath()
+      c.rect(136,218,222*stroke,35)
+      c.clip()
+      shape(c,'M137 243 C153 235 251 229 356 231 Q243 232 146 246 Q138 247 137 243Z','#20232a')
+    }
+    c.restore()
+  }
+
   const pen=layer(617,467,267,139,1.8,c=>{
     c.translate(650,568)
     c.rotate(-.286)
@@ -780,6 +852,7 @@ const manuscriptStill = (() => {
     papers(c)
     if(lift>.005) leaf(c,lift)
     else rest(c)
+    draft(c,pulse,lift)
     ink(c)
     pen(c)
     book(c)
@@ -812,6 +885,9 @@ const manuscriptStill = (() => {
       aura(c,821,314,542,19,'#cde4ec',.48)
       c.restore()
     }
+    c.fillStyle=ramp(c,0,0,286,0,['#030b1787','#05101e21','#05101e00'])
+    c.fillRect(0,0,286,720)
+    c.globalAlpha*=1-.96*lit
     const shade=ramp(c,0,0,757,0,[[0,'#030b17e8'],[.51,'#05101ee0'],[.73,'#040e1bba'],[.91,'#0a111b2b'],[1,'#09121e00']])
     c.fillStyle=shade
     c.fillRect(0,0,757,720)

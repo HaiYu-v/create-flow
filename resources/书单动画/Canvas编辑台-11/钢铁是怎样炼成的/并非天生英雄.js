@@ -777,16 +777,29 @@ function drawShot(ctx,t) {
   const close=ease(1.08,2.29)
   const pull=ease(3.17,4.56)
   const zoom=1+.66*close-.69*pull
+  const viewX=693+214*ease(-.37,1.77)-144*pull
+  const viewY=288-54*close+63*pull
   ctx.save()
   ctx.translate(900,288)
   ctx.scale(zoom,zoom)
-  ctx.translate(-693-214*ease(-.37,1.77)+144*pull,-288+54*close-63*pull)
+  ctx.translate(-viewX,-viewY)
   town(ctx)
   chimney(1030,147,1.27)
   chimney(354,174,.98)
   chimney(831,241,.69)
   place(ctx,512+27*t,439,0,.71,carrier)
   place(ctx,792-t*68,522,0,.88,carriage)
+  // 电线在少年身后，字脚沿悬垂的弧线落下。
+  const drift=26*(1-close)+12*pull
+  const wireEnd=900+(755-viewX)*zoom
+  const wireY=288+(220-viewY)*zoom
+  ctx.save()
+  ctx.translate(viewX,viewY)
+  ctx.scale(1/zoom,1/zoom)
+  ctx.translate(-900,-288)
+  ctx.globalAlpha*=ease(1.28,1.87)
+  ink(ctx,`M-40 190 Q-10 229 ${101+drift} 224 Q${279+drift} 263 ${457+drift} 224 Q${(wireEnd+457)/2} 249 ${wireEnd} ${wireY}`,'#dfbe85ca',1.65)
+  ctx.restore()
   // 从栅栏后移到柱边，起身探看时才露出双手。
   place(ctx,145*(1-emerge),23*(1-emerge),0,1,boy)
   fence(ctx)
@@ -794,4 +807,67 @@ function drawShot(ctx,t) {
   ctx.restore()
   box(ctx,0,0,746,720,grad(ctx,0,0,746,0,'#08111bbf','#0e1b2ac2','#0a152494','#0e192600'))
   aura(ctx,397,294,360,236,'#081322',.44)
+
+  // 推近时题字藏在街边的电杆后，拉远前落定到前景。
+  function behindPole(x,height) {
+    const topX=900+(x+8-viewX)*zoom
+    const bottomY=288+(404-viewY)*zoom
+    const topY=bottomY-height*zoom
+    const half=height*.011*zoom
+    ctx.beginPath()
+    ctx.rect(0,0,1280,720)
+    ctx.moveTo(topX-half,topY)
+    ctx.lineTo(topX+half,topY)
+    ctx.lineTo(topX-8*zoom+half,bottomY)
+    ctx.lineTo(topX-8*zoom-half,bottomY)
+    ctx.closePath()
+    ctx.clip('evenodd')
+  }
+  function rise(words,x,y,size,spacing,start,delay,sag=0) {
+    for(let i=0;i<words.length;i++){
+      const at=start+i*delay
+      const show=ease(at,at+.32)
+      const lift=1-show
+      const u=i/Math.max(1,words.length-1)
+      const angle=sag*(1-2*u)*4/(spacing*words.length)
+      letter(ctx,words[i],x+drift+i*spacing,y+18*lift+4*sag*u*(1-u),size,'#f5e6c9',angle-.07*lift,show)
+    }
+  }
+
+  // 姓名随探头挑起，炊烟向左上方散开。
+  ctx.save()
+  if(!pull) behindPole(328,345)
+  rise(shotLines[0].slice(0,3),114,151,45,49,.1,.16,5)
+  const name=shotLines[0].slice(3,5)
+  for(let i=0;i<name.length;i++){
+    const show=ease(.94+.14*i,1.54+.14*i)
+    const bounce=sin(Math.PI*show)
+    const x=275+drift+74*i+18*(1-show)
+    const y=157+20*(1-show)-23*bounce
+    aura(ctx,x,y,60,50,'#e79844',.17*bounce)
+    letter(ctx,name[i],x,y,70+5*bounce,'#efb96c',-.14*bounce,show)
+  }
+  rise(shotLines[0].slice(5,6),407,169,43,43,1.39,0)
+  rise(shotLines[0].slice(6),114,204,39,41,1.49,.06,18)
+  ctx.globalAlpha*=.36*emerge*(1-peek)
+  place(ctx,328-66*peek,178-64*peek,-.45,.75+.5*peek,vapor)
+  ctx.restore()
+
+  // 三个字从第二根电杆后依次跃出，末行收在马车上方的暗处。
+  rise(shotLines[1].slice(0,5),114,317,37,40,2.05,.075)
+  const prank=shotLines[1].slice(5,8)
+  const post=900+(544-viewX)*zoom
+  const jump=ease(2.43,2.97)
+  const prankX=post+(332+drift-post)*jump
+  ctx.save()
+  if(!pull) behindPole(540,188)
+  for(let i=0;i<prank.length;i++){
+    const show=ease(2.43+.1*i,2.86+.1*i)
+    const bounce=sin(Math.PI*show)
+    const y=315+14*(1-show)-29*bounce
+    letter(ctx,prank[i],prankX+47*i,y,44+4*bounce,'#f6c57e',.17*bounce,show)
+  }
+  ctx.restore()
+  rise(shotLines[1].slice(8,9),470,317,37,40,2.86,0)
+  rise(shotLines[1].slice(9),164,383,47,52,2.98,.075,7)
 }

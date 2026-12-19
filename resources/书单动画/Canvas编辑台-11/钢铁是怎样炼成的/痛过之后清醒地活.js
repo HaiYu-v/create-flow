@@ -707,6 +707,72 @@ function drawShot(ctx,t) {
         aura(c,x,y,9+r()*77,3+r()*15,'#cce7ed',.14*r(),Math.cos(x*.04)*.37-.18)
       }
     })
+    function inscription(c,t,footX,footY) {
+      const stone=shotLines[0], spring=shotLines[1]
+      const stoneBreak=stone.indexOf('，')+1
+      const springBreak=spring.indexOf('，')+1
+      const split=ease(t,.54,.83)
+      const reach=ease(t,.63,1.34)
+      const {wind}=twig(t)
+
+      // 裂纹沿首行下缘展开，绕过题字，接到随镜头移动的岩缝。
+      c.save()
+      c.beginPath()
+      c.rect(278-212*split,120,212*split+(footX-278+6)*reach,448)
+      c.clip()
+      c.lineCap='round'
+      const ice=ramp(c,90,190,footX,footY,[
+        [0,'#80accc00'],[.31,'#abd6efcf'],[.66,'#6798ae99'],[1,'#9abcd46b']])
+      fissure(c,[[278,181],[254,190],[238,184],[216,188],[200,181],[168,185],[146,176],[81,171]],3.6,ice,232)
+      fissure(c,[[278,181],[293,190],[329,182],[343,188],[396,177],[421,190],[462,186],
+        [494,217],[487,252],[507,289],[503,319],[548,366],[539,397],[563,411],
+        [556,428],[footX-26,footY-9],[footX,footY]],4.6,ice,233)
+      fissure(c,[[396,177],[413,158],[410,148],[435,132]],1.9,ice,234)
+      fissure(c,[[539,397],[529,435],[497,437],[463,466],[406,477]],1.8,ice,235)
+      c.restore()
+
+      function growLeaves(x,y,start) {
+        const bud=ease(t,start,start+.29)
+        if(bud<=0) return
+        const open=ease(t,start+.09,start+.49)
+        c.save()
+        c.translate(x,y)
+        c.rotate(.035*wind)
+        c.scale(bud,bud)
+        shape(c,'M0 0Q1 -12 14 -20M5 -12Q3 -18 -4 -20',null,'#bfd67ab5',1.35)
+        for(const [u,v,angle,width] of [[-4,-20,.64,-.32],[14,-20,-.44,.46]]) {
+          c.save()
+          c.globalAlpha*=.64*bud
+          c.translate(u,v)
+          c.rotate(angle+width*(open-1))
+          c.scale(width,.09+.22*open)
+          young(c)
+          c.restore()
+        }
+        c.restore()
+      }
+
+      function writeRow(text,left,y,size,start,interval,accent='',color='#e1e3da',slope=0) {
+        let x=left
+        for(const [i,glyph] of Array.from(text).entries()) {
+          const at=start+i*interval
+          const show=ease(t,at,at+.24)
+          if(show<=0) break
+          const strong=accent.includes(glyph)
+          const width=strong?72:size
+          const cx=x+width/2
+          const cy=y+i*slope+(start<1?-6:14)*(1-show)
+          if(glyph==='活') growLeaves(cx+4,cy-14,at+.04)
+          letter(c,glyph,cx,cy,width,strong?color:'#e8e3d6',slope*.01,show)
+          x+=width
+        }
+      }
+
+      writeRow(stone.slice(0,stoneBreak),104,152,50,.07,.10,'坚硬','#b4d9ea')
+      writeRow(stone.slice(stoneBreak),104,232,42,.68,.09)
+      writeRow(spring.slice(0,springBreak),146,325,42,1.68,.11)
+      writeRow(spring.slice(springBreak),146,421,50,2.60,.11,'清醒','#f4c17b',-2)
+    }
     return function paint(c,time) {
       const push=ease(time,-.62,1.68)
       const focus=ease(time,1.23,2.84)
@@ -721,11 +787,13 @@ function drawShot(ctx,t) {
       c.scale(1+(zoom-1)*.41,1+(zoom-1)*.41)
       c.translate(-860,-317)
       chamber(c)
+      const wall=c.getTransform()
       c.restore()
       c.save()
       c.translate(860+dx,317+dy)
       c.scale(zoom,zoom)
       c.translate(-860,-317)
+      const foot=c.getTransform().transformPoint({x:619,y:480})
       mirrored(c,time)
       rings(c,time-impact)
       aura(c,989,255,201,229,'#ffe19d',.09+.29*focus)
@@ -766,6 +834,9 @@ function drawShot(ctx,t) {
       c.fillStyle=ramp(c,0,0,728,0,[
         [0,'#02091775'],[.6,'#0412207a'],[.8,'#06102150'],[1,'#03132200']])
       c.fillRect(0,0,728,720)
+      c.setTransform(wall)
+      const anchor=wall.inverse().transformPoint(foot)
+      inscription(c,time,anchor.x,anchor.y)
       c.restore()
     }
   }

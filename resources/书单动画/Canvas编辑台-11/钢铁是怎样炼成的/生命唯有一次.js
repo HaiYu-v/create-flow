@@ -642,6 +642,92 @@ const lifeStill = (() => {
     c.restore()
   }
 
+  // 烛芯亮起时金色从「生命」透出，露珠滑落的光扫过「一次」。
+  function dewInk(c,t,dx,dy,zoom) {
+    const first=shotLines[0]
+    const split=first.indexOf('，')+1
+    const lift=ease(t,.12,1.45)
+    const flare=bell((t-2.93)/.35)
+    const flame=.93+.07*Math.sin(t*6)
+    c.save()
+    c.translate(95+dx*.105,158+dy*.12)
+    c.scale(1+(zoom-1)*.21,1+(zoom-1)*.21)
+    c.globalAlpha*=1-ease(t,4.99,5.33)
+    for(const [i,glyph] of [...first.slice(0,split)].entries()){
+      const a=ease(t,.02+i*.104,.38+i*.104)
+      const strong='生命'.includes(glyph)
+      const x=[0,49,98,147,196,245,314,397,466][i]
+      const y=16*Math.sin(.57*i)+12*(1-lift)+15*(1-a)
+      if(strong) {
+        const glow=bell((t-.86-.16*(i-6))/.32)
+        aura(c,x,y,103,95,'#ed9634',a*flame*(.19+.32*glow))
+      }
+      letter(c,glyph,x,y,strong?82:47,strong?'#ffdb92':'#f9eace',.09*Math.cos(.57*i),a)
+    }
+    c.translate(98,106)
+    for(const [i,glyph] of [...first.slice(split)].entries()){
+      const a=ease(t,1.05+i*.13,1.49+i*.13)
+      const x=[0,55,110,188,278,350][i]
+      const y=6*Math.cos(i*.94)+14*(1-a)
+      const strong='一次'.includes(glyph)
+      if(strong) aura(c,x,y,85,85,'#ffd681',a*(.1+flare*.23))
+      letter(c,glyph,x,y,strong?86:50,strong?'#ffe1a6':'#efe7d9',-.04*Math.sin(.94*i),a)
+    }
+    c.restore()
+  }
+
+  // 墨迹沿水面弧线显现，倒影逐行受水波折射。
+  const reflection=sheet(640,166,()=>{})
+  function riverInk(c,t,dx,dy,zoom) {
+    const age=t-3.04
+    if(t<1.96) return
+    const axis=464+dy*.25
+    const ink=reflection.getContext('2d')
+    ink.clearRect(0,0,640,166)
+    const left=45+.065*dx
+    const surface=axis+26
+    const impactX=726+dx-6*(zoom-1)
+    const trail=seedRandom(45)
+    c.save()
+    c.globalAlpha*=1-ease(t,5,5.33)
+    aura(c,left+530,surface-43,198,66,'#020a19',.85*ease(t,2,3.2))
+    let cursor=30
+    for(const [i,glyph] of [...shotLines[1]].entries()) {
+      const a=ease(t,1.96+i*.082,2.34+i*.082)
+      const large='青春'.includes(glyph)
+      const size=large?64:39
+      const x=cursor+size*.5
+      cursor+=glyph==='，'?26:size+2
+      const y=124+7*Math.sin(i*.52+t*.63)-6*Number(large)
+      const tint=large?'#ffda91':'#f8ebd2'
+      const rise=21*(1-a)
+      letter(ink,glyph,x,y+rise,size,tint,.08*Math.cos(i*.52+t*.63),a)
+      if(large) aura(c,left+x,surface+y-115,75,90,'#f4ae54',.115*a)
+    }
+    c.drawImage(reflection,left,surface-166)
+    for(let row=0;row<142;row+=2) {
+      const depth=row/142
+      const ripple=bell((age-.48-depth*.83)/.35)
+      const shift=(2+4*ripple)*Math.sin(t*3+row*.29)+Math.sin(row*.63+t*4)*(1+depth*8)
+      c.save()
+      c.globalAlpha*=.72*(1-depth)*(.68+trail()*.32)
+      c.drawImage(reflection,0,164-row,638,2,left+shift,surface+row*.76,638,1.65)
+      c.restore()
+    }
+    for(let i=0;i<95;i++){
+      const x=70+trail()*665
+      const y=surface+trail()**2*76-2
+      const light=Math.sin(t*3+7*i)**2
+      const crest=age>0?bell((impactX-x-age*490)/83):0
+      const w=1+trail()*26
+      c.save()
+      c.globalAlpha*=ease(t,1.5,2.8)*(.29*light+.63*crest)
+      line(c,x-w,y,x+w,y,'#ffc576',.4+trail())
+      c.restore()
+    }
+    c.restore()
+  }
+
   return function paint(c,t) {
     const rise=ease(t,-.17,1.48)
     const push=ease(t,1.13,2.83)
@@ -676,6 +762,12 @@ const lifeStill = (() => {
     lake(c)
     waterLight(c,t,lit)
     waves(c,age)
+    c.save()
+    c.translate(732,360)
+    c.scale(1/zoom,1/zoom)
+    c.translate(-732-dx,-360-dy)
+    riverInk(c,t,dx,dy,zoom)
+    c.restore()
     aura(c,1040,704,357,53,'#040812',.94,.084)
     if(rise<1) {
       // 开场水面倒映案沿，水平的碎笔触随波错开。
@@ -758,6 +850,7 @@ const lifeStill = (() => {
       c.restore()
     }
     c.restore()
+    dewInk(c,t,dx,dy,zoom)
   }
 })()
 

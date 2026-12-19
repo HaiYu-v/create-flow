@@ -24,7 +24,6 @@ function scene({name,lines},index) {
   const code = [
     'const isForge = ' + (name==='烈火极冷淬钢'),
     'const shotLines = ' + JSON.stringify(lines),
-    'const shotNumber = ' + (index+1),
     'const seconds = ' + duration,
     read('光影.js'),read('题字.js'),read(name+'.js'),read('舞台.ts')
   ].join('\n')

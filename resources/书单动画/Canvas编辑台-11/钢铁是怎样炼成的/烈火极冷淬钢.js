@@ -538,6 +538,77 @@ const forgeQuench = (() => {
     }
   }
 
+  // 火钳一抬，第一行随钢坯偏转；入水后，热字从边缘冷却成钢蓝。
+  function temper(c,t,dive,recoil,shock) {
+    const cool=ease(t,contact,contact+.64)
+    const heat=1-cool
+    const drift=18*Math.sin(t*1.13)
+    const rand=seedRandom(137)
+    c.save()
+    const line=shotLines[0]
+    const split=line.indexOf('，')+1
+    c.translate(101+drift+35*dive,230-70*dive+45*recoil+shock*6)
+    c.rotate(-.113+.085*dive)
+    for(const [i,char] of [...line.slice(0,split)].entries()){
+      const x=[0,67,146,239,319,381,444,501][i]
+      const y=[-3,1,-10,-12,3,2,1,0][i]
+      const size=[72,53,91,96,53,57,58,47][i]
+      const a=ease(t,.015+i*.144,.46+i*.144)
+      const burning='烈火'.includes(char)
+      if(burning) {
+        aura(c,x,y,139,112,'#ff4b06',heat*a*.53)
+        for(let j=0;j<48;j++) {
+          const f=(t*(.4+rand()*.6)+rand())%1
+          const px=x+rand()*96-45+19*Math.sin(4*f+j)
+          const py=y+23-f*(66+90*rand())
+          layer(c,Math.sin(Math.PI*f)*heat*a,()=>{
+            oval(c,px,py,.6+rand()*.8,rand()*3.2+.6,'#ffb356',.26)
+          })
+        }
+      }
+      letter(c,char,x,y+10*(1-a),size,i===0?'#ceebff':'#f3e9d7',0,a)
+      if(burning) {
+        letter(c,char,x,y+10*(1-a),size,'#ffad4f',0,heat*a)
+        layer(c,cool*(1-ease(t,2.61,3.49)),()=>{
+          puff(c,2,x,y-88*cool,145,82,-.52,.81)
+        })
+      }
+    }
+    c.restore()
+    if(t<2.12) return
+    // 冷光从水下穿过字面，拖出断续的反光，收尾指向钢锋。
+    c.save()
+    c.translate(134+51*recoil,447+25*recoil)
+    c.rotate(-.055)
+    const wet=ease(t,2.18,3.8)
+    const sweepX=wet*610
+    const light=ramp(c,0,0,670,0,[[0,'#49739b00'],[.18,'#75cbfa91'],[.68,'#74b6d450'],[1,'#6bc5ef00']])
+    layer(c,wet,()=>shape(c,'M-22 1Q220 -9 661 3Q267 -4 -22 4Z',light))
+    for(const [i,char] of [...line.slice(split)].entries()){
+      const a=ease(t,2.13+i*.133,2.59+i*.133)
+      const x=[0,64,150,249,333,398,463,518][i]
+      const cold='极冷'.includes(char)
+      const size=cold?99:char==='。'?51:60
+      const y=-size*.57-5+19*(1-a)
+      const flare=Math.exp(-(((sweepX-x)/53)**2))
+      aura(c,x,y,116,95,'#84d5ff',.33*a*flare)
+      letter(c,char,x+1,y+2,size,'#355e78',0,a)
+      letter(c,char,x,y,size,cold?'#aedeff':'#e2eaf1',0,a)
+      letter(c,char,x,y,size,'#fff9d5',0,flare*a)
+      c.save()
+      c.translate(0,3)
+      c.scale(1,-.46)
+      letter(c,char,x+3*Math.sin(i+t*4),y,size,'#8edfff',0,a*.24)
+      c.restore()
+    }
+    for(let i=0;i<55;i++){
+      const x=rand()*586-46, y=rand()**2*61
+      const brightness=.52+.47*Math.sin(3*t+i)
+      layer(c,wet*brightness,()=>oval(c,x,y,rand()*29+.2,.3+rand()*.68,i%4?'#071729':'#598fac'))
+    }
+    c.restore()
+  }
+
   return function render(c,time) {
     const t=Math.max(0,Math.min(5.3,time))
     const age=t-contact
@@ -642,6 +713,7 @@ const forgeQuench = (() => {
       c.fillStyle=ramp(c,0,0,778,0,[[0,'#040b16d8'],[.58,'#040c19ae'],[1,'#040c1900']])
       c.fillRect(0,0,778,720)
     })
+    temper(c,t,dive,recoil,shock)
   }
 })()
 
