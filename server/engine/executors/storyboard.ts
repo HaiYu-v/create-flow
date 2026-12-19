@@ -1119,7 +1119,6 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
       const existingVideo = paramStr(step, 'videoUrl')
       onStepOutputs?.({
         timeline: timelineJson,
-        ITEMS_JSON: rawItems,
         HTML: bundledUrl,
         ...(existingVideo ? { VIDEO: existingVideo } : {}),
         __SYNC_WIDGETS__: JSON.stringify([
@@ -1131,7 +1130,6 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
         handled: true,
         outputs: {
           timeline: timelineJson,
-          ITEMS_JSON: rawItems,
           HTML: bundledUrl,
           ...(existingVideo ? { VIDEO: existingVideo } : {}),
         },
