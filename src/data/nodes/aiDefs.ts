@@ -374,6 +374,7 @@ export const AI_NODE_DEFS = {
       { key: 'tableName', label: '任务表名', kind: 'text', default: '' },
       { key: 'stateFilter', label: '状态筛选', kind: 'text', default: 'all' },
       { key: 'retentionHours', label: '完成/失败保留(小时)', kind: 'number', default: 24, min: 0, max: 720, step: 1 },
+      { key: 'writeBackOutput', label: '回写输出', kind: 'toggle', default: false },
       { key: 'taskRev', label: '同步版本', kind: 'text', default: '' },
     ],
   },

@@ -380,7 +380,16 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
           return { ok: false, error: `任务列表「${target.name}」未开启「创建任务」权限，仅允许查询和修改任务` }
         }
         const tbl = target?.tableName ?? tableName ?? '任务列表'
-        const items = createTasksBatch(tasks.map((t) => ({ ...t, table_name: tbl })))
+        const allowWriteBack = target ? target.writeBackOutput === true : true
+        const items = createTasksBatch(
+          tasks.map((t) => {
+            if (!allowWriteBack) {
+              const { output_data: _ignored, ...rest } = t
+              return { ...rest, table_name: tbl }
+            }
+            return { ...t, table_name: tbl }
+          }),
+        )
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
         broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl }])
         const sanitized = sanitizeTasks(items, target)
@@ -430,14 +439,21 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可修改任务` }
         }
+        const allowWriteBack = target ? target.writeBackOutput === true : true
+        const sanitizePatch = (rawPatch: Record<string, unknown>): Record<string, unknown> => {
+          if (allowWriteBack) return rawPatch
+          const { output_data: _ignored, ...rest } = rawPatch
+          return rest
+        }
         const entries: Array<{ id: string; patch: Record<string, unknown> }> = []
         if (Array.isArray(items) && items.length > 0) {
           for (const it of items) {
             const { id, ...rest } = it
-            entries.push({ id, patch: rest })
+            entries.push({ id, patch: sanitizePatch(rest) })
           }
         } else if (Array.isArray(ids) && ids.length > 0 && patch) {
-          for (const id of ids) entries.push({ id, patch })
+          const cleanPatch = sanitizePatch(patch as Record<string, unknown>)
+          for (const id of ids) entries.push({ id, patch: cleanPatch })
         }
         if (entries.length === 0) {
           return { ok: false, error: '请提供 items 或 ids + patch' }

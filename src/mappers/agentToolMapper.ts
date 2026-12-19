@@ -19,6 +19,8 @@ export interface AgentToolEntry {
   readOnly?: boolean
   /** 任务列表工具是否允许创建任务（默认 false，仅允许查询和修改） */
   canCreateTask?: boolean
+  /** 任务列表工具是否需要回写输出 output_data（默认 false，不需要） */
+  writeBackOutput?: boolean
   /** 任务列表工具禁止获取的任务输入 (input_data) 字段路径列表 */
   taskExcludeInputFields?: string[]
   /** JSON 预览工具是否允许管理（修改/删除/清空/覆写；默认 false，仅允许预览和新增） */
@@ -585,6 +587,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           locked: isLocked,
           ...(toolReadOnly ? { readOnly: true } : {}),
           canCreateTask: allowCreate,
+          writeBackOutput: src.data.widgets?.writeBackOutput === true,
           ...(excludeInputFields?.length ? { taskExcludeInputFields: excludeInputFields } : {}),
           taskTableName: String(src.data.widgets?.tableName ?? '').trim() || `task-${src.id}`,
           forwardedInputs: {},

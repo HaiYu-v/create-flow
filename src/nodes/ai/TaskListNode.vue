@@ -98,6 +98,11 @@ const retentionHours = computed<number>({
   },
 })
 
+const writeBackOutput = computed<boolean>({
+  get: () => props.data.widgets.writeBackOutput === true,
+  set: (v: boolean) => graph.updateWidget(props.id, 'writeBackOutput', v),
+})
+
 const RETENTION_OPTIONS = [
   { label: '6小时后隐藏', value: 6 },
   { label: '1天后隐藏', value: 24 },
@@ -647,6 +652,18 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
             title="已完成或失败的任务超过此时长后自动逻辑删除（不再在表格显示）"
             :options="RETENTION_OPTIONS"
           />
+
+          <!-- 是否需要回写输出开关（默认关闭） -->
+          <a-tooltip title="关闭时智能体更新任务状态不回写 output_data">
+            <label class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[10px] text-ui-300 select-none">
+              <a-switch
+                v-model:checked="writeBackOutput"
+                size="small"
+                :disabled="locked"
+              />
+              <span>回写输出</span>
+            </label>
+          </a-tooltip>
 
           <a-date-picker
             v-model:value="dateFilter"
