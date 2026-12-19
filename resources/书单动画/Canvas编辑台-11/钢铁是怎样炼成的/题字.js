@@ -1,7 +1,7 @@
 // 同一句中的关键词用金箔墨色放大，字随光线浮现。
 const stamps=new Map()
 function inkStamp(glyph,size,strong,cold) {
-  const key=glyph+size+":"+cold
+  const key=[glyph,size,strong,cold].join(':')
   if(!stamps.has(key)) {
     const image=sheet(124,124,ctx=>{
       ctx.translate(20,88)
@@ -42,7 +42,7 @@ function writeLine(ctx,words,accent,x,y,point,progress,cold=0) {
   }
   ctx.restore()
 }
-function wordsOnAir(ctx,t,forge) {
+function wordsOnAir(ctx,t,lines) {
   ctx.save()
   const veil=ctx.createLinearGradient(0,0,679,0)
   veil.addColorStop(0,'#030a14a1')
@@ -51,13 +51,9 @@ function wordsOnAir(ctx,t,forge) {
   ctx.fillStyle=veil
   ctx.fillRect(0,0,679,720)
   const drift=6*Math.sin(t*.36)
-  if(!forge) {
-    writeLine(ctx,'人最宝贵的是生命，','生命',90+drift,236,46,(t-.05)/1.29)
-    writeLine(ctx,'它只有一次。','一次',154+drift,330,47,(t-.87)/1.22)
-    writeLine(ctx,'这句话，陪伴了几代人的青春。','青春',85+drift,427,31,(t-2.14)/1.41)
-  } else {
-    writeLine(ctx,'钢在烈火中烧透，','烈火',88+drift,222,46,(t-.06)/1.43)
-    writeLine(ctx,'再于极冷里定型。','极冷',128+drift,320,46,(t-2.01)/1.46,1)
+  // 题字排版依次为正文、着重字、落笔坐标、字号、起笔秒数、显字时长和冷色墨。
+  for(const [words,accent,x,y,point,start,duration,cold] of lines) {
+    writeLine(ctx,words,accent,x+drift,y,point,(t-start)/duration,cold)
   }
   ctx.restore()
 }

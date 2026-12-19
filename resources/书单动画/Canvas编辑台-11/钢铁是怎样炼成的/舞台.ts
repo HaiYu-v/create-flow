@@ -19,9 +19,11 @@ export default makeScene2D(function* (view) {
 
       motes(ctx, t, isForge)
       ctx.save()
-      // 题字先退入雾中，再从烛光切向火光。
-      if (!isForge) ctx.globalAlpha = 1 - smooth01((t - 5.01) / .31)
-      wordsOnAir(ctx, t, isForge)
+      if (shotNumber === 1) ctx.globalAlpha = 1 - smooth01((t - 5.01) / .31)
+      if (shotNumber === 3 || shotNumber === 4) {
+        ctx.globalAlpha = smooth01((seconds - t) / .28)
+      }
+      wordsOnAir(ctx, t, shotLines)
       ctx.restore()
       ctx.drawImage(film, 0, 0)
       ctx.restore()

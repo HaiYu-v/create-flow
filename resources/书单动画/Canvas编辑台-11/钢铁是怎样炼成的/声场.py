@@ -1,5 +1,8 @@
-"""从本机配乐截取十四拍，为两次入水设计不同的空间和音色。"""
+"""按分镜拍数截取本机配乐，叠加可重复生成的立体声环境与动作音效。"""
 from pathlib import Path
+from itertools import accumulate
+import json
+import math
 import subprocess
 
 import numpy as np
@@ -9,8 +12,12 @@ from scipy.signal import butter, sosfilt, fftconvolve
 folder = Path(__file__).resolve().parent
 song = next((folder.parents[1] / 'BGM下载-19').glob('*/Hero *Inst*.mp3'))
 sr = 48000
-cut = 160 / 30
-length = (160 + 159) / 30
+plan = json.loads((folder / '分镜.json').read_text(encoding='utf8'))
+fps = plan['fps']
+beats = accumulate(shot['beats'] for shot in plan['shots'])
+ends = [math.ceil(beat*fps*60/plan['bpm'])/fps for beat in beats]
+cut, chamber, study, street = ends[:4]
+length = ends[-1]
 rng = np.random.default_rng(173)
 tau = np.pi * 2
 size = round(sr * length)
@@ -129,6 +136,84 @@ for side in (-1,1):
 for hz,amp in [(744,.041),(1513,.026),(3207,.014)]:
     chime(cut+4.06,hz,1.7,amp,.29,0,.05)
 
+# 石室。冷钢的余音在两侧石壁间反射，叶片舒展时带动细小的水滴。
+for side in (-1,1):
+    t = clock(6.3)
+    gust = .54+.22*np.sin(1.8*t+side)+.16*np.sin(4*t)
+    wind = band(t,135,390)*.019 + band(t,620,2800)*.005
+    place(chamber-.54,wind*gust*np.sin(np.pi*t/6.3),side*.84)
+    rustle(chamber+.03,2.1,60,162,.06,.49,.058,side*.43)
+for hz,gain in [(481,.042),(962,.024),(1650,.017),(2710,.008)]:
+    chime(chamber+1.12,hz,2.4,gain,.45,.007,.068)
+    chime(chamber+1.24,hz*.997,2.3,gain*.44,-.73,.004,.073)
+for onset,pan in [(1.95,.43),(2.24,.38),(2.48,.27),(3.16,.34)]:
+    rustle(chamber+onset,.49,2100,7200,.028,.092,.02,pan)
+    for _ in range(7):
+        rustle(chamber+onset+rng.uniform(.02,.18),.045,1050,5450,.002,.007,.018,pan)
+dew = chamber+3.80
+chime(dew,586,.28,.119,.34,.56)
+chime(dew+.009,1352,.33,.053,.34,.39)
+rustle(dew,.21,960,4900,.002,.021,.045,.34)
+for delay,pan in [(.08,.11),(.16,-.34),(.31,-.73)]:
+    chime(dew+delay,589,.72,.027*(1-delay*2),pan,.45)
+for _ in range(10):
+    bubble(dew+rng.uniform(.018,.21),rng.uniform(990,2080),.015,.33)
+
+# 写字台。风声从窗外收远，黄铜灯开关、钢笔、纸页和硬封面依次响起。
+for side in (-1,1):
+    rustle(study-.32,2.64,110,1460,.19,.53,.035,side*.82)
+    rustle(study+.18,5.35,170,790,.4,1.39,.007,side*.56)
+lamp = study+.76
+for delay,gain in [(0,1),(.042,.64)]:
+    rustle(lamp+delay,.087,760,5910,.0006,.012,.103*gain,.46)
+    chime(lamp+delay,414,.16,.081*gain,.47,-.16)
+    chime(lamp+delay,2132,.37,.031*gain,.48)
+for at in [1.22,1.47,1.58,1.87]:
+    rustle(study+at,.168,2080,6700,.012,.031,.022,.14)
+    rustle(study+at,.08,440,1680,.004,.013,.034,.19)
+for at,pan in [(2.08,.51),(2.23,.39),(2.35,.18),(2.51,.03)]:
+    rustle(study+at,.44,440,2730,.044,.083,.048,pan)
+    rustle(study+at,.25,3200,8600,.023,.051,.028,pan)
+    for _ in range(6):
+        rustle(study+at+rng.uniform(.01,.13),.072,520,4960,.001,.009,.03,pan)
+rustle(study+2.66,.25,123,464,.006,.043,.092,.07)
+for hz,gain in [(132,.062),(276,.032),(1240,.012)]:
+    chime(study+3.79,hz,.78,gain,.39,-.07,.013)
+rustle(study+3.57,.82,83,590,.109,.16,.041,.21)
+
+# 清晨街道。马蹄四拍、车轮滚动和木轴吱呀从远处经过，脚步贴近栅栏。
+for side in (-1,1):
+    t = clock(length-street+.51)
+    breeze = band(t,145,680)*.014+band(t,940,3110)*.005
+    place(street-.51,breeze*(.63+.24*np.sin(2.5*t+side))*np.clip(t/.47,0,1),side*.91)
+for step in range(19):
+    at = .067+.261*step+[0,.015,-.034,.012][step%4]
+    pan = np.interp(at,[0,1.62,2.61,4.9],[.58,.09,-.53,-.44])
+    weight = np.interp(at,[0,1.2,3.0,5],[.82,1,.48,.18])
+    strike = street+at
+    chime(strike,[135,111,153,123][step%4],.22,.116*weight,pan,-.54)
+    chime(strike+.019,353,.129,.051*weight,pan,-.22)
+    rustle(strike,.145,90,810,.002,.026,.102*weight,pan)
+    rustle(strike+.024,.21,1160,4300,.004,.041,.039*weight,pan)
+    rustle(strike+.085,.27,62,217,.021,.077,.04*weight,pan-.14)
+    if step%4==2:
+        t = clock(.4)
+        pitch = 530+40*np.sin(t*16)+4*band(t,3,27)
+        axle = np.sin(tau*np.cumsum(pitch)/sr)*np.sin(np.pi*t/.4)**2
+        place(strike,.018*weight*axle,pan-.12)
+for hz in (142,274,685):
+    chime(street+1.49,hz,.76,.03,.36,.12,.045)
+for at in [2.32,2.5,2.73,2.91,3.21]:
+    rustle(street+at,.19,2230,9200,.008,.041,.033,.51)
+    for _ in range(5):
+        rustle(street+at+rng.uniform(.01,.1),.032,970,6600,.001,.008,.026,.48)
+for at,pan in [(3.92,.45),(4.37,.25),(4.82,.08)]:
+    rustle(street+at-.13,.32,520,3200,.043,.052,.037,pan+.05)
+    rustle(street+at,.28,45,235,.004,.056,.111,pan)
+    rustle(street+at+.042,.21,490,2760,.009,.063,.048,pan)
+    for _ in range(8):
+        bubble(street+at+rng.uniform(.017,.108),rng.uniform(440,1300),.021,pan)
+
 # 稀疏的早期反射与短混响，声尾在样片终点前收束。
 dry = master.copy()
 for ch in range(2):
@@ -140,16 +225,19 @@ for ch in range(2):
         lag = round(sr*(ms+ch*7)/1000)
         master[lag:,ch] += dry[:-lag,1-ch]*amp
 
-pcm = subprocess.check_output(['ffmpeg','-v','error','-ss','3.05','-i',str(song),
+pcm = subprocess.check_output(['ffmpeg','-v','error','-ss',str(plan['musicStart']),'-i',str(song),
     '-t',str(length),'-ac','2','-ar',str(sr),'-f','f32le','-'])
 music = np.frombuffer(pcm,dtype='<f4').reshape(-1,2)[:size].astype(float)
 t = clock(length)
 fade = np.minimum(1,t/.069)*np.minimum(1,(length-t)/.61)
-music *= (.068/np.sqrt(np.mean(music**2)))*fade[:,None]
-master *= (.030/np.sqrt(np.mean(master**2)))*fade[:,None]
-for event in (drop,cut+1.5,quench):
+# 原曲鼓组进入后电平升高，用短渐变保持前奏和后续镜头的音量平衡。
+intro = slice(0,round(chamber*sr))
+level = np.interp(t,[cut+3.2,cut+4.54],[1,.67])
+music *= (.068/np.sqrt(np.mean(music[intro]**2)))*(level*fade)[:,None]
+master *= (.030/np.sqrt(np.mean(master[intro]**2)))*fade[:,None]
+for event in (drop,cut+1.5,quench,dew,lamp,study+2.28,street+1.49,street+3.92):
     music *= (1-.32*np.exp(-((t-event)/.26)**2))[:,None]
 gain = min(1,.9/max(np.max(abs(sig)) for sig in (master,music,music+master)))
-for name,sig in [('Hero十四拍',music),('烛火与淬钢',master)]:
+for name,sig in [('Hero配乐',music),('立体声拟音',master)]:
     print(name,sig.shape,'peak',np.max(np.abs(sig*gain)),'rms',np.sqrt(np.mean((sig*gain)**2)))
     wavfile.write(folder/(name+'.wav'),sr,np.rint(sig*gain*32767).astype('<i2'))
