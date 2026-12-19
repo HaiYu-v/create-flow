@@ -1039,9 +1039,20 @@ export const useGraphStore = defineStore('graph', () => {
     }
   }
 
+  function isJsonPreviewCacheEnabled(node: FlowNode): boolean {
+    return node.data.kind === 'json-preview' && node.data.widgets?.cacheMode === true
+  }
+
   function resetRuntimeState() {
     for (const node of nodes.value) {
-      if (node.data.kind !== 'group' && node.data.locked === true) {
+      if (node.data.kind === 'group') {
+        node.data.state = 'idle'
+        node.data.progress = 0
+        node.data.assignee = undefined
+        node.data.error = undefined
+        continue
+      }
+      if (node.data.locked === true) {
         node.data.error = undefined
         continue
       }
@@ -1049,7 +1060,15 @@ export const useGraphStore = defineStore('graph', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
+      node.data.elapsedMs = undefined
+      // 仅开启缓存模式的 JSON 预览保留已有数据，其余节点重跑前一律清空旧运行数据
+      if (!isJsonPreviewCacheEnabled(node)) {
+        node.data.outputs = undefined
+        node.data.preview = undefined
+        node.data.previewText = undefined
+      }
     }
+    propagateStaticFrom()
   }
 
   /** 取消执行时仅停止正在运行/等待中的节点，绝不清空画布上已有的预览图片、视频、文字和 JSON 预览数据。 */

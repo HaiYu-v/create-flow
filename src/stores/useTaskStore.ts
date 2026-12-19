@@ -224,6 +224,13 @@ export const useTaskStore = defineStore('task', () => {
             } else {
               node.data.outputs = { ...event.outputs }
             }
+            // 用当前运行结果覆盖时，同步清理本次未返回的旧预览残留
+            if (event.previewUrl === undefined) {
+              node.data.preview = undefined
+            }
+            if (event.previewText === undefined) {
+              node.data.previewText = undefined
+            }
             mutated = true
           }
           if (event.previewUrl !== undefined) {
@@ -755,7 +762,7 @@ export const useTaskStore = defineStore('task', () => {
       steps: subSteps,
     }
 
-    // Reset runtime status only for the non-cached nodes being re-run (preserve existing previews until new outputs arrive).
+    // 重置即将重跑的非缓存节点状态，并清空旧数据（仅开启缓存模式的 JSON 预览保留已有数据）
     for (const s of subSteps) {
       if (cachedSteps.has(s.id)) continue
       const node = nodeMap.get(s.id)
@@ -764,6 +771,12 @@ export const useTaskStore = defineStore('task', () => {
       node.data.progress = 0
       node.data.assignee = undefined
       node.data.error = undefined
+      node.data.elapsedMs = undefined
+      if (!(node.data.kind === 'json-preview' && node.data.widgets?.cacheMode === true)) {
+        node.data.outputs = undefined
+        node.data.preview = undefined
+        node.data.previewText = undefined
+      }
     }
 
     closeStream()

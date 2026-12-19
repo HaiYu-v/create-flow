@@ -52,16 +52,21 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     }
     const liveText = String(node.data.widgets?.text ?? '').trim() || fromItems
     if (liveText) out.TEXT = liveText
+    else delete out.TEXT
   }
   if (node.data.kind === 'subtitle-asr') {
     const srt = String(node.data.widgets?.srtText ?? '').trim()
     if (srt) {
       out.SRT = srt
       out.TEXT = srt
+    } else {
+      delete out.SRT
+      delete out.TEXT
     }
   }
   if (node.data.kind === 'text-tree') {
     const rawJson = String(node.data.widgets?.treeJson ?? '').trim()
+    let md = ''
     if (rawJson) {
       try {
         interface TreeItem {
@@ -84,15 +89,18 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
           return lines
         }
         if (Array.isArray(parsed)) {
-          const md = renderMd(parsed as TreeItem[]).join('\n\n').trim()
-          if (md) {
-            out.TEXT = md
-            out.OUT = md
-          }
+          md = renderMd(parsed as TreeItem[]).join('\n\n').trim()
         }
       } catch {
         /* ignore */
       }
+    }
+    if (md) {
+      out.TEXT = md
+      out.OUT = md
+    } else {
+      delete out.TEXT
+      delete out.OUT
     }
   }
   if (node.data.kind === 'system-prompt') {
@@ -100,6 +108,9 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     if (content) {
       out.TEXT = content
       out.OUT = content
+    } else {
+      delete out.TEXT
+      delete out.OUT
     }
   }
   if (node.data.kind === 'cli-client') {
@@ -112,6 +123,7 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   if (node.data.kind === 'image-input') {
     const file = String(node.data.widgets?.file ?? '').trim()
     if (file) out.IMAGE = file
+    else delete out.IMAGE
   }
   if (node.data.kind === 'storyboard') {
     const items = String(node.data.widgets?.items ?? '').trim()

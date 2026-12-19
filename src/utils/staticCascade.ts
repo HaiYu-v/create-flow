@@ -59,13 +59,15 @@ function syncStaticNodeOutput(
 ): boolean {
   const kind = node.data.kind
 
-  // 1. 提示词模板：实时渲染并缓存 TEXT / previewText
+  // 1. 提示词模板：实时渲染并更新当前 TEXT / previewText
   if (kind === 'prompt-template') {
     const nextText = renderPromptTemplateLive(node, nodes, edges)
+    const prevKeys = Object.keys(node.data.outputs ?? {})
     const prevOut = node.data.outputs?.TEXT ?? ''
-    if (prevOut === nextText && (node.data.previewText ?? '') === nextText) return false
-    node.data.outputs = { ...(node.data.outputs ?? {}), TEXT: nextText }
-    node.data.previewText = nextText
+    if (prevKeys.length === 1 && prevOut === nextText && (node.data.previewText ?? '') === nextText) return false
+    node.data.outputs = nextText ? { TEXT: nextText } : undefined
+    node.data.preview = undefined
+    node.data.previewText = nextText || undefined
     return true
   }
 
@@ -104,7 +106,13 @@ function syncStaticNodeOutput(
                 '',
             ).trim()
 
-    if (!unified) return false
+    if (!unified) {
+      if (!node.data.outputs && !node.data.preview && !node.data.previewText) return false
+      node.data.outputs = undefined
+      node.data.preview = undefined
+      node.data.previewText = undefined
+      return true
+    }
 
     let image = ''
     let images: string[] = []
@@ -163,6 +171,7 @@ function syncStaticNodeOutput(
 
   // 3. JSON 预览：透传上游 JSON/文本到 outputs.JSON / OUT / previewText
   if (kind === 'json-preview') {
+    const isCacheMode = node.data.widgets?.cacheMode === true
     const inEdge = edges.find(
       (e) => e.target === node.id && !isNonDataFlowEdge(e, byId),
     )
@@ -181,28 +190,58 @@ function syncStaticNodeOutput(
       : String(
           srcCached[outPort] ?? srcCached.JSON ?? srcCached.TEXT ?? srcCached.OUT ?? src.data.previewText ?? '',
         ).trim()
-    if (!raw) return false
-    if (node.data.outputs?.JSON === raw && node.data.previewText === raw) return false
-    node.data.outputs = { ...(node.data.outputs ?? {}), JSON: raw, OUT: raw }
+    if (!raw) {
+      // 开启缓存模式时保留已有缓存数据；未开启缓存时随上游清空旧数据
+      if (isCacheMode) return false
+      if (!node.data.outputs && !node.data.preview && !node.data.previewText) return false
+      node.data.outputs = undefined
+      node.data.preview = undefined
+      node.data.previewText = undefined
+      return true
+    }
+    // 开启缓存模式且已有缓存数据时，交由运行执行器做增量合并，避免静态级联直接覆盖旧缓存
+    if (isCacheMode && (node.data.previewText?.trim() || node.data.outputs?.JSON?.trim())) {
+      return false
+    }
+    const prevKeys = Object.keys(node.data.outputs ?? {})
+    if (
+      prevKeys.length === 2 &&
+      node.data.outputs?.JSON === raw &&
+      node.data.outputs?.OUT === raw &&
+      node.data.previewText === raw &&
+      node.data.preview === undefined
+    ) {
+      return false
+    }
+    node.data.outputs = { JSON: raw, OUT: raw }
+    node.data.preview = undefined
     node.data.previewText = raw
     return true
   }
 
-  // 4. 输入/数据类静态源节点：同步其最新编辑值到 outputs（便于后续节点读取）
+  // 4. 输入/数据类静态源节点：同步其最新编辑值到 outputs（仅保留当前值，不合并旧键）
   if (kind === 'text-input' || kind === 'image-input' || kind === 'system-prompt' || kind === 'text-tree') {
     const fresh = collectCachedOutputs(node)
     const prev = node.data.outputs ?? {}
-    let changed = false
-    for (const [k, v] of Object.entries(fresh)) {
-      if (prev[k] !== v) {
-        changed = true
-        break
+    const freshKeys = Object.keys(fresh)
+    const prevKeys = Object.keys(prev)
+    let changed = freshKeys.length !== prevKeys.length
+    if (!changed) {
+      for (const k of freshKeys) {
+        if (prev[k] !== fresh[k]) {
+          changed = true
+          break
+        }
       }
     }
-    if (!changed) return false
-    node.data.outputs = { ...prev, ...fresh }
-    if (fresh.TEXT !== undefined) node.data.previewText = fresh.TEXT
-    if (fresh.IMAGE !== undefined) node.data.preview = fresh.IMAGE
+    const nextPreviewText = fresh.TEXT !== undefined ? fresh.TEXT : undefined
+    const nextPreview = fresh.IMAGE !== undefined ? fresh.IMAGE : undefined
+    if (!changed && node.data.previewText === nextPreviewText && node.data.preview === nextPreview) {
+      return false
+    }
+    node.data.outputs = freshKeys.length > 0 ? { ...fresh } : undefined
+    node.data.previewText = nextPreviewText
+    node.data.preview = nextPreview
     return true
   }
 

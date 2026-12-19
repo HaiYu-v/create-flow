@@ -356,23 +356,14 @@ export function applyNodeWidgetPatches(
         const outMap = parsed?.outputs
         const inactive = new Set(Array.isArray(parsed?.inactivePorts) ? parsed.inactivePorts : [])
         if (outMap && typeof outMap === 'object') {
-          const merged: Record<string, string> = parsed.replaceOutputs
-            ? { ...outMap }
-            : {
-                ...(target.data.outputs ?? {}),
-                ...outMap,
-              }
-          // 清除未命中分支口的历史残留，避免后续静态级联误读旧分支数据
+          const nextOutputs: Record<string, string> = { ...outMap }
+          // 清除未命中分支口，确保节点只保留当前本次运行的输出数据
           for (const portId of inactive) {
-            delete merged[portId]
+            delete nextOutputs[portId]
           }
-          target.data.outputs = merged
-          if (parsed.previewUrl !== undefined) {
-            target.data.preview = parsed.previewUrl || undefined
-          }
-          if (parsed.previewText !== undefined) {
-            target.data.previewText = parsed.previewText || undefined
-          }
+          target.data.outputs = Object.keys(nextOutputs).length > 0 ? nextOutputs : undefined
+          target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
+          target.data.previewText = parsed.previewText ? parsed.previewText : undefined
           graph.propagateStaticFrom([target.id])
           graph.touch()
           // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）
@@ -493,19 +484,35 @@ export function applyNodeWidgetPatches(
             }
             if (down.data.kind === 'json-preview') {
               finalVal = normalizeArtifactRefsInString(finalVal)
-            }
-            down.data.previewText = finalVal
-            down.data.outputs = {
-              ...(down.data.outputs ?? {}),
-              JSON: finalVal,
-              OUT: finalVal,
-              TEXT: finalVal,
-            }
-            if (
-              down.data.kind === 'preview' &&
-              (outKey === 'IMAGE' || outKey === 'VIDEO' || outKey === 'AUDIO')
-            ) {
-              down.data.preview = finalVal
+              down.data.preview = undefined
+              down.data.previewText = finalVal
+              down.data.outputs = {
+                JSON: finalVal,
+                OUT: finalVal,
+                TEXT: finalVal,
+              }
+            } else if (down.data.kind === 'preview') {
+              if (outKey === 'IMAGE') {
+                down.data.preview = finalVal
+                down.data.previewText = undefined
+                down.data.outputs = { OUT: finalVal, IMAGE: finalVal }
+              } else if (outKey === 'VIDEO') {
+                down.data.preview = undefined
+                down.data.previewText = undefined
+                down.data.outputs = { OUT: finalVal, VIDEO: finalVal }
+              } else if (outKey === 'AUDIO') {
+                down.data.preview = undefined
+                down.data.previewText = undefined
+                down.data.outputs = { OUT: finalVal, AUDIO: finalVal }
+              } else if (outKey === 'HTML') {
+                down.data.preview = undefined
+                down.data.previewText = undefined
+                down.data.outputs = { OUT: finalVal, HTML: finalVal }
+              } else {
+                down.data.preview = undefined
+                down.data.previewText = finalVal
+                down.data.outputs = { OUT: finalVal, TEXT: finalVal }
+              }
             }
             down.data.state = 'done'
             down.data.error = undefined
@@ -558,14 +565,16 @@ export function applyNodeWidgetPatches(
           }
         }
       }
-      target.data.previewText = nextVal
-      target.data.outputs = {
-        ...(target.data.outputs ?? {}),
-        JSON: nextVal,
-        OUT: nextVal,
-        TEXT: nextVal,
-      }
-      target.data.state = 'done'
+      target.data.preview = undefined
+      target.data.previewText = nextVal || undefined
+      target.data.outputs = nextVal
+        ? {
+            JSON: nextVal,
+            OUT: nextVal,
+            TEXT: nextVal,
+          }
+        : undefined
+      target.data.state = nextVal ? 'done' : 'idle'
       graph.touch()
       continue
     }

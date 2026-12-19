@@ -91,15 +91,14 @@ function updateNodeJsonData(nextText: string) {
     return
   }
   const normalizedText = normalizeArtifactRefsInString(nextText)
-  const prevOut = node.data.outputs ?? {}
   node.data = {
     ...node.data,
+    preview: undefined,
     previewText: normalizedText,
     outputs: {
-      ...prevOut,
       JSON: normalizedText,
       OUT: normalizedText,
-      ...(prevOut.TEXT !== undefined ? { TEXT: normalizedText } : {}),
+      TEXT: normalizedText,
     },
   }
   graph.touch()

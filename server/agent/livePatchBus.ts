@@ -177,16 +177,35 @@ export function broadcastLivePatches(patches: LiveWidgetPatch[]): void {
   for (const p of patches) {
     if (!p?.nodeId || !p.key) continue
     if (p.key === '__PREVIEW_TEXT__') {
-      liveNodePreviewCache.set(p.nodeId, { value: p.value, updatedAt: now })
+      if (p.value) {
+        liveNodePreviewCache.set(p.nodeId, { value: p.value, updatedAt: now })
+      } else {
+        liveNodePreviewCache.delete(p.nodeId)
+        liveNodeOutputsCache.delete(p.nodeId)
+      }
     } else if (p.key === '__NODE_OUTPUTS__') {
       try {
-        const parsed = JSON.parse(p.value) as { outputs?: Record<string, string> }
+        const parsed = JSON.parse(p.value) as {
+          outputs?: Record<string, string>
+          inactivePorts?: string[]
+          previewText?: string | null
+        }
         if (parsed?.outputs && typeof parsed.outputs === 'object') {
-          const prev = liveNodeOutputsCache.get(p.nodeId)?.outputs ?? {}
+          const nextOutputs: Record<string, string> = { ...parsed.outputs }
+          if (Array.isArray(parsed.inactivePorts)) {
+            for (const portId of parsed.inactivePorts) {
+              delete nextOutputs[portId]
+            }
+          }
           liveNodeOutputsCache.set(p.nodeId, {
-            outputs: { ...prev, ...parsed.outputs },
+            outputs: nextOutputs,
             updatedAt: now,
           })
+          if (typeof parsed.previewText === 'string' && parsed.previewText) {
+            liveNodePreviewCache.set(p.nodeId, { value: parsed.previewText, updatedAt: now })
+          } else {
+            liveNodePreviewCache.delete(p.nodeId)
+          }
         }
       } catch {
         /* ignore */
