@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2 } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2, Folder } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -8,7 +8,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { cleanBaseUrl } from '@/services/http'
-import { syncCanvasEditorFile } from '@/services/cloudApi'
+import { clearCanvasEditorProjectApi, syncCanvasEditorFile } from '@/services/cloudApi'
 import { uploadMediaCacheFile } from '@/services/mediaApi'
 import type { GraphNodeData } from '@/types/graph'
 import { active, emptyBoard, end, lanes, round, type Board, type Clip, type Lane } from '@/utils/canvasTimeline'
@@ -33,6 +33,14 @@ let fileSyncTimer: ReturnType<typeof setTimeout> | null = null
 let diskPollTimer: ReturnType<typeof setInterval> | null = null
 let isForceWriting = false
 const syncDirPath = ref('')
+const projectDirName = ref('')
+const clearing = ref(false)
+const projectDirFullPath = computed(() => {
+  if (!projectDirName.value) return ''
+  if (!syncDirPath.value) return projectDirName.value
+  const sep = syncDirPath.value.includes('\\') ? '\\' : '/'
+  return `${syncDirPath.value.replace(/[\\/]+$/, '')}${sep}${projectDirName.value}`
+})
 
 const previewUrl = computed(() => {
   const origin =
@@ -72,6 +80,9 @@ function scheduleSyncBoardToFile(forceWrite = true) {
       .then((res) => {
         if (!res.ok) return
         if (res.dirPath) syncDirPath.value = res.dirPath
+        if (typeof res.projectDirName === 'string') {
+          projectDirName.value = res.projectDirName
+        }
         // 首次挂载/被动同步时，若磁盘已有更新的 timeline.json（例如外部 AI 编辑或重开页面），回填到画布节点
         if (!forceWrite && res.timelineJson && res.timelineJson !== JSON.stringify(board.value)) {
           graph.updateWidget(props.id, 'timelineJson', res.timelineJson)
@@ -100,11 +111,15 @@ async function pullTimelineFromDisk() {
     const data = (await resp.json()) as {
       ok?: boolean
       dirPath?: string
+      projectDirName?: string
       board?: Board
     }
     if (!data.ok || !data.board) return
     if (data.dirPath && data.dirPath !== syncDirPath.value) {
       syncDirPath.value = data.dirPath
+    }
+    if (typeof data.projectDirName === 'string' && data.projectDirName !== projectDirName.value) {
+      projectDirName.value = data.projectDirName
     }
     const normalized = normalizeBoardPayload(data.board)
     const nextRaw = JSON.stringify(normalized)
@@ -141,21 +156,70 @@ const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clip
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
 const dimensions = computed(()=>sizes[board.value.aspect] ?? sizes['16:9'])
 async function clearBoard() {
+  if (clearing.value) return
   if (document.fullscreenElement) {
     await document.exitFullscreen().catch(() => {})
   }
+  const targetDir = projectDirName.value.trim()
   const ok = await confirm.ask({
     title: '清空当前工程？',
-    message: '将清空当前时间轴上的所有轨道和片段，无法恢复。',
+    message: targetDir
+      ? `将清空当前时间轴上的所有轨道和片段，并删除目录「${targetDir}」，无法恢复。`
+      : '将清空当前时间轴上的所有轨道和片段，无法恢复。',
     confirmLabel: '清空',
     danger: true,
   })
   if (!ok) return
-  seek(0)
-  board.value = emptyBoard()
-  select(board.value.tracks[0])
-  timeline.value?.scrollTo(0, 0)
-  save()
+
+  if (fileSyncTimer) {
+    clearTimeout(fileSyncTimer)
+    fileSyncTimer = null
+  }
+  isForceWriting = true
+  clearing.value = true
+  try {
+    seek(0)
+    destroyMcRenderers()
+    videos.forEach((video) => video.dispose())
+    videos.clear()
+    images.forEach((img) => {
+      img.onload = null
+      img.onerror = null
+    })
+    images.clear()
+
+    const nextBoard = emptyBoard()
+    const nextRaw = JSON.stringify(nextBoard)
+    const res = await clearCanvasEditorProjectApi(settings.normalizedUrl, {
+      nodeId: props.id,
+      nodeTitle: props.data.title,
+      workflowName: projects.active?.name,
+      dirName: targetDir || undefined,
+      timelineJson: nextRaw,
+    })
+
+    board.value = nextBoard
+    select(board.value.tracks[0])
+    timeline.value?.scrollTo(0, 0)
+    graph.updateWidget(props.id, 'timelineJson', nextRaw)
+    pushBoardToUpstreamStoryboard()
+
+    if (res.ok) {
+      if (res.dirPath) syncDirPath.value = res.dirPath
+      projectDirName.value = res.projectDirName ?? ''
+      if (res.deletedDirName) {
+        toast.push('success', `已清空并删除目录「${res.deletedDirName}」`)
+      }
+    } else {
+      scheduleSyncBoardToFile(true)
+      toast.push('error', res.error || '清空目录失败')
+    }
+  } catch (err) {
+    toast.push('error', err instanceof Error ? err.message : '清空失败')
+  } finally {
+    isForceWriting = false
+    clearing.value = false
+  }
 }
 const tick = computed(()=>zoom.value<30?5:zoom.value<54?2:1)
 const images = new Map<string,HTMLImageElement>()
@@ -1126,6 +1190,15 @@ onBeforeUnmount(()=>{
         :class="fullscreen && 'h-screen w-screen bg-ui-850 p-4'" @mousedown.stop @wheel.stop @keydown.stop>
         <!-- 上游编排同步与工程操作栏 -->
         <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <!-- 左上角：当前动画目录名 -->
+          <a-tooltip v-if="projectDirName" :title="projectDirFullPath">
+            <span
+              class="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 text-[11px] font-medium text-ui-100"
+            >
+              <Folder :size="12" class="flex shrink-0 items-center justify-center text-accent" />
+              <span class="truncate">{{ projectDirName }}</span>
+            </span>
+          </a-tooltip>
           <span
             v-if="upstreamTimelineSource"
             class="inline-flex items-center gap-1 rounded-md bg-accent/15 px-2 py-0.5 text-[10px] text-accent-hi"
@@ -1177,14 +1250,16 @@ onBeforeUnmount(()=>{
                 <Link2 :size="13" />
               </button>
             </a-tooltip>
-            <a-tooltip title="清空工程">
+            <a-tooltip :title="projectDirName ? `清空工程并删除目录「${projectDirName}」` : '清空工程'">
               <button
                 type="button"
-                class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger"
+                class="flex size-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] text-ui-300 transition hover:bg-danger/15 hover:text-danger disabled:opacity-40"
+                :disabled="clearing"
                 aria-label="清空工程"
                 @click="clearBoard()"
               >
-                <Eraser :size="13" />
+                <Loader2 v-if="clearing" :size="13" class="animate-spin" />
+                <Eraser v-else :size="13" />
               </button>
             </a-tooltip>
           </div>

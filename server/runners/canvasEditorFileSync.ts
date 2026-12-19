@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { resolveMediaDir } from '../storage/mediaCache'
 
@@ -60,6 +60,59 @@ export function resolveCanvasEditorSyncPath(opts: {
   const dirPath = join(rootDir, wf, `${compName}-${compId}`)
   mkdirSync(dirPath, { recursive: true })
   return { dirPath, filePath: join(dirPath, TIMELINE_FILENAME) }
+}
+
+/**
+ * 检测 Canvas编辑台 同步目录下的动画作品子目录名（通常以书名命名，如「活着」）：
+ * - 忽略以 `.` 开头的隐藏目录和 `node_modules`
+ * - 若有多个子目录，优先匹配 `timeline.json` 中引用到的目录，其次按最近修改时间排序
+ */
+export function detectCanvasEditorProjectDir(
+  dirPath: string,
+  board?: Record<string, unknown> | null,
+): string {
+  if (!dirPath || !existsSync(dirPath)) return ''
+  let subdirs: string[] = []
+  try {
+    subdirs = readdirSync(dirPath, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
+      .map((entry) => entry.name)
+  } catch {
+    return ''
+  }
+  if (subdirs.length === 0) return ''
+  if (subdirs.length === 1) return subdirs[0]
+
+  // 多个子目录时，优先匹配 timeline.json 中轨道片段引用的目录
+  if (board && Array.isArray(board.tracks)) {
+    const referenced = new Set<string>()
+    for (const track of board.tracks as Array<{ clips?: Array<{ src?: unknown }> }>) {
+      if (!Array.isArray(track?.clips)) continue
+      for (const clip of track.clips) {
+        const rawSrc = typeof clip?.src === 'string' ? clip.src.trim().replace(/\\/g, '/') : ''
+        if (!rawSrc) continue
+        for (const sub of subdirs) {
+          if (rawSrc.startsWith(`${sub}/`) || rawSrc.includes(`/${sub}/`)) {
+            referenced.add(sub)
+          }
+        }
+      }
+    }
+    if (referenced.size > 0) {
+      return subdirs.find((sub) => referenced.has(sub)) ?? subdirs[0]
+    }
+  }
+
+  // 兜底按修改时间降序取最新目录
+  return subdirs
+    .map((name) => {
+      try {
+        return { name, mtimeMs: statSync(join(dirPath, name)).mtimeMs }
+      } catch {
+        return { name, mtimeMs: 0 }
+      }
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0]?.name ?? ''
 }
 
 function validateAndCompactTimelineJson(raw: string): string | null {
@@ -146,7 +199,7 @@ export async function ensureCanvasEditorFileSync(opts: {
   timelineJson?: string
   forceWrite?: boolean
   appOrigin?: string
-}): Promise<{ filePath: string; dirPath: string; timelineJson?: string; synced: boolean }> {
+}): Promise<{ filePath: string; dirPath: string; projectDirName: string; timelineJson?: string; synced: boolean }> {
   if (opts.appOrigin) rememberCanvasPreviewOrigin(opts.appOrigin)
   const nodeId = opts.nodeId.trim()
   let { dirPath, filePath } = resolveCanvasEditorSyncPath({
@@ -208,7 +261,87 @@ export async function ensureCanvasEditorFileSync(opts: {
   }
 
   startWatchingEntry(entry)
-  return { filePath, dirPath, timelineJson: diskCompact, synced: true }
+  let parsedBoard: Record<string, unknown> | null = null
+  if (diskCompact) {
+    try {
+      parsedBoard = JSON.parse(diskCompact) as Record<string, unknown>
+    } catch {
+      parsedBoard = null
+    }
+  }
+  const projectDirName = detectCanvasEditorProjectDir(dirPath, parsedBoard)
+  return { filePath, dirPath, projectDirName, timelineJson: diskCompact, synced: true }
+}
+
+/**
+ * 清空 Canvas编辑台 工程：
+ * 1. 删除对应的动画作品子目录（如书名目录）
+ * 2. 将 timeline.json 覆盖为空时间轴，并更新防回环标记
+ */
+export async function clearCanvasEditorProject(opts: {
+  nodeId: string
+  nodeTitle?: string
+  workflowName?: string
+  dirName?: string
+  timelineJson?: string
+}): Promise<{
+  dirPath: string
+  filePath: string
+  deletedDirName: string
+  projectDirName: string
+}> {
+  const nodeId = opts.nodeId.trim()
+  const existingLoc = findCanvasEditorSyncLocation(nodeId)
+  const { dirPath, filePath } = existingLoc
+    ? { dirPath: existingLoc.dirPath, filePath: existingLoc.filePath }
+    : resolveCanvasEditorSyncPath({
+        workflowName: opts.workflowName,
+        nodeTitle: opts.nodeTitle,
+        nodeId,
+      })
+
+  const requestedDir = (opts.dirName ?? '').trim()
+  const targetDirName = requestedDir || detectCanvasEditorProjectDir(dirPath)
+  let deletedDirName = ''
+
+  if (targetDirName) {
+    if (
+      targetDirName === '.' ||
+      targetDirName === '..' ||
+      targetDirName.includes('/') ||
+      targetDirName.includes('\\')
+    ) {
+      throw new Error('非法的目录名称')
+    }
+    const resolvedRoot = resolve(dirPath)
+    const resolvedTarget = resolve(dirPath, targetDirName)
+    if (dirname(resolvedTarget) !== resolvedRoot) {
+      throw new Error('目标目录越界，拒绝删除')
+    }
+    if (existsSync(resolvedTarget)) {
+      await rm(resolvedTarget, { recursive: true, force: true })
+      deletedDirName = targetDirName
+    }
+  }
+
+  const incomingCompact = opts.timelineJson ? validateAndCompactTimelineJson(opts.timelineJson) : null
+  if (incomingCompact) {
+    const pretty = `${JSON.stringify(JSON.parse(incomingCompact), null, 2)}\n`
+    const entry = activeSyncs.get(nodeId)
+    if (entry) {
+      entry.lastCompactJson = incomingCompact
+      entry.ignoreUntil = Date.now() + 600
+    }
+    await writeFile(filePath, pretty, 'utf-8')
+  }
+
+  const remainingProjectDirName = detectCanvasEditorProjectDir(dirPath)
+  return {
+    dirPath,
+    filePath,
+    deletedDirName,
+    projectDirName: remainingProjectDirName,
+  }
 }
 
 /**
@@ -268,11 +401,13 @@ export async function readCanvasEditorTimeline(nodeId: string): Promise<{
   nodeTitle: string
   dirPath: string
   filePath: string
+  projectDirName: string
   board: Record<string, unknown>
 } | null> {
   const loc = findCanvasEditorSyncLocation(nodeId)
   if (!loc) return null
   const raw = await readFile(loc.filePath, 'utf-8')
   const parsed = JSON.parse(raw) as Record<string, unknown>
-  return { ...loc, board: parsed }
+  const projectDirName = detectCanvasEditorProjectDir(loc.dirPath, parsed)
+  return { ...loc, projectDirName, board: parsed }
 }

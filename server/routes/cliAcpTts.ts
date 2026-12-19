@@ -3,6 +3,7 @@ import { detectInstalledAcpAgents, listAcpModels, testAcpConnection } from '../r
 import { abortCliForNode, detectInstalledClis, listCliModels, listCliSessions, readCliSessionHistory, runCliPrompt } from '../runners/cliRunner'
 import { syncCliAgentsMd, type CliAgentProfile } from '../runners/agentsMdSync'
 import {
+  clearCanvasEditorProject,
   ensureCanvasEditorFileSync,
   getCanvasPreviewAppOrigin,
   readCanvasEditorTimeline,
@@ -116,6 +117,35 @@ export async function handleCliAcpTtsRoutes(ctx: RouteContext): Promise<boolean>
         return true
       }
       sendJson(res, 200, { ok: true, ...data })
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Canvas编辑台 清空工程并删除关联动画目录 ---
+  if (req.method === 'POST' && pathname === '/api/canvas-editor/clear') {
+    const body = (await readJsonBody(req)) as {
+      nodeId?: string
+      nodeTitle?: string
+      workflowName?: string
+      dirName?: string
+      timelineJson?: string
+    } | null
+    const nodeId = String(body?.nodeId ?? '').trim()
+    if (!nodeId) {
+      sendJson(res, 400, { ok: false, error: '缺少 nodeId' })
+      return true
+    }
+    try {
+      const result = await clearCanvasEditorProject({
+        nodeId,
+        nodeTitle: body?.nodeTitle,
+        workflowName: body?.workflowName,
+        dirName: body?.dirName,
+        timelineJson: body?.timelineJson,
+      })
+      sendJson(res, 200, { ok: true, ...result })
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) })
     }

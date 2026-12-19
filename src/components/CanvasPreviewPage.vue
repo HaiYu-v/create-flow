@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Play, Pause, SkipBack, RefreshCw, ChevronLeft, ChevronRight } from '@lucide/vue'
+import { Play, Pause, SkipBack, RefreshCw, ChevronLeft, ChevronRight, Folder } from '@lucide/vue'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { cleanBaseUrl } from '@/services/http'
 import { active, emptyBoard, end, type Board, type Clip } from '@/utils/canvasTimeline'
@@ -36,6 +36,7 @@ const canvas = ref<HTMLCanvasElement>()
 const board = ref<Board>(emptyBoard())
 const nodeTitle = ref('Canvas编辑台')
 const dirPath = ref('')
+const projectDirName = ref('')
 const statusText = ref('加载中…')
 const errorText = ref('')
 const clock = ref(0)
@@ -311,11 +312,15 @@ async function reload(silent = false) {
       ok?: boolean
       nodeTitle?: string
       dirPath?: string
+      projectDirName?: string
       board?: Board
       error?: string
     }
     if (!data.ok || !data.board) throw new Error(data.error || '未找到时间轴数据')
     dirPath.value = data.dirPath || ''
+    if (typeof data.projectDirName === 'string') {
+      projectDirName.value = data.projectDirName
+    }
     if (data.nodeTitle) {
       nodeTitle.value = data.nodeTitle
       document.title = `${data.nodeTitle} · Canvas 预览`
@@ -713,6 +718,14 @@ onBeforeUnmount(() => {
     <!-- 顶部信息与刷新栏（无头渲染 Worker 模式下跳过以加速启动） -->
     <div v-if="!renderJobId" class="flex h-11 shrink-0 items-center gap-2.5 bg-ui-900 px-4 text-xs">
       <span class="font-medium text-ui-100">{{ nodeTitle }}</span>
+      <!-- 当前动画目录名 -->
+      <span
+        v-if="projectDirName"
+        class="inline-flex max-w-[200px] items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 text-[11px] font-medium text-ui-100"
+      >
+        <Folder :size="12" class="flex shrink-0 items-center justify-center text-accent" />
+        <span class="truncate">{{ projectDirName }}</span>
+      </span>
       <span class="rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 font-mono text-[11px] text-ui-400">
         {{ board.aspect }} · {{ trackCount }} 轨 · {{ clipCount }} 片段 · {{ duration.toFixed(1) }}s
       </span>

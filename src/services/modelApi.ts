@@ -196,7 +196,16 @@ export async function syncCanvasEditorFile(
     forceWrite?: boolean
     appOrigin?: string
   },
-): Promise<{ ok: boolean; filePath?: string; dirPath?: string; timelineJson?: string; previewUrl?: string; synced?: boolean; error?: string }> {
+): Promise<{
+  ok: boolean
+  filePath?: string
+  dirPath?: string
+  projectDirName?: string
+  timelineJson?: string
+  previewUrl?: string
+  synced?: boolean
+  error?: string
+}> {
   const root = cleanBaseUrl(baseUrl)
   const appOrigin =
     payload.appOrigin ??
@@ -213,9 +222,44 @@ export async function syncCanvasEditorFile(
     ok: boolean
     filePath?: string
     dirPath?: string
+    projectDirName?: string
     timelineJson?: string
     previewUrl?: string
     synced?: boolean
+    error?: string
+  }
+}
+
+export async function clearCanvasEditorProjectApi(
+  baseUrl: string,
+  payload: {
+    nodeId: string
+    nodeTitle?: string
+    workflowName?: string
+    dirName?: string
+    timelineJson?: string
+  },
+): Promise<{
+  ok: boolean
+  dirPath?: string
+  filePath?: string
+  deletedDirName?: string
+  projectDirName?: string
+  error?: string
+}> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/canvas-editor/clear`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  })
+  return (await response.json().catch(() => ({ ok: false }))) as {
+    ok: boolean
+    dirPath?: string
+    filePath?: string
+    deletedDirName?: string
+    projectDirName?: string
     error?: string
   }
 }
