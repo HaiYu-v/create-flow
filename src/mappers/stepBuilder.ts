@@ -149,6 +149,7 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     else delete out.VIDEO
     const rawItems = String(node.data.widgets?.items ?? '').trim()
     if (rawItems) {
+      out.ITEMS_JSON = rawItems
       try {
         const parsed = JSON.parse(rawItems) as CanvasShotItem[]
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -170,6 +171,8 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       } catch {
         /* ignore invalid items JSON */
       }
+    } else {
+      delete out.ITEMS_JSON
     }
   }
   if (node.data.kind === 'material-list') {

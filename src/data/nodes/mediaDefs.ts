@@ -84,6 +84,7 @@ export const MEDIA_NODE_DEFS = {
     ],
     outputs: [
       { id: 'timeline', label: '编排', type: 'TEXT' },
+      { id: 'ITEMS_JSON', label: '分镜列表', type: 'TEXT' },
     ],
     widgets: [
       { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
