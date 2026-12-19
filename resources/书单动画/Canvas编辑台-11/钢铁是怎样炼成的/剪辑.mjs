@@ -21,11 +21,14 @@ function clip(id,type,text,start,duration) {
 }
 function scene({name,lines},index) {
   const duration = (frames[index+1]-frames[index])/fps
+  const drawing = read(name+'.js')
+  const portrait = /\bpaul(?:Brushes)?\s*\(/.test(drawing) ? [read('保尔.js')] : []
+  const prop = drawing.includes('oldSteel(') ? [read('旧式手枪.js')] : []
   const code = [
     'const isForge = ' + (name==='烈火极冷淬钢'),
     'const shotLines = ' + JSON.stringify(lines),
     'const seconds = ' + duration,
-    read('光影.js'),read('题字.js'),read(name+'.js'),read('舞台.ts')
+    read('光影.js'),read('题字.js'),...portrait,...prop,drawing,read('舞台.ts')
   ].join('\n')
   return {...clip('steel-'+index,'MotionCanvas',name,frames[index]/fps,duration),
     animated:true,shotType:'canvas',code}

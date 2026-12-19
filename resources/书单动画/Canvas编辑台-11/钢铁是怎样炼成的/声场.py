@@ -183,7 +183,7 @@ rustle(study+3.57,.82,83,590,.109,.16,.041,.21)
 
 # 清晨街道。马蹄四拍、车轮滚动和木轴吱呀从远处经过，脚步贴近栅栏。
 for side in (-1,1):
-    t = clock(length-street+.51)
+    t = clock(ends[4]-street+.51)
     breeze = band(t,145,680)*.014+band(t,940,3110)*.005
     place(street-.51,breeze*(.63+.24*np.sin(2.5*t+side))*np.clip(t/.47,0,1),side*.91)
 for step in range(19):
@@ -214,7 +214,319 @@ for at,pan in [(3.92,.45),(4.37,.25),(4.82,.08)]:
     for _ in range(8):
         bubble(street+at+rng.uniform(.017,.108),rng.uniform(440,1300),.021,pan)
 
-# 稀疏的早期反射与短混响，声尾在样片终点前收束。
+# 后续镜头与剪辑共用帧对齐后的起点，环境提前半拍交接。
+(kitchen, battle, rail, ward, despair, halt, dawn, dictation, parcel, seasons,
+ edition, watch, translation, gallery, birch, lake, station, office, park,
+ proof, rising, finale) = ends[4:-1]
+
+
+def air(start, stop, low, high, amp, gust=1.5):
+    t = clock(stop-start+.65)
+    envelope = np.minimum(1, t/.39)*np.clip((t[-1]-t)/.55, 0, 1)
+    for side in (-1, 1):
+        swell = .68+.19*np.sin(gust*t+side)+.13*np.sin(t*3.3-side)
+        place(start-.31, band(t,low,high)*amp*envelope*swell, side*.85)
+
+
+def impact(at, pan, fundamental, amp, metallic=False):
+    """木头和金属接触时，初撞、腔体与高频泛音分开衰减。"""
+    rustle(at,.096,310,5200,.0007,.013,.66*amp,pan)
+    modes = [(1,1,.62),(2.67,.48,.43),(4.23,.29,.36),(6.69,.21,.21)] if metallic else [
+        (1,1,.23),(1.59,.55,.13),(2.37,.39,.08)]
+    for ratio, strength, span in modes:
+        chime(at,fundamental*ratio,span,amp*strength,pan,-.02 if metallic else -.24)
+
+
+def breath(at, pan, duration, weight):
+    t = clock(duration)
+    envelope = np.sin(np.pi*t/duration)**1.35
+    airways = band(t,520,1190)+.39*band(t,1600,3400)+.48*band(t,155,340)
+    place(at, airways*envelope*weight*(.87+.13*np.sin(34*t)), pan)
+
+
+def fabric(at, pan, weight=1):
+    rustle(at,.37,230,1360,.036,.102,.044*weight,pan)
+    rustle(at+.06,.3,1120,3930,.038,.058,.031*weight,pan)
+
+
+def step(at, pan, weight=1, snow=False):
+    rustle(at,.27,50,215,.003,.059,.106*weight,pan)
+    rustle(at+.039,.28,245,940,.008,.062,.058*weight,pan)
+    for _ in range(13 if snow else 5):
+        rustle(at+rng.uniform(.01,.15),.058,1310,6900,.001,.009,
+               rng.uniform(.011,.034)*weight,pan)
+    if snow:
+        rustle(at+.045,.25,640,2390,.023,.05,.05*weight,pan)
+
+
+def paper(at, pan, weight=1):
+    rustle(at,.39,510,3420,.024,.092,.063*weight,pan)
+    rustle(at+.043,.28,2180,8300,.03,.059,.043*weight,pan+.05)
+    for _ in range(11):
+        rustle(at+rng.uniform(.005,.19),.042,930,7900,.001,.007,.033*weight,pan)
+    impact(at+.26,pan+.08,132,.027*weight)
+
+
+def pencil(at, pan, count, weight=1):
+    for i in range(count):
+        duration = rng.uniform(.047,.141)
+        t = clock(duration)
+        rasp = band(t,850,3880)+.32*band(t,3900,8200)
+        stroke = np.sin(np.pi*t/duration)*(.85+.15*np.cos(t*283))
+        place(at,rasp*stroke*.017*weight,pan+.018*i)
+        chime(at,824, .045,.013*weight,pan,-.14)
+        at += duration+rng.uniform(.019,.062)
+
+
+def whistle(at, pan, weight):
+    t = clock(1.9)
+    pitch = 348+11*np.tanh(4*(.95-t))-27*np.exp(-28*t)+.65*np.sin(21*t)
+    phase = tau*np.cumsum(pitch)/sr
+    steam = .71*np.sin(phase)+.44*np.sin(phase*1.255)+.25*np.sin(2.006*phase)
+    env = np.minimum(t/.18,1)*np.clip((1.62-t)/.59,0,1)
+    place(at,weight*env*(steam+.24*band(t,315,1200)),pan)
+    place(at+.27,.22*weight*env*steam,-pan*.74)
+
+
+def songbird(at, pan):
+    for i,freq in enumerate((2450,3080,2610)):
+        t = clock(.108)
+        pitch = freq+320*np.sin(46*t+i)-2420*t
+        note = np.sin(tau*np.cumsum(pitch)/sr)*np.sin(np.pi*t/.108)**2
+        place(at+i*.137,note*.018,pan)
+
+
+# 餐馆：门外细雨沿屋檐滴落，门轴、木柴、炉膛和铜壶。
+air(kitchen,kitchen+1.7,1450,7400,.013)
+for _ in range(40):
+    bubble(kitchen+rng.uniform(-.15,1.55),rng.uniform(660,2630),.017,rng.uniform(-.85,.5))
+t = clock(.76)
+creak = np.sin(tau*np.cumsum(292+49*np.sin(t*5)+8*np.sin(t*113))/sr)
+place(kitchen+.33,creak*np.sin(np.pi*t/.76)**2*.028,-.56)
+air(kitchen+1.06,battle,64,340,.02)
+for i in range(29):
+    rustle(kitchen+rng.uniform(1.16,5.2),.065,1900,7800,.001,.008,.028,.52)
+for i in range(4):
+    impact(kitchen+1.62+i*.061,.16,154+i*41,.054)
+for i in range(3):
+    step(kitchen+1.92+i*.48,-.28+.25*i,.71)
+rustle(kitchen+2.07,2.12,1940,7400,.16,.48,.029,.55)
+impact(kitchen+3.81,.41,392,.103,True)
+impact(kitchen+3.89,.42,876,.063,True)
+impact(kitchen+4.09,.33,1431,.028,True)
+
+# 前线短促三连蹄，炮火远近错开，进入野战棚后只余呼吸。
+air(battle,battle+3.18,80,1100,.023,2.63)
+for i in range(5):
+    for j,delay in enumerate((0,.096,.236)):
+        at = battle+i*.52+delay
+        pan = -.65+i*.3
+        impact(at,pan,111+j*19,.084)
+        step(at+.018,pan,.57)
+for delay,pan,weight in [(.76,.76,.47),(2.28,-.46,.8),(3.04,.58,1)]:
+    at = battle+delay
+    rustle(at,.14,370,6300,.001,.024,.12*weight,pan)
+    rustle(at+.016,1.36,39,183,.008,.29,.17*weight,pan)
+    rustle(at+.086,.72,134,990,.012,.157,.065*weight,-pan)
+    chime(at,52,.87,.136*weight,pan,-1.76)
+fabric(battle+3.16,-.04)
+for i in range(3):
+    breath(battle+3.24+i*.68,.16,.51,.027)
+
+# 雪地的持续侧风，铁轨牵动、鞋底压雪和铁锹落地。
+air(rail,ward+.16,96,640,.031,2.37)
+air(rail,ward,740,3040,.011,3.16)
+for at,pan in [(.64,-.42),(1.42,.28),(2.04,-.16),(3.19,.19),(3.74,.33)]:
+    step(rail+at,pan,.82,True)
+for at,pan in [(1.59,-.45),(1.73,.45),(2.44,.39)]:
+    impact(rail+at,pan,281,.069,True)
+rustle(rail+1.69,1.19,110,920,.054,.29,.046,.2)
+breath(rail+2.43,.2,.54,.032)
+impact(rail+3.04,.26,187,.119,True)
+step(rail+3.10,.25,.72,True)
+impact(rail+4.55,.49,464,.105,True)
+step(rail+4.60,.42,.7,True)
+breath(rail+4.43,.14,.78,.031)
+
+# 病房：窗外声渐窄，铁床、抽屉和呼吸靠近，停顿后才听见被褥承重。
+air(ward,despair+2.81,90,415,.009)
+air(ward,ward+2.57,1200,3300,.004)
+fabric(ward+.98,.32,.62)
+chime(ward+1.19,261,.73,.027,-.32,.23,.036)
+breath(ward+1.74,.29,1.24,.014)
+for i in range(6):
+    impact(ward+.12+i*.76,-.58,912 if i%2 else 1278,.021)
+rustle(despair+.29,.85,115,887,.068,.22,.055,-.42)
+impact(despair+.82,-.37,148,.051)
+impact(despair+1.04,-.32,579,.041,True)
+fabric(despair+1.68,-.24)
+breath(despair+1.57,.27,.79,.023)
+breath(despair+2.81,.11,.54,.021)
+for beat in [3.43,4.11,4.71,5.13,5.64]:
+    chime(despair+beat,57,.43,.101,0,-.63,.012)
+    chime(despair+beat+.151,73,.28,.054,.033,-.4,.007)
+air(halt+1.46,dictation+.27,115,690,.008)
+breath(halt+.82,.06,1.19,.02)
+fabric(halt+1.77,.17,.82)
+rustle(halt+3.04,.42,51,310,.004,.083,.147,.32)
+impact(halt+3.05,.32,237,.05,True)
+fabric(halt+3.06,.39,1.43)
+fabric(halt+3.78,-.21)
+breath(halt+3.91,.04,1.14,.021)
+air(dawn,dictation+.9,630,2690,.004)
+songbird(dawn+1.17,-.67)
+fabric(dawn+2.44,.29)
+paper(dawn+3.04,.33,.49)
+songbird(dawn+4.21,.69)
+
+# 纸板格、铅笔断续的涩响与另一侧接续的速记。
+air(dictation,parcel,172,680,.007)
+impact(dictation+.17,-.33,157,.048)
+pencil(dictation+.31,-.42,8,1.23)
+paper(dictation+1.42,-.25,.64)
+breath(dictation+1.81,-.35,.39,.015)
+breath(dictation+2.43,-.37,.43,.012)
+for at in [2.12,3.09,4.16]:
+    pencil(dictation+at,.35,6)
+fabric(dictation+3.51,.46,.5)
+
+# 邮戳、麻袋、行车节律，远处汽笛随镜头切回空桌。
+paper(parcel+.01,-.41)
+rustle(parcel+.24,.54,147,1670,.028,.14,.054,-.18)
+impact(parcel+.81,.02,135,.16)
+impact(parcel+.87,.06,469,.052,True)
+fabric(parcel+1.16,.36,1.7)
+air(parcel+1.53,parcel+3.76,49,251,.032)
+whistle(parcel+1.73,.46,.041)
+for i in range(6):
+    for dt in (0,.106):
+        impact(parcel+1.48+i*.347+dt,.2+i*.1,187,.096*(1-i*.14),True)
+air(parcel+3.57,seasons,172,965,.006)
+rustle(parcel+4.19,.34,680,1700,.018,.085,.02,.22)
+
+# 四时流转，纸张由单页汇成一阵掠向远方的纸浪。
+air(seasons,seasons+1.56,130,1260,.017)
+songbird(seasons+.93,-.5)
+air(seasons+1.3,seasons+2.4,620,2400,.012)
+pencil(seasons+1.66,.12,9)
+impact(seasons+2.43,.42,106,.083)
+for i in range(12):
+    paper(seasons+2.97+.145*i,-.78+.127*i,.48)
+for i in range(5):
+    impact(seasons+4.03+i*.234,.45-.12*i,117,.065-i*.006)
+
+# 译本与怀表，茶杯落在桌上，镜片轻碰铜书签，钢笔改字。
+air(edition,gallery,95,550,.007)
+impact(edition+.36,-.57,1113,.047,True)
+chime(edition+.41,2182,.61,.023,-.56)
+rustle(edition+.21,1.6,1940,6300,.24,.42,.008,-.53)
+paper(edition+1.63,.26)
+impact(edition+2.53,-.18,721,.038,True)
+paper(edition+3.14,.08,.63)
+for tick in range(13):
+    at = watch+.05+tick*.38
+    pan = -.13-.035*tick
+    impact(at,pan,1270 if tick%2 else 934,.046-.0019*tick)
+    chime(at+.019,2684,.091,.018,pan)
+fabric(watch+1.45,.59,.43)
+impact(watch+3.55,.45,815,.052,True)
+paper(translation+.16,-.27)
+paper(translation+.66,.08,.52)
+impact(translation+.84,.31,635,.047,True)
+chime(translation+.95,1697,.84,.022,.34)
+pencil(translation+2.07,-.16,2)
+for i in range(4):
+    pencil(translation+2.28+i*.38,.06+i*.12,3,1.13)
+impact(translation+3.8,.48,353,.029)
+
+# 石廊回声、水珠、林间铜镜，尾音由回廊延伸至枝叶。
+air(gallery,birch,69,410,.015)
+for i in range(4):
+    at = gallery+.11+i*.53
+    pan = (.63 if i%2 else -.56)
+    step(at,pan,.67)
+    for dt,amp in [(.139,.42),(.312,.27),(.58,.14)]:
+        step(at+dt,-pan,amp)
+for at,pan in [(2.28,.24),(3.8,-.24),(4.56,.21)]:
+    bubble(gallery+at,653,.094,pan)
+    for _ in range(7):
+        bubble(gallery+at+rng.uniform(.015,.124),rng.uniform(980,1920),.021,pan)
+    chime(gallery+at+.05,494,1.61,.018,-pan)
+air(birch,lake+.14,550,3500,.011)
+songbird(birch+.34,.63)
+songbird(birch+3.91,-.39)
+for hz,pan in [(587,-.12),(882,.21),(1764,.45)]:
+    chime(birch+2.24,hz,2.59,.031,pan,.006,.042)
+for _ in range(27):
+    rustle(birch+rng.uniform(.16,5.11),.24,1920,7600,.023,.034,.011,rng.uniform(-.85,.85))
+
+# 湖边细浪、三次轻响；重逢时蒸汽机车盖过两人的脚步。
+def waves(start, cycles):
+    for i in range(cycles):
+        pan = .59*np.cos(i*2.03)
+        at = start+i*1.31
+        rustle(at,1.69,128,560,.259,.35,.042,pan)
+        rustle(at+.13,1.41,1230,4600,.179,.283,.022,pan)
+        for _ in range(27):
+            bubble(at+rng.uniform(.27,.95),rng.uniform(470,1950),.012,pan+rng.uniform(-.31,.31))
+
+
+waves(lake,4)
+for i,hz in enumerate((493,587,740)):
+    chime(lake+1.64+i*.73,hz,1.82,.025,-.44+i*.44,.001,.041)
+air(lake+2.23,station,720,2970,.009)
+air(station,office,49,305,.021)
+whistle(station-.19,-.54,.05)
+for pan in [-.6,.38]:
+    rustle(station+.04,2.31,420,6200,.043,.48,.049,pan)
+    rustle(station+3.53,1.97,340,3410,.15,.43,.036,-pan)
+fabric(station+.85,.38)
+step(station+1.59,-.23,.92)
+for _ in range(22):
+    bubble(station+1.63+rng.uniform(0,.16),rng.uniform(310,1460),.02,-.22)
+impact(station+2.28,-.54,283,.046,True)
+air(office,park,130,530,.007)
+paper(office+1.16,-.14,.66)
+rustle(office+1.66,.57,345,2510,.052,.129,.028,.06)
+fabric(office+2.83,.17,.73)
+step(office+3.75,.38,.49)
+chime(office+3.92,237,.59,.02,-.28,.24,.09)
+waves(park,4)
+air(park,proof,790,3370,.009)
+fabric(park+1.49,.29)
+fabric(park+2.41,-.15,.87)
+for i in range(4):
+    step(park+3.09+.52*i,-.19,.61-i*.063)
+    step(park+3.21+.52*i,.28,.49-i*.064)
+
+# 删痕与断钢，衣料掠过窗沿，城市从远处醒来。
+paper(proof+.04,.21,.68)
+for at in [.36,.81,1.19,1.73]:
+    rustle(proof+at,.18,950,6200,.014,.052,.052,-.21)
+    pencil(proof+at,-.18,1,1.37)
+paper(proof+2.2,.25)
+air(proof+2.72,rising,71,296,.017)
+chime(proof+3.44,105,1.84,.064,.11,-.06,.049)
+air(rising,finale+.35,67,876,.021,2.38)
+for i in range(11):
+    at = rising+rng.uniform(.01,1.46)
+    impact(at,rng.uniform(-.77,.72),rng.uniform(428,1592),rng.uniform(.023,.061),True)
+fabric(rising+1.94,-.2)
+step(rising+2.47,.03,1.11)
+breath(rising+2.76,.14,.85,.021)
+for i,hz in enumerate((196,392,588,981)):
+    chime(rising+3.47+i*.067,hz,2.31,.043/(1+.41*i),-.45+i*.26,.013,.034)
+air(finale,length,63,290,.014)
+air(finale,length,610,2620,.008)
+paper(finale+.39,-.51,.56)
+fabric(finale+1.56,.23,1.46)
+for i in range(5):
+    paper(finale+1.98+i*.247,-.6+i*.26,.6)
+rustle(finale+2.74,.52,55,490,.016,.108,.074,.08)
+songbird(finale+3.71,.63)
+chime(finale+3.85,588,1.65,.029,-.22,.002,.071)
+
+# 稀疏的早期反射与短混响。
 dry = master.copy()
 for ch in range(2):
     t = clock(.86)
@@ -229,14 +541,26 @@ pcm = subprocess.check_output(['ffmpeg','-v','error','-ss',str(plan['musicStart'
     '-t',str(length),'-ac','2','-ar',str(sr),'-f','f32le','-'])
 music = np.frombuffer(pcm,dtype='<f4').reshape(-1,2)[:size].astype(float)
 t = clock(length)
-fade = np.minimum(1,t/.069)*np.minimum(1,(length-t)/.61)
+fade = np.minimum(1,t/.069)*np.sin(np.minimum(1,(length-t)/1.46)*np.pi/2)**2
 # 原曲鼓组进入后电平升高，用短渐变保持前奏和后续镜头的音量平衡。
 intro = slice(0,round(chamber*sr))
 level = np.interp(t,[cut+3.2,cut+4.54],[1,.67])
 music *= (.068/np.sqrt(np.mean(music[intro]**2)))*(level*fade)[:,None]
 master *= (.030/np.sqrt(np.mean(master[intro]**2)))*fade[:,None]
-for event in (drop,cut+1.5,quench,dew,lamp,study+2.28,street+1.49,street+3.92):
-    music *= (1-.32*np.exp(-((t-event)/.26)**2))[:,None]
+for event in (drop,cut+1.5,quench,dew,lamp,study+2.28,street+1.49,street+3.92,
+              kitchen+3.81,battle+3.04,rail+4.55,halt+3.04,dictation+.31,parcel+.81,
+              seasons+3.21,edition+1.63,watch+.43,translation+3.14,gallery+2.41,
+              birch+2.24,lake+1.64,station+.04,office+1.66,park+2.41,proof+.81,
+              rising+2.47,finale+1.98):
+    window = slice(round((event-1.4)*sr),round((event+1.4)*sr))
+    music[window] *= (1-.32*np.exp(-((t[window]-event)/.26)**2))[:,None]
+# 病房的音乐渐弱，在停手后的晨光里恢复，结尾留出一拍余韵。
+music *= np.interp(t,[ward-.33,ward+1.5,despair+2.5,halt+.52,dawn+1.58,finale+3.36,length],
+                   [1,.77,.48,.43,1,1,.55])[:,None]
+# 衣料、铅笔、怀表与海浪需要从编曲中透出来，火车和铁器保留冲击的余量。
+master *= np.interp(t,[dawn-.4,dawn+.27,parcel-.32,parcel,seasons,seasons+1,station-.3,
+                       station,office,office+.4,park+.1,proof,rising,finale],
+                    [1,1.77,1.77,1,1,1.52,1.52,1,1,1.92,1.42,1.35,1,1.1])[:,None]
 gain = min(1,.9/max(np.max(abs(sig)) for sig in (master,music,music+master)))
 for name,sig in [('Hero配乐',music),('立体声拟音',master)]:
     print(name,sig.shape,'peak',np.max(np.abs(sig*gain)),'rms',np.sqrt(np.mean((sig*gain)**2)))
