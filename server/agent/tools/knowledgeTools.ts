@@ -363,6 +363,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
               input_data: z.string().optional().describe('启动数据 JSON 字符串'),
               output_data: z.string().optional().describe('结束数据 JSON 字符串'),
               extra_dict: z.string().optional().describe('附加信息 JSON 字符串，默认 {}'),
+              write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data，默认 false（不需要）'),
               state: taskStateEnum.optional().describe('初始状态，默认 pending'),
               deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss（留空自动按规则计算）'),
             }),
@@ -380,12 +381,11 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
           return { ok: false, error: `任务列表「${target.name}」未开启「创建任务」权限，仅允许查询和修改任务` }
         }
         const tbl = target?.tableName ?? tableName ?? '任务列表'
-        const allowWriteBack = target ? target.writeBackOutput === true : true
         const items = createTasksBatch(
           tasks.map((t) => {
-            if (!allowWriteBack) {
+            if (t.write_back_output !== true) {
               const { output_data: _ignored, ...rest } = t
-              return { ...rest, table_name: tbl }
+              return { ...rest, write_back_output: false, table_name: tbl }
             }
             return { ...t, table_name: tbl }
           }),
@@ -413,6 +413,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
               output_data: z.string().optional().describe('结束数据 JSON 字符串'),
               input_data: z.string().optional(),
               extra_dict: z.string().optional(),
+              write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
               task_name: z.string().optional(),
               opening: z.string().optional(),
               deadline: z.string().optional(),
@@ -427,6 +428,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
             output_data: z.string().optional(),
             input_data: z.string().optional(),
             extra_dict: z.string().optional(),
+            write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
             task_name: z.string().optional(),
             opening: z.string().optional(),
             deadline: z.string().optional(),
@@ -439,25 +441,37 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         if (target?.locked) {
           return { ok: false, error: `任务列表「${target.name}」已锁定，不可修改任务` }
         }
-        const allowWriteBack = target ? target.writeBackOutput === true : true
-        const sanitizePatch = (rawPatch: Record<string, unknown>): Record<string, unknown> => {
-          if (allowWriteBack) return rawPatch
-          const { output_data: _ignored, ...rest } = rawPatch
-          return rest
-        }
-        const entries: Array<{ id: string; patch: Record<string, unknown> }> = []
+        const rawEntries: Array<{ id: string; patch: Record<string, unknown> }> = []
         if (Array.isArray(items) && items.length > 0) {
           for (const it of items) {
             const { id, ...rest } = it
-            entries.push({ id, patch: sanitizePatch(rest) })
+            rawEntries.push({ id, patch: rest })
           }
         } else if (Array.isArray(ids) && ids.length > 0 && patch) {
-          const cleanPatch = sanitizePatch(patch as Record<string, unknown>)
-          for (const id of ids) entries.push({ id, patch: cleanPatch })
+          for (const id of ids) rawEntries.push({ id, patch: { ...patch } })
         }
-        if (entries.length === 0) {
+        if (rawEntries.length === 0) {
           return { ok: false, error: '请提供 items 或 ids + patch' }
         }
+        // 按每条任务自身的 write_back_output 字段决定是否允许回写 output_data（默认 false 不回写）
+        const existingMap = new Map(
+          listTasks({
+            ids: rawEntries.map((e) => e.id),
+            includeDeleted: true,
+            retentionHours: 0,
+          }).map((t) => [t.id, t]),
+        )
+        const entries = rawEntries.map(({ id, patch: p }) => {
+          const allowWriteBack =
+            typeof p.write_back_output === 'boolean'
+              ? p.write_back_output
+              : existingMap.get(id)?.write_back_output === true
+          if (!allowWriteBack && 'output_data' in p) {
+            const { output_data: _ignored, ...rest } = p
+            return { id, patch: rest }
+          }
+          return { id, patch: p }
+        })
         const { updated, missingIds } = updateTasksBatch(entries)
         const tbl = target?.tableName ?? tableName ?? ''
         if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))

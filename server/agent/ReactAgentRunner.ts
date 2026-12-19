@@ -113,7 +113,6 @@ export class ReactAgentRunner {
     tableName: string
     locked: boolean
     canCreateTask: boolean
-    writeBackOutput: boolean
     excludeInputFields?: string[]
     usageNote?: string
   }> = []
@@ -576,7 +575,6 @@ export class ReactAgentRunner {
           tableName: String(t.taskTableName ?? '').trim() || t.name,
           locked: isLocked,
           canCreateTask: !isLocked && t.canCreateTask === true,
-          writeBackOutput: t.writeBackOutput === true,
           ...(excludeInputFields.length > 0 ? { excludeInputFields } : {}),
           usageNote: t.usageNote?.trim() || undefined,
         })
@@ -1535,9 +1533,7 @@ export class ReactAgentRunner {
       const details = [
         `### 任务列表 · ${tl.tableName}`,
         `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${permLabel}）。`,
-        tl.writeBackOutput
-          ? '- **需要回写输出**：任务结束时请将结果写入 `output_data`。'
-          : '- **无需回写输出**：更新任务状态时只修改 `state` 即可，不需要填写或回写 `output_data`。',
+        '- 每条任务含 `write_back_output` 字段（默认 `false`）：仅当该任务 `write_back_output` 为 `true` 时才需要在结束时回写 `output_data`，否则只需更新 `state` 即可。',
         tl.excludeInputFields?.length
           ? `- **已屏蔽输入字段**：查询返回中已自动移除 \`input_data\` 的 ${tl.excludeInputFields.map((f) => `\`${f}\``).join('、')} 字段。`
           : '',

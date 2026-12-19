@@ -36,6 +36,7 @@ export interface TaskRecordItem {
   input_data: string
   output_data: string
   extra_dict: string
+  write_back_output: boolean
   state: TaskState
   deadline: string
   created_at: number
@@ -96,11 +97,6 @@ const retentionHours = computed<number>({
     const clamped = Number.isFinite(n) && n >= 0 ? Math.min(720, Math.round(n)) : 24
     graph.updateWidget(props.id, 'retentionHours', clamped)
   },
-})
-
-const writeBackOutput = computed<boolean>({
-  get: () => props.data.widgets.writeBackOutput === true,
-  set: (v: boolean) => graph.updateWidget(props.id, 'writeBackOutput', v),
 })
 
 const RETENTION_OPTIONS = [
@@ -268,6 +264,7 @@ const form = ref({
   input_data: '{}',
   output_data: '{}',
   extra_dict: '{}',
+  write_back_output: false,
   state: 'pending' as TaskState,
   deadline: '',
 })
@@ -289,6 +286,7 @@ function openCreateModal() {
     input_data: '{}',
     output_data: '{}',
     extra_dict: '{}',
+    write_back_output: false,
     state: 'pending',
     deadline: '',
   }
@@ -310,6 +308,7 @@ function openEditModal(item: TaskRecordItem) {
     input_data: item.input_data || '{}',
     output_data: item.output_data || '{}',
     extra_dict: item.extra_dict || '{}',
+    write_back_output: item.write_back_output === true,
     state: item.state,
     deadline: item.deadline,
   }
@@ -351,6 +350,7 @@ async function submitTask() {
     input_data: form.value.input_data || '{}',
     output_data: form.value.output_data || '{}',
     extra_dict: form.value.extra_dict || '{}',
+    write_back_output: form.value.write_back_output === true,
     state: form.value.state,
   }
 
@@ -459,6 +459,22 @@ async function quickChangeState(item: TaskRecordItem, nextState: TaskState) {
     await fetchTasks(true)
   } catch (err) {
     toast.push('error', '更新状态失败', err instanceof Error ? err.message : String(err))
+  }
+}
+
+async function quickToggleWriteBack(item: TaskRecordItem, checked: boolean) {
+  if (locked.value) return
+  try {
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [item.id], patch: { write_back_output: checked } }),
+    })
+    if (!resp.ok) throw new Error(`更新失败 (${resp.status})`)
+    item.write_back_output = checked
+    await fetchTasks(true)
+  } catch (err) {
+    toast.push('error', '更新回写设置失败', err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -652,18 +668,6 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
             title="已完成或失败的任务超过此时长后自动逻辑删除（不再在表格显示）"
             :options="RETENTION_OPTIONS"
           />
-
-          <!-- 是否需要回写输出开关（默认关闭） -->
-          <a-tooltip title="关闭时智能体更新任务状态不回写 output_data">
-            <label class="flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-ui-950/60 px-1.5 py-0.5 text-[10px] text-ui-300 select-none">
-              <a-switch
-                v-model:checked="writeBackOutput"
-                size="small"
-                :disabled="locked"
-              />
-              <span>回写输出</span>
-            </label>
-          </a-tooltip>
 
           <a-date-picker
             v-model:value="dateFilter"
@@ -882,35 +886,48 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
                   </div>
                 </template>
 
-                <!-- 列 2：状态（state，支持点击快捷切换） -->
+                <!-- 列 2：状态（state）与每条任务的回写输出开关 -->
                 <template v-else-if="column.key === 'state'">
-                  <a-dropdown v-if="!locked" :trigger="['click']">
+                  <div class="flex flex-col items-center gap-1">
+                    <a-dropdown v-if="!locked" :trigger="['click']">
+                      <a-tag
+                        :color="STATE_META[record.state as TaskState]?.color || 'default'"
+                        :bordered="false"
+                        class="m-0 cursor-pointer rounded text-[9.5px]"
+                        title="点击切换状态"
+                      >
+                        {{ record.state }}
+                      </a-tag>
+                      <template #overlay>
+                        <a-menu
+                          @click="({ key }: { key: string }) => quickChangeState(record, key as TaskState)"
+                        >
+                          <a-menu-item v-for="opt in STATE_OPTIONS" :key="opt.value">
+                            {{ opt.label }}
+                          </a-menu-item>
+                        </a-menu>
+                      </template>
+                    </a-dropdown>
                     <a-tag
+                      v-else
                       :color="STATE_META[record.state as TaskState]?.color || 'default'"
                       :bordered="false"
-                      class="m-0 cursor-pointer rounded text-[9.5px]"
-                      title="点击切换状态"
+                      class="m-0 rounded text-[9.5px]"
                     >
                       {{ record.state }}
                     </a-tag>
-                    <template #overlay>
-                      <a-menu
-                        @click="({ key }: { key: string }) => quickChangeState(record, key as TaskState)"
-                      >
-                        <a-menu-item v-for="opt in STATE_OPTIONS" :key="opt.value">
-                          {{ opt.label }}
-                        </a-menu-item>
-                      </a-menu>
-                    </template>
-                  </a-dropdown>
-                  <a-tag
-                    v-else
-                    :color="STATE_META[record.state as TaskState]?.color || 'default'"
-                    :bordered="false"
-                    class="m-0 rounded text-[9.5px]"
-                  >
-                    {{ record.state }}
-                  </a-tag>
+                    <a-tooltip :title="record.write_back_output ? '已开启回写输出' : '不需要回写输出'">
+                      <div class="flex items-center gap-1" @click.stop>
+                        <a-switch
+                          :checked="record.write_back_output === true"
+                          size="small"
+                          :disabled="locked"
+                          @change="(v: boolean) => quickToggleWriteBack(record, Boolean(v))"
+                        />
+                        <span class="text-[8.5px] text-ui-400">回写</span>
+                      </div>
+                    </a-tooltip>
+                  </div>
                 </template>
 
                 <!-- 列 3：任务日期（date 独立一列） -->
@@ -1129,6 +1146,11 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
                 </a-select-option>
               </a-select>
             </div>
+          </div>
+
+          <div class="col-span-2 flex items-center justify-between rounded-lg bg-ui-950/60 px-2.5 py-1.5">
+            <span class="text-[11px] text-ui-300">是否需要回写输出 (write_back_output)</span>
+            <a-switch v-model:checked="form.write_back_output" size="small" :disabled="locked" />
           </div>
 
           <!-- JSON 数据区 -->

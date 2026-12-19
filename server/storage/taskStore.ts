@@ -27,6 +27,7 @@ export interface TaskRecord {
   input_data: string
   output_data: string
   extra_dict: string
+  write_back_output: boolean
   state: TaskState
   deadline: string
   created_at: number
@@ -47,6 +48,7 @@ export interface CreateTaskInput {
   input_data?: string | Record<string, unknown>
   output_data?: string | Record<string, unknown>
   extra_dict?: string | Record<string, unknown>
+  write_back_output?: boolean
   state?: TaskState
   deadline?: string
 }
@@ -62,6 +64,7 @@ export interface UpdateTaskPatch {
   input_data?: string | Record<string, unknown>
   output_data?: string | Record<string, unknown>
   extra_dict?: string | Record<string, unknown>
+  write_back_output?: boolean
   state?: TaskState
   deadline?: string
 }
@@ -141,6 +144,7 @@ function getTaskDb(): DatabaseSync {
       input_data TEXT NOT NULL DEFAULT '{}',
       output_data TEXT NOT NULL DEFAULT '{}',
       extra_dict TEXT NOT NULL DEFAULT '{}',
+      write_back_output INTEGER NOT NULL DEFAULT 0,
       state TEXT NOT NULL DEFAULT 'pending',
       deadline TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
@@ -151,9 +155,14 @@ function getTaskDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_workflow_tasks_table_state ON workflow_tasks (table_name, state);
     CREATE INDEX IF NOT EXISTS idx_workflow_tasks_date ON workflow_tasks (date);
   `)
-  // 兼容旧版 tasks.db：补充 deleted_at 逻辑删除列
+  // 兼容旧版 tasks.db：补充 deleted_at 逻辑删除列与 write_back_output 列
   try {
     db.exec(`ALTER TABLE workflow_tasks ADD COLUMN deleted_at INTEGER DEFAULT NULL`)
+  } catch {
+    /* column already exists */
+  }
+  try {
+    db.exec(`ALTER TABLE workflow_tasks ADD COLUMN write_back_output INTEGER NOT NULL DEFAULT 0`)
   } catch {
     /* column already exists */
   }
@@ -283,12 +292,13 @@ export function listTasks(opts: {
   const sql = `SELECT * FROM workflow_tasks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`
   params.push(limit)
 
-  const rows = db.prepare(sql).all(...params) as unknown as TaskRecord[]
+  const rows = db.prepare(sql).all(...params) as unknown as Array<TaskRecord & { write_back_output?: number | boolean }>
   const enriched = rows.map((r) => ({
     ...r,
     id: String(r.id),
     e_id: String(r.e_id ?? ''),
     pre_id: String(r.pre_id ?? ''),
+    write_back_output: Boolean(r.write_back_output),
     ready: computeTaskReady(db, r),
   }))
 
@@ -319,6 +329,7 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     input_data: normalizeJsonStr(input.input_data, '{}'),
     output_data: normalizeJsonStr(input.output_data, '{}'),
     extra_dict: normalizeJsonStr(input.extra_dict, '{}'),
+    write_back_output: input.write_back_output === true,
     state: normalizeState(input.state, 'pending'),
     deadline,
     created_at: now,
@@ -329,9 +340,9 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     `INSERT INTO workflow_tasks (
       id, table_name, e_id, task_name, date, opening,
       pre_task_table, pre_id, pre_state,
-      input_data, output_data, extra_dict,
+      input_data, output_data, extra_dict, write_back_output,
       state, deadline, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     record.id,
     record.table_name,
@@ -345,6 +356,7 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     record.input_data,
     record.output_data,
     record.extra_dict,
+    record.write_back_output ? 1 : 0,
     record.state,
     record.deadline,
     record.created_at,
@@ -358,7 +370,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
   const db = getTaskDb()
   const existing = db
     .prepare(`SELECT * FROM workflow_tasks WHERE id = ? LIMIT 1`)
-    .get(id) as unknown as TaskRecord | undefined
+    .get(id) as unknown as (TaskRecord & { write_back_output?: number | boolean }) | undefined
   if (!existing) return null
 
   const now = Date.now()
@@ -367,6 +379,11 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
   if (!nextDeadline) {
     nextDeadline = computeDefaultDeadline(nextOpening, existing.created_at)
   }
+
+  const nextWriteBack =
+    patch.write_back_output !== undefined
+      ? Boolean(patch.write_back_output)
+      : Boolean(existing.write_back_output)
 
   const next: TaskRecord = {
     ...existing,
@@ -390,6 +407,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
       patch.extra_dict !== undefined
         ? normalizeJsonStr(patch.extra_dict, '{}')
         : existing.extra_dict,
+    write_back_output: nextWriteBack,
     state: patch.state !== undefined ? normalizeState(patch.state, existing.state) : existing.state,
     deadline: nextDeadline,
     updated_at: now,
@@ -399,7 +417,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
     `UPDATE workflow_tasks SET
       e_id = ?, task_name = ?, date = ?, opening = ?,
       pre_task_table = ?, pre_id = ?, pre_state = ?,
-      input_data = ?, output_data = ?, extra_dict = ?,
+      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?,
       state = ?, deadline = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -413,6 +431,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
     next.input_data,
     next.output_data,
     next.extra_dict,
+    next.write_back_output ? 1 : 0,
     next.state,
     next.deadline,
     next.updated_at,
