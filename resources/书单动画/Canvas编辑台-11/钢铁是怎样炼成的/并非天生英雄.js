@@ -789,85 +789,149 @@ function drawShot(ctx,t) {
   chimney(831,241,.69)
   place(ctx,512+27*t,439,0,.71,carrier)
   place(ctx,792-t*68,522,0,.88,carriage)
-  // 电线在少年身后，字脚沿悬垂的弧线落下。
-  const drift=26*(1-close)+12*pull
-  const wireEnd=900+(755-viewX)*zoom
-  const wireY=288+(220-viewY)*zoom
-  ctx.save()
-  ctx.translate(viewX,viewY)
-  ctx.scale(1/zoom,1/zoom)
-  ctx.translate(-900,-288)
-  ctx.globalAlpha*=ease(1.28,1.87)
-  ink(ctx,`M-40 190 Q-10 229 ${101+drift} 224 Q${279+drift} 263 ${457+drift} 224 Q${(wireEnd+457)/2} 249 ${wireEnd} ${wireY}`,'#dfbe85ca',1.65)
-  ctx.restore()
+
   // 从栅栏后移到柱边，起身探看时才露出双手。
   place(ctx,145*(1-emerge),23*(1-emerge),0,1,boy)
   fence(ctx)
   roadside(ctx)
   ctx.restore()
-  box(ctx,0,0,746,720,grad(ctx,0,0,746,0,'#08111bbf','#0e1b2ac2','#0a152494','#0e192600'))
-  aura(ctx,397,294,360,236,'#081322',.44)
+  // 街口另一侧的近景木栅。题字和木纹共用透视及视差。
+  const nearFence=plate('nearFence',-150,-52,700,924,1.3,c=>{
+    const rand=seedRandom(259)
+    box(c,-130,139,649,42,grad(c,0,139,0,181,'#a48762','#60452e','#302523','#10171f'))
+    box(c,-130,510,635,43,'#2a2321')
+    for(const [i,top] of [19,46,35,9,31,57,39].entries()){
+      const x=-126+92*i
+      const w=90+rand()*2
+      c.save()
+      c.translate(x,top)
+      c.rotate(.011*(rand()-.5))
+      const d=`M0 838V12L8 3 27 4 32 13 33 3 55 5 61 0 ${w-5} 1 ${w} 14V840Z`
+      const plank=path(c,d,grad(c,0,0,14,758,'#80583b','#44372c','#31292a','#242329','#151c24'),'#141720',2)
+      c.clip(plank)
+      const knotX=18+rand()*56, knotY=72+rand()*482
+      for(let j=0;j<245;j++){
+        const u=rand()*w, v=rand()*865-72
+        const bend=(u<knotX?-1:1)*Math.exp(-(((u-knotX)/14)**2))*11
+        const h=rand()*395+27
+        c.beginPath()
+        for(let k=0;k<=9;k++){
+          const py=v+k*h/9
+          const px=u+sin(py*.03+j)*1.2+bend*Math.exp(-(((py-knotY)/33)**2))
+          c.lineTo(px,py)
+        }
+        c.strokeStyle=j%4?'#100f1860':'#d39a6251'
+        c.lineWidth=rand()**2*2.4+.33
+        c.stroke()
+      }
+      for(let j=0;j<5;j++) oval(c,knotX,knotY,10-j*1.8,23-j*4,j%2?'#bb834438':'#181719b3',.07)
+      tooth(c,plank,1,3,90,700,1600,427+i,'#dfa97266','#0a161d8c',.72)
+      ink(c,'M2 661L1 12 8 4 28 5 31 13M35 5L54 7 61 2H85L90 15V625','#d89959',2.1)
+      ink(c,'M26 1L32 28L28 53L35 96M61 1L64 18L68 31','#1b1921',2.3)
+      for(const y of [157-top,532-top]){
+        oval(c,66,y+2,6,7,'#090e14')
+        oval(c,65,y,5,5,grad(c,62,y-4,67,y+4,'#d6b890','#4f4944','#171b21'))
+        line(c,62,y-3,65,y-4,'#e9b87b',1)
+      }
+      box(c,0,0,w,860,grad(c,0,0,0,853,'#28212322','#07192a98','#0814209c','#101623fd'))
+      c.restore()
+    }
+    aura(c,184,269,356,533,'#071624',.52)
+    // 板边的旧粉笔擦痕和儿童划下的身高刻度。
+    for(let i=0;i<66;i++){
+      const y=100+rand()*441
+      line(c,rand()*180,y,208+rand()*206,y-6-rand()*31,'#efdaba0b',rand()*4)
+    }
+    for(let i=0;i<18;i++){
+      const x=484+rand()*7,y=178+i*16
+      line(c,x,y,x+(i%3?8:17),y-2,'#f3cfa552',1.4)
+    }
+  })
 
-  // 推近时题字藏在街边的电杆后，拉远前落定到前景。
-  function behindPole(x,height) {
-    const topX=900+(x+8-viewX)*zoom
-    const bottomY=288+(404-viewY)*zoom
-    const topY=bottomY-height*zoom
-    const half=height*.011*zoom
+  const chalk=plate('chalk',0,61,483,438,2,c=>{
+    const rand=seedRandom(331)
+    const cream='#fff7e3',gold='#ffcf77'
+    function word(text,x,y,step,size,color,slant){
+      for(const [i,glyph] of Array.from(text).entries()){
+        const px=x+i*step
+        const py=y+slant*i+4*(rand()-.5)
+        const angle=.107*(rand()-.5)+slant/step
+        letter(c,glyph,px+1.3,py+.4,size,color,angle,.78)
+        letter(c,glyph,px,py,size,color,angle)
+      }
+    }
+    const [intro,mischief]=shotLines
+    word(intro.slice(0,3),64,154,49,47,cream,-3)
+    word(intro.slice(3,5),268,135,104,105,gold,-6)
+    word(intro.slice(5,6),446,152,39,44,cream,0)
+    word(intro.slice(6),61,239,47,46,cream,-1.8)
+    word(mischief.slice(0,5),61,345,43,42,cream,-1)
+    word(mischief.slice(5,8),289,335,58,59,gold,2.8)
+    word(mischief.slice(8,9),457,344,39,38,cream,0)
+    word(mischief.slice(9),118,432,62,59,cream,-4)
+    ink(c,'M216 197Q307 169 426 176Q345 177 270 194',gold,2.6)
+    ink(c,'M361 78l12 -12M395 89l17 -12M414 106l19 -5',cream,2.4)
+    ink(c,'M257 372Q330 363 437 382M299 377Q352 370 399 381',gold,1.8)
+    // 用同一层缺口将粉笔颗粒压进字里。
+    c.globalCompositeOperation='destination-out'
+    for(let i=0;i<22500;i++){
+      c.globalAlpha=.16+rand()*.55
+      box(c,rand()*483,61+rand()*438,rand()*1.75,.55+rand()*.83,'#000')
+    }
+  })
+
+  const shift=ease(-.25,1.12)
+  const scale=.93+.075*close-.064*pull
+  ctx.save()
+  ctx.translate(-19+43*shift-18*close+15*pull,29-16*close+13*pull)
+  ctx.transform(scale,-.056,.012,scale,0,0)
+  nearFence(ctx)
+  // 每次从板缝起笔，在名字和顽皮的重音上稍停。
+  for(const [y,h,start,stop] of [[61,141,.04,1.15],[202,79,1.08,1.85],[281,105,1.98,2.99],[386,113,2.91,3.51]]){
+    if(t<=start) continue
+    const edge=510*ease(start,stop)
+    ctx.save()
     ctx.beginPath()
-    ctx.rect(0,0,1280,720)
-    ctx.moveTo(topX-half,topY)
-    ctx.lineTo(topX+half,topY)
-    ctx.lineTo(topX-8*zoom+half,bottomY)
-    ctx.lineTo(topX-8*zoom-half,bottomY)
-    ctx.closePath()
-    ctx.clip('evenodd')
-  }
-  function rise(words,x,y,size,spacing,start,delay,sag=0) {
-    for(let i=0;i<words.length;i++){
-      const at=start+i*delay
-      const show=ease(at,at+.32)
-      const lift=1-show
-      const u=i/Math.max(1,words.length-1)
-      const angle=sag*(1-2*u)*4/(spacing*words.length)
-      letter(ctx,words[i],x+drift+i*spacing,y+18*lift+4*sag*u*(1-u),size,'#f5e6c9',angle-.07*lift,show)
+    ctx.rect(0,y,edge,h)
+    ctx.clip()
+    chalk(ctx)
+    ctx.restore()
+    if(t<stop){
+      const rand=seedRandom(y)
+      for(let i=0;i<26;i++){
+        const age=(t*4+rand())%1
+        const x=edge-52*age-rand()*8
+        const v=y+h*.48+14*sin(edge*.066)+rand()*18+age*age*50
+        ctx.save()
+        ctx.globalAlpha*=.61*(1-age)
+        oval(ctx,x,v,.6+rand(),.55+rand(),'#ffe2a8')
+        ctx.restore()
+      }
     }
   }
-
-  // 姓名随探头挑起，炊烟向左上方散开。
-  ctx.save()
-  if(!pull) behindPole(328,345)
-  rise(shotLines[0].slice(0,3),114,151,45,49,.1,.16,5)
-  const name=shotLines[0].slice(3,5)
-  for(let i=0;i<name.length;i++){
-    const show=ease(.94+.14*i,1.54+.14*i)
-    const bounce=sin(Math.PI*show)
-    const x=275+drift+74*i+18*(1-show)
-    const y=157+20*(1-show)-23*bounce
-    aura(ctx,x,y,60,50,'#e79844',.17*bounce)
-    letter(ctx,name[i],x,y,70+5*bounce,'#efb96c',-.14*bounce,show)
-  }
-  rise(shotLines[0].slice(5,6),407,169,43,43,1.39,0)
-  rise(shotLines[0].slice(6),114,204,39,41,1.49,.06,18)
-  ctx.globalAlpha*=.36*emerge*(1-peek)
-  place(ctx,328-66*peek,178-64*peek,-.45,.75+.5*peek,vapor)
-  ctx.restore()
-
-  // 三个字从第二根电杆后依次跃出，末行收在马车上方的暗处。
-  rise(shotLines[1].slice(0,5),114,317,37,40,2.05,.075)
-  const prank=shotLines[1].slice(5,8)
-  const post=900+(544-viewX)*zoom
-  const jump=ease(2.43,2.97)
-  const prankX=post+(332+drift-post)*jump
-  ctx.save()
-  if(!pull) behindPole(540,188)
-  for(let i=0;i<prank.length;i++){
-    const show=ease(2.43+.1*i,2.86+.1*i)
-    const bounce=sin(Math.PI*show)
-    const y=315+14*(1-show)-29*bounce
-    letter(ctx,prank[i],prankX+47*i,y,44+4*bounce,'#f6c57e',.17*bounce,show)
+  // 纸飞机沿板面掠过，虚线在机尾逐渐留下。
+  const flight=ease(3.32,4.62)
+  if(flight>0){
+    function trail(u){
+      return [89+348*u,485+47*sin(Math.PI*u)-56*u**4]
+    }
+    ctx.save()
+    ctx.globalAlpha*=.9*ease(3.32,3.59)
+    ctx.setLineDash([6,8])
+    ctx.beginPath()
+    for(let i=0;i<=48;i++) ctx.lineTo(...trail(flight*i/48))
+    ctx.strokeStyle='#fff3d7'
+    ctx.lineWidth=2.2
+    ctx.stroke()
+    ctx.setLineDash([])
+    const [x,y]=trail(flight)
+    const [nx,ny]=trail(flight+.001)
+    ctx.translate(x,y)
+    ctx.rotate(Math.atan2(ny-y,nx-x))
+    const size=.52+.48*flight
+    ctx.scale(size,size)
+    ink(ctx,'M-14 -30L56 0L-14 26L0 0L-14 -30M0 0H56L-5 7L-14 0L-5 -9','#ffcf77',2.5)
+    ctx.restore()
   }
   ctx.restore()
-  rise(shotLines[1].slice(8,9),470,317,37,40,2.86,0)
-  rise(shotLines[1].slice(9),164,383,47,52,2.98,.075,7)
 }
