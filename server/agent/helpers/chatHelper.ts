@@ -2,7 +2,7 @@ import type { PlanStep } from '../../../src/types/plan'
 import type { CardListWorkspaceData } from '../../../src/types/cardList'
 import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
 import { resolveArtifactPath } from '../../storage/artifactStore'
-import { resolveCachedMediaLocalPath } from '../../storage/mediaCache'
+import { resolveCachedMediaLocalPath, runWithNodeDirScope } from '../../storage/mediaCache'
 import type { DirectorTimelineData, SchemaCardSummary } from '../../../src/types/directorTimeline'
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
@@ -687,7 +687,14 @@ async function executeChatAgentTurn(
   }
   const effectiveCallbacks = { ...callbacks, abortSignal: localCtrl.signal }
   try {
-    return await executeChatAgentTurnInner(req, effectiveCallbacks)
+    return await runWithNodeDirScope(
+      {
+        workflowName: String(req.subAgentParams?.__workflowName ?? '').trim() || undefined,
+        componentName: req.nodeTitle || '智能体',
+        componentId: req.nodeId || 'chat-agent',
+      },
+      () => executeChatAgentTurnInner(req, effectiveCallbacks),
+    )
   } finally {
     activeTurnControllers.delete(localCtrl)
     if (nodeKey) {

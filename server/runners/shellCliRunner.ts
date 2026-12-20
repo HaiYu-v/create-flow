@@ -2,7 +2,12 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { resolveMediaDir } from '../storage/mediaCache'
+import {
+  getCurrentNodeDirScope,
+  resolveMediaDir,
+  resolveNodeDir,
+  resolveTempRootDir,
+} from '../storage/mediaCache'
 
 export type ShellKind = 'auto' | 'powershell' | 'cmd' | 'bash'
 
@@ -97,6 +102,9 @@ export async function runShellCommand(opts: {
     opts.shell === 'powershell' || opts.shell === 'cmd' || opts.shell === 'bash' ? opts.shell : 'auto'
   const inv = resolveShellInvocation(command, shellKind)
   const startedAt = Date.now()
+  const tempDir = resolveTempRootDir()
+  const nodeScope = getCurrentNodeDirScope()
+  const nodeDir = nodeScope ? resolveNodeDir(nodeScope) : ''
 
   return new Promise<ShellRunResult>((resolvePromise) => {
     const child = spawn(inv.exe, inv.args, {
@@ -104,6 +112,11 @@ export async function runShellCommand(opts: {
       env: {
         ...process.env,
         CREATEFLOW_MEDIA_DIR: mediaDir,
+        CREATEFLOW_TEMP_DIR: tempDir,
+        ...(nodeDir ? { CREATEFLOW_NODE_DIR: nodeDir } : {}),
+        TMP: tempDir,
+        TEMP: tempDir,
+        TMPDIR: tempDir,
         PYTHONIOENCODING: 'utf-8',
       },
       windowsHide: true,

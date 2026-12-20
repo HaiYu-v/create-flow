@@ -1,4 +1,5 @@
 import type { PlanStep } from '../../../src/types/plan'
+import { runWithNodeDirScope } from '../../storage/mediaCache'
 import type { AutoExecuteResult, ExecutorContext, NodeExecutor } from '../llmClient'
 import { agentExecutors } from './agent'
 import { apiExecutors } from './api'
@@ -52,8 +53,13 @@ export async function runAutoExecutor(
       runAutoExecutor(subStep, subInputs, subRunId, subOnStreamText, subOnStepOutputs ?? onStepOutputs),
   }
   const handler = EXECUTOR_REGISTRY.get(step.type)
-  if (handler) {
-    return handler(ctx)
-  }
-  return executeFallbackNode(ctx)
+  return runWithNodeDirScope(
+    {
+      workflowName: String(step.params?.__workflowName ?? '').trim() || undefined,
+      componentName: step.title || step.id || 'node',
+      componentId: step.id || 'node',
+      runId,
+    },
+    () => (handler ? handler(ctx) : executeFallbackNode(ctx)),
+  )
 }

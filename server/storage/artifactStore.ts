@@ -9,13 +9,17 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dataLocalDir } from './db'
 import {
+  getCurrentNodeDirScope,
   mediaUrlFor,
   resolveMediaDir,
+  resolveNodeDir,
   sanitizePathSegment,
   saveStructuredMaterial,
+  type NodeDirScope,
 } from './mediaCache'
 
 export type ArtifactKind = 'image' | 'video' | 'audio' | 'html' | 'text' | 'file'
@@ -83,19 +87,78 @@ export function setArtifactMediaFallbackResolver(fn: (ref: string) => string | n
   getFallbackSlot().resolver = fn
 }
 
-/** 统一运行期临时目录根路径：<素材目录>/.runs */
-export function resolveRunsRootDir(): string {
-  const dir = join(resolveMediaDir(), '.runs')
+function hasValidNodeScope(scope?: NodeDirScope): scope is NodeDirScope {
+  return Boolean(scope && (scope.componentId?.trim() || scope.componentName?.trim()))
+}
+
+/** 应用级运行期临时目录根路径：<AppData>/CreateFlow/.runs（用于非节点任务，避免污染素材根目录） */
+function resolveAppRunsRootDir(): string {
+  return join(dataLocalDir(), 'CreateFlow', '.runs')
+}
+
+/** 统一运行期临时目录根路径：在节点上下文中位于 `<节点目录>/.runs`，否则回退到应用级 `.runs` */
+export function resolveRunsRootDir(scope?: NodeDirScope): string {
+  const effective = hasValidNodeScope(scope) ? scope : getCurrentNodeDirScope()
+  const dir = hasValidNodeScope(effective)
+    ? join(resolveNodeDir(effective), '.runs')
+    : resolveAppRunsRootDir()
   mkdirSync(dir, { recursive: true })
   return dir
 }
 
-/** 获取指定 runId 的临时工作目录：<素材目录>/.runs/<runId> */
-export function resolveRunDir(runId: string): string {
+/** 获取指定 runId 的临时工作目录：`<节点目录>/.runs/<runId>`（无节点上下文时回退到应用级 `.runs/<runId>`） */
+export function resolveRunDir(runId: string, scope?: NodeDirScope): string {
   const safeRunId = sanitizePathSegment(runId, 'default-run')
-  const dir = join(resolveRunsRootDir(), safeRunId)
+  const dir = join(resolveRunsRootDir(scope), safeRunId)
   mkdirSync(dir, { recursive: true })
   return dir
+}
+
+/**
+ * 收集磁盘上所有存在的 `.runs` 根目录：
+ * - 各节点目录下的 `<素材目录>/<工作流名称>/[数据流/]<组件名-组件id>/.runs`
+ * - 历史遗留的 `<素材目录>/.runs`
+ * - 应用级 `<AppData>/CreateFlow/.runs`
+ */
+function collectAllRunsRoots(): string[] {
+  const found = new Set<string>()
+  const appRuns = resolveAppRunsRootDir()
+  if (existsSync(appRuns)) found.add(appRuns)
+
+  const mediaRoot = resolveMediaDir()
+  if (existsSync(mediaRoot)) {
+    const walk = (dir: string, depth: number) => {
+      if (depth > 3) return
+      let entries: string[]
+      try {
+        entries = readdirSync(dir)
+      } catch {
+        return
+      }
+      for (const name of entries) {
+        if (name === '.runs') {
+          const p = join(dir, name)
+          try {
+            if (statSync(p).isDirectory()) found.add(p)
+          } catch {
+            /* ignore */
+          }
+          continue
+        }
+        if (name.startsWith('.')) continue
+        if (depth >= 3) continue
+        const p = join(dir, name)
+        try {
+          if (statSync(p).isDirectory()) walk(p, depth + 1)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    walk(mediaRoot, 0)
+  }
+
+  return Array.from(found)
 }
 
 export function artifactUriFor(id: string): string {
@@ -299,8 +362,8 @@ function manifestPathForRun(runDir: string): string {
   return join(runDir, 'manifest.json')
 }
 
-function loadRunManifest(runId: string): RunManifest {
-  const dir = resolveRunDir(runId)
+function loadRunManifest(runId: string, explicitRunDir?: string): RunManifest {
+  const dir = explicitRunDir || resolveRunDir(runId)
   const mp = manifestPathForRun(dir)
   if (existsSync(mp)) {
     try {
@@ -316,39 +379,40 @@ function loadRunManifest(runId: string): RunManifest {
   return { runId: sanitizePathSegment(runId, 'default-run'), createdAt: now, updatedAt: now, artifacts: {} }
 }
 
-function saveRunManifest(runId: string, manifest: RunManifest): void {
-  const dir = resolveRunDir(runId)
+function saveRunManifest(runId: string, manifest: RunManifest, explicitRunDir?: string): void {
+  const dir = explicitRunDir || resolveRunDir(runId)
+  mkdirSync(dir, { recursive: true })
   manifest.updatedAt = Date.now()
   writeFileSync(manifestPathForRun(dir), JSON.stringify(manifest, null, 2), 'utf-8')
 }
 
-/** 按需从磁盘 `.runs/<runId>/manifest.json` 检索临时文件（兼容服务重启） */
+/** 按需从磁盘各节点 `.runs/<runId>/manifest.json`（及历史根 `.runs/`）检索临时文件（兼容服务重启） */
 function scanDiskTempArtifact(id: string): IndexedTempArtifact | null {
-  const runsRoot = join(resolveMediaDir(), '.runs')
-  if (!existsSync(runsRoot)) return null
-  try {
-    for (const entryName of readdirSync(runsRoot)) {
-      const runDir = join(runsRoot, entryName)
-      const mp = manifestPathForRun(runDir)
-      if (!existsSync(mp)) continue
-      try {
-        const manifest = JSON.parse(readFileSync(mp, 'utf-8')) as RunManifest
-        const item = manifest?.artifacts?.[id]
-        if (item) {
-          const fullPath = join(runDir, item.filename)
-          if (existsSync(fullPath)) {
-            const hit: IndexedTempArtifact = { entry: item, fullPath }
-            tempIndex.set(id, hit)
-            return hit
+  for (const runsRoot of collectAllRunsRoots()) {
+    try {
+      for (const entryName of readdirSync(runsRoot)) {
+        const runDir = join(runsRoot, entryName)
+        const mp = manifestPathForRun(runDir)
+        if (!existsSync(mp)) continue
+        try {
+          const manifest = JSON.parse(readFileSync(mp, 'utf-8')) as RunManifest
+          const item = manifest?.artifacts?.[id]
+          if (item) {
+            const fullPath = join(runDir, item.filename)
+            if (existsSync(fullPath)) {
+              const hit: IndexedTempArtifact = { entry: item, fullPath }
+              tempIndex.set(id, hit)
+              return hit
+            }
+            return null
           }
-          return null
+        } catch {
+          /* ignore unreadable manifest */
         }
-      } catch {
-        /* ignore unreadable manifest */
       }
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* ignore */
   }
   return null
 }
@@ -366,7 +430,7 @@ export function lookupTempArtifact(id: string): IndexedTempArtifact | null {
 }
 
 /**
- * 将中间产物写入当前运行的临时区 `<素材目录>/.runs/<runId>/`，
+ * 将中间产物写入当前节点运行临时区 `<节点目录>/.runs/<runId>/`（无节点上下文时回退到应用级 `.runs/<runId>/`），
  * 登记到 manifest 并返回统一的 FileRef（含 artifact:// 与 /api/media/）。
  */
 export async function putTempArtifact(opts: {
@@ -378,6 +442,7 @@ export async function putTempArtifact(opts: {
   base64?: string
   mime?: string
   producer?: string
+  scope?: NodeDirScope
 }): Promise<FileRef & { fullPath: string }> {
   const runId = sanitizePathSegment(opts.runId, 'default-run')
   let buf: Buffer
@@ -431,7 +496,7 @@ export async function putTempArtifact(opts: {
   const id = `tmp-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
   const ext = extname(displayName)
   const diskFilename = `${id}${ext}`
-  const runDir = resolveRunDir(runId)
+  const runDir = resolveRunDir(runId, opts.scope)
   const fullPath = join(runDir, diskFilename)
   await writeFile(fullPath, buf)
 
@@ -450,9 +515,9 @@ export async function putTempArtifact(opts: {
     producer: opts.producer,
   }
 
-  const manifest = loadRunManifest(runId)
+  const manifest = loadRunManifest(runId, runDir)
   manifest.artifacts[id] = entry
-  saveRunManifest(runId, manifest)
+  saveRunManifest(runId, manifest, runDir)
   tempIndex.set(id, { entry, fullPath })
 
   return {
@@ -523,11 +588,12 @@ export async function promoteArtifactToAsset(opts: {
 
   if (tempHit?.entry.runId) {
     try {
-      const manifest = loadRunManifest(tempHit.entry.runId)
+      const originRunDir = dirname(tempHit.fullPath)
+      const manifest = loadRunManifest(tempHit.entry.runId, originRunDir)
       if (manifest.artifacts[tempHit.entry.id]) {
         manifest.artifacts[tempHit.entry.id].promotedMediaUrl = saved.mediaUrl
         manifest.artifacts[tempHit.entry.id].promotedPath = saved.fullPath
-        saveRunManifest(tempHit.entry.runId, manifest)
+        saveRunManifest(tempHit.entry.runId, manifest, originRunDir)
       }
     } catch {
       /* ignore manifest update failure */
@@ -630,35 +696,41 @@ export async function readTempArtifactBuffer(
   }
 }
 
-/** 列出指定 runId 下的所有仍然存在的临时文件 */
+/** 列出指定 runId 下所有节点 `.runs/<runId>/` 中仍然存在的临时文件 */
 export function listRunArtifacts(runId: string): FileRef[] {
   const safeRunId = sanitizePathSegment(runId, 'default-run')
-  const runDir = join(resolveMediaDir(), '.runs', safeRunId)
-  const mp = manifestPathForRun(runDir)
-  if (!existsSync(mp)) return []
-  try {
-    const manifest = JSON.parse(readFileSync(mp, 'utf-8')) as RunManifest
-    const out: FileRef[] = []
-    for (const item of Object.values(manifest.artifacts ?? {})) {
-      const fullPath = join(runDir, item.filename)
-      if (!existsSync(fullPath)) continue
-      out.push({
-        uri: item.uri,
-        mediaUrl: item.mediaUrl,
-        id: item.id,
-        kind: item.kind,
-        name: item.name,
-        scope: item.scope,
-        mime: item.mime,
-        sizeBytes: item.sizeBytes,
-        runId: item.runId,
-        createdAt: item.createdAt,
-      })
+  const out: FileRef[] = []
+  const seen = new Set<string>()
+  for (const runsRoot of collectAllRunsRoots()) {
+    const runDir = join(runsRoot, safeRunId)
+    const mp = manifestPathForRun(runDir)
+    if (!existsSync(mp)) continue
+    try {
+      const manifest = JSON.parse(readFileSync(mp, 'utf-8')) as RunManifest
+      for (const item of Object.values(manifest.artifacts ?? {})) {
+        if (seen.has(item.id)) continue
+        const fullPath = join(runDir, item.filename)
+        if (!existsSync(fullPath)) continue
+        seen.add(item.id)
+        out.push({
+          uri: item.uri,
+          mediaUrl: item.mediaUrl,
+          id: item.id,
+          kind: item.kind,
+          name: item.name,
+          scope: item.scope,
+          mime: item.mime,
+          sizeBytes: item.sizeBytes,
+          runId: item.runId,
+          createdAt: item.createdAt,
+        })
+      }
+    } catch {
+      /* ignore unreadable manifest */
     }
-    return out
-  } catch {
-    return []
   }
+  out.sort((a, b) => a.createdAt - b.createdAt)
+  return out
 }
 
 /**
@@ -687,9 +759,10 @@ export function findMissingOutputArtifacts(outputs: Record<string, string>): str
 }
 
 /**
- * 自动清理过期的 `.runs/` 临时目录：
+ * 自动清理过期的 `.runs/` 临时目录（覆盖所有节点 `.runs/`、历史 `<素材目录>/.runs/` 与应用级 `.runs/`）：
  * - 默认保留最近 24 小时内的运行目录，且最多保留最近 20 次运行；
- * - 正在运行中的 `activeRunIds` 不会被清理。
+ * - 正在运行中的 `activeRunIds` 不会被清理；
+ * - 若清理后历史 `<素材目录>/.runs` 为空，顺手移除空目录。
  */
 export function cleanupExpiredRuns(opts?: {
   maxAgeMs?: number
@@ -699,32 +772,43 @@ export function cleanupExpiredRuns(opts?: {
   const maxAgeMs = opts?.maxAgeMs ?? 24 * 60 * 60 * 1000
   const keepLatest = opts?.keepLatest ?? 20
   const active = opts?.activeRunIds ?? new Set<string>()
-  const runsRoot = join(resolveMediaDir(), '.runs')
-  if (!existsSync(runsRoot)) return { removedRuns: 0, freedBytes: 0 }
+  const runsRoots = collectAllRunsRoots()
+  if (runsRoots.length === 0) return { removedRuns: 0, freedBytes: 0 }
 
   interface RunDirInfo {
     name: string
     fullPath: string
+    runsRoot: string
     mtimeMs: number
   }
+  const byRunName = new Map<string, number>()
   const dirs: RunDirInfo[] = []
-  try {
-    for (const entryName of readdirSync(runsRoot)) {
-      const fullPath = join(runsRoot, entryName)
-      try {
-        const st = statSync(fullPath)
-        if (!st.isDirectory()) continue
-        dirs.push({ name: entryName, fullPath, mtimeMs: st.mtimeMs })
-      } catch {
-        /* ignore */
+  for (const runsRoot of runsRoots) {
+    try {
+      for (const entryName of readdirSync(runsRoot)) {
+        const fullPath = join(runsRoot, entryName)
+        try {
+          const st = statSync(fullPath)
+          if (!st.isDirectory()) continue
+          dirs.push({ name: entryName, fullPath, runsRoot, mtimeMs: st.mtimeMs })
+          const prev = byRunName.get(entryName) ?? 0
+          if (st.mtimeMs > prev) byRunName.set(entryName, st.mtimeMs)
+        } catch {
+          /* ignore */
+        }
       }
+    } catch {
+      /* ignore */
     }
-  } catch {
-    return { removedRuns: 0, freedBytes: 0 }
   }
 
-  // 按最新修改时间降序排列
-  dirs.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  // 按 runId 最新修改时间降序，保留最近 keepLatest 次运行（同一 runId 跨多个节点的目录同步保留或清理）
+  const keptRunNames = new Set(
+    Array.from(byRunName.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, keepLatest)
+      .map(([name]) => name),
+  )
   const now = Date.now()
   let removedRuns = 0
   let freedBytes = 0
@@ -743,23 +827,46 @@ export function cleanupExpiredRuns(opts?: {
     return total
   }
 
-  dirs.forEach((d, idx) => {
-    if (active.has(d.name)) return
-    const expired = now - d.mtimeMs > maxAgeMs
-    const overLimit = idx >= keepLatest
-    if (!expired && !overLimit) return
+  for (const d of dirs) {
+    if (active.has(d.name)) continue
+    const latestMtime = byRunName.get(d.name) ?? d.mtimeMs
+    const expired = now - latestMtime > maxAgeMs
+    const overLimit = !keptRunNames.has(d.name)
+    if (!expired && !overLimit) continue
     try {
       freedBytes += dirSize(d.fullPath)
       rmSync(d.fullPath, { recursive: true, force: true })
       removedRuns += 1
-      // 清除内存索引中属于该 runId 的项
+      // 清除内存索引中属于该物理目录的项
       for (const [k, v] of tempIndex.entries()) {
-        if (v.entry.runId === d.name) tempIndex.delete(k)
+        if (v.entry.runId === d.name && v.fullPath.startsWith(d.fullPath)) tempIndex.delete(k)
       }
     } catch {
       /* ignore locked files */
     }
-  })
+  }
+
+  // 若某个 `.runs` 目录已完全为空，顺手移除避免残留空目录
+  const legacyMediaRuns = join(resolveMediaDir(), '.runs')
+  for (const runsRoot of runsRoots) {
+    if (runsRoot === resolveAppRunsRootDir()) continue
+    try {
+      if (existsSync(runsRoot) && readdirSync(runsRoot).length === 0) {
+        rmSync(runsRoot, { recursive: true, force: true })
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (existsSync(legacyMediaRuns)) {
+    try {
+      if (readdirSync(legacyMediaRuns).length === 0) {
+        rmSync(legacyMediaRuns, { recursive: true, force: true })
+      }
+    } catch {
+      /* ignore */
+    }
+  }
 
   return { removedRuns, freedBytes }
 }

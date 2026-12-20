@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { Database } from '../storage/db'
-import { createMediaTempDir, resolveMediaDir } from '../storage/mediaCache'
+import { createAppTempDir, resolveMediaDir } from '../storage/mediaCache'
 import { registerNodeExecutor, unregisterNodeExecutor } from '../engine/executors/index'
 import type { AutoExecuteResult, ExecutorContext } from '../engine/llmClient'
 import type {
@@ -653,7 +653,7 @@ export async function installPluginFromZipBuffer(opts: {
   zipBase64: string
   fileName?: string
 }): Promise<InstalledPluginRecord> {
-  const stage = createMediaTempDir('cf-plugin-zip-')
+  const stage = createAppTempDir('cf-plugin-zip-')
   try {
     const zipPath = join(stage, 'plugin.zip')
     const extractDir = join(stage, 'extracted')

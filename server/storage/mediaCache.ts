@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
 import { readFile, unlink, writeFile } from 'node:fs/promises'
@@ -60,16 +61,81 @@ export function resolveMediaDir(): string {
   return defaultResourcesDir()
 }
 
-/** 统一临时文件根目录：位于当前素材目录下的 `.tmp`，便于随素材目录一键清理。 */
-export function resolveTempRootDir(): string {
-  const dir = join(resolveMediaDir(), '.tmp')
+export interface NodeDirScope {
+  workflowName?: string
+  dataFlow?: string
+  componentName?: string
+  componentId?: string
+  runId?: string
+}
+
+const nodeDirScopeStorage = new AsyncLocalStorage<NodeDirScope>()
+
+/** 在指定的节点目录作用域内执行异步逻辑，期间临时文件与运行期文件都会落盘到该节点目录下的 `.tmp` / `.runs`。 */
+export function runWithNodeDirScope<T>(scope: NodeDirScope, fn: () => T): T {
+  const prev = nodeDirScopeStorage.getStore()
+  const merged: NodeDirScope = {
+    workflowName: scope.workflowName?.trim() || prev?.workflowName,
+    dataFlow: scope.dataFlow?.trim() || prev?.dataFlow,
+    componentName: scope.componentName?.trim() || prev?.componentName,
+    componentId: scope.componentId?.trim() || prev?.componentId,
+    runId: scope.runId?.trim() || prev?.runId,
+  }
+  return nodeDirScopeStorage.run(merged, fn)
+}
+
+/** 获取当前异步执行链路上的节点目录作用域（若不在任何节点内则返回 undefined）。 */
+export function getCurrentNodeDirScope(): NodeDirScope | undefined {
+  return nodeDirScopeStorage.getStore()
+}
+
+function hasValidNodeScope(scope?: NodeDirScope): scope is NodeDirScope {
+  return Boolean(scope && (scope.componentId?.trim() || scope.componentName?.trim()))
+}
+
+function buildNodeDirSegments(scope?: NodeDirScope): string[] {
+  const wf = sanitizePathSegment(scope?.workflowName, '默认工作流')
+  const df = scope?.dataFlow?.trim() ? sanitizePathSegment(scope.dataFlow, '') : ''
+  const compName = sanitizePathSegment(scope?.componentName, '智能体')
+  const compId = sanitizePathSegment(scope?.componentId, 'node')
+  const compDir = `${compName}-${compId}`
+  return [wf, ...(df ? [df] : []), compDir]
+}
+
+/** 计算并确保节点目录存在：<素材目录>/<工作流名称>/[数据流/]<组件名-组件id> */
+export function resolveNodeDir(scope?: NodeDirScope): string {
+  const effective = scope ?? getCurrentNodeDirScope()
+  const dirPath = join(resolveMediaDir(), ...buildNodeDirSegments(effective))
+  mkdirSync(dirPath, { recursive: true })
+  return dirPath
+}
+
+/** 应用级临时目录（用于非节点任务或全局共享缓存，如 GPU 热启动 Profile、插件解压、登录态临时拷贝），避免污染素材根目录。 */
+export function resolveAppTempRootDir(): string {
+  const dir = join(dataLocalDir(), 'CreateFlow', '.tmp')
   mkdirSync(dir, { recursive: true })
   return dir
 }
 
-/** 在素材目录 `.tmp/` 下创建唯一临时子目录（替代 OS tmpdir）。 */
-export function createMediaTempDir(prefix: string): string {
-  return mkdtempSync(join(resolveTempRootDir(), prefix))
+/** 在应用级临时目录下创建唯一临时子目录。 */
+export function createAppTempDir(prefix: string): string {
+  return mkdtempSync(join(resolveAppTempRootDir(), prefix))
+}
+
+/** 统一临时文件根目录：在节点执行上下文中位于 `<节点目录>/.tmp`，否则回退到应用级 `.tmp`。 */
+export function resolveTempRootDir(scope?: NodeDirScope): string {
+  const effective = hasValidNodeScope(scope) ? scope : getCurrentNodeDirScope()
+  if (hasValidNodeScope(effective)) {
+    const dir = join(resolveNodeDir(effective), '.tmp')
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  return resolveAppTempRootDir()
+}
+
+/** 在临时目录（节点 `<节点目录>/.tmp/` 或应用级 `.tmp/`）下创建唯一临时子目录（替代 OS tmpdir）。 */
+export function createMediaTempDir(prefix: string, scope?: NodeDirScope): string {
+  return mkdtempSync(join(resolveTempRootDir(scope), prefix))
 }
 
 function locateCachedFile(filename: string): string | null {
@@ -475,14 +541,8 @@ export function resolveStructuredMaterialPath(opts: StructuredMaterialPathOption
   dirPath: string
 } {
   const rootDir = resolveMediaDir()
-  const wf = sanitizePathSegment(opts.workflowName, '默认工作流')
-  const df = opts.dataFlow?.trim() ? sanitizePathSegment(opts.dataFlow, '') : ''
-  const compName = sanitizePathSegment(opts.componentName, '智能体')
-  const compId = sanitizePathSegment(opts.componentId, 'node')
-  const compDir = `${compName}-${compId}`
   const file = sanitizeMaterialFilename(opts.filename)
-
-  const segments = [wf, ...(df ? [df] : []), compDir]
+  const segments = buildNodeDirSegments(opts)
   const dirPath = join(rootDir, ...segments)
   mkdirSync(dirPath, { recursive: true })
   const fullPath = join(dirPath, file)

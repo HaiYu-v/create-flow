@@ -262,7 +262,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     const mediaDir = resolveMediaDir()
     const effectiveDefaultCwd = defaultShell.cwd || mediaDir
     tools.run_shell_command = tool({
-      description: `在本机命令行（${defaultShell.shell === 'auto' ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : defaultShell.shell}）中执行命令并返回 stdout / stderr / exitCode。默认工作目录为「${effectiveDefaultCwd}」（已注入环境变量 CREATEFLOW_MEDIA_DIR=${mediaDir}）。适合调用 ffmpeg、git、python、文件处理、CLI 工具等。`,
+      description: `在本机命令行（${defaultShell.shell === 'auto' ? (process.platform === 'win32' ? 'PowerShell' : 'Bash') : defaultShell.shell}）中执行命令并返回 stdout / stderr / exitCode。默认工作目录为「${effectiveDefaultCwd}」（已注入 CREATEFLOW_MEDIA_DIR=${mediaDir}、CREATEFLOW_NODE_DIR 及指向当前节点 .tmp/ 的 CREATEFLOW_TEMP_DIR / TMP / TEMP / TMPDIR）。临时脚本与中间文件请写入 CREATEFLOW_TEMP_DIR，不要放在素材根目录 .tmp/。适合调用 ffmpeg、git、python、文件处理、CLI 工具等。`,
       inputSchema: z.object({
         command: z.string().describe('要执行的命令行字符串'),
         cwd: z.string().optional().describe('可选：覆盖本次命令的工作目录（留空使用默认工作目录）'),
@@ -502,7 +502,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
       '\n【Ego 浏览器工具（按需查阅指南）】',
       '1. 首次需要编写 Ego 浏览器脚本前，先调用 `read_ego_guide` 获取官方 API 速查（不需要操作浏览器时无需调用）。',
       '2. 通过 `run_ego_script` 执行 `ego-browser nodejs` ESM 脚本（支持 top-level await，直接复用本机已登录浏览器）；尽量复用同一个 `taskSpace(spaceId)` 和 Page，遇到登录/验证码拦截立即停止并说明。',
-      `3. 抓取/下载/截图的素材必须直接保存到素材存储目录：\`${mediaDir}\`（已设为 \`process.cwd()\` 及 \`process.env.CREATEFLOW_MEDIA_DIR\`），严禁保存到 \`.cache\` 或临时目录。`,
+      `3. 抓取/下载/截图的正式素材保存到素材存储目录（\`${mediaDir}\`，已设为 \`process.cwd()\` 及 \`process.env.CREATEFLOW_MEDIA_DIR\`），临时脚本与中间文件写入当前节点 \`.tmp/\`（\`process.env.CREATEFLOW_TEMP_DIR\`），严禁保存到 \`.cache\` 或素材根目录 \`.tmp/\`。`,
       egoNotes ? `\n【用户补充的 Ego 浏览器说明】\n${egoNotes}` : '',
     ]
       .filter(Boolean)
@@ -547,7 +547,7 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
 
     let egoCount = 0
     tools.run_ego_script = tool({
-      description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。首次调用前如不确定 API 写法，可先调 \`read_ego_guide\`。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），抓取/下载的素材请直接保存到该目录，不要建 .cache 目录。返回 stdout / stderr。`,
+      description: `在 \`ego-browser nodejs\` 运行时中执行一段 ESM JavaScript 脚本（支持 top-level await，直接操控本机已登录的 Ego 浏览器）。首次调用前如不确定 API 写法，可先调 \`read_ego_guide\`。脚本默认工作目录已设为素材存储目录（${mediaDir}，环境变量 CREATEFLOW_MEDIA_DIR），临时文件请写入当前节点 .tmp/（CREATEFLOW_TEMP_DIR），不要建 .cache 目录或在素材根目录建 .tmp/。返回 stdout / stderr。`,
       inputSchema: z.object({
         summary: z.string().optional().describe('本步浏览器操作的简短中文说明'),
         code: z

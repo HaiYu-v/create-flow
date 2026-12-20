@@ -83,7 +83,7 @@ export const SYSTEM_TOOLS_CATALOG: ToolPromptSpec[] = [
     group: '文件与素材',
     icon: FilePlus2,
     description:
-      '将本次运行的中间产物/临时文件存入隔离临时区（素材目录/.runs/<runId>/），返回统一句柄 uri（artifact://...）和 mediaUrl（/api/media/...）。智能体之间传递临时文件请一律使用返回的 uri，不要传本机物理路径；流程结束或过期后会自动清理，不污染正式素材库。',
+      '将本次运行的中间产物/临时文件存入当前节点隔离临时区（<节点目录>/.runs/<runId>/），返回统一句柄 uri（artifact://...）和 mediaUrl（/api/media/...）。智能体之间传递临时文件请一律使用返回的 uri，不要传本机物理路径；流程结束或过期后会自动清理，不污染正式素材库。',
   },
   {
     name: 'list_run_files',

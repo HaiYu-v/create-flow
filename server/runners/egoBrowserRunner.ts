@@ -3,7 +3,12 @@ import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import {
+  getCurrentNodeDirScope,
+  resolveMediaDir,
+  resolveNodeDir,
+  resolveTempRootDir,
+} from '../storage/mediaCache'
 
 let cachedSkillGuide: string | null = null
 
@@ -106,11 +111,14 @@ export async function runEgoNodeScript(
   const exe = resolveEgoBrowserExe()
   const mediaDir = resolveMediaDir()
   await mkdir(mediaDir, { recursive: true })
-  const dir = join(resolveTempRootDir(), 'createflow-ego-scripts')
-  await mkdir(dir, { recursive: true })
+  const tempDir = resolveTempRootDir()
+  await mkdir(tempDir, { recursive: true })
   const filename = `ego-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mjs`
-  const scriptPath = join(dir, filename)
+  const scriptPath = join(tempDir, filename)
   const fileUrl = `file:///${scriptPath.replace(/\\/g, '/')}`
+
+  const nodeScope = getCurrentNodeDirScope()
+  const nodeDir = nodeScope ? resolveNodeDir(nodeScope) : ''
 
   await writeFile(scriptPath, code, 'utf-8')
 
@@ -118,7 +126,15 @@ export async function runEgoNodeScript(
     return await new Promise<EgoScriptResult>((resolve) => {
       const child = spawn(exe, ['nodejs', '-e', `await import('${fileUrl}')`], {
         cwd: mediaDir,
-        env: { ...process.env, CREATEFLOW_MEDIA_DIR: mediaDir },
+        env: {
+          ...process.env,
+          CREATEFLOW_MEDIA_DIR: mediaDir,
+          CREATEFLOW_TEMP_DIR: tempDir,
+          ...(nodeDir ? { CREATEFLOW_NODE_DIR: nodeDir } : {}),
+          TMP: tempDir,
+          TEMP: tempDir,
+          TMPDIR: tempDir,
+        },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })

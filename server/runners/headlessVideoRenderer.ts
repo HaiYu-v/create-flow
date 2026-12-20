@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { createMediaTempDir, resolveTempRootDir } from '../storage/mediaCache'
+import { createAppTempDir, resolveAppTempRootDir } from '../storage/mediaCache'
 import { join } from 'node:path'
 import { muxH264AnnexBToMp4 } from './motionCanvasRunner'
 
@@ -86,7 +86,7 @@ export function resolveHeadlessBrowserExe(): string | null {
 const warmProfilesInUse = new Set<string>()
 
 function acquireWorkerProfileDir(jobId: string, idx: number): { dir: string; persistent: boolean } {
-  const warmDir = join(resolveTempRootDir(), `cf-gpu-warm-profile-${idx}`)
+  const warmDir = join(resolveAppTempRootDir(), `cf-gpu-warm-profile-${idx}`)
   if (!warmProfilesInUse.has(warmDir)) {
     try {
       mkdirSync(warmDir, { recursive: true })
@@ -96,7 +96,7 @@ function acquireWorkerProfileDir(jobId: string, idx: number): { dir: string; per
       /* fallback to ephemeral profile */
     }
   }
-  return { dir: createMediaTempDir(`cf-mc-wp-${jobId}-${idx}-`), persistent: false }
+  return { dir: createAppTempDir(`cf-mc-wp-${jobId}-${idx}-`), persistent: false }
 }
 
 function cleanupJobProcesses(job: HeadlessRenderJob) {

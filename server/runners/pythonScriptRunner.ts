@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import {
+  getCurrentNodeDirScope,
+  resolveMediaDir,
+  resolveNodeDir,
+  resolveTempRootDir,
+} from '../storage/mediaCache'
 import { materializeArtifactRefsForExternal } from '../storage/artifactStore'
 import { basename, dirname, join, resolve } from 'node:path'
 
@@ -200,6 +205,10 @@ async function spawnPythonArgs(
   const timeoutMs = Math.max(3_000, Math.min(300_000, opts.timeoutMs ?? 60_000))
   const cwd = opts.cwd || process.cwd()
 
+  const tempDir = resolveTempRootDir()
+  const nodeScope = getCurrentNodeDirScope()
+  const nodeDir = nodeScope ? resolveNodeDir(nodeScope) : ''
+
   const trySpawn = (
     cmd: string,
     extraArgs: string[] = [],
@@ -214,9 +223,11 @@ async function spawnPythonArgs(
           PYTHONUTF8: '1',
           CREATEFLOW_MEDIA_DIR: resolveMediaDir(),
           CREATEFLOW_RESOURCE_DIR: resolveMediaDir(),
-          TMP: resolveTempRootDir(),
-          TEMP: resolveTempRootDir(),
-          TMPDIR: resolveTempRootDir(),
+          CREATEFLOW_TEMP_DIR: tempDir,
+          ...(nodeDir ? { CREATEFLOW_NODE_DIR: nodeDir } : {}),
+          TMP: tempDir,
+          TEMP: tempDir,
+          TMPDIR: tempDir,
         },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
@@ -330,8 +341,8 @@ export async function runPythonScript(
     })
   }
 
-  // 超长代码回退到素材目录 `.tmp/` 临时文件，跑完立即删除
-  const tempDir = join(resolveTempRootDir(), 'createflow-py-scripts')
+  // 超长代码回退到当前节点 `.tmp/` 临时文件，跑完立即删除
+  const tempDir = resolveTempRootDir()
   await mkdir(tempDir, { recursive: true })
   const filename = `script-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.py`
   const filePath = join(tempDir, filename)

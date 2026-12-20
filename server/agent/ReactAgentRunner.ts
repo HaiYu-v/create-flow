@@ -257,6 +257,7 @@ export class ReactAgentRunner {
   protected readonly reasoningSegments: string[] = []
   protected currentTurnReasoning = ''
   protected readonly generatedImageUrls: string[] = []
+  protected readonly savedMaterialUrls: string[] = []
   /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
   protected readonly pendingParentReports: PendingParentReport[] = []
   /** 当前模型回复轮次是否已调用过智能体通信工具（严禁同轮并发调用多个智能体通信工具） */
@@ -856,6 +857,7 @@ export class ReactAgentRunner {
       apiTools: this.apiTools,
       nodeTools: this.nodeTools,
       generatedImageUrls: this.generatedImageUrls,
+      savedMaterialUrls: this.savedMaterialUrls,
       pendingParentReports: this.pendingParentReports,
       get egoSkillGuideBlock() {
         return self.egoSkillGuideBlock
@@ -1068,11 +1070,11 @@ export class ReactAgentRunner {
             ? Math.max(1, Math.min(50, Math.round(maxStepsPerTask)))
             : 20
 
-        // 继承父智能体已构建的工具，但剔除 run_subtasks / finish / ask_user_options 防止套娃或阻塞
+        // 继承父智能体已构建的工具，但剔除 run_subtasks / finish / ask_user_options / set_result 防止套娃、阻塞或覆写父节点交付物
         const childTools: Record<string, Tool> = {}
         const sourceTools = Object.keys(this.builtTools).length > 0 ? this.builtTools : tools
         for (const [k, v] of Object.entries(sourceTools)) {
-          if (k === 'run_subtasks' || k === 'finish' || k === 'ask_user_options') continue
+          if (k === 'run_subtasks' || k === 'finish' || k === 'ask_user_options' || k === 'set_result') continue
           childTools[k] = v
         }
 
@@ -1882,16 +1884,18 @@ export class ReactAgentRunner {
     const wfName = String(this.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
     const compName = (this.ctx.step.title || this.ctx.step.id || '智能体').trim()
     const compId = (this.ctx.step.id || 'node').trim()
+    const nodeDirPath = `${dir}/${wfName}/${compName}-${compId}`
     return [
       '【素材存储、临时文件与跨智能体文件传输规范（必须严格遵守）】',
       `- 所有下载、抓取、生成、导出、缓存或中间产物文件，**必须统一放在设置里配置的素材目录**：\`${dir}\`。`,
       '- **跨智能体传文件统一用句柄，严禁手拼本地路径**：智能体之间交接文件一律使用工具返回的 `uri`（`artifact://<id>`）或 `mediaUrl`（`/api/media/<id>`）；不确定上游产出了哪些临时文件时，直接调用 `list_run_files` 查看。',
-      '- **临时文件 vs 正式素材分层**：',
-      '  - 仅本次运行用到的中间产物/草稿/临时片段：优先调用 `save_temp_file({ filename, source?, content?, base64? })`，落盘到 `.runs/<runId>/` 并返回 `artifact://...`，过期会自动清理，不污染正式素材库。',
+      '- **临时文件 vs 正式素材分层（统一归属到当前节点目录）**：',
+      `  - 临时脚本/草稿/中间调试文件：统一放入**当前节点目录**下的 \`.tmp/\`（\`${nodeDirPath}/.tmp/\`，已注入 \`CREATEFLOW_TEMP_DIR\` / \`TMP\` / \`TEMP\` / \`TMPDIR\`），严禁放到素材根目录的 \`.tmp/\` 或项目根目录。`,
+      `  - 仅本次运行用到的中间产物/草稿/临时片段：优先调用 \`save_temp_file({ filename, source?, content?, base64? })\`，落盘到当前节点目录下的 \`.runs/<runId>/\`（\`${nodeDirPath}/.runs/<runId>/\`）并返回 \`artifact://...\`，过期会自动清理，不污染正式素材库。`,
       '  - 需要长期保留的最终成果：调用 `save_material({ filename, source?, content?, base64?, dataFlow? })`（可直接传 `source: "artifact://..."` 将临时文件晋升为正式素材），按 `工作流名称/[数据流/]组件名-组件id/素材名称` 归档。',
-      `  - 当前节点正式素材默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/素材名称\`（无数据流时省略数据流层级）。`,
+      `  - 当前节点正式素材默认路径示例：\`${nodeDirPath}/素材名称\`（无数据流时省略数据流层级）。`,
       '- **避免重复保存**：`run_ffmpeg`、`generate_audio`、`clip_local_video`、`record_web_video` 的产出已自动落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
-      '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
+      '- **严禁**在项目根目录、素材根目录 `.tmp/` 或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放临时文件；若通过 Python / Ego / 命令行写临时脚本或文件，一律使用当前节点目录 `.tmp/`（环境变量 `CREATEFLOW_TEMP_DIR` / `CREATEFLOW_NODE_DIR`）。',
     ].join('\n')
   }
 
@@ -1964,6 +1968,7 @@ export class ReactAgentRunner {
           'run_tool_background',
           'check_background_tools',
           'save_material',
+          'set_result',
           'finish',
         ],
       },
@@ -2509,6 +2514,7 @@ export class ReactAgentRunner {
     this.reasoningSegments.length = 0
     this.currentTurnReasoning = ''
     this.pendingParentReports.length = 0
+    this.savedMaterialUrls.length = 0
     this.agentCommCalledInTurn = false
     this.agentCommInFlight = false
     const tools = await this.buildTools()
@@ -2857,6 +2863,7 @@ export class ReactAgentRunner {
   ): Promise<ReactSubStepResult> {
     this.isFinished = false
     this.finishedResult = ''
+    this.savedMaterialUrls.length = 0
     this.pendingParentReports.length = 0
     this.agentCommCalledInTurn = false
     this.agentCommInFlight = false

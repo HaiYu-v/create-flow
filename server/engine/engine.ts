@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../../src/types/plan'
 import type { Database } from '../storage/db'
 import { cleanupExpiredRuns, findMissingOutputArtifacts } from '../storage/artifactStore'
+import { runWithNodeDirScope } from '../storage/mediaCache'
 import { runAutoExecutor } from './executors/index'
 
 export type RunStatus = 'running' | 'waiting' | 'done' | 'error' | 'cancelled'
@@ -526,48 +527,57 @@ export class WorkflowEngine {
             )
           : []
 
-      const result = await runAutoExecutor(
-        runtime.step,
-        runtime.resolvedInputs,
-        run.id,
-        (fullText) => {
-          if ((run.status as string) === 'cancelled') return
-          runtime.previewText = fullText
-          runtime.progress = Math.min(95, Math.max(runtime.progress, 25))
-          this.emit(run, {
-            type: 'progress',
-            runId: run.id,
-            nodeId: runtime.step.id,
-            state: 'running',
-            progress: runtime.progress,
-            overallProgress: this.computeProgress(run),
-            previewText: fullText,
-          })
-          for (const previewStep of downstreamPreviews) {
-            previewStep.previewText = fullText
-            this.emit(run, {
-              type: 'progress',
-              runId: run.id,
-              nodeId: previewStep.step.id,
-              state: 'running',
-              progress: runtime.progress,
-              previewText: fullText,
-            })
-          }
+      const result = await runWithNodeDirScope(
+        {
+          workflowName: String(runtime.step.params?.__workflowName || run.plan.name || '默认工作流'),
+          componentName: runtime.step.title || runtime.step.id || 'node',
+          componentId: runtime.step.id || 'node',
+          runId: run.id,
         },
-        (partialOutputs) => {
-          if ((run.status as string) === 'cancelled') return
-          runtime.outputs = { ...runtime.outputs, ...partialOutputs }
-          this.emit(run, {
-            type: 'progress',
-            runId: run.id,
-            nodeId: runtime.step.id,
-            state: 'running',
-            progress: Math.min(95, Math.max(runtime.progress, 50)),
-            overallProgress: this.computeProgress(run),
-            outputs: partialOutputs,
-          })
-        },
+        () =>
+          runAutoExecutor(
+            runtime.step,
+            runtime.resolvedInputs,
+            run.id,
+            (fullText) => {
+              if ((run.status as string) === 'cancelled') return
+              runtime.previewText = fullText
+              runtime.progress = Math.min(95, Math.max(runtime.progress, 25))
+              this.emit(run, {
+                type: 'progress',
+                runId: run.id,
+                nodeId: runtime.step.id,
+                state: 'running',
+                progress: runtime.progress,
+                overallProgress: this.computeProgress(run),
+                previewText: fullText,
+              })
+              for (const previewStep of downstreamPreviews) {
+                previewStep.previewText = fullText
+                this.emit(run, {
+                  type: 'progress',
+                  runId: run.id,
+                  nodeId: previewStep.step.id,
+                  state: 'running',
+                  progress: runtime.progress,
+                  previewText: fullText,
+                })
+              }
+            },
+            (partialOutputs) => {
+              if ((run.status as string) === 'cancelled') return
+              runtime.outputs = { ...runtime.outputs, ...partialOutputs }
+              this.emit(run, {
+                type: 'progress',
+                runId: run.id,
+                nodeId: runtime.step.id,
+                state: 'running',
+                progress: Math.min(95, Math.max(runtime.progress, 50)),
+                overallProgress: this.computeProgress(run),
+                outputs: partialOutputs,
+              })
+            },
+          ),
       )
       if ((run.status as string) === 'cancelled') return
 
