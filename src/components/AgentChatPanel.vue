@@ -592,6 +592,7 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
             :reasoning-effort="reasoningEffort"
             :disabled="compacting"
             :allow-empty-label="allowEmptyModelLabel"
+            :exclude-cli="true"
             variant="inline"
             @update:model="(v) => (currentModel = v)"
             @update:reasoning-effort="(v) => (reasoningEffort = v)"

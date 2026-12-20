@@ -14,6 +14,7 @@ const props = withDefaults(
     placeholder?: string
     allowEmptyLabel?: string
     cliFirst?: boolean
+    excludeCli?: boolean
   }>(),
   {
     reasoningEffort: '',
@@ -22,6 +23,7 @@ const props = withDefaults(
     placeholder: '未配置模型',
     allowEmptyLabel: '',
     cliFirst: false,
+    excludeCli: false,
   },
 )
 
@@ -34,7 +36,10 @@ const models = useModelStore()
 const settings = useSettingsStore()
 
 const textModelGroups = computed(() =>
-  models.groupedModelsFor('text', props.cliFirst ? { cliFirst: true } : undefined),
+  models.groupedModelsFor('text', {
+    cliFirst: props.cliFirst,
+    excludeCli: props.excludeCli,
+  }),
 )
 
 const modelSelectOptions = computed(() => {

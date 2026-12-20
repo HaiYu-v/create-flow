@@ -48,7 +48,7 @@ export function useReactNode(
   const defaultMaxSteps = options.defaultMaxSteps ?? 200
   const preferOnlineModel = options.preferOnlineModel ?? true
 
-  const textModelGroups = computed(() => models.groupedModelsFor('text'))
+  const textModelGroups = computed(() => models.groupedModelsFor('text', { excludeCli: true }))
 
   const model = computed({
     get: () => String(getData().widgets.model ?? ''),
@@ -65,7 +65,7 @@ export function useReactNode(
     (groups) => {
       if (!model.value) {
         const apiGroup = preferOnlineModel
-          ? groups.find((g) => g.id !== 'local-cli' && g.models.length > 0)
+          ? groups.find((g) => g.id !== 'local-cli' && !g.id.startsWith('cli-group:') && g.models.length > 0)
           : undefined
         const first = apiGroup?.models[0]?.id ?? groups[0]?.models[0]?.id
         if (first) model.value = first

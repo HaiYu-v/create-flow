@@ -183,6 +183,7 @@ async function copyExecutionLog() {
               :model="model"
               :reasoning-effort="reasoningEffort"
               variant="field"
+              :exclude-cli="true"
               @update:model="(v) => (model = v)"
               @update:reasoning-effort="(v) => (reasoningEffort = v)"
             />

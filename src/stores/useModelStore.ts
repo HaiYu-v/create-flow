@@ -244,7 +244,7 @@ export const useModelStore = defineStore('models', () => {
    *   with each configured session listed underneath.
    * - API providers keep one group per provider.
    */
-  function groupedModelsFor(kind: ModelKind, opts?: { cliFirst?: boolean }) {
+  function groupedModelsFor(kind: ModelKind, opts?: { cliFirst?: boolean; excludeCli?: boolean }) {
     const matched = modelsFor(kind)
     const apiGroups: Array<{ id: string; name: string; models: ModelEntry[] }> = []
     const cliGroupMap = new Map<string, { id: string; name: string; models: ModelEntry[] }>()
@@ -257,6 +257,7 @@ export const useModelStore = defineStore('models', () => {
       if (list.length === 0) continue
 
       if (provider.protocol === 'local-cli') {
+        if (opts?.excludeCli) continue
         const tool = provider.cli?.tool || 'custom'
         const groupId = `cli-group:${tool}`
         const groupName = CLI_TOOL_GROUP_LABELS[tool] || `${tool.toUpperCase()} CLI`
