@@ -60,6 +60,9 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
         })
         const assetId = extractArtifactId(saved.mediaUrl) || ''
         const uri = assetId ? artifactUriFor(assetId) : saved.mediaUrl
+        if (saved.mediaUrl && !host.savedMaterialUrls.includes(saved.mediaUrl)) {
+          host.savedMaterialUrls.push(saved.mediaUrl)
+        }
         host.updateLastLog(
           `[保存素材] 已保存：${saved.relativePath} (${(saved.sizeBytes / 1024).toFixed(1)} KB)`,
         )
@@ -80,10 +83,10 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
     },
   })
 
-  // 2.0b 运行期临时文件保存工具（中间产物写入 .runs/<runId>/，不污染正式素材库，可自动过期清理）
+  // 2.0b 运行期临时文件保存工具（中间产物写入当前节点目录/.runs/<runId>/，不污染正式素材库，可自动过期清理）
   tools.save_temp_file = tool({
     description:
-      '将本次运行的中间产物/临时文件存入隔离临时区（素材目录/.runs/<runId>/），返回统一句柄 uri（artifact://...）和 mediaUrl（/api/media/...）。智能体之间传递临时文件请一律使用返回的 uri，不要传本机物理路径；流程结束或过期后会自动清理，不污染正式素材库。',
+      '将本次运行的中间产物/临时文件存入当前节点隔离临时区（<节点目录>/.runs/<runId>/），返回统一句柄 uri（artifact://...）和 mediaUrl（/api/media/...）。智能体之间传递临时文件请一律使用返回的 uri，不要传本机物理路径；流程结束或过期后会自动清理，不污染正式素材库。',
     inputSchema: z.object({
       filename: z.string().describe('临时文件名（建议带扩展名，如 draft.json、frame_01.png、clip.mp4）'),
       source: z

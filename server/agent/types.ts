@@ -817,6 +817,7 @@ export interface AgentToolHost {
     step: PlanStep
   }>
   readonly generatedImageUrls: string[]
+  readonly savedMaterialUrls: string[]
   readonly pendingParentReports: PendingParentReport[]
   egoSkillGuideBlock: string
   emitWidgetSync(nodeId: string, key: string, value: string): void

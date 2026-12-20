@@ -29,7 +29,12 @@ import {
   parseDirectorTimeline,
 } from '../../src/utils/directorTimeline'
 import { registerDirectorTimelineTools } from './tools/directorTimelineTools'
-import type { AiSdkModel, ReactAgentContext, ReactSubStepResult } from './types'
+import {
+  extractStrictJson,
+  type AiSdkModel,
+  type ReactAgentContext,
+  type ReactSubStepResult,
+} from './types'
 
 export interface ChatTurnMessage {
   role: 'user' | 'assistant'
@@ -260,6 +265,7 @@ export class ChatAgentRunner extends ReactAgentRunner {
   private workingCardList: CardListWorkspaceData | null = null
   private workingDirectorTimeline: DirectorTimelineData | null = null
   private questionCard: AgentQuestionCard | null = null
+  private deliveredResult = ''
 
   constructor(ctx: ReactAgentContext, chatOpts: ChatAgentOptions) {
     super(ctx)
@@ -332,7 +338,34 @@ export class ChatAgentRunner extends ReactAgentRunner {
     const tools = await super.buildTools()
 
     // 交互式选项提问工具：单轮 ReAct 模式不注册，多轮对话模式让前端渲染可点击的单选/多选/自定义输入卡片
-    if (!this.chatOpts.singleTurn) {
+    if (this.chatOpts.singleTurn) {
+      this.deliveredResult = ''
+      tools.set_result = tool({
+        description:
+          '设置当前 ReAct 节点的最终交付物（通过「结果」OUT 端口输出）。请传入纯粹的交付物本身（如最终文本、Markdown、JSON 字符串、HTML、单个或多个文件/媒体地址，多个地址按行分隔），不要混入寒暄或过程说明。调用后仍需继续输出最终回复消息（该回复将通过「输出」TEXT 端口原样输出）。',
+        inputSchema: z.object({
+          result: z
+            .string()
+            .describe(
+              '最终交付物本身：纯文本、Markdown、JSON 字符串、HTML 或媒体/文件地址（多个地址按行分隔）。',
+            ),
+        }),
+        execute: async ({ result }) => {
+          const clean = String(result ?? '').trim()
+          if (!clean) {
+            return { ok: false, error: '交付物内容不能为空' }
+          }
+          this.deliveredResult = clean
+          this.pushLog(`[结果] 已记录最终交付物（${clean.length} 字）`)
+          return {
+            ok: true,
+            length: clean.length,
+            message:
+              '已记录最终交付物（将从「结果」端口输出）。请继续输出你的最终回复消息（将从「输出」端口原样输出）。',
+          }
+        },
+      })
+    } else {
       tools.ask_user_options = tool({
       description:
         '向用户展示交互式选项提问卡片（支持单选、多选、推荐项与自定义补充）。当需求不明确、需要用户决策风格/方案/方向时调用，调用后立即通过 finish 给出简短引导语并等待用户选择。',
@@ -2630,11 +2663,25 @@ export default makeScene2D(function* (view) {
           .join('\n')}\n</publish_task>`
       : ''
 
+    const reactOutputBlock = this.chatOpts.singleTurn
+      ? [
+          '# 输出端口约定',
+          '当前 ReAct 节点有两个独立输出端口：',
+          '- **「结果」（OUT）**：输出最终交付物。得出最终产物后，请调用 `set_result({ result })` 传入纯粹的交付物本身（文本、Markdown、JSON 字符串、HTML，或 `/api/media/...`、`artifact://...`、`http(s)://...` 等媒体/文件地址，多条地址按行分隔），不要混入寒暄或过程说明。',
+          '- **「输出」（TEXT）**：输出你最后的回复消息。调用 `set_result` 后，继续正常输出简明准确的最终回复即可，该回复会原样从「输出」端口输出。',
+          this.requireJsonOutput
+            ? '- 当前下游已接入「JSON 预览」，传入 `set_result` 的 `result` 必须是严格合法的 JSON 字符串。'
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : ''
+
     if (this.systemPromptTools.length > 0) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, reactOutputBlock, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -2648,7 +2695,67 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, reactOutputBlock, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, summaryBlock].filter(Boolean).join('\n\n')
+  }
+
+  protected override buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {
+    if (!this.chatOpts.singleTurn) {
+      return super.buildResult(stepCount, fallbackText)
+    }
+
+    const lastReply = (fallbackText || '').trim()
+    const explicitDeliverable = (this.deliveredResult || this.finishedResult || '').trim()
+    let deliverable = ''
+
+    if (explicitDeliverable) {
+      deliverable = explicitDeliverable
+    } else if (!this.requireJsonOutput && this.savedMaterialUrls.length > 0) {
+      deliverable = this.savedMaterialUrls.join('\n')
+    } else if (!this.requireJsonOutput && this.generatedImageUrls.length > 0) {
+      deliverable = this.generatedImageUrls.join('\n')
+    } else {
+      deliverable = lastReply
+    }
+
+    let jsonOut: string | undefined
+    if (this.requireJsonOutput) {
+      const parsed = extractStrictJson(deliverable)
+      if (!parsed.ok) {
+        const fallbackParsed = explicitDeliverable && lastReply ? extractStrictJson(lastReply) : null
+        if (fallbackParsed?.ok) {
+          deliverable = fallbackParsed.formatted
+          jsonOut = fallbackParsed.formatted
+        } else {
+          throw new Error(
+            `节点「${this.ctx.step.title}」下游已接入「JSON 预览」，但未能生成合法的 JSON 数据`,
+          )
+        }
+      } else {
+        deliverable = parsed.formatted
+        jsonOut = parsed.formatted
+      }
+    }
+
+    const outputs: Record<string, string> = {
+      TEXT: lastReply,
+      OUT: deliverable,
+      ...(jsonOut !== undefined ? { JSON: jsonOut } : {}),
+      ...(this.generatedImageUrls.length > 0 ? { IMAGE: this.generatedImageUrls[0] } : {}),
+      ...(this.generatedImageUrls.length > 1
+        ? { IMAGES: JSON.stringify(this.generatedImageUrls) }
+        : {}),
+      ...this.getSyncOutputs(),
+    }
+
+    return {
+      handled: true,
+      outputs,
+      previewText: [
+        ...this.stepLog,
+        `[完成] ReAct 共执行 ${stepCount} 步${this.requireJsonOutput ? '（已校验 JSON）' : ''}，交付物已输出至「结果」，回复已输出至「输出」`,
+      ].join('\n'),
+      logMessage: `智能体完成（ReAct ${stepCount} 步${this.requireJsonOutput ? ' · JSON' : ''}）`,
+    }
   }
 
   protected override buildGenerateInput(): {
