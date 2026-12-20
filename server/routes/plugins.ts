@@ -2,12 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, extname } from 'node:path'
 import {
   defaultPluginsDir,
+  ensurePluginProxyTarget,
   getPluginById,
   installPluginFromDirectory,
   installPluginFromZipBuffer,
   listPlugins,
   reloadPlugins,
-  resolvePluginProxyTarget,
   resolvePluginsDir,
   resolvePluginUiAsset,
   setCustomPluginsDir,
@@ -59,17 +59,13 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
     const subPath = proxyMatch[2] || '/'
     let target
     try {
-      target = resolvePluginProxyTarget(pluginId)
+      target = await ensurePluginProxyTarget(pluginId)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       sendJson(res, 503, { code: 503, message: msg, error: msg })
       return true
     }
     try {
-      const upstreamUrl = new URL(`${target.baseUrl}${subPath}${url.search}`)
-      if (target.token && target.tokenQuery && !upstreamUrl.searchParams.has(target.tokenQuery)) {
-        upstreamUrl.searchParams.set(target.tokenQuery, target.token)
-      }
       const headers = new Headers()
       for (const [k, v] of Object.entries(req.headers)) {
         if (!v) continue
@@ -78,9 +74,6 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
           continue
         }
         headers.set(k, Array.isArray(v) ? v.join(', ') : v)
-      }
-      if (target.token && target.tokenHeader) {
-        headers.set(target.tokenHeader, target.token)
       }
       const method = (req.method || 'GET').toUpperCase()
       const hasBody = method !== 'GET' && method !== 'HEAD'
@@ -92,12 +85,33 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
         }
         if (chunks.length > 0) bodyBuf = Buffer.concat(chunks)
       }
-      const upstreamRes = await fetch(upstreamUrl, {
-        method,
-        headers,
-        body: bodyBuf ? new Uint8Array(bodyBuf) : undefined,
-        redirect: 'manual',
-      })
+      const doForward = async (t: typeof target) => {
+        const upstreamUrl = new URL(`${t.baseUrl}${subPath}${url.search}`)
+        if (t.token && t.tokenQuery && !upstreamUrl.searchParams.has(t.tokenQuery)) {
+          upstreamUrl.searchParams.set(t.tokenQuery, t.token)
+        }
+        const fwdHeaders = new Headers(headers)
+        if (t.token && t.tokenHeader) {
+          fwdHeaders.set(t.tokenHeader, t.token)
+        }
+        return fetch(upstreamUrl, {
+          method,
+          headers: fwdHeaders,
+          body: bodyBuf ? new Uint8Array(bodyBuf) : undefined,
+          redirect: 'manual',
+        })
+      }
+      let upstreamRes: Response
+      try {
+        upstreamRes = await doForward(target)
+      } catch (err) {
+        if (err instanceof Error && /ECONNREFUSED|fetch failed/i.test(err.message)) {
+          target = await ensurePluginProxyTarget(pluginId, { forceRestart: true })
+          upstreamRes = await doForward(target)
+        } else {
+          throw err
+        }
+      }
       const respHeaders: Record<string, string> = {}
       for (const key of ['content-type', 'cache-control', 'etag', 'last-modified', 'content-length', 'content-range', 'accept-ranges']) {
         const val = upstreamRes.headers.get(key)

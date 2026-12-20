@@ -23,7 +23,14 @@
   "proxy": {
     "runtimeFile": "%APPDATA%\\com.materialworkbench.desktop\\runtime.json",
     "tokenHeader": "X-Material-Token",
-    "tokenQuery": "token"
+    "tokenQuery": "token",
+    "autostart": {
+      "command": "E:\\projects\\material-work\\material_backend\\target\\release\\material_backend.exe",
+      "env": {
+        "MATERIAL_DATA_DIR": "%APPDATA%\\com.materialworkbench.desktop"
+      },
+      "readyTimeoutMs": 15000
+    }
   },
   "nodes": []
 }

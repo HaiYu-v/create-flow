@@ -36,6 +36,17 @@ export interface PluginSidebarMenuManifest {
   route?: string
 }
 
+export interface PluginProxyAutostartManifest {
+  /** 可执行文件路径（相对插件目录或绝对路径） */
+  command: string
+  /** 启动参数 */
+  args?: string[]
+  /** 环境变量（值支持 %APPDATA%、${APPDATA} 展开） */
+  env?: Record<string, string>
+  /** 等待服务就绪的超时时间（毫秒），默认 15000 */
+  readyTimeoutMs?: number
+}
+
 export interface PluginProxyManifest {
   /** 本机运行时信息 JSON 文件路径（支持 %APPDATA%、${APPDATA} 或绝对路径，读取 port/token） */
   runtimeFile?: string
@@ -45,6 +56,8 @@ export interface PluginProxyManifest {
   tokenHeader?: string
   /** 自动注入的鉴权 query 参数名，如 'token' */
   tokenQuery?: string
+  /** 后端未启动时自动在后台静默拉起 */
+  autostart?: PluginProxyAutostartManifest
 }
 
 export interface PluginManifest {

@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { connect as netConnect } from 'node:net'
 import {
   cpSync,
   existsSync,
@@ -18,6 +19,7 @@ import type {
   InstalledPluginRecord,
   PluginManifest,
   PluginNodeManifest,
+  PluginProxyAutostartManifest,
   PluginProxyManifest,
   PluginSidebarMenuManifest,
 } from '../../src/types/plugin'
@@ -208,12 +210,35 @@ export function validateManifest(raw: unknown): PluginManifest {
     const p = obj.proxy as Record<string, unknown>
     const runtimeFile = typeof p.runtimeFile === 'string' && p.runtimeFile.trim() ? p.runtimeFile.trim() : undefined
     const baseUrl = typeof p.baseUrl === 'string' && p.baseUrl.trim() ? p.baseUrl.trim() : undefined
+    let autostart: PluginProxyAutostartManifest | undefined
+    if (p.autostart && typeof p.autostart === 'object') {
+      const a = p.autostart as Record<string, unknown>
+      const command = typeof a.command === 'string' ? a.command.trim() : ''
+      if (command) {
+        const env: Record<string, string> = {}
+        if (a.env && typeof a.env === 'object') {
+          for (const [ek, ev] of Object.entries(a.env as Record<string, unknown>)) {
+            if (typeof ev === 'string') env[ek] = ev
+          }
+        }
+        autostart = {
+          command,
+          args: Array.isArray(a.args) ? a.args.map(String) : undefined,
+          env: Object.keys(env).length > 0 ? env : undefined,
+          readyTimeoutMs:
+            typeof a.readyTimeoutMs === 'number' && a.readyTimeoutMs > 0
+              ? a.readyTimeoutMs
+              : undefined,
+        }
+      }
+    }
     if (runtimeFile || baseUrl) {
       proxy = {
         runtimeFile,
         baseUrl,
         tokenHeader: typeof p.tokenHeader === 'string' && p.tokenHeader.trim() ? p.tokenHeader.trim() : undefined,
         tokenQuery: typeof p.tokenQuery === 'string' && p.tokenQuery.trim() ? p.tokenQuery.trim() : undefined,
+        autostart,
       }
     }
   }
@@ -671,6 +696,7 @@ export function togglePlugin(id: string, enabled: boolean): InstalledPluginRecor
   const entry = state.entries[id]
   if (!entry) throw new Error(`未找到插件：${id}`)
   entry.enabled = Boolean(enabled)
+  if (!entry.enabled) stopManagedProxyChild(id)
   saveState(state)
   return reloadPlugins()
 }
@@ -699,6 +725,7 @@ export function uninstallPlugin(id: string): InstalledPluginRecord[] {
     rmSync(targetDir, { recursive: true, force: true })
   }
   delete state.entries[id]
+  stopManagedProxyChild(id)
   saveState(state)
   return reloadPlugins()
 }
@@ -726,10 +753,60 @@ export function resolvePluginUiAsset(pluginId: string, rawSubPath: string): stri
   return null
 }
 
+const managedProxyChildren = new Map<string, ChildProcess>()
+const pendingProxyStarts = new Map<string, Promise<ResolvedPluginProxyTarget>>()
+
+function stopManagedProxyChild(pluginId: string) {
+  const child = managedProxyChildren.get(pluginId)
+  if (!child) return
+  managedProxyChildren.delete(pluginId)
+  try {
+    child.kill()
+  } catch {
+    /* ignore */
+  }
+}
+
+process.once('exit', () => {
+  for (const id of Array.from(managedProxyChildren.keys())) {
+    stopManagedProxyChild(id)
+  }
+})
+
 function expandEnvVars(rawPath: string): string {
   return rawPath
     .replace(/%([^%]+)%/g, (_, key: string) => process.env[key] ?? '')
     .replace(/\$\{([^}]+)\}/g, (_, key: string) => process.env[key] ?? '')
+}
+
+function isTcpReachable(urlStr: string, timeoutMs = 600): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    let parsed: URL
+    try {
+      parsed = new URL(urlStr)
+    } catch {
+      resolvePromise(false)
+      return
+    }
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80
+    const host = parsed.hostname || '127.0.0.1'
+    const socket = netConnect({ host, port })
+    let settled = false
+    const done = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      try {
+        socket.destroy()
+      } catch {
+        /* ignore */
+      }
+      resolvePromise(ok)
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => done(true))
+    socket.once('timeout', () => done(false))
+    socket.once('error', () => done(false))
+  })
 }
 
 export interface ResolvedPluginProxyTarget {
@@ -782,4 +859,131 @@ export function resolvePluginProxyTarget(pluginId: string): ResolvedPluginProxyT
     }
   }
   throw new Error(`插件代理配置不完整：${pluginId}`)
+}
+
+export async function ensurePluginProxyTarget(
+  pluginId: string,
+  opts?: { forceRestart?: boolean },
+): Promise<ResolvedPluginProxyTarget> {
+  const plugin = getPluginById(pluginId)
+  if (!plugin || !plugin.enabled) {
+    throw new Error(`插件未安装或未启用：${pluginId}`)
+  }
+  const proxy = plugin.manifest.proxy
+  if (!proxy) {
+    throw new Error(`插件未配置代理：${pluginId}`)
+  }
+
+  // 1. 若已有可用后端且不强制重启，直接复用
+  if (!opts?.forceRestart) {
+    try {
+      const current = resolvePluginProxyTarget(pluginId)
+      if (await isTcpReachable(current.baseUrl, 500)) {
+        return current
+      }
+    } catch {
+      /* runtime.json 缺失或无效，继续尝试自启 */
+    }
+  }
+
+  // 2. 若未配置自动拉起，直接按常规报错
+  const autostart = proxy.autostart
+  if (!autostart) {
+    return resolvePluginProxyTarget(pluginId)
+  }
+
+  // 3. 并发合并：同一个插件同时多个请求只拉起一次
+  const existing = pendingProxyStarts.get(pluginId)
+  if (existing) return existing
+
+  const startPromise = (async (): Promise<ResolvedPluginProxyTarget> => {
+    // 清理旧的托管进程（如果已死）
+    if (opts?.forceRestart) {
+      stopManagedProxyChild(pluginId)
+    } else {
+      const prev = managedProxyChildren.get(pluginId)
+      if (prev && prev.exitCode !== null) {
+        managedProxyChildren.delete(pluginId)
+      }
+    }
+
+    // 确认可执行文件路径
+    const rawCmd = expandEnvVars(autostart.command)
+    const cmdPath = isAbsolute(rawCmd) ? rawCmd : resolve(plugin.installDir, rawCmd)
+    if (!existsSync(cmdPath)) {
+      throw new Error(`未找到 ${plugin.manifest.name} 后端程序：${cmdPath}`)
+    }
+
+    // 记录启动前 runtime.json 的修改时间，防止误命中已退出的旧文件
+    const runtimePath = proxy.runtimeFile ? resolve(expandEnvVars(proxy.runtimeFile)) : ''
+    let prevMtime = 0
+    if (runtimePath && existsSync(runtimePath)) {
+      try {
+        prevMtime = statSync(runtimePath).mtimeMs
+      } catch {
+        prevMtime = 0
+      }
+    }
+
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    if (autostart.env) {
+      for (const [k, v] of Object.entries(autostart.env)) {
+        env[k] = expandEnvVars(v)
+      }
+    }
+
+    const child = spawn(cmdPath, autostart.args ?? [], {
+      cwd: dirname(cmdPath),
+      env,
+      windowsHide: true,
+      stdio: 'ignore',
+    })
+    managedProxyChildren.set(pluginId, child)
+    let spawnError: Error | null = null
+    let exitedEarly = false
+    child.once('error', (err) => {
+      spawnError = err
+      managedProxyChildren.delete(pluginId)
+    })
+    child.once('exit', () => {
+      exitedEarly = true
+      if (managedProxyChildren.get(pluginId) === child) {
+        managedProxyChildren.delete(pluginId)
+      }
+    })
+
+    const timeoutMs = autostart.readyTimeoutMs ?? 15_000
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (spawnError) throw spawnError
+      if (exitedEarly) {
+        throw new Error(`${plugin.manifest.name} 后端启动后立即退出`)
+      }
+      if (!runtimePath || existsSync(runtimePath)) {
+        const curMtime = runtimePath ? statSync(runtimePath).mtimeMs : 1
+        if (curMtime > prevMtime || !prevMtime) {
+          try {
+            const candidate = resolvePluginProxyTarget(pluginId)
+            if (await isTcpReachable(candidate.baseUrl, 500)) {
+              return candidate
+            }
+          } catch {
+            /* 文件可能仍在写入中 */
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+
+    throw new Error(`等待 ${plugin.manifest.name} 后端启动超时（>${Math.round(timeoutMs / 1000)}s）`)
+  })()
+
+  pendingProxyStarts.set(pluginId, startPromise)
+  try {
+    return await startPromise
+  } finally {
+    if (pendingProxyStarts.get(pluginId) === startPromise) {
+      pendingProxyStarts.delete(pluginId)
+    }
+  }
 }
