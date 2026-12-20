@@ -13,7 +13,6 @@ import { resolvePythonScriptsDir } from '../runners/pythonScriptRunner'
 import { broadcastLivePatches } from './livePatchBus'
 import { resolveMediaDir } from '../storage/mediaCache'
 import { getNodeBuiltinPromptOverride } from '../storage/nodePrompts'
-import { getSkillDetail, type SkillTreeEntry } from '../storage/skillStore'
 import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
 import { deliverChildReportToParent } from './helpers/chatHelper'
@@ -157,13 +156,6 @@ export class ReactAgentRunner {
     video: string
     audio: string
     html: string
-    usageNote?: string
-  }> = []
-  protected readonly skillRefTools: Array<{
-    nodeId: string
-    name: string
-    skillIds: string[]
-    skillsDir?: string
     usageNote?: string
   }> = []
   protected readonly videoReadTools: Array<{
@@ -629,14 +621,6 @@ export class ReactAgentRunner {
           html: String(pd.html ?? ''),
           usageNote: t.usageNote?.trim() || undefined,
         })
-      } else if (t.toolKind === 'skill-ref') {
-        this.skillRefTools.push({
-          nodeId: t.nodeId,
-          name: t.name,
-          skillIds: Array.isArray(t.skillIds) ? t.skillIds.map(String).filter(Boolean) : [],
-          skillsDir: t.skillsDir?.trim() || undefined,
-          usageNote: t.usageNote?.trim() || undefined,
-        })
       } else if (t.toolKind === 'video-read' && t.step) {
         this.videoReadTools.push({
           nodeId: t.nodeId,
@@ -862,7 +846,6 @@ export class ReactAgentRunner {
       imageInputTools: this.imageInputTools,
       promptTemplateTools: this.promptTemplateTools,
       previewTools: this.previewTools,
-      skillRefTools: this.skillRefTools,
       videoReadTools: this.videoReadTools,
       mediaCaptureTools: this.mediaCaptureTools,
       ffmpegTools: this.ffmpegTools,
@@ -1923,48 +1906,6 @@ export class ReactAgentRunner {
     ].join('\n')
   }
 
-  /** 构建系统提示词第 5 段：SKILL 列表（仅列元数据与按需载入方式，具体内容通过 load_skill 按需载入） */
-  protected buildSkillListSection(): string {
-    if (this.skillRefTools.length === 0) return ''
-    if (this.disabledToolNames.has('load_skill') && this.disabledToolNames.has('read_skill_file')) {
-      return ''
-    }
-    const flattenFiles = (entries: SkillTreeEntry[]): string[] => {
-      const out: string[] = []
-      for (const e of entries) {
-        if (e.isDir && e.children) out.push(...flattenFiles(e.children))
-        else if (!e.isDir && e.path !== 'SKILL.md') out.push(e.path)
-      }
-      return out
-    }
-    const items: string[] = []
-    const seen = new Set<string>()
-    for (const sr of this.skillRefTools) {
-      for (const sid of sr.skillIds) {
-        if (seen.has(sid)) continue
-        seen.add(sid)
-        try {
-          const detail = getSkillDetail(sid, sr.skillsDir)
-          const extraFiles = flattenFiles(detail.tree)
-          const desc = detail.meta.description ? ` — ${detail.meta.description}` : ''
-          const note = sr.usageNote ? `（备注：${sr.usageNote}）` : ''
-          const filesPart =
-            extraFiles.length > 0 && !this.disabledToolNames.has('read_skill_file')
-              ? `\n  - 附属文件（\`read_skill_file\` 按需读取）：${extraFiles.slice(0, 15).map((f) => `\`${f}\``).join('、')}`
-              : ''
-          items.push(`- **\`${sid}\`**（${detail.meta.name}）${desc}${note}${filesPart}`)
-        } catch {
-          items.push(`- **\`${sid}\`** — _未找到或目录不可读_`)
-        }
-      }
-    }
-    if (items.length === 0) return ''
-    const loadHint = !this.disabledToolNames.has('load_skill')
-      ? '当当前任务与下列某个 Skill 相关时，请先调用 `load_skill({ skillId })` 载入完整技能说明后再按规范执行。'
-      : ''
-    return [loadHint, ...items].filter(Boolean).join('\n')
-  }
-
   protected buildAgentProfileSection(): string {
     const demoteH1 = (raw: string) => raw.replace(/^#(\s+)/gm, '##$1')
     const agentName = String(this.ctx.step.title ?? '').trim()
@@ -2089,7 +2030,6 @@ export class ReactAgentRunner {
       { label: '图片输入', tools: ['read_image_input', 'write_image_input'] },
       { label: '提示词模板', tools: ['read_prompt_template', 'write_prompt_template'] },
       { label: '预览', tools: ['read_preview', 'write_preview', 'replace_preview_text'] },
-      { label: '技能参考', tools: ['load_skill', 'read_skill_file'] },
       {
         label: 'Python 脚本',
         tools: [
@@ -2248,10 +2188,7 @@ export class ReactAgentRunner {
     }
     const toolListText = this.buildToolListSection(rawInventory)
 
-    // 5. SKILL 列表
-    const skillListText = this.buildSkillListSection().trim()
-
-    // 6. 记忆组件所记录的记忆
+    // 5. 记忆组件所记录的记忆
     const memoryText = this.buildMemoryContextBlock().trim()
 
     const sections: string[] = [
@@ -2259,7 +2196,6 @@ export class ReactAgentRunner {
       ...(introParts.length > 0 ? [`# 组件介绍\n\n${introParts.join('\n\n')}`] : []),
       ...(profileSection ? [profileSection] : []),
       ...(toolListText ? [`# 工具列表\n\n${toolListText}`] : []),
-      ...(skillListText ? [`# SKILL列表\n\n${skillListText}`] : []),
       ...(memoryText ? [`# 记忆组件所记录的记忆\n\n${memoryText}`] : []),
     ]
 
@@ -2771,7 +2707,7 @@ export class ReactAgentRunner {
             '{"name": "工具名", "arguments": { ... }}',
             '```',
             '规则：',
-            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、读取 SKILL 文件、运行脚本、调用生图/Ego/JSON预览或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
+            '1. 需要读写记忆、操作文本树、操作分镜表、读写任务清单、运行脚本、调用生图/Ego/JSON预览或向用户展示选项卡片时，务必输出 ```tool-call 代码块并停止，等待系统执行并返回【工具执行结果】。',
             '2. 当不需要调用工具，或已拿到工具结果可以回答用户时，直接输出自然语言回复（不要再包含 ```tool-call 代码块）。',
             '\n可用工具列表：',
             ...toolSchemas,

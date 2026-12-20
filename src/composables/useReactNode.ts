@@ -210,7 +210,6 @@ export function useReactNode(
     if (kind === 'prompt-template') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'task-list') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'text-tree') return 'bg-teal-500/15 text-teal-300'
-    if (kind === 'skill-ref') return 'bg-violet-500/15 text-violet-300'
     if (kind === 'agent-memory') return 'bg-violet-500/15 text-violet-300'
     if (kind === 'python-scripts' || kind === 'ffmpeg-skill') return 'bg-amber-500/15 text-amber-300'
     if (kind === 'git-repo') return 'bg-orange-500/15 text-orange-300'

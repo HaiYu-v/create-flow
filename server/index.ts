@@ -40,11 +40,9 @@ import {
   type RouteHandler,
 } from './routes/router'
 import { handleRunsRoutes } from './routes/runs'
-import { handleSkillRoutes } from './routes/skills'
 import { handlePluginRoutes } from './routes/plugins'
 import { handleStorageRoutes } from './routes/storage'
 import { initNodeBuiltinPrompts } from './storage/nodePrompts'
-import { defaultSkillsDir, resolveSkillsDir, setCustomSkillsDir } from './storage/skillStore'
 import {
   defaultPluginsDir,
   initPluginManager,
@@ -73,7 +71,6 @@ const initialSettings = db.loadSettings() as {
   resourcesDir?: string
   saveFileDir?: string
   pythonScriptsDir?: string
-  skillsDir?: string
   pluginsDir?: string
   agentSubtaskConcurrency?: number
   autoCompactTokens?: number
@@ -82,7 +79,6 @@ const initialSettings = db.loadSettings() as {
 if (initialSettings?.resourcesDir) setCustomResourcesDir(initialSettings.resourcesDir)
 if (initialSettings?.saveFileDir) setCustomSaveFileDir(initialSettings.saveFileDir)
 if (initialSettings?.pythonScriptsDir) setCustomPythonScriptsDir(initialSettings.pythonScriptsDir)
-if (initialSettings?.skillsDir) setCustomSkillsDir(initialSettings.skillsDir)
 if (initialSettings?.pluginsDir) setCustomPluginsDir(initialSettings.pluginsDir)
 initNodeBuiltinPrompts(db)
 initPluginManager(db)
@@ -125,7 +121,6 @@ const routeHandlers: RouteHandler[] = [
   handleCardRenderRoutes,
   handleDirectorExportRoutes,
   handleKbRoutes,
-  handleSkillRoutes,
   handlePluginRoutes,
   handleIntegrationRoutes,
   handleRunsRoutes,
@@ -174,8 +169,6 @@ const server = createServer(async (req, res) => {
         defaultSaveFileDir: defaultSaveFileDir(),
         pythonScriptsDir: resolvePythonScriptsDir(),
         defaultPythonScriptsDir: defaultPythonScriptsDir(),
-        skillsDir: resolveSkillsDir(),
-        defaultSkillsDir: defaultSkillsDir(),
         pluginsDir: resolvePluginsDir(),
         defaultPluginsDir: defaultPluginsDir(),
       })

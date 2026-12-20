@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Sortable from 'sortablejs'
 import {
-  BookOpen,
   Boxes,
   Copy,
   Database,
@@ -32,14 +31,13 @@ import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
 const props = withDefaults(
-  defineProps<{ collapsed?: boolean; activeView?: 'canvas' | 'skills' }>(),
-  { collapsed: false, activeView: 'canvas' },
+  defineProps<{ collapsed?: boolean }>(),
+  { collapsed: false },
 )
 
 const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'open-settings'): void
-  (event: 'select-view', view: 'canvas' | 'skills'): void
   (event: 'open-nodes-tab'): void
 }>()
 
@@ -50,15 +48,12 @@ const confirm = useConfirmStore()
 const toast = useToastStore()
 
 function isMenuActive(key: string): boolean {
-  if (key === 'skills') return props.activeView === 'skills'
-  if (key === 'nodes') return props.activeView === 'canvas' && tabs.activeKey === NODE_LIBRARY_TAB_KEY
+  if (key === 'nodes') return tabs.activeKey === NODE_LIBRARY_TAB_KEY
   return false
 }
 
 function onMenuClick(key: string) {
-  if (key === 'skills') {
-    emit('select-view', 'skills')
-  } else if (key === 'nodes') {
+  if (key === 'nodes') {
     emit('open-nodes-tab')
   }
 }
@@ -120,7 +115,6 @@ onBeforeUnmount(() => {
 })
 
 const MENU = [
-  { key: 'skills', title: 'SKILL 库', icon: BookOpen, disabled: false },
   { key: 'nodes', title: '节点库', icon: Boxes, disabled: false },
   { key: 'runs', title: '运行状态', icon: Gauge, disabled: true },
 ] as const
@@ -256,7 +250,6 @@ async function onMenuSelect(action: string) {
     const df = projects.createDataflow(target.id)
     if (df) {
       collapsedParents.value = { ...collapsedParents.value, [target.id]: false }
-      emit('select-view', 'canvas')
       toast.push('success', '已创建数据流', df.name)
     }
     return
@@ -458,9 +451,9 @@ function toggleTheme() {
                 ? `${project.name}${project.locked ? '（已锁定）' : ''}`
                 : undefined
             "
-            @click="openProject(project.id); emit('select-view', 'canvas')"
-            @keydown.enter.prevent="openProject(project.id); emit('select-view', 'canvas')"
-            @keydown.space.prevent="openProject(project.id); emit('select-view', 'canvas')"
+            @click="openProject(project.id)"
+            @keydown.enter.prevent="openProject(project.id)"
+            @keydown.space.prevent="openProject(project.id)"
             @contextmenu="onProjectMenu($event, project.id)"
           >
             <span
@@ -537,9 +530,9 @@ function toggleTheme() {
                   ? 'bg-[var(--overlay-hover)] text-ui-100'
                   : 'text-ui-400 hover:bg-[var(--overlay-faint)]'
               "
-              @click="openProject(df.id); emit('select-view', 'canvas')"
-              @keydown.enter.prevent="openProject(df.id); emit('select-view', 'canvas')"
-              @keydown.space.prevent="openProject(df.id); emit('select-view', 'canvas')"
+              @click="openProject(df.id)"
+              @keydown.enter.prevent="openProject(df.id)"
+              @keydown.space.prevent="openProject(df.id)"
               @contextmenu="onProjectMenu($event, df.id)"
             >
               <span

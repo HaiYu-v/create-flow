@@ -9,7 +9,6 @@ import {
   mergeArraysWithUniqueKeys,
   parseVisualConfigUniqueKeys,
 } from '../../agent/index'
-import { getSkillDetail } from '../../storage/skillStore'
 import { listTasks } from '../../storage/taskStore'
 import {
   formatFileName,
@@ -539,35 +538,6 @@ async function execSaveFile(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       }
 }
 
-async function execSkillRef(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
-  void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
-      const dir = paramStr(step, 'skillsDir') || undefined
-      let ids: string[] = []
-      try {
-        const parsed = JSON.parse(paramStr(step, 'selectedSkillIds', '[]')) as unknown
-        if (Array.isArray(parsed)) ids = parsed.map(String).filter(Boolean)
-      } catch {
-        ids = []
-      }
-      const blocks: string[] = []
-      for (const sid of ids) {
-        try {
-          const d = getSkillDetail(sid, dir)
-          blocks.push(`# Skill: ${d.meta.name}\n\n${d.skillMd}`)
-        } catch {
-          /* skip missing */
-        }
-      }
-      const text = blocks.join('\n\n---\n\n')
-      return {
-        handled: true,
-        outputs: { TEXT: text, OUT: text },
-        previewText: text,
-        logMessage: `已加载 ${blocks.length} 个 Skill 技能`,
-      }
-}
-
 async function execTextTree(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
   void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
@@ -633,7 +603,6 @@ export const basicExecutors: Record<string, NodeExecutor> = {
   preview: execPreview,
   'json-preview': execJsonPreview,
   'save-file': execSaveFile,
-  'skill-ref': execSkillRef,
   'text-tree': execTextTree,
   'task-list': execTaskList,
 }

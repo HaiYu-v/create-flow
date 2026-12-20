@@ -18,7 +18,6 @@ import {
   setDefaultSubtaskConcurrency,
   setGlobalSystemPrompt,
 } from '../agent/piRuntime'
-import { resolveSkillsDir, setCustomSkillsDir } from '../storage/skillStore'
 import {
   getNodeBuiltinPromptOverrides,
   resetNodeBuiltinPrompt,
@@ -78,7 +77,6 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
             resourcesDir?: string
             saveFileDir?: string
             pythonScriptsDir?: string
-            skillsDir?: string
             agentSubtaskConcurrency?: number
             autoCompactTokens?: number
             globalSystemPrompt?: string
@@ -88,7 +86,6 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
       setCustomResourcesDir(body?.resourcesDir)
       setCustomSaveFileDir(body?.saveFileDir)
       setCustomPythonScriptsDir(body?.pythonScriptsDir)
-      setCustomSkillsDir(body?.skillsDir ?? '')
       if (body?.agentSubtaskConcurrency !== undefined) {
         setDefaultSubtaskConcurrency(body.agentSubtaskConcurrency)
       }
@@ -103,7 +100,6 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
         resourcesDir: resolveMediaDir(),
         saveFileDir: resolveSaveFileDir(),
         pythonScriptsDir: resolvePythonScriptsDir(),
-        skillsDir: resolveSkillsDir(),
         agentSubtaskConcurrency: getDefaultSubtaskConcurrency(),
         autoCompactTokens: getAutoCompactTokens(),
         globalSystemPrompt: getGlobalSystemPrompt(),

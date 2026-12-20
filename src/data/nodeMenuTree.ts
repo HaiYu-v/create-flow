@@ -50,7 +50,6 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     'agent-memory',
     'vector-kb',
     'text-tree',
-    'skill-ref',
   ]
   const agentMediaKinds: NodeKind[] = [
     'video-read',

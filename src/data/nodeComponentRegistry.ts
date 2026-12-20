@@ -46,7 +46,6 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'material-save': MaterialAiNode,
   'task-list': lazyNode(() => import('@/nodes/ai/TaskListNode.vue')),
   'text-tree': lazyNode(() => import('@/nodes/ai/TextTreeNode.vue')),
-  'skill-ref': lazyNode(() => import('@/nodes/ai/SkillRefNode.vue')),
   'wechat-ilink': lazyNode(() => import('@/nodes/integration/WechatIlinkNode.vue')),
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, PublishNode])),
   ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, SearchWorkNode])),

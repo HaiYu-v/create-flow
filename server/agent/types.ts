@@ -369,7 +369,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -432,8 +432,6 @@ export interface AgentToolRecord {
   taskTableName?: string
   treeJson?: string
   upstreamVariables?: string[]
-  skillIds?: string[]
-  skillsDir?: string
   kbId?: string
   topK?: number
   chunkSize?: number
@@ -750,13 +748,6 @@ export interface AgentToolHost {
     video: string
     audio: string
     html: string
-    usageNote?: string
-  }>
-  readonly skillRefTools: Array<{
-    nodeId: string
-    name: string
-    skillIds: string[]
-    skillsDir?: string
     usageNote?: string
   }>
   readonly videoReadTools: Array<{

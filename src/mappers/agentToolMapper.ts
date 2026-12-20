@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'skill-ref' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -62,8 +62,6 @@ export interface AgentToolEntry {
   taskTableName?: string
   treeJson?: string
   upstreamVariables?: string[]
-  skillIds?: string[]
-  skillsDir?: string
   kbId?: string
   topK?: number
   chunkSize?: number
@@ -731,27 +729,6 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(toolReadOnly ? { readOnly: true } : {}),
           content: String(src.data.widgets?.template ?? defaultTemplate),
           ...(upstreamVariables.length > 0 ? { upstreamVariables } : {}),
-          forwardedInputs: {},
-        })
-        continue
-      }
-
-      if (src.data.kind === 'skill-ref') {
-        let skillIds: string[] = []
-        try {
-          const parsed = JSON.parse(String(src.data.widgets?.selectedSkillIds ?? '[]')) as unknown
-          if (Array.isArray(parsed)) skillIds = parsed.map(String).filter(Boolean)
-        } catch {
-          skillIds = []
-        }
-        entries.push({
-          toolKind: 'skill-ref',
-          nodeId: src.id,
-          name,
-          nodeKind: src.data.kind,
-          ...(usageNote ? { usageNote } : {}),
-          skillIds,
-          skillsDir: String(src.data.widgets?.skillsDir ?? '').trim() || undefined,
           forwardedInputs: {},
         })
         continue

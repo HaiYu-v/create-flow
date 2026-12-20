@@ -135,7 +135,6 @@ const STATIC_NODE_KINDS = new Set<string>([
   'text-tree',
   'task-list',
   'material-list',
-  'skill-ref',
   'tool-manager',
   'canvas-editor',
   'python-scripts',

@@ -47,13 +47,6 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'delete_tree_node', label: '删除树节点' },
     ],
   },
-  'skill-ref': {
-    label: '技能参考',
-    tools: [
-      { name: 'load_skill', label: '载入技能说明' },
-      { name: 'read_skill_file', label: '读取技能文件' },
-    ],
-  },
   'python-scripts': {
     label: 'Python 脚本',
     tools: [

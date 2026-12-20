@@ -92,7 +92,6 @@ interface Persisted {
   resourcesDir: string
   saveFileDir: string
   pythonScriptsDir: string
-  skillsDir: string
   ttsProviders: TtsProviderConfig[]
   defaultTtsId: string
   embeddingProviders: EmbeddingProviderConfig[]
@@ -412,7 +411,6 @@ function load(): Persisted {
     resourcesDir: '',
     saveFileDir: '',
     pythonScriptsDir: '',
-    skillsDir: '',
     ttsProviders: defaultList,
     defaultTtsId: defaultList[0].id,
     embeddingProviders: defaultEmbeds,
@@ -449,7 +447,6 @@ function load(): Persisted {
       resourcesDir: typeof parsed.resourcesDir === 'string' ? parsed.resourcesDir.trim() : '',
       saveFileDir: typeof parsed.saveFileDir === 'string' ? parsed.saveFileDir.trim() : '',
       pythonScriptsDir: typeof parsed.pythonScriptsDir === 'string' ? parsed.pythonScriptsDir.trim() : '',
-      skillsDir: typeof parsed.skillsDir === 'string' ? parsed.skillsDir.trim() : '',
       ttsProviders,
       defaultTtsId,
       embeddingProviders,
@@ -485,9 +482,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const pythonScriptsDir = ref(initial.pythonScriptsDir)
   const resolvedPythonScriptsDir = ref('')
   const defaultPythonScriptsDir = ref('')
-  const skillsDir = ref(initial.skillsDir)
-  const resolvedSkillsDir = ref('')
-  const defaultSkillsDir = ref('')
   const ttsProviders = ref<TtsProviderConfig[]>(initial.ttsProviders)
   const defaultTtsId = ref(initial.defaultTtsId)
   const embeddingProviders = ref<EmbeddingProviderConfig[]>(initial.embeddingProviders)
@@ -555,7 +549,6 @@ export const useSettingsStore = defineStore('settings', () => {
       resourcesDir: resourcesDir.value.trim(),
       saveFileDir: saveFileDir.value.trim(),
       pythonScriptsDir: pythonScriptsDir.value.trim(),
-      skillsDir: skillsDir.value.trim(),
       ttsProviders: ttsProviders.value.map((p) => ({ ...p })),
       defaultTtsId: defaultTtsId.value,
       embeddingProviders: embeddingProviders.value.map((p) => ({ ...p })),
@@ -600,9 +593,6 @@ export const useSettingsStore = defineStore('settings', () => {
       }
       if (typeof saved.pythonScriptsDir === 'string') {
         pythonScriptsDir.value = saved.pythonScriptsDir.trim()
-      }
-      if (typeof saved.skillsDir === 'string') {
-        skillsDir.value = saved.skillsDir.trim()
       }
       if (saved.ttsProviders || saved.ttsVoice) {
         const list = normalizeTtsProviders(saved.ttsProviders, saved)
@@ -752,7 +742,6 @@ export const useSettingsStore = defineStore('settings', () => {
       resourcesDir,
       saveFileDir,
       pythonScriptsDir,
-      skillsDir,
       ttsProviders,
       defaultTtsId,
       embeddingProviders,
@@ -805,9 +794,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pythonScriptsDir,
     resolvedPythonScriptsDir,
     defaultPythonScriptsDir,
-    skillsDir,
-    resolvedSkillsDir,
-    defaultSkillsDir,
     ttsProviders,
     defaultTtsId,
     activeTts,

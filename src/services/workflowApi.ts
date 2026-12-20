@@ -24,8 +24,6 @@ export async function pingServer(baseUrl: string): Promise<PingResult> {
       defaultSaveFileDir: data.defaultSaveFileDir,
       pythonScriptsDir: data.pythonScriptsDir,
       defaultPythonScriptsDir: data.defaultPythonScriptsDir,
-      skillsDir: data.skillsDir,
-      defaultSkillsDir: data.defaultSkillsDir,
     }
   } catch (error) {
     return {

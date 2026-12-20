@@ -487,19 +487,6 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '精准查找并替换未锁定的「预览」节点中的指定文本片段（支持单处、全量或批量替换）。',
     },
   ],
-  'skill-ref': [
-    {
-      name: 'load_skill',
-      label: '载入技能说明',
-      description:
-        '按需载入指定 Skill 技能包的完整 SKILL.md 说明与文件目录（见系统提示词中的「SKILL列表」）。当任务匹配某个 Skill 时，先调用本工具载入详细指引再执行。',
-    },
-    {
-      name: 'read_skill_file',
-      label: '读取技能文件',
-      description: '读取已挂载 Skill 技能包内的资源文件（如 references/xxx.md、scripts/xxx.py 等），按需加载详细参考规范。',
-    },
-  ],
   'python-scripts': [
     {
       name: 'list_python_scripts',

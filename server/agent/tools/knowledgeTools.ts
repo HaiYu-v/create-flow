@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { broadcastLivePatches } from '../livePatchBus'
 import { saveStructuredMaterial } from '../../storage/mediaCache'
-import { getSkillDetail, readSkillFile } from '../../storage/skillStore'
 import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
 import type { AgentToolHost, MemoryItemRecord } from '../types'
@@ -1446,63 +1445,6 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         },
       })
     }
-  }
-
-  // 2.11 Skill Library reference tool (read resource files inside mounted skills)
-  if (host.skillRefTools.length > 0) {
-    const skillDirMap = new Map<string, string | undefined>()
-    for (const sr of host.skillRefTools) {
-      for (const sid of sr.skillIds) {
-        skillDirMap.set(sid, sr.skillsDir)
-      }
-    }
-    tools.load_skill = tool({
-      description:
-        '按需载入指定 Skill 技能包的完整 SKILL.md 说明与文件目录（见系统提示词中的「SKILL列表」）。当任务匹配某个 Skill 时，先调用本工具载入详细指引再执行。',
-      inputSchema: z.object({
-        skillId: z.string().describe('技能 ID（见系统提示词中的「SKILL列表」）'),
-      }),
-      execute: async ({ skillId }) => {
-        if (!skillDirMap.has(skillId)) {
-          return { ok: false, error: `技能「${skillId}」未挂载到当前节点` }
-        }
-        try {
-          const detail = getSkillDetail(skillId, skillDirMap.get(skillId))
-          host.pushLog(`[Skill] 载入技能「${detail.meta.name || skillId}」`)
-          return {
-            ok: true,
-            skillId,
-            name: detail.meta.name,
-            description: detail.meta.description,
-            skillMd: detail.skillMd.slice(0, 20_000),
-            tree: detail.tree,
-          }
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-        }
-      },
-    })
-
-    tools.read_skill_file = tool({
-      description:
-        '读取已挂载 Skill 技能包内的资源文件（如 references/xxx.md、scripts/xxx.py 等），按需加载详细参考规范。',
-      inputSchema: z.object({
-        skillId: z.string().describe('技能 ID（见下方已挂载 Skill 列表）'),
-        path: z.string().describe('技能目录内的相对文件路径，例如 references/guide.md'),
-      }),
-      execute: async ({ skillId, path }) => {
-        if (!skillDirMap.has(skillId)) {
-          return { ok: false, error: `技能「${skillId}」未挂载到当前节点` }
-        }
-        try {
-          const file = readSkillFile(skillId, path, skillDirMap.get(skillId))
-          host.pushLog(`[Skill] 读取「${skillId}/${file.path}」`)
-          return { ok: true, skillId, path: file.path, content: file.content.slice(0, 20_000) }
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-        }
-      },
-    })
   }
 
 }

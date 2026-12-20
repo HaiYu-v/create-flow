@@ -62,7 +62,6 @@ export type BuiltinNodeKind =
   | 'material-save'
   | 'task-list'
   | 'text-tree'
-  | 'skill-ref'
   | 'api-request'
   | 'api-filter'
   | 'jev-judge'

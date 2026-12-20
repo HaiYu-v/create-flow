@@ -317,24 +317,6 @@ export const AI_NODE_DEFS = {
       { key: 'chunkSize', label: '分块字数', kind: 'number', default: 500, min: 100, max: 4000, step: 100 },
     ],
   },
-  'skill-ref': {
-    kind: 'skill-ref',
-    title: 'Skill 技能',
-    typeName: 'SkillRef',
-    category: 'input',
-    icon: BookOpen,
-    description: '从 SKILL 库勾选一个或多个技能挂载到智能体（自动注入 SKILL.md 规范并支持按需读取 references/scripts 资源）。',
-    width: 300,
-    inputs: [],
-    outputs: [
-      { id: 'TEXT', label: '技能指令', type: 'TEXT' },
-      { id: 'SKILL_TOOL', label: '技能工具', type: 'TOOL', placement: 'top' },
-    ],
-    widgets: [
-      { key: 'skillsDir', label: '技能目录', kind: 'text', default: '' },
-      { key: 'selectedSkillIds', label: '已选技能', kind: 'text', default: '[]' },
-    ],
-  },
   'text-tree': {
     kind: 'text-tree',
     title: '文本树',

@@ -7,7 +7,6 @@ import type { DirectorTimelineData, SchemaCardSummary } from '../../../src/types
 import { runAcpPrompt } from '../../runners/acpRunner'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { resolveCredential } from '../../storage/credentials'
-import { getSkillDetail } from '../../storage/skillStore'
 import {
   estimatePiContextTokens,
   getOrCreatePiAgent,
@@ -431,22 +430,7 @@ function buildAcpContextBlock(req: ChatAgentTurnRequest): string {
     )
   }
 
-  // 2. 注入已连入的「SKILL 引用」指南
-  for (const t of tools) {
-    if (t.toolKind !== 'skill-ref' || !Array.isArray(t.skillIds) || t.skillIds.length === 0) continue
-    for (const sid of t.skillIds) {
-      try {
-        const detail = getSkillDetail(String(sid), t.skillsDir?.trim() || undefined)
-        if (detail.skillMd.trim()) {
-          sections.push(`【SKILL 规范 · ${detail.meta.name}】\n${detail.skillMd.trim().slice(0, 8000)}`)
-        }
-      } catch {
-        /* ignore missing skill */
-      }
-    }
-  }
-
-  // 3. 注入已连入的「文本树」内容
+  // 2. 注入已连入的「文本树」内容
   for (const t of tools) {
     if (t.toolKind !== 'text-tree' || typeof t.treeJson !== 'string' || !t.treeJson.trim()) continue
     try {

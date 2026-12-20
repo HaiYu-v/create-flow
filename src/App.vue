@@ -39,7 +39,6 @@ const JsonDialog = defineAsyncComponent(() => import('@/components/JsonDialog.vu
 const LogDrawer = defineAsyncComponent(() => import('@/components/LogDrawer.vue'))
 const SettingsModal = defineAsyncComponent(() => import('@/components/SettingsModal.vue'))
 const NodeLibraryView = defineAsyncComponent(() => import('@/components/NodeLibraryView.vue'))
-const SkillLibraryView = defineAsyncComponent(() => import('@/components/SkillLibraryView.vue'))
 const WelcomeDialog = defineAsyncComponent(() => import('@/components/WelcomeDialog.vue'))
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { canvasNodeTypes as nodeTypes } from '@/data/nodeComponentRegistry'
@@ -129,16 +128,14 @@ const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
-const activeView = ref<'canvas' | 'skills'>('canvas')
 const hasNodeLibraryTab = computed(() =>
   tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY),
 )
 const isNodeLibraryTabActive = computed(
-  () => activeView.value === 'canvas' && tabs.activeKey === NODE_LIBRARY_TAB_KEY,
+  () => tabs.activeKey === NODE_LIBRARY_TAB_KEY,
 )
 
 function openNodeLibraryTab() {
-  activeView.value = 'canvas'
   tabs.openNodeLibrary()
 }
 /** 首运行：没确认过版本须知就先弹 */
@@ -320,7 +317,6 @@ useCanvasShortcuts({
 
 function addNodeAtCenter(kind: NodeKind) {
   if (!NODE_DEFS[kind]) return
-  if (activeView.value !== 'canvas') activeView.value = 'canvas'
   if (isNodeLibraryTabActive.value && projects.activeId) {
     tabs.activate(projects.activeId)
   }
@@ -565,18 +561,13 @@ const antdTheme = computed(() => {
         <!-- 左侧：导航与项目面板 -->
         <SideNav
           :collapsed="settings.panelCollapsed"
-          :active-view="activeView"
           @toggle="settings.toggleCollapsed()"
           @open-settings="settingsOpen = true"
-          @select-view="activeView = $event"
           @open-nodes-tab="openNodeLibraryTab"
         />
 
-        <!-- 技能库独立视图 -->
-        <SkillLibraryView v-if="activeView === 'skills'" />
-
         <!-- 主工作区：顶部标签栏 + 画布/节点库 + 属性检查器 -->
-        <div v-else class="flex min-w-0 flex-1 flex-col">
+        <div class="flex min-w-0 flex-1 flex-col">
           <div class="flex h-11 shrink-0 items-center bg-ui-900 pr-2">
             <TabStrip />
             <ActionBar v-if="!isNodeLibraryTabActive" @open-json="jsonOpen = true" />
