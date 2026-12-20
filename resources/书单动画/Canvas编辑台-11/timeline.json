@@ -590,7 +590,8 @@
           "endY": 0,
           "endScale": 100
         }
-      ]
+      ],
+      "volume": 80
     },
     {
       "id": "steel-sfx",

@@ -1,1 +1,0 @@
-{"name":"field-at-dusk","private":true,"type":"module","scripts":{"render":"node render.mjs","board":"node board.mjs"},"dependencies":{"@napi-rs/canvas":"0.1.80"}}
