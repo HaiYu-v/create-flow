@@ -100,6 +100,7 @@ export type WidgetKind =
   | 'select'
   | 'seed'
   | 'file'
+  | 'directory'
   | 'model'
   | 'toggle'
 

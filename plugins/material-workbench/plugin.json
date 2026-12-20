@@ -21,16 +21,34 @@
     }
   ],
   "proxy": {
-    "runtimeFile": "%APPDATA%\\com.materialworkbench.desktop\\runtime.json",
+    "runtimeFile": "${config.dataDir|%APPDATA%\\com.materialworkbench.desktop}\\runtime.json",
     "tokenHeader": "X-Material-Token",
     "tokenQuery": "token",
     "autostart": {
-      "command": "E:\\projects\\material-work\\material_backend\\target\\release\\material_backend.exe",
+      "command": "${config.backendExe|E:\\projects\\material-work\\material_backend\\target\\release\\material_backend.exe}",
       "env": {
-        "MATERIAL_DATA_DIR": "%APPDATA%\\com.materialworkbench.desktop"
+        "MATERIAL_DATA_DIR": "${config.dataDir|%APPDATA%\\com.materialworkbench.desktop}"
       },
       "readyTimeoutMs": 15000
     }
   },
+  "configSchema": [
+    {
+      "key": "dataDir",
+      "label": "素材存放目录",
+      "kind": "directory",
+      "default": "",
+      "placeholder": "留空使用默认目录（%APPDATA%\\com.materialworkbench.desktop）",
+      "hint": "存放素材库数据（material.db）、缩略图缓存（thumbs）与运行信息（runtime.json）。修改保存后自动重启后端生效。"
+    },
+    {
+      "key": "backendExe",
+      "label": "后端程序路径",
+      "kind": "text",
+      "default": "",
+      "placeholder": "E:\\projects\\material-work\\material_backend\\target\\release\\material_backend.exe",
+      "hint": "留空使用默认编译路径；移动 material-work 目录时可在此修改。"
+    }
+  ],
   "nodes": []
 }

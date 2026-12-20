@@ -173,9 +173,9 @@ function onFile(event: Event) {
       @update:value="(v: string) => update(v)"
     />
 
-    <!-- directory picker for directory / scriptsDir text widgets -->
+    <!-- directory picker for directory widgets -->
     <DirectoryInput
-      v-else-if="widget.kind === 'text' && (widget.key === 'directory' || widget.key === 'scriptsDir')"
+      v-else-if="widget.kind === 'directory' || (widget.kind === 'text' && (widget.key === 'directory' || widget.key === 'scriptsDir'))"
       :model-value="String(value ?? '')"
       :placeholder="widget.placeholder"
       :dialog-title="`选择${widget.label}`"

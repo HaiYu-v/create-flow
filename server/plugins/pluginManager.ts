@@ -709,6 +709,8 @@ export function updatePluginConfig(
   const entry = state.entries[id]
   if (!entry) throw new Error(`未找到插件：${id}`)
   entry.config = { ...(entry.config ?? {}), ...config }
+  // 配置变化后停止旧的托管后端进程，下次请求按新配置重新拉起
+  stopManagedProxyChild(id)
   saveState(state)
   return reloadPlugins()
 }
@@ -779,6 +781,25 @@ function expandEnvVars(rawPath: string): string {
     .replace(/\$\{([^}]+)\}/g, (_, key: string) => process.env[key] ?? '')
 }
 
+/**
+ * 展开插件配置模板与环境变量：
+ * - `${config.dataDir}` -> 插件配置中的 dataDir（为空则为空串）
+ * - `${config.dataDir|默认值}` -> 为空时使用默认值（默认值内也可含 %APPDATA% 等变量）
+ */
+function expandPluginTemplate(raw: string, plugin: InstalledPluginRecord): string {
+  const withConfig = raw.replace(/\$\{config\.([^|}]+)(?:\|([^}]*))?\}/g, (_, key: string, fallback?: string) => {
+    const k = key.trim()
+    const val = plugin.config?.[k]
+    const str = val !== undefined && val !== null ? String(val).trim() : ''
+    if (str) return str
+    const schemaDef = plugin.manifest.configSchema?.find((w) => w.key === k)
+    const defStr = schemaDef?.default !== undefined ? String(schemaDef.default).trim() : ''
+    if (defStr) return defStr
+    return fallback !== undefined ? fallback : ''
+  })
+  return expandEnvVars(withConfig)
+}
+
 function isTcpReachable(urlStr: string, timeoutMs = 600): Promise<boolean> {
   return new Promise((resolvePromise) => {
     let parsed: URL
@@ -826,7 +847,7 @@ export function resolvePluginProxyTarget(pluginId: string): ResolvedPluginProxyT
     throw new Error(`插件未配置代理：${pluginId}`)
   }
   if (proxy.runtimeFile) {
-    const filePath = resolve(expandEnvVars(proxy.runtimeFile))
+    const filePath = resolve(expandPluginTemplate(proxy.runtimeFile, plugin))
     if (!existsSync(filePath)) {
       throw new Error(`未检测到后端运行信息（${plugin.manifest.name} 未启动）`)
     }
@@ -908,14 +929,14 @@ export async function ensurePluginProxyTarget(
     }
 
     // 确认可执行文件路径
-    const rawCmd = expandEnvVars(autostart.command)
+    const rawCmd = expandPluginTemplate(autostart.command, plugin)
     const cmdPath = isAbsolute(rawCmd) ? rawCmd : resolve(plugin.installDir, rawCmd)
     if (!existsSync(cmdPath)) {
       throw new Error(`未找到 ${plugin.manifest.name} 后端程序：${cmdPath}`)
     }
 
     // 记录启动前 runtime.json 的修改时间，防止误命中已退出的旧文件
-    const runtimePath = proxy.runtimeFile ? resolve(expandEnvVars(proxy.runtimeFile)) : ''
+    const runtimePath = proxy.runtimeFile ? resolve(expandPluginTemplate(proxy.runtimeFile, plugin)) : ''
     let prevMtime = 0
     if (runtimePath && existsSync(runtimePath)) {
       try {
@@ -928,7 +949,7 @@ export async function ensurePluginProxyTarget(
     const env: NodeJS.ProcessEnv = { ...process.env }
     if (autostart.env) {
       for (const [k, v] of Object.entries(autostart.env)) {
-        env[k] = expandEnvVars(v)
+        env[k] = expandPluginTemplate(v, plugin)
       }
     }
 

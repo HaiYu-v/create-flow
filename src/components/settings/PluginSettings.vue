@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { FolderOpen, FolderPlus, Puzzle, RefreshCw, SlidersHorizontal, Trash2, Upload } from '@lucide/vue'
+import { ChevronDown, FolderOpen, FolderPlus, Puzzle, RefreshCw, Trash2, Upload } from '@lucide/vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import { usePluginStore } from '@/stores/usePluginStore'
@@ -17,8 +17,50 @@ const importingZip = ref(false)
 const reloading = ref(false)
 const togglingId = ref('')
 const removingId = ref('')
-const expandedConfigId = ref('')
+const savingConfigId = ref('')
+const expandedIds = ref<Record<string, boolean>>({})
+const draftConfigs = ref<Record<string, Record<string, WidgetValue>>>({})
 const zipInputRef = ref<HTMLInputElement | null>(null)
+
+function getPluginSummary(plugin: { manifest: { nodes: unknown[]; sidebarMenus?: unknown[] } }): string {
+  const parts: string[] = []
+  if (plugin.manifest.sidebarMenus?.length) parts.push(`${plugin.manifest.sidebarMenus.length} 个菜单`)
+  if (plugin.manifest.nodes.length) parts.push(`${plugin.manifest.nodes.length} 个组件`)
+  return parts.join('、') || '已加载'
+}
+
+function isExpanded(id: string): boolean {
+  return Boolean(expandedIds.value[id])
+}
+
+function toggleExpand(pluginId: string) {
+  const next = !expandedIds.value[pluginId]
+  expandedIds.value = { ...expandedIds.value, [pluginId]: next }
+  if (next && !draftConfigs.value[pluginId]) {
+    initDraft(pluginId)
+  }
+}
+
+function initDraft(pluginId: string) {
+  const plugin = pluginStore.plugins.find((p) => p.id === pluginId)
+  if (!plugin) return
+  const draft: Record<string, WidgetValue> = {}
+  for (const field of plugin.manifest.configSchema ?? []) {
+    draft[field.key] = plugin.config[field.key] ?? field.default
+  }
+  draftConfigs.value = { ...draftConfigs.value, [pluginId]: draft }
+}
+
+function isDirty(pluginId: string): boolean {
+  const plugin = pluginStore.plugins.find((p) => p.id === pluginId)
+  const draft = draftConfigs.value[pluginId]
+  if (!plugin || !draft) return false
+  for (const field of plugin.manifest.configSchema ?? []) {
+    const cur = plugin.config[field.key] ?? field.default
+    if (draft[field.key] !== cur) return true
+  }
+  return false
+}
 
 onMounted(() => {
   void pluginStore.refresh()
@@ -37,7 +79,7 @@ async function handleImportDir() {
     toast.push(
       'success',
       `已导入插件「${installed.manifest.name}」`,
-      `新增 ${installed.manifest.nodes.length} 个画布组件`,
+      getPluginSummary(installed),
     )
   } catch (err) {
     toast.push('error', '导入插件失败', err instanceof Error ? err.message : String(err))
@@ -67,7 +109,7 @@ async function handleZipSelected(event: Event) {
     toast.push(
       'success',
       `已导入插件「${installed.manifest.name}」`,
-      `新增 ${installed.manifest.nodes.length} 个画布组件`,
+      getPluginSummary(installed),
     )
   } catch (err) {
     toast.push('error', '导入 ZIP 失败', err instanceof Error ? err.message : String(err))
@@ -104,7 +146,16 @@ async function handleUninstall(id: string) {
   removingId.value = id
   try {
     await pluginStore.uninstall(id)
-    if (expandedConfigId.value === id) expandedConfigId.value = ''
+    if (expandedIds.value[id]) {
+      const next = { ...expandedIds.value }
+      delete next[id]
+      expandedIds.value = next
+    }
+    if (draftConfigs.value[id]) {
+      const next = { ...draftConfigs.value }
+      delete next[id]
+      draftConfigs.value = next
+    }
     toast.push('success', '已移除插件')
   } catch (err) {
     toast.push('error', '移除失败', err instanceof Error ? err.message : String(err))
@@ -113,11 +164,26 @@ async function handleUninstall(id: string) {
   }
 }
 
-async function handleConfigChange(pluginId: string, key: string, value: WidgetValue) {
+function handleDraftChange(pluginId: string, key: string, value: WidgetValue) {
+  const prev = draftConfigs.value[pluginId] ?? {}
+  draftConfigs.value = {
+    ...draftConfigs.value,
+    [pluginId]: { ...prev, [key]: value },
+  }
+}
+
+async function handleSaveConfig(pluginId: string) {
+  const draft = draftConfigs.value[pluginId]
+  if (!draft) return
+  savingConfigId.value = pluginId
   try {
-    await pluginStore.saveConfig(pluginId, { [key]: value })
+    await pluginStore.saveConfig(pluginId, { ...draft })
+    initDraft(pluginId)
+    toast.push('success', '已保存插件配置')
   } catch (err) {
     toast.push('error', '保存配置失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    savingConfigId.value = ''
   }
 }
 
@@ -206,7 +272,15 @@ async function handleOpenDir(path?: string) {
             class="flex flex-col gap-2 rounded-xl bg-[var(--overlay-faint)] p-3 transition hover:bg-[var(--overlay-soft)]"
           >
             <div class="flex items-start justify-between gap-3">
-              <div class="flex min-w-0 flex-1 items-start gap-2.5">
+              <!-- 点击左侧信息区可展开/收起配置 -->
+              <div
+                role="button"
+                tabindex="0"
+                class="flex min-w-0 flex-1 cursor-pointer select-none items-start gap-2.5"
+                @click="toggleExpand(plugin.id)"
+                @keydown.enter.prevent="toggleExpand(plugin.id)"
+                @keydown.space.prevent="toggleExpand(plugin.id)"
+              >
                 <span
                   class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent-hi"
                 >
@@ -259,13 +333,18 @@ async function handleOpenDir(path?: string) {
               <!-- 右侧操作区 -->
               <div class="flex shrink-0 items-center gap-1.5">
                 <a-button
-                  v-if="plugin.manifest.configSchema?.length"
                   size="small"
                   type="text"
-                  title="插件配置"
-                  @click="expandedConfigId = expandedConfigId === plugin.id ? '' : plugin.id"
+                  :title="isExpanded(plugin.id) ? '收起配置' : '展开配置'"
+                  @click="toggleExpand(plugin.id)"
                 >
-                  <SlidersHorizontal :size="13" />
+                  <span class="flex items-center justify-center">
+                    <ChevronDown
+                      :size="14"
+                      class="transition-transform duration-150"
+                      :class="isExpanded(plugin.id) ? 'rotate-180' : ''"
+                    />
+                  </span>
                 </a-button>
 
                 <a-button
@@ -274,7 +353,9 @@ async function handleOpenDir(path?: string) {
                   title="打开所在目录"
                   @click="handleOpenDir(plugin.installDir)"
                 >
-                  <FolderOpen :size="13" />
+                  <span class="flex items-center justify-center">
+                    <FolderOpen :size="13" />
+                  </span>
                 </a-button>
 
                 <a-switch
@@ -298,24 +379,58 @@ async function handleOpenDir(path?: string) {
                     :loading="removingId === plugin.id"
                     title="移除插件"
                   >
-                    <Trash2 v-if="removingId !== plugin.id" :size="13" />
+                    <span v-if="removingId !== plugin.id" class="flex items-center justify-center">
+                      <Trash2 :size="13" />
+                    </span>
                   </a-button>
                 </a-popconfirm>
               </div>
             </div>
 
-            <!-- 插件自定义配置区 -->
+            <!-- 插件展开配置区 -->
             <div
-              v-if="expandedConfigId === plugin.id && plugin.manifest.configSchema?.length"
-              class="flex flex-col gap-2 rounded-lg bg-[var(--overlay-soft)] p-2.5"
+              v-if="isExpanded(plugin.id)"
+              class="flex flex-col gap-2.5 rounded-lg bg-[var(--overlay-soft)] p-3"
             >
-              <WidgetField
-                v-for="field in plugin.manifest.configSchema"
-                :key="field.key"
-                :widget="field"
-                :value="plugin.config[field.key] ?? field.default"
-                @update="(val: WidgetValue) => handleConfigChange(plugin.id, field.key, val)"
-              />
+              <template v-if="plugin.manifest.configSchema?.length">
+                <WidgetField
+                  v-for="field in plugin.manifest.configSchema"
+                  :key="field.key"
+                  :widget="field"
+                  :value="draftConfigs[plugin.id]?.[field.key] ?? plugin.config[field.key] ?? field.default"
+                  @update="(val: WidgetValue) => handleDraftChange(plugin.id, field.key, val)"
+                />
+                <div class="flex items-center justify-end gap-2 pt-0.5">
+                  <a-button
+                    v-if="isDirty(plugin.id)"
+                    size="small"
+                    type="text"
+                    @click="initDraft(plugin.id)"
+                  >
+                    还原
+                  </a-button>
+                  <a-button
+                    type="primary"
+                    size="small"
+                    :disabled="!isDirty(plugin.id)"
+                    :loading="savingConfigId === plugin.id"
+                    @click="handleSaveConfig(plugin.id)"
+                  >
+                    保存配置
+                  </a-button>
+                </div>
+              </template>
+
+              <div v-else class="text-[11px] text-ui-400">
+                暂无可配置项
+              </div>
+
+              <!-- 插件路径信息 -->
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-ui-500">
+                <span class="mono truncate" :title="plugin.installDir">
+                  ID: {{ plugin.id }} · {{ plugin.installDir }}
+                </span>
+              </div>
             </div>
           </div>
         </div>
