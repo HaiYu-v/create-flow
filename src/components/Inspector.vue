@@ -6,7 +6,6 @@ import {
   Braces,
   Check,
   Copy,
-  HardDrive,
   Info,
   PanelRightClose,
   TriangleExclamationPoint,
@@ -15,7 +14,6 @@ import {
 } from '@lucide/vue'
 import AgentListPanel from './AgentListPanel.vue'
 import MarkdownRenderer from './MarkdownRenderer.vue'
-import MediaCachePanel from './MediaCachePanel.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -31,7 +29,7 @@ const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
-const tab = ref<'node' | 'workflow' | 'agents' | 'cache'>('node')
+const tab = ref<'node' | 'workflow' | 'agents'>('node')
 
 const node = computed(() => graph.selectedNode)
 const def = computed(() => (node.value ? NODE_DEFS[node.value.data.kind] : null))
@@ -252,14 +250,6 @@ function setExecutor(executor: StepExecutor) {
         >
           <Bot :size="11" />
           智能体
-        </button>
-        <button
-          class="flex h-6 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors"
-          :class="tab === 'cache' ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
-          @click="tab = 'cache'"
-        >
-          <HardDrive :size="11" />
-          缓存
         </button>
       </div>
       <span v-if="tab === 'node'" class="mono ml-auto min-w-0 truncate text-[10px] text-ui-500">ID {{ node?.id ?? '—' }}</span>
@@ -715,10 +705,7 @@ function setExecutor(executor: StepExecutor) {
       </template>
 
       <!-- ---------- agents tab ---------- -->
-      <AgentListPanel v-else-if="tab === 'agents'" />
-
-      <!-- ---------- cache tab ---------- -->
-      <MediaCachePanel v-else />
+      <AgentListPanel v-else />
     </div>
   </aside>
 </template>
