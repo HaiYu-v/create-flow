@@ -39,6 +39,7 @@ const JsonDialog = defineAsyncComponent(() => import('@/components/JsonDialog.vu
 const LogDrawer = defineAsyncComponent(() => import('@/components/LogDrawer.vue'))
 const SettingsModal = defineAsyncComponent(() => import('@/components/SettingsModal.vue'))
 const NodeLibraryView = defineAsyncComponent(() => import('@/components/NodeLibraryView.vue'))
+const PluginSidebarView = defineAsyncComponent(() => import('@/components/PluginSidebarView.vue'))
 const WelcomeDialog = defineAsyncComponent(() => import('@/components/WelcomeDialog.vue'))
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { canvasNodeTypes as nodeTypes } from '@/data/nodeComponentRegistry'
@@ -52,7 +53,7 @@ import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useMediaStore } from '@/stores/useMediaStore'
 import { useNodePromptStore } from '@/stores/useNodePromptStore'
-import { usePluginStore } from '@/stores/usePluginStore'
+import { usePluginStore, type PluginSidebarMenuEntry } from '@/stores/usePluginStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
@@ -128,16 +129,32 @@ const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
+const activePluginMenu = ref<PluginSidebarMenuEntry | null>(null)
 const hasNodeLibraryTab = computed(() =>
   tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY),
 )
 const isNodeLibraryTabActive = computed(
-  () => tabs.activeKey === NODE_LIBRARY_TAB_KEY,
+  () => !activePluginMenu.value && tabs.activeKey === NODE_LIBRARY_TAB_KEY,
 )
 
 function openNodeLibraryTab() {
+  activePluginMenu.value = null
   tabs.openNodeLibrary()
 }
+
+function selectPluginMenu(item: PluginSidebarMenuEntry) {
+  activePluginMenu.value = item
+}
+
+watch(
+  () => plugins.sidebarMenus,
+  (menus) => {
+    if (!activePluginMenu.value) return
+    const next = menus.find((m) => m.id === activePluginMenu.value?.id)
+    if (!next) activePluginMenu.value = null
+    else activePluginMenu.value = next
+  },
+)
 /** 首运行：没确认过版本须知就先弹 */
 const welcomeOpen = ref(
   (() => {
@@ -317,6 +334,7 @@ useCanvasShortcuts({
 
 function addNodeAtCenter(kind: NodeKind) {
   if (!NODE_DEFS[kind]) return
+  if (activePluginMenu.value) activePluginMenu.value = null
   if (isNodeLibraryTabActive.value && projects.activeId) {
     tabs.activate(projects.activeId)
   }
@@ -561,13 +579,22 @@ const antdTheme = computed(() => {
         <!-- 左侧：导航与项目面板 -->
         <SideNav
           :collapsed="settings.panelCollapsed"
+          :active-plugin-menu-id="activePluginMenu?.id"
           @toggle="settings.toggleCollapsed()"
           @open-settings="settingsOpen = true"
           @open-nodes-tab="openNodeLibraryTab"
+          @select-plugin-menu="selectPluginMenu"
+          @select-canvas="activePluginMenu = null"
+        />
+
+        <!-- 插件侧栏独立视图（保活，同插件切菜单不重载） -->
+        <PluginSidebarView
+          v-if="activePluginMenu"
+          :menu="activePluginMenu"
         />
 
         <!-- 主工作区：顶部标签栏 + 画布/节点库 + 属性检查器 -->
-        <div class="flex min-w-0 flex-1 flex-col">
+        <div v-else class="flex min-w-0 flex-1 flex-col">
           <div class="flex h-11 shrink-0 items-center bg-ui-900 pr-2">
             <TabStrip />
             <ActionBar v-if="!isNodeLibraryTabActive" @open-json="jsonOpen = true" />

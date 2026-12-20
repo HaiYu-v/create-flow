@@ -233,11 +233,18 @@ async function handleOpenDir(path?: string) {
                     {{ plugin.error }}
                   </p>
 
-                  <!-- 注册的画布组件标签 -->
+                  <!-- 注册的画布组件与左侧菜单标签 -->
                   <div
-                    v-if="plugin.manifest.nodes.length > 0"
+                    v-if="plugin.manifest.nodes.length > 0 || plugin.manifest.sidebarMenus?.length"
                     class="mt-1.5 flex flex-wrap items-center gap-1"
                   >
+                    <span
+                      v-for="menu in plugin.manifest.sidebarMenus ?? []"
+                      :key="`menu-${menu.key}`"
+                      class="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-400"
+                    >
+                      菜单 · {{ menu.title }}
+                    </span>
                     <span
                       v-for="node in plugin.manifest.nodes"
                       :key="node.key"

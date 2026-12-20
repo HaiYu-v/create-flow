@@ -27,6 +27,26 @@ export interface PluginNodeManifest {
   uiView?: PluginNodeUiView
 }
 
+export interface PluginSidebarMenuManifest {
+  key: string
+  title: string
+  /** 可选图标名（如 'folder' | 'tags' | 'boxes' | 'book' | 'database' | 'sparkles'） */
+  icon?: string
+  /** 追加在 ui.entry 后的 hash 或 query 路由，例如 '#/workbench/library' */
+  route?: string
+}
+
+export interface PluginProxyManifest {
+  /** 本机运行时信息 JSON 文件路径（支持 %APPDATA%、${APPDATA} 或绝对路径，读取 port/token） */
+  runtimeFile?: string
+  /** 固定目标 HTTP 地址（无 runtimeFile 时使用） */
+  baseUrl?: string
+  /** 自动注入的鉴权请求头名，如 'X-Material-Token' */
+  tokenHeader?: string
+  /** 自动注入的鉴权 query 参数名，如 'token' */
+  tokenQuery?: string
+}
+
 export interface PluginManifest {
   id: string
   name: string
@@ -37,6 +57,10 @@ export interface PluginManifest {
     /** 相对插件目录的入口 HTML，例如 'ui/index.html' */
     entry: string
   }
+  /** 声明式左侧导航菜单入口 */
+  sidebarMenus?: PluginSidebarMenuManifest[]
+  /** 可选的同源反向代理配置 */
+  proxy?: PluginProxyManifest
   configSchema?: WidgetDef[]
   nodes: PluginNodeManifest[]
 }

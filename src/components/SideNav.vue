@@ -2,16 +2,21 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import Sortable from 'sortablejs'
 import {
+  BookOpen,
   Boxes,
   Copy,
   Database,
   Ellipsis,
+  FolderOpen,
   Gauge,
   GitFork,
   Lock,
   LockOpen,
   Moon,
   PanelLeftClose,
+  Puzzle,
+  Sparkles,
+  Tags,
   PanelLeftOpen,
   Pencil,
   Plus,
@@ -24,6 +29,7 @@ import {
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useProjectStore } from '@/stores/useProjectStore'
+import { usePluginStore, type PluginSidebarMenuEntry } from '@/stores/usePluginStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -31,23 +37,48 @@ import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 
 const props = withDefaults(
-  defineProps<{ collapsed?: boolean }>(),
-  { collapsed: false },
+  defineProps<{ collapsed?: boolean; activePluginMenuId?: string }>(),
+  { collapsed: false, activePluginMenuId: '' },
 )
 
 const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'open-settings'): void
   (event: 'open-nodes-tab'): void
+  (event: 'select-plugin-menu', item: PluginSidebarMenuEntry): void
+  (event: 'select-canvas'): void
 }>()
 
 const projects = useProjectStore()
+const plugins = usePluginStore()
 const settings = useSettingsStore()
 const tabs = useTabsStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 
+function resolvePluginMenuIcon(name?: string) {
+  switch ((name || '').toLowerCase()) {
+    case 'folder':
+    case 'library':
+      return FolderOpen
+    case 'tags':
+    case 'tag':
+      return Tags
+    case 'book':
+      return BookOpen
+    case 'database':
+      return Database
+    case 'sparkles':
+      return Sparkles
+    case 'boxes':
+      return Boxes
+    default:
+      return Puzzle
+  }
+}
+
 function isMenuActive(key: string): boolean {
+  if (props.activePluginMenuId) return false
   if (key === 'nodes') return tabs.activeKey === NODE_LIBRARY_TAB_KEY
   return false
 }
@@ -408,6 +439,30 @@ function toggleTheme() {
           </span>
         </template>
       </button>
+
+      <!-- 插件注册的左侧菜单入口 -->
+      <button
+        v-for="item in plugins.sidebarMenus"
+        :key="item.id"
+        class="flex h-9 w-full items-center rounded-lg text-[12px] transition"
+        :class="[
+          props.collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+          props.activePluginMenuId === item.id
+            ? 'bg-[var(--overlay-hover)] text-ui-100'
+            : 'text-ui-300 hover:bg-[var(--overlay-soft)] hover:text-ui-100',
+        ]"
+        :title="props.collapsed ? item.title : `${item.title}（${item.pluginName}）`"
+        @click="emit('select-plugin-menu', item)"
+      >
+        <span class="flex shrink-0 items-center justify-center">
+          <component
+            :is="resolvePluginMenuIcon(item.icon)"
+            :size="14"
+            :class="props.activePluginMenuId === item.id ? 'text-accent-hi' : ''"
+          />
+        </span>
+        <span v-if="!props.collapsed" class="flex-1 truncate text-left">{{ item.title }}</span>
+      </button>
     </nav>
 
     <!-- pipelines -->
@@ -451,9 +506,9 @@ function toggleTheme() {
                 ? `${project.name}${project.locked ? '（已锁定）' : ''}`
                 : undefined
             "
-            @click="openProject(project.id)"
-            @keydown.enter.prevent="openProject(project.id)"
-            @keydown.space.prevent="openProject(project.id)"
+            @click="openProject(project.id); emit('select-canvas')"
+            @keydown.enter.prevent="openProject(project.id); emit('select-canvas')"
+            @keydown.space.prevent="openProject(project.id); emit('select-canvas')"
             @contextmenu="onProjectMenu($event, project.id)"
           >
             <span
@@ -530,9 +585,9 @@ function toggleTheme() {
                   ? 'bg-[var(--overlay-hover)] text-ui-100'
                   : 'text-ui-400 hover:bg-[var(--overlay-faint)]'
               "
-              @click="openProject(df.id)"
-              @keydown.enter.prevent="openProject(df.id)"
-              @keydown.space.prevent="openProject(df.id)"
+              @click="openProject(df.id); emit('select-canvas')"
+              @keydown.enter.prevent="openProject(df.id); emit('select-canvas')"
+              @keydown.space.prevent="openProject(df.id); emit('select-canvas')"
               @contextmenu="onProjectMenu($event, df.id)"
             >
               <span

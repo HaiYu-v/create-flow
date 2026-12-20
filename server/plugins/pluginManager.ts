@@ -18,6 +18,8 @@ import type {
   InstalledPluginRecord,
   PluginManifest,
   PluginNodeManifest,
+  PluginProxyManifest,
+  PluginSidebarMenuManifest,
 } from '../../src/types/plugin'
 import { makePluginNodeKind } from '../../src/types/plugin'
 import type { NodeCategory, PortDef, PortType, WidgetDef, WidgetValue } from '../../src/types/graph'
@@ -185,6 +187,37 @@ export function validateManifest(raw: unknown): PluginManifest {
     })
   }
 
+  const rawSidebarMenus = Array.isArray(obj.sidebarMenus) ? obj.sidebarMenus : []
+  const sidebarMenus: PluginSidebarMenuManifest[] = []
+  for (const item of rawSidebarMenus) {
+    if (!item || typeof item !== 'object') continue
+    const m = item as Record<string, unknown>
+    const key = String(m.key ?? '').trim()
+    const title = String(m.title ?? key).trim()
+    if (!key) continue
+    sidebarMenus.push({
+      key,
+      title: title || key,
+      icon: typeof m.icon === 'string' && m.icon.trim() ? m.icon.trim() : undefined,
+      route: typeof m.route === 'string' && m.route.trim() ? m.route.trim() : undefined,
+    })
+  }
+
+  let proxy: PluginProxyManifest | undefined
+  if (obj.proxy && typeof obj.proxy === 'object') {
+    const p = obj.proxy as Record<string, unknown>
+    const runtimeFile = typeof p.runtimeFile === 'string' && p.runtimeFile.trim() ? p.runtimeFile.trim() : undefined
+    const baseUrl = typeof p.baseUrl === 'string' && p.baseUrl.trim() ? p.baseUrl.trim() : undefined
+    if (runtimeFile || baseUrl) {
+      proxy = {
+        runtimeFile,
+        baseUrl,
+        tokenHeader: typeof p.tokenHeader === 'string' && p.tokenHeader.trim() ? p.tokenHeader.trim() : undefined,
+        tokenQuery: typeof p.tokenQuery === 'string' && p.tokenQuery.trim() ? p.tokenQuery.trim() : undefined,
+      }
+    }
+  }
+
   const uiRaw = obj.ui && typeof obj.ui === 'object' ? (obj.ui as Record<string, unknown>) : null
   const configSchema = Array.isArray(obj.configSchema)
     ? obj.configSchema.map(normalizeWidget).filter((w): w is WidgetDef => Boolean(w))
@@ -197,6 +230,8 @@ export function validateManifest(raw: unknown): PluginManifest {
     description: typeof obj.description === 'string' ? obj.description : undefined,
     author: typeof obj.author === 'string' ? obj.author : undefined,
     ui: uiRaw && typeof uiRaw.entry === 'string' ? { entry: uiRaw.entry.trim() } : undefined,
+    sidebarMenus: sidebarMenus.length > 0 ? sidebarMenus : undefined,
+    proxy,
     configSchema,
     nodes,
   }
@@ -689,4 +724,62 @@ export function resolvePluginUiAsset(pluginId: string, rawSubPath: string): stri
     }
   }
   return null
+}
+
+function expandEnvVars(rawPath: string): string {
+  return rawPath
+    .replace(/%([^%]+)%/g, (_, key: string) => process.env[key] ?? '')
+    .replace(/\$\{([^}]+)\}/g, (_, key: string) => process.env[key] ?? '')
+}
+
+export interface ResolvedPluginProxyTarget {
+  baseUrl: string
+  token?: string
+  tokenHeader?: string
+  tokenQuery?: string
+}
+
+export function resolvePluginProxyTarget(pluginId: string): ResolvedPluginProxyTarget {
+  const plugin = getPluginById(pluginId)
+  if (!plugin || !plugin.enabled) {
+    throw new Error(`插件未安装或未启用：${pluginId}`)
+  }
+  const proxy = plugin.manifest.proxy
+  if (!proxy) {
+    throw new Error(`插件未配置代理：${pluginId}`)
+  }
+  if (proxy.runtimeFile) {
+    const filePath = resolve(expandEnvVars(proxy.runtimeFile))
+    if (!existsSync(filePath)) {
+      throw new Error(`未检测到后端运行信息（${plugin.manifest.name} 未启动）`)
+    }
+    const raw = JSON.parse(readFileSync(filePath, 'utf-8')) as {
+      port?: number
+      baseUrl?: string
+      token?: string
+    }
+    const baseUrl =
+      typeof raw.baseUrl === 'string' && raw.baseUrl.trim()
+        ? raw.baseUrl.trim().replace(/\/+$/, '')
+        : typeof raw.port === 'number' && raw.port > 0
+          ? `http://127.0.0.1:${raw.port}`
+          : ''
+    if (!baseUrl) {
+      throw new Error(`后端运行信息无效：${filePath}`)
+    }
+    return {
+      baseUrl,
+      token: typeof raw.token === 'string' && raw.token ? raw.token : undefined,
+      tokenHeader: proxy.tokenHeader,
+      tokenQuery: proxy.tokenQuery,
+    }
+  }
+  if (proxy.baseUrl) {
+    return {
+      baseUrl: proxy.baseUrl.replace(/\/+$/, ''),
+      tokenHeader: proxy.tokenHeader,
+      tokenQuery: proxy.tokenQuery,
+    }
+  }
+  throw new Error(`插件代理配置不完整：${pluginId}`)
 }

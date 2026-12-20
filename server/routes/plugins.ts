@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs'
-import { extname } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, extname } from 'node:path'
 import {
   defaultPluginsDir,
+  getPluginById,
   installPluginFromDirectory,
   installPluginFromZipBuffer,
   listPlugins,
   reloadPlugins,
+  resolvePluginProxyTarget,
   resolvePluginsDir,
   resolvePluginUiAsset,
   setCustomPluginsDir,
@@ -44,6 +46,101 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, url, pathname } = ctx
   if (pathname !== '/api/plugins' && !pathname.startsWith('/api/plugins/')) return false
 
+  // ALL /api/plugins/:id/proxy/* — 同源反向代理（自动读取 runtime.json 并注入令牌）
+  const proxyMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/proxy(?:(\/.*))?$/)
+  if (proxyMatch) {
+    if (req.method === 'OPTIONS') {
+      setCors(res)
+      res.writeHead(204)
+      res.end()
+      return true
+    }
+    const pluginId = decodeURIComponent(proxyMatch[1]!)
+    const subPath = proxyMatch[2] || '/'
+    let target
+    try {
+      target = resolvePluginProxyTarget(pluginId)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      sendJson(res, 503, { code: 503, message: msg, error: msg })
+      return true
+    }
+    try {
+      const upstreamUrl = new URL(`${target.baseUrl}${subPath}${url.search}`)
+      if (target.token && target.tokenQuery && !upstreamUrl.searchParams.has(target.tokenQuery)) {
+        upstreamUrl.searchParams.set(target.tokenQuery, target.token)
+      }
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (!v) continue
+        const lower = k.toLowerCase()
+        if (lower === 'host' || lower === 'connection' || lower === 'content-length' || lower === 'origin' || lower === 'referer') {
+          continue
+        }
+        headers.set(k, Array.isArray(v) ? v.join(', ') : v)
+      }
+      if (target.token && target.tokenHeader) {
+        headers.set(target.tokenHeader, target.token)
+      }
+      const method = (req.method || 'GET').toUpperCase()
+      const hasBody = method !== 'GET' && method !== 'HEAD'
+      let bodyBuf: Buffer | undefined
+      if (hasBody) {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        }
+        if (chunks.length > 0) bodyBuf = Buffer.concat(chunks)
+      }
+      const upstreamRes = await fetch(upstreamUrl, {
+        method,
+        headers,
+        body: bodyBuf ? new Uint8Array(bodyBuf) : undefined,
+        redirect: 'manual',
+      })
+      const respHeaders: Record<string, string> = {}
+      for (const key of ['content-type', 'cache-control', 'etag', 'last-modified', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstreamRes.headers.get(key)
+        if (val) respHeaders[key] = val
+      }
+      setCors(res)
+      res.writeHead(upstreamRes.status, respHeaders)
+      if (method === 'HEAD') {
+        res.end()
+        return true
+      }
+      const ab = await upstreamRes.arrayBuffer()
+      res.end(Buffer.from(ab))
+    } catch (err) {
+      const msg =
+        err instanceof Error && /ECONNREFUSED|fetch failed/i.test(err.message)
+          ? '后端服务未启动或连接失败，请确认对应程序已运行'
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      sendJson(res, 503, { code: 503, message: msg, error: msg })
+    }
+    return true
+  }
+
+  // POST /api/plugins/:id/reveal-local — 在系统文件管理器中定位本地文件/目录
+  const revealLocalMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/reveal-local$/)
+  if (revealLocalMatch && req.method === 'POST') {
+    const body = (await readJsonBody(req)) as { path?: string } | undefined
+    const targetPath = (body?.path ?? '').trim()
+    if (!targetPath) {
+      sendJson(res, 400, { error: '缺少本地路径' })
+      return true
+    }
+    try {
+      const opened = revealInFileManager(targetPath, existsSync(targetPath) ? dirname(targetPath) : targetPath)
+      sendJson(res, 200, { ok: true, path: opened })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
   // GET /api/plugins/:id/ui/* — 静态托管插件前端页面与资源
   const uiMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/ui(?:\/(.*))?$/)
   if (uiMatch && req.method === 'GET') {
@@ -56,7 +153,20 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
     }
     const ext = extname(filePath).toLowerCase()
     const mime = MIME_MAP[ext] ?? 'application/octet-stream'
-    const buf = readFileSync(filePath)
+    let buf = readFileSync(filePath)
+    // 若为插件入口 HTML 且插件配置了反向代理，自动注入同源代理地址与嵌入标记
+    if ((ext === '.html' || ext === '.htm') && (!subPath || subPath.endsWith('.html') || subPath.endsWith('.htm'))) {
+      const plugin = getPluginById(pluginId)
+      if (plugin?.manifest.proxy) {
+        const proxyBase = `/api/plugins/${encodeURIComponent(pluginId)}/proxy`
+        const injectScript = `<script>window.__CF_PLUGIN_ID__=${JSON.stringify(pluginId)};window.__CF_PLUGIN_EMBED__=true;window.__CF_HOST_BASE__="";window.__MATERIAL_API_BASE__=${JSON.stringify(proxyBase)};</script>`
+        const html = buf.toString('utf-8')
+        const injected = /<head([^>]*)>/i.test(html)
+          ? html.replace(/<head([^>]*)>/i, `<head$1>${injectScript}`)
+          : `${injectScript}${html}`
+        buf = Buffer.from(injected, 'utf-8')
+      }
+    }
     setCors(res)
     res.writeHead(200, {
       'Content-Type': mime,

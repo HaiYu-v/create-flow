@@ -19,6 +19,17 @@ import { makePluginNodeKind, type InstalledPluginRecord } from '@/types/plugin'
 
 const PLUGINS_CACHE_KEY = 'cf_plugins_cache_v1'
 
+export interface PluginSidebarMenuEntry {
+  id: string
+  pluginId: string
+  pluginName: string
+  key: string
+  title: string
+  icon?: string
+  uiEntryUrl: string
+  route?: string
+}
+
 export const usePluginStore = defineStore('plugins', () => {
   const settings = useSettingsStore()
 
@@ -29,6 +40,26 @@ export const usePluginStore = defineStore('plugins', () => {
   const initialized = ref(false)
 
   const enabledPlugins = computed(() => plugins.value.filter((p) => p.enabled && !p.error))
+
+  const sidebarMenus = computed<PluginSidebarMenuEntry[]>(() => {
+    const out: PluginSidebarMenuEntry[] = []
+    for (const plugin of enabledPlugins.value) {
+      if (!plugin.uiEntryUrl || !plugin.manifest.sidebarMenus?.length) continue
+      for (const m of plugin.manifest.sidebarMenus) {
+        out.push({
+          id: `${plugin.id}:${m.key}`,
+          pluginId: plugin.id,
+          pluginName: plugin.manifest.name,
+          key: m.key,
+          title: m.title,
+          icon: m.icon,
+          uiEntryUrl: plugin.uiEntryUrl,
+          route: m.route,
+        })
+      }
+    }
+    return out
+  })
 
   function applyPluginsToCanvas(list: InstalledPluginRecord[], persistCache = true) {
     plugins.value = list
@@ -157,6 +188,7 @@ export const usePluginStore = defineStore('plugins', () => {
     loading,
     initialized,
     enabledPlugins,
+    sidebarMenus,
     refresh,
     reload,
     installFromDir,
