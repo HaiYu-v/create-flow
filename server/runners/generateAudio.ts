@@ -13,7 +13,6 @@ export const audioSchema=z.object({
   volume:z.number().min(0).max(1).optional(),
   toolName:z.string().optional(),
   dataFlow:z.string().optional(),
-  batchTimestamp:z.string().optional(),
 }).strict()
 export const audioHelp=[
   '用受限 TypeScript 音效脚本离线生成立体声 WAV，自动保存并返回 mediaUrl。只需 code，最多 120 秒、512 个声音。',
@@ -79,7 +78,7 @@ export async function generateAudio(input:z.input<typeof audioSchema>,owner:{
 }){
   const {wav,...info}=renderAudio(input)
   const name=input.filename?.trim().replace(/\.wav$/i,'')||'音效'
-  const path=resolveStructuredMaterialPath({...owner,dataFlow:input.dataFlow,timestamp:input.batchTimestamp,
+  const path=resolveStructuredMaterialPath({...owner,dataFlow:input.dataFlow,
     filename:name+'-'+randomUUID().slice(0,8)+'.wav'})
   await writeFile(path.fullPath,new Uint8Array(wav),{flag:'wx'})
   const mediaUrl=registerExistingMediaFile({...path,model:'audio-script',prompt:name,nodeTitle:owner.componentName})

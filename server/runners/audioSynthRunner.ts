@@ -458,12 +458,10 @@ export async function generateSandboxedSfx(opts: {
   dataFlow?: string
   componentName?: string
   componentId?: string
-  batchTimestamp?: string
 }): Promise<{
   fullPath: string
   relativePath: string
   dirPath: string
-  timestamp: string
   mediaUrl: string
   preset: SfxPreset
   durationSec: number
@@ -482,7 +480,6 @@ export async function generateSandboxedSfx(opts: {
     componentName: opts.componentName,
     componentId: opts.componentId,
     filename: finalName,
-    timestamp: opts.batchTimestamp,
   })
   await writeFile(resolved.fullPath, wav)
   const mediaUrl = registerExistingMediaFile({
@@ -516,12 +513,10 @@ export async function generateSandboxedBgm(opts: {
   dataFlow?: string
   componentName?: string
   componentId?: string
-  batchTimestamp?: string
 }): Promise<{
   fullPath: string
   relativePath: string
   dirPath: string
-  timestamp: string
   mediaUrl: string
   style: BgmStyle
   durationSec: number
@@ -544,7 +539,6 @@ export async function generateSandboxedBgm(opts: {
     componentName: opts.componentName,
     componentId: opts.componentId,
     filename: finalName,
-    timestamp: opts.batchTimestamp,
   })
   await writeFile(resolved.fullPath, wav)
   const mediaUrl = registerExistingMediaFile({

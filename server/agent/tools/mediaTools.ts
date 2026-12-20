@@ -27,7 +27,7 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
   // 2.0 通用「保存素材」工具（所有智能体默认可用，自动按统一目录规则落盘，支持将 artifact:// 临时文件晋升为正式素材）
   tools.save_material = tool({
     description:
-      '将最终产出或需要保留的文件保存为正式素材（落盘到：工作流名称/数据流/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称）。支持从 artifact:// 临时文件句柄晋升、或从 /api/media/ 链接、本地路径、远程 URL、DataURL、文本/Base64 保存，返回统一 FileRef（uri + mediaUrl）。',
+      '将最终产出或需要保留的文件保存为正式素材（落盘到：工作流名称/数据流/组件名-组件id/素材名称）。支持从 artifact:// 临时文件句柄晋升、或从 /api/media/ 链接、本地路径、远程 URL、DataURL、文本/Base64 保存，返回统一 FileRef（uri + mediaUrl）。',
     inputSchema: z.object({
       filename: z.string().describe('素材名称（建议带扩展名，如 开场空镜.mp4、封面图.jpg、摘要.md）'),
       source: z
@@ -38,12 +38,8 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
       base64: z.string().optional().describe('可选：原始 Base64 编码二进制内容'),
       dataFlow: z.string().optional().describe('可选：所属数据流名称；如果没有数据流则不要传'),
       workflowName: z.string().optional().describe('可选：工作流名称；不传自动使用当前工作流名称'),
-      batchTimestamp: z
-        .string()
-        .optional()
-        .describe('可选：yyyy-mm-dd~HH-mm-ss；同一批次保存多个素材到同一目录时，可复用首次返回的 timestamp'),
     }),
-    execute: async ({ filename, source, content, base64, dataFlow, workflowName, batchTimestamp }) => {
+    execute: async ({ filename, source, content, base64, dataFlow, workflowName }) => {
       const wf =
         workflowName?.trim() ||
         String(host.ctx.step.params?.__workflowName ?? '').trim() ||
@@ -61,7 +57,6 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           dataFlow: dataFlow?.trim() || undefined,
           componentName: compName,
           componentId: compId,
-          timestamp: batchTimestamp?.trim() || undefined,
         })
         const assetId = extractArtifactId(saved.mediaUrl) || ''
         const uri = assetId ? artifactUriFor(assetId) : saved.mediaUrl
@@ -75,7 +70,6 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           fullPath: saved.fullPath,
           relativePath: saved.relativePath,
           dirPath: saved.dirPath,
-          timestamp: saved.timestamp,
           mediaUrl: saved.mediaUrl,
           sizeBytes: saved.sizeBytes,
         }
@@ -763,12 +757,8 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
           ),
         outputFilename: z.string().describe('输出素材文件名（带扩展名，如 裁剪片段_01.mp4）'),
         dataFlow: z.string().optional().describe('可选：所属数据流名称；无则不传'),
-        batchTimestamp: z
-          .string()
-          .optional()
-          .describe('可选：yyyy-mm-dd~HH-mm-ss；同批次输出想放进同一目录时复用'),
       }),
-      execute: async ({ toolName, inputs, inputArgs, args, outputFilename, dataFlow, batchTimestamp }) => {
+      execute: async ({ toolName, inputs, inputArgs, args, outputFilename, dataFlow }) => {
         const target = resolveFfmpegTool(toolName)
         if (!target) return { ok: false, error: '未找到已连入的「FFmpeg 技能」节点' }
         const wf = String(host.ctx.step.params?.__workflowName ?? '').trim() || '默认工作流'
@@ -785,7 +775,6 @@ export function registerMediaTools(host: AgentToolHost, tools: Record<string, To
             dataFlow: dataFlow?.trim() || undefined,
             componentName: compName,
             componentId: compId,
-            batchTimestamp: batchTimestamp?.trim() || undefined,
             timeoutMs: target.timeoutMs,
           })
           host.updateLastLog(

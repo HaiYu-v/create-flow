@@ -503,8 +503,7 @@ export async function promoteArtifactToAsset(opts: {
   dataFlow?: string
   componentName?: string
   componentId?: string
-  timestamp?: string
-}): Promise<FileRef & { fullPath: string; relativePath: string; dirPath: string; timestamp: string }> {
+}): Promise<FileRef & { fullPath: string; relativePath: string; dirPath: string }> {
   const localPath = resolveArtifactStrict(opts.ref)
   const id = extractArtifactId(opts.ref)
   const tempHit = id ? lookupTempArtifact(id) : null
@@ -517,7 +516,6 @@ export async function promoteArtifactToAsset(opts: {
     dataFlow: opts.dataFlow,
     componentName: opts.componentName,
     componentId: opts.componentId,
-    timestamp: opts.timestamp,
   })
 
   const assetId = extractArtifactId(saved.mediaUrl) || `ast-${Date.now().toString(36)}`
@@ -549,7 +547,6 @@ export async function promoteArtifactToAsset(opts: {
     fullPath: saved.fullPath,
     relativePath: saved.relativePath,
     dirPath: saved.dirPath,
-    timestamp: saved.timestamp,
   }
 }
 

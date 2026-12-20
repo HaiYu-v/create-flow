@@ -457,30 +457,22 @@ function sanitizeMaterialFilename(raw: string): string {
   return cleaned || `material-${Date.now()}`
 }
 
-/** 生成 yyyy-mm-dd~HH-mm-ss 格式的本地时间戳 */
-export function formatMaterialTimestamp(date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}~${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`
-}
-
 export interface StructuredMaterialPathOptions {
   workflowName?: string
   dataFlow?: string
   componentName?: string
   componentId?: string
   filename: string
-  timestamp?: string
 }
 
 /**
  * 按统一规则生成素材落盘路径：
- * <素材目录>/工作流名称/数据流(没有就不要)/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称
+ * <素材目录>/工作流名称/数据流(没有就不要)/组件名-组件id/素材名称
  */
 export function resolveStructuredMaterialPath(opts: StructuredMaterialPathOptions): {
   fullPath: string
   relativePath: string
   dirPath: string
-  timestamp: string
 } {
   const rootDir = resolveMediaDir()
   const wf = sanitizePathSegment(opts.workflowName, '默认工作流')
@@ -488,18 +480,14 @@ export function resolveStructuredMaterialPath(opts: StructuredMaterialPathOption
   const compName = sanitizePathSegment(opts.componentName, '智能体')
   const compId = sanitizePathSegment(opts.componentId, 'node')
   const compDir = `${compName}-${compId}`
-  const tsRaw = (opts.timestamp ?? '').trim()
-  const timestamp = /^\d{4}-\d{2}-\d{2}~\d{2}-\d{2}-\d{2}$/.test(tsRaw)
-    ? tsRaw
-    : formatMaterialTimestamp()
   const file = sanitizeMaterialFilename(opts.filename)
 
-  const segments = [wf, ...(df ? [df] : []), compDir, timestamp]
+  const segments = [wf, ...(df ? [df] : []), compDir]
   const dirPath = join(rootDir, ...segments)
   mkdirSync(dirPath, { recursive: true })
   const fullPath = join(dirPath, file)
   const relativePath = [...segments, file].join('/')
-  return { fullPath, relativePath, dirPath, timestamp }
+  return { fullPath, relativePath, dirPath }
 }
 
 /**
@@ -539,7 +527,7 @@ export function registerExistingMediaFile(opts: {
 
 /**
  * 将素材（本地文件、/api/media/ 缓存、data URL、远程 URL、base64 或文本）
- * 按「工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称」保存到素材目录，
+ * 按「工作流名称/[数据流/]组件名-组件id/素材名称」保存到素材目录，
  * 并自动零拷贝注册进媒体缓存返回 /api/media/<id> 可下载直链。
  */
 export async function saveStructuredMaterial(opts: {
@@ -551,12 +539,10 @@ export async function saveStructuredMaterial(opts: {
   dataFlow?: string
   componentName?: string
   componentId?: string
-  timestamp?: string
 }): Promise<{
   fullPath: string
   relativePath: string
   dirPath: string
-  timestamp: string
   sizeBytes: number
   mediaUrl: string
 }> {
@@ -620,7 +606,6 @@ export async function saveStructuredMaterial(opts: {
     componentName: opts.componentName,
     componentId: opts.componentId,
     filename: finalFilename,
-    timestamp: opts.timestamp,
   })
   await writeFile(resolved.fullPath, buffer)
   const mediaUrl = registerExistingMediaFile({

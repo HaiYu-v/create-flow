@@ -1666,7 +1666,7 @@ export class ReactAgentRunner {
         ff.note ? `- **处理偏好**：${ff.note}` : '',
         ff.usageNote ? `- **使用备注**：${ff.usageNote}` : '',
         `- **探测信息**：\`ffprobe_media({ inputPath })\` 查看时长、分辨率、帧率、编码与音轨。`,
-        `- **执行裁剪/处理**：\`run_ffmpeg({ inputs: [...], inputArgs?, args: [...], outputFilename, dataFlow?, batchTimestamp? })\`（不要在 \`args\` 中传 \`-i\` 或输出路径，由沙箱自动拼接与落盘）。`,
+        `- **执行裁剪/处理**：\`run_ffmpeg({ inputs: [...], inputArgs?, args: [...], outputFilename, dataFlow? })\`（不要在 \`args\` 中传 \`-i\` 或输出路径，由沙箱自动拼接与落盘）。`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
@@ -1888,8 +1888,8 @@ export class ReactAgentRunner {
       '- **跨智能体传文件统一用句柄，严禁手拼本地路径**：智能体之间交接文件一律使用工具返回的 `uri`（`artifact://<id>`）或 `mediaUrl`（`/api/media/<id>`）；不确定上游产出了哪些临时文件时，直接调用 `list_run_files` 查看。',
       '- **临时文件 vs 正式素材分层**：',
       '  - 仅本次运行用到的中间产物/草稿/临时片段：优先调用 `save_temp_file({ filename, source?, content?, base64? })`，落盘到 `.runs/<runId>/` 并返回 `artifact://...`，过期会自动清理，不污染正式素材库。',
-      '  - 需要长期保留的最终成果：调用 `save_material({ filename, source?, content?, base64?, dataFlow?, batchTimestamp? })`（可直接传 `source: "artifact://..."` 将临时文件晋升为正式素材），按 `工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称` 归档。',
-      `  - 当前节点正式素材默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/yyyy-mm-dd~HH-mm-ss/素材名称\`（无数据流时省略数据流层级）。`,
+      '  - 需要长期保留的最终成果：调用 `save_material({ filename, source?, content?, base64?, dataFlow? })`（可直接传 `source: "artifact://..."` 将临时文件晋升为正式素材），按 `工作流名称/[数据流/]组件名-组件id/素材名称` 归档。',
+      `  - 当前节点正式素材默认路径示例：\`${dir}/${wfName}/${compName}-${compId}/素材名称\`（无数据流时省略数据流层级）。`,
       '- **避免重复保存**：`run_ffmpeg`、`generate_audio`、`clip_local_video`、`record_web_video` 的产出已自动落盘并注册返回 `mediaUrl`（`/api/media/...` 直链），**严禁**对它们的产出文件再调用 `save_material` 制造重复副本，也不要把同一素材重复写入下游预览表两次。',
       '- **严禁**在项目根目录或任意其他位置新建 `tmp/`、`temp/`、`output/` 等目录存放文件；若通过 Python / Ego / 命令行直接写文件，也必须严格遵循上述目录结构（环境变量 `CREATEFLOW_MEDIA_DIR` / `CREATEFLOW_RESOURCE_DIR`）。',
     ].join('\n')

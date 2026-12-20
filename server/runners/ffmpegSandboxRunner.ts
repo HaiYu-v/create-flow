@@ -37,7 +37,6 @@ export interface SandboxedFfmpegResult {
   fullPath: string
   relativePath: string
   dirPath: string
-  timestamp: string
   mediaUrl: string
   sizeBytes: number
   durationSec: number
@@ -312,7 +311,7 @@ export async function runSandboxedFfprobe(opts: {
  * - 无 Shell 注入（shell: false）
  * - 禁止网络协议（-protocol_whitelist file,pipe）
  * - 输入路径锁死在素材目录内
- * - 输出路径自动按「工作流名称/[数据流/]组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称」生成
+ * - 输出路径自动按「工作流名称/[数据流/]组件名-组件id/素材名称」生成
  */
 export async function runSandboxedFfmpeg(opts: {
   inputs: string[]
@@ -323,7 +322,6 @@ export async function runSandboxedFfmpeg(opts: {
   dataFlow?: string
   componentName?: string
   componentId?: string
-  batchTimestamp?: string
   timeoutMs?: number
 }): Promise<SandboxedFfmpegResult> {
   const ffmpeg = await resolveFfmpeg()
@@ -345,7 +343,6 @@ export async function runSandboxedFfmpeg(opts: {
     componentName: opts.componentName,
     componentId: opts.componentId,
     filename: opts.outputFilename,
-    timestamp: opts.batchTimestamp,
   })
 
   const finalArgs: string[] = [
@@ -399,7 +396,6 @@ export async function runSandboxedFfmpeg(opts: {
     fullPath: out.fullPath,
     relativePath: out.relativePath,
     dirPath: out.dirPath,
-    timestamp: out.timestamp,
     mediaUrl,
     sizeBytes: st.size,
     durationSec: meta?.durationSec ?? 0,

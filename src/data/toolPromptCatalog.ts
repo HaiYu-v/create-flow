@@ -75,7 +75,7 @@ export const SYSTEM_TOOLS_CATALOG: ToolPromptSpec[] = [
     group: '文件与素材',
     icon: HardDriveDownload,
     description:
-      '将最终产出或需要保留的文件保存为正式素材（落盘到：工作流名称/数据流/组件名-组件id/yyyy-mm-dd~HH-mm-ss/素材名称）。支持从 artifact:// 临时文件句柄晋升、或从 /api/media/ 链接、本地路径、远程 URL、DataURL、文本/Base64 保存，返回统一 FileRef（uri + mediaUrl）。',
+      '将最终产出或需要保留的文件保存为正式素材（落盘到：工作流名称/数据流/组件名-组件id/素材名称）。支持从 artifact:// 临时文件句柄晋升、或从 /api/media/ 链接、本地路径、远程 URL、DataURL、文本/Base64 保存，返回统一 FileRef（uri + mediaUrl）。',
   },
   {
     name: 'save_temp_file',
