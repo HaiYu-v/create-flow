@@ -607,27 +607,6 @@ function submitAddLink() {
             </div>
           </div>
         </div>
-
-        <!-- 叙事编排提示 -->
-        <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-medium text-ui-400">叙事角色 / 过渡提示</span>
-          <div class="grid grid-cols-2 gap-1.5">
-            <a-input
-              :value="node.narrativeRole ?? ''"
-              size="small"
-              :disabled="node.locked"
-              placeholder="如：开头钩子 / 冲突引入"
-              @update:value="(v: string) => patchNode({ narrativeRole: v })"
-            />
-            <a-input
-              :value="node.transitionHint ?? ''"
-              size="small"
-              :disabled="node.locked"
-              placeholder="衔接上下文的过渡思路"
-              @update:value="(v: string) => patchNode({ transitionHint: v })"
-            />
-          </div>
-        </div>
       </div>
     </template>
   </div>
