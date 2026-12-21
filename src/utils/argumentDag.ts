@@ -39,11 +39,13 @@ function normalizeEvidence(raw: unknown, idx: number): ArgumentEvidence | null {
   const r = raw as Record<string, unknown>
   const content = String(r.content ?? '').trim()
   const source = String(r.source ?? '').trim()
+  const url = String(r.url ?? '').trim()
   const status = r.status === 'pending' ? 'pending' : 'verified'
   return {
     id: String(r.id ?? `ev-${idx + 1}`),
     content,
     ...(source ? { source } : {}),
+    ...(url ? { url } : {}),
     status,
   }
 }
@@ -253,10 +255,17 @@ export function exportArgumentDagMarkdown(dag: ArgumentDagData): string {
     if (n.narrativeRole) lines.push(`- 叙事角色：${n.narrativeRole}`)
     if (n.elaboration.trim()) lines.push('', n.elaboration.trim())
     if (n.kind === 'fact' && n.evidences.length > 0) {
-      lines.push('', '**数据与事实支撑：**')
+      lines.push('', '**数据验实：**')
       for (const ev of n.evidences) {
         const tag = ev.status === 'pending' ? '[待补充数据] ' : ''
-        const src = ev.source ? `（来源：${ev.source}）` : ''
+        const linkTarget = ev.url || (ev.source && /^https?:\/\//i.test(ev.source) ? ev.source : '')
+        const src = ev.source
+          ? linkTarget
+            ? `（来源：[${ev.source}](${linkTarget})）`
+            : `（来源：${ev.source}）`
+          : linkTarget
+            ? `（来源：[${linkTarget}](${linkTarget})）`
+            : ''
         lines.push(`- ${tag}${ev.content || '待补充'}${src}`)
       }
     }

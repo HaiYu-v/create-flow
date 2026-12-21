@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   Eraser,
+  ExternalLink,
   Eye,
   GitBranchPlus,
   Leaf,
@@ -120,12 +121,21 @@ function clearNodeContent() {
   toast.push('info', '已清空节点内容', '节点名已保留')
 }
 
+function resolveEvidenceUrl(ev: ArgumentEvidence): string {
+  const u = (ev.url ?? '').trim()
+  if (u) return /^https?:\/\//i.test(u) ? u : `https://${u}`
+  const s = (ev.source ?? '').trim()
+  if (/^https?:\/\//i.test(s)) return s
+  return ''
+}
+
 function addEvidence(status: 'verified' | 'pending' = 'verified') {
   if (!node.value || node.value.locked) return
   const next: ArgumentEvidence = {
     id: genArgumentId('ev'),
     content: '',
     source: '',
+    url: '',
     status,
   }
   patchNode({ evidences: [...node.value.evidences, next] })
@@ -334,11 +344,11 @@ function submitAddLink() {
           </div>
         </div>
 
-        <!-- 数据与事实支撑（仅「事实」节点需要） -->
+        <!-- 数据验实（仅「事实」节点需要） -->
         <div v-if="isFactNode" class="flex flex-col gap-1.5">
           <div class="flex items-center justify-between gap-1">
             <span class="text-[10px] font-medium text-ui-400">
-              数据支撑 ({{ node.evidences.length }})
+              数据验实 ({{ node.evidences.length }})
             </span>
             <div class="flex items-center gap-1">
               <button
@@ -348,7 +358,7 @@ function submitAddLink() {
                 @click.stop="addEvidence('verified')"
               >
                 <Plus :size="10" />
-                <span>数据</span>
+                <span>已验实</span>
               </button>
               <button
                 type="button"
@@ -366,7 +376,7 @@ function submitAddLink() {
             v-if="node.evidences.length === 0"
             class="rounded-md bg-ui-900/50 px-2.5 py-2 text-[10.5px] text-ui-500"
           >
-            暂无数据支撑，建议补充一手数据或标记「待补充」
+            暂无数据验实记录，可添加一句话验实方法与数据来源
           </div>
 
           <div v-else class="flex flex-col gap-1.5">
@@ -376,29 +386,44 @@ function submitAddLink() {
               class="flex flex-col gap-1 rounded-md bg-ui-900/65 p-2"
             >
               <div class="flex items-center justify-between gap-1">
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] transition"
-                  :class="
-                    ev.status === 'pending'
-                      ? 'bg-amber-500/20 text-amber-400'
-                      : 'bg-emerald-500/20 text-emerald-400'
-                  "
-                  :disabled="node.locked"
-                  @click.stop="
-                    updateEvidence(ev.id, {
-                      status: ev.status === 'pending' ? 'verified' : 'pending',
-                    })
-                  "
-                >
-                  <Clock v-if="ev.status === 'pending'" :size="10" />
-                  <CheckCircle2 v-else :size="10" />
-                  <span>{{ ev.status === 'pending' ? '待补充数据' : '已核实' }}</span>
-                </button>
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] transition"
+                    :class="
+                      ev.status === 'pending'
+                        ? 'bg-amber-500/20 text-amber-400'
+                        : 'bg-emerald-500/20 text-emerald-400'
+                    "
+                    :disabled="node.locked"
+                    @click.stop="
+                      updateEvidence(ev.id, {
+                        status: ev.status === 'pending' ? 'verified' : 'pending',
+                      })
+                    "
+                  >
+                    <Clock v-if="ev.status === 'pending'" :size="10" />
+                    <CheckCircle2 v-else :size="10" />
+                    <span>{{ ev.status === 'pending' ? '待补充' : '已验实' }}</span>
+                  </button>
+
+                  <a
+                    v-if="resolveEvidenceUrl(ev)"
+                    :href="resolveEvidenceUrl(ev)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex min-w-0 items-center gap-0.5 truncate rounded bg-accent/15 px-1.5 py-0.5 text-[9.5px] text-accent-hi transition hover:bg-accent/30"
+                    :title="`跳转来源：${resolveEvidenceUrl(ev)}`"
+                    @click.stop
+                  >
+                    <span class="truncate">{{ ev.source || '查看来源' }}</span>
+                    <ExternalLink :size="9.5" class="shrink-0" />
+                  </a>
+                </div>
 
                 <button
                   type="button"
-                  class="flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger disabled:opacity-35"
+                  class="flex size-5 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger disabled:opacity-35"
                   :disabled="node.locked"
                   @click.stop="removeEvidence(ev.id)"
                 >
@@ -411,16 +436,25 @@ function submitAddLink() {
                 :auto-size="{ minRows: 1, maxRows: 4 }"
                 size="small"
                 :disabled="node.locked"
-                :placeholder="ev.status === 'pending' ? '需要补充哪类数据或案例…' : '具体数据、指标或事实摘录…'"
+                :placeholder="ev.status === 'pending' ? '一句话描述待如何验实这个数据…' : '一句话描述这个数据怎么验实…'"
                 @update:value="(v: string) => updateEvidence(ev.id, { content: v })"
               />
-              <a-input
-                :value="ev.source ?? ''"
-                size="small"
-                :disabled="node.locked"
-                placeholder="信源出处（如财报/论文/实测链接）"
-                @update:value="(v: string) => updateEvidence(ev.id, { source: v })"
-              />
+              <div class="grid grid-cols-2 gap-1">
+                <a-input
+                  :value="ev.source ?? ''"
+                  size="small"
+                  :disabled="node.locked"
+                  placeholder="数据来源（如统计局/年报）"
+                  @update:value="(v: string) => updateEvidence(ev.id, { source: v })"
+                />
+                <a-input
+                  :value="ev.url ?? ''"
+                  size="small"
+                  :disabled="node.locked"
+                  placeholder="来源网址（点击可跳转）"
+                  @update:value="(v: string) => updateEvidence(ev.id, { url: v })"
+                />
+              </div>
             </div>
           </div>
         </div>

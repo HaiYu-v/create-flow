@@ -14,11 +14,13 @@ export type ArgumentEvidenceStatus = 'verified' | 'pending'
 
 export interface ArgumentEvidence {
   id: string
-  /** 具体数据、事实、案例或引用内容 */
+  /** 一句话描述这个数据怎么验实 */
   content: string
-  /** 信源/出处（如财报、论文、实测数据等） */
+  /** 数据来源标注（如财报、论文、统计公报等） */
   source?: string
-  /** verified=已核实数据，pending=[待补充数据] 占位 */
+  /** 数据来源目标网址（有网址时可点击跳转） */
+  url?: string
+  /** verified=已核实，pending=待验实/待补充 */
   status: ArgumentEvidenceStatus
 }
 

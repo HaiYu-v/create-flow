@@ -23,12 +23,13 @@ const ROLE_ENUM = z.enum(['root', 'claim', 'evidence', 'counter', 'conclusion'])
 const RELATION_ENUM = z.enum(['parent', 'support', 'causal', 'progressive', 'contrast', 'rebut'])
 const EVIDENCE_SCHEMA = z.object({
   id: z.string().optional(),
-  content: z.string().describe('具体数据、事实、案例或引文内容'),
-  source: z.string().optional().describe('信源出处（财报/论文/实测/用户提供资料）'),
+  content: z.string().describe('一句话描述这个数据怎么验实'),
+  source: z.string().optional().describe('数据来源标注（财报/论文/统计公报/用户提供资料）'),
+  url: z.string().optional().describe('可选：数据来源目标网址，点击可跳转'),
   status: z
     .enum(['verified', 'pending'])
     .default('verified')
-    .describe('verified=已核实数据，pending=待补充数据占位'),
+    .describe('verified=已验实，pending=待补充/待验实'),
 })
 
 /**
@@ -136,6 +137,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
             id: e.id?.trim() || genArgumentId(`ev${idx}`),
             content: e.content.trim(),
             ...(e.source?.trim() ? { source: e.source.trim() } : {}),
+            ...(e.url?.trim() ? { url: e.url.trim() } : {}),
             status: e.status === 'pending' ? 'pending' : 'verified',
           }))
         : prev?.evidences ?? []
@@ -362,6 +364,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
               id: e.id?.trim() || genArgumentId(`ev${i}`),
               content: e.content.trim(),
               ...(e.source?.trim() ? { source: e.source.trim() } : {}),
+              ...(e.url?.trim() ? { url: e.url.trim() } : {}),
               status: e.status === 'pending' ? 'pending' : 'verified',
             })),
             locked: false,
