@@ -445,6 +445,13 @@ function submitAddLink() {
                     <span class="truncate">{{ ev.source || '查看来源' }}</span>
                     <ExternalLink :size="9.5" class="shrink-0" />
                   </a>
+                  <span
+                    v-else-if="ev.source"
+                    class="inline-flex min-w-0 items-center truncate rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9.5px] text-ui-300"
+                    :title="ev.source"
+                  >
+                    {{ ev.source }}
+                  </span>
                 </div>
 
                 <button
@@ -465,22 +472,6 @@ function submitAddLink() {
                 :placeholder="ev.status === 'pending' ? '一句话描述待如何验实这个数据…' : '一句话描述这个数据怎么验实…'"
                 @update:value="(v: string) => updateEvidence(ev.id, { content: v })"
               />
-              <div class="grid grid-cols-2 gap-1">
-                <a-input
-                  :value="ev.source ?? ''"
-                  size="small"
-                  :disabled="node.locked"
-                  placeholder="数据来源（如统计局/年报）"
-                  @update:value="(v: string) => updateEvidence(ev.id, { source: v })"
-                />
-                <a-input
-                  :value="ev.url ?? ''"
-                  size="small"
-                  :disabled="node.locked"
-                  placeholder="来源网址（点击可跳转）"
-                  @update:value="(v: string) => updateEvidence(ev.id, { url: v })"
-                />
-              </div>
             </div>
           </div>
         </div>
