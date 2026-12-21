@@ -43,6 +43,7 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     'quality-judge',
     'data-filter',
     'prompt-tuner',
+    'cli-client',
   ]
   const agentMemoryKinds: NodeKind[] = [
     'system-prompt',
