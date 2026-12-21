@@ -89,6 +89,8 @@ export interface CanvasShotItem {
   htmlCode?: string
   subtitle?: string
   desc: string
+  /** 分镜所需素材（Markdown） */
+  materials?: string
   attrs?: Record<string, string>
   /** 是否播放动画：true = 动画（默认），false = 静态（不播动画，静止展示满时长） */
   animated?: boolean

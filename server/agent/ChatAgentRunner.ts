@@ -61,6 +61,8 @@ export interface CanvasStoryboardShotRecord {
   htmlCode?: string
   subtitle?: string
   desc: string
+  /** 分镜所需素材（Markdown） */
+  materials?: string
   attrs?: Record<string, string>
   animated?: boolean
   durationSec?: number
@@ -977,6 +979,7 @@ export default makeScene2D(function* (view) {
                 ...(s.htmlCode ? { hasHtmlCode: true, ...(withCode ? { htmlCode: s.htmlCode } : {}) } : {}),
                 subtitle: s.subtitle ?? s.attrs?.['字幕'] ?? s.attrs?.subtitle ?? '',
                 desc: s.desc,
+                ...(s.materials ? { materials: s.materials } : {}),
                 animated: s.animated !== false,
                 ...(s.durationSec ? { durationSec: s.durationSec } : {}),
                 ...(s.cues && s.cues.length > 0 ? { cues: s.cues } : {}),
@@ -1331,6 +1334,7 @@ export default makeScene2D(function* (view) {
                 trimEndSec: z.number().min(0).optional().describe('shotType 为 video 时的裁剪结束秒数'),
                 subtitle: z.string().optional().describe('该帧对应的单条字幕文本（独立字幕列）'),
                 desc: z.string().optional().describe('画面与动效描述'),
+                materials: z.string().optional().describe('该帧所需素材说明或列表（Markdown）'),
                 animated: z.boolean().optional().describe('是否播放动画：true=动画帧，false=静态帧（不播动画，静止展示满字幕时长）'),
                 durationSec: z.number().positive().optional().describe('该帧时长（秒），留空则按字幕长度自动估算'),
                 attrs: z.record(z.string(), z.string()).optional().describe('其他额外属性键值对（不含字幕）'),
@@ -1381,6 +1385,11 @@ export default makeScene2D(function* (view) {
               ...(raw.trimEndSec ?? existing?.trimEndSec ? { trimEndSec: raw.trimEndSec ?? existing?.trimEndSec } : {}),
               subtitle: subText,
               desc: (raw.desc ?? '').trim(),
+              ...(raw.materials?.trim()
+                ? { materials: raw.materials.trim() }
+                : existing?.materials
+                  ? { materials: existing.materials }
+                  : {}),
               ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
               animated: resolvedAnimated,
               ...(resolvedDur ? { durationSec: resolvedDur } : {}),
@@ -1414,6 +1423,7 @@ export default makeScene2D(function* (view) {
           trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
           subtitle: z.string().optional().describe('该帧对应的字幕文本（独立字幕列）'),
           desc: z.string().optional().describe('画面描述'),
+          materials: z.string().optional().describe('该帧所需素材说明或列表（Markdown）'),
           animated: z.boolean().optional().describe('是否播放动画（false=静态帧）'),
           durationSec: z.number().positive().optional().describe('帧时长（秒）'),
           attrs: z.record(z.string(), z.string()).optional().describe('其他额外属性（不含字幕）'),
@@ -1430,6 +1440,7 @@ export default makeScene2D(function* (view) {
           trimEndSec,
           subtitle,
           desc,
+          materials,
           animated,
           durationSec,
           attrs,
@@ -1462,6 +1473,7 @@ export default makeScene2D(function* (view) {
             ...(trimEndSec && trimEndSec > 0 ? { trimEndSec } : {}),
             subtitle: subText,
             desc: (desc ?? '').trim(),
+            ...(materials?.trim() ? { materials: materials.trim() } : {}),
             ...(mergedAttrs ? { attrs: mergedAttrs } : {}),
             animated: resolvedType === 'image' ? (imageEffect ?? 'none') !== 'none' : (animated ?? true),
             ...(resolvedDur ? { durationSec: resolvedDur } : {}),
@@ -1492,6 +1504,7 @@ export default makeScene2D(function* (view) {
           trimEndSec: z.number().min(0).optional().describe('video 分镜裁剪结束秒数'),
           subtitle: z.string().optional().describe('更新独立字幕文本'),
           desc: z.string().optional().describe('更新分镜描述'),
+          materials: z.string().optional().describe('更新分镜所需素材（Markdown）'),
           animated: z.boolean().optional().describe('切换动画帧(true) / 静态帧(false)'),
           durationSec: z.number().positive().optional().describe('更新分镜时长（秒）'),
           audio: z.string().optional().describe('更新本分镜配音音频 URL（如 /api/media/...）'),
@@ -1526,7 +1539,7 @@ export default makeScene2D(function* (view) {
           attrs: z.record(z.string(), z.string()).optional().describe('更新或新增其他额外属性键值对'),
           code: z.string().optional().describe('更新后的完整 Motion Canvas 2D TSX 画面代码'),
         }),
-        execute: async ({ index, name, shotType, mediaUrl, imageEffect, keepAudio, trimStartSec, trimEndSec, subtitle, desc, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
+        execute: async ({ index, name, shotType, mediaUrl, imageEffect, keepAudio, trimStartSec, trimEndSec, subtitle, desc, materials, animated, durationSec, audio, cues, triggers, sfx, sfxVolume, attrs, code }) => {
           const target = this.workingCanvasShots[index - 1]
           if (!target) return { ok: false, error: `第 #${index} 帧不存在` }
           if (shotType !== undefined) target.shotType = shotType
@@ -1549,6 +1562,7 @@ export default makeScene2D(function* (view) {
           }
           if (name !== undefined && name.trim()) target.name = name.trim()
           if (desc !== undefined) target.desc = desc.trim()
+          if (materials !== undefined) target.materials = materials.trim() || undefined
           if (animated !== undefined) target.animated = animated
           if (durationSec !== undefined) target.durationSec = durationSec
           if (audio !== undefined) target.audio = audio.trim() || undefined

@@ -475,6 +475,7 @@ function parseRawItems(raw: unknown): CanvasShotItem[] {
               ...(typeof x.htmlCode === 'string' && x.htmlCode.trim() ? { htmlCode: x.htmlCode } : {}),
               subtitle: migratedSub,
               desc: String(x.desc ?? ''),
+              ...(typeof x.materials === 'string' && x.materials.trim() ? { materials: x.materials } : {}),
               attrs: rawAttrs && Object.keys(rawAttrs).length > 0 ? rawAttrs : undefined,
               animated: x.animated === false ? false : true,
               durationSec:
@@ -999,6 +1000,7 @@ function addShot() {
     name: `分镜 ${nextNum}`,
     subtitle: '',
     desc: '',
+    materials: '',
     animated: true,
     code: `import { makeScene2D, Txt } from '@motion-canvas/2d';
 import { createRef, easeOutCubic, waitFor } from '@motion-canvas/core';
@@ -1204,13 +1206,14 @@ function resolveMediaHref(raw: string): string {
           </div>
 
           <div class="-mx-2.5 flex min-h-0 flex-1 flex-col overflow-visible bg-ui-900/70">
-            <!-- 表头（3 列：分镜 | 字幕 | 分镜描述） -->
+            <!-- 表头（4 列：分镜 | 分镜描述 | 分镜字幕 | 分镜所需素材） -->
             <div
-              class="grid shrink-0 grid-cols-[minmax(144px,1fr)_minmax(180px,1.8fr)_minmax(180px,1.8fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
+              class="grid shrink-0 grid-cols-[minmax(132px,1fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
             >
               <span>分镜</span>
-              <span>字幕</span>
               <span>分镜描述</span>
+              <span>分镜字幕</span>
+              <span>分镜所需素材</span>
             </div>
 
             <!-- 分镜行列表 -->
@@ -1227,7 +1230,7 @@ function resolveMediaHref(raw: string): string {
               <div
                 v-for="(row, idx) in items"
                 :key="row.id"
-                class="grid grid-cols-[minmax(144px,1fr)_minmax(180px,1.8fr)_minmax(180px,1.8fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_110px]"
+                class="grid grid-cols-[minmax(132px,1fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_110px]"
               >
                 <!-- 列 1：序号 + 分镜名 + 分镜类型 + 类型专属参数 + 时长 + 快捷操作 -->
                 <div class="flex flex-col justify-between gap-1">
@@ -1455,7 +1458,14 @@ function resolveMediaHref(raw: string): string {
                   </div>
                 </div>
 
-                <!-- 列 2：字幕（MD 预览，双击编辑、失焦保存；右侧紧凑播放图标） -->
+                <!-- 列 2：分镜描述（MD 预览，双击编辑、失焦保存） -->
+                <InlineMarkdownCell
+                  :model-value="row.desc"
+                  placeholder="双击描述本分镜的画面、构图与动效…"
+                  @save="updateRow(idx, { desc: $event })"
+                />
+
+                <!-- 列 3：分镜字幕（MD 预览，双击编辑、失焦保存；右侧紧凑播放图标） -->
                 <div class="flex min-w-0 items-start gap-1">
                   <InlineMarkdownCell
                     :model-value="row.subtitle ?? ''"
@@ -1503,11 +1513,11 @@ function resolveMediaHref(raw: string): string {
                   </div>
                 </div>
 
-                <!-- 列 3：分镜描述（MD 预览，双击编辑、失焦保存） -->
+                <!-- 列 4：分镜所需素材（MD 预览，双击编辑、失焦保存） -->
                 <InlineMarkdownCell
-                  :model-value="row.desc"
-                  placeholder="双击描述本分镜的画面、构图与动效…"
-                  @save="updateRow(idx, { desc: $event })"
+                  :model-value="row.materials ?? ''"
+                  placeholder="双击填写本分镜所需素材…"
+                  @save="updateRow(idx, { materials: $event })"
                 />
               </div>
             </div>
