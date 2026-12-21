@@ -236,7 +236,7 @@ watch(open, (isOpen) => {
           </div>
 
           <SettingRow
-            title="素材存储目录"
+            title="缓存存储目录"
             desc="流水线生成的图片、语音、视频及抓取下载的文件统一存放于此目录（留空则默认保存到项目 resources 目录）。"
           >
             <div class="flex flex-col items-end gap-1.5">
@@ -244,7 +244,7 @@ watch(open, (isOpen) => {
                 <DirectoryInput
                   v-model="settings.resourcesDir"
                   class="w-[240px]"
-                  dialog-title="选择素材存储目录"
+                  dialog-title="选择缓存存储目录"
                   :initial-dir="settings.resolvedResourcesDir || settings.defaultResourcesDir"
                   :placeholder="settings.defaultResourcesDir || 'resources'"
                   @change="syncServerInfo"
