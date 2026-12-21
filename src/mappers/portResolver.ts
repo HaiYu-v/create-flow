@@ -1,5 +1,5 @@
-import { NODE_DEFS } from '@/data/nodeDefs'
-import type { FlowEdge, FlowNode, PortType } from '@/types/graph'
+import { NODE_DEFS, PORT_COLORS } from '@/data/nodeDefs'
+import type { FlowEdge, FlowNode, PortDef, PortType } from '@/types/graph'
 import type { PlanStep } from '@/types/plan'
 
 export interface ImageLoopConfig {
@@ -38,6 +38,41 @@ export function storyboardLoopBase(handleId: string): string {
   return handleId
 }
 
+/** 读取插件节点持久化的动态输出口定义（如素材列表逐条输出口） */
+export function getPluginDynamicOutputPorts(node: FlowNode): PortDef[] {
+  if (!node.data.kind.startsWith('plugin:')) return []
+  const raw = node.data.widgets?.__pluginDynamicOutputs
+  if (typeof raw !== 'string' || !raw.trim()) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const out: PortDef[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const r = item as Record<string, unknown>
+      const id = String(r.id ?? '').trim()
+      if (!id) continue
+      const rawType = String(r.type ?? 'MEDIA').toUpperCase() as PortType
+      out.push({
+        id,
+        label: String(r.label ?? id),
+        type: rawType in PORT_COLORS ? rawType : 'MEDIA',
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export function findPluginDynamicOutputPort(
+  node: FlowNode,
+  handleId: string | null | undefined,
+): PortDef | null {
+  if (!handleId || !node.data.kind.startsWith('plugin:')) return null
+  return getPluginDynamicOutputPorts(node).find((port) => port.id === handleId) ?? null
+}
+
 export function resolvePortType(node: FlowNode, handleId: string | null | undefined): PortType {
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return 'TEXT'
@@ -48,6 +83,8 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
     return 'MEDIA'
   }
+  const dynamicPort = findPluginDynamicOutputPort(node, handleId)
+  if (dynamicPort) return dynamicPort.type
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'TEXT'
   if (handleId) {
@@ -66,6 +103,9 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
   }
   if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
     return handleId
+  }
+  if (findPluginDynamicOutputPort(node, handleId)) {
+    return handleId!
   }
   const def = NODE_DEFS[node.data.kind]
   if (!def) return 'OUT'

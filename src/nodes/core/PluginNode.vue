@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import { ExternalLink, RefreshCw } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
-import { NODE_DEFS } from '@/data/nodeDefs'
+import { NODE_DEFS, PORT_COLORS, PORT_LABELS } from '@/data/nodeDefs'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { savePluginAssetApi } from '@/services/pluginApi'
 import { cleanBaseUrl } from '@/services/http'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
-import type { GraphNodeData, WidgetValue } from '@/types/graph'
+import type { GraphNodeData, PortType, WidgetValue } from '@/types/graph'
+
+interface DynamicOutputPort {
+  id: string
+  label?: string
+  type: PortType
+  top: number
+  visible: boolean
+}
 
 const props = defineProps<{
   id: string
@@ -22,6 +31,7 @@ const props = defineProps<{
 const graph = useGraphStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
+const { updateNodeInternals } = useVueFlow()
 
 const modalOpen = ref(false)
 const modalRouteOverride = ref('')
@@ -30,6 +40,49 @@ const inlineWrapRef = ref<HTMLElement | null>(null)
 const inlineIframeRef = ref<HTMLIFrameElement | null>(null)
 const inlineLoading = ref(true)
 const inlineReloadSeq = ref(0)
+const dynamicOutputPorts = ref<DynamicOutputPort[]>([])
+
+function loadPersistedDynamicOutputs() {
+  const raw = props.data.widgets?.__pluginDynamicOutputs
+  if (typeof raw !== 'string' || !raw.trim()) {
+    dynamicOutputPorts.value = []
+    return
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return
+    dynamicOutputPorts.value = parsed
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null
+        const r = item as Record<string, unknown>
+        const id = String(r.id ?? '').trim()
+        if (!id) return null
+        const rawType = String(r.type ?? 'MEDIA').toUpperCase() as PortType
+        return {
+          id,
+          label: String(r.label ?? id),
+          type: rawType in PORT_COLORS ? rawType : 'MEDIA',
+          top: 0,
+          visible: false,
+        }
+      })
+      .filter((p): p is DynamicOutputPort => Boolean(p))
+  } catch {
+    dynamicOutputPorts.value = []
+  }
+}
+
+loadPersistedDynamicOutputs()
+
+const renderedDynamicOutputs = computed(() => {
+  const maxH = Math.max(16, inlineBoxSize.value.h || def.value?.pluginUiView?.height || 380)
+  return dynamicOutputPorts.value.map((p) => ({
+    ...p,
+    clampedTop: Math.max(8, Math.min(maxH - 8, p.top || 8)),
+  }))
+})
+
+const flushContent = computed(() => Boolean(def.value?.pluginUiView?.flushContent))
 
 const def = computed(() => NODE_DEFS[props.data.kind])
 
@@ -126,17 +179,17 @@ function handleSaveOutputs(
   outputs: Record<string, string>,
   previewUrl?: string,
   widgets?: Record<string, WidgetValue>,
+  replaceOutputs = false,
 ) {
   if (widgets) {
     for (const [k, v] of Object.entries(widgets)) {
-      if (k === '__pluginOutputs') continue
+      if (k === '__pluginOutputs' || k === '__pluginDynamicOutputs') continue
       graph.updateWidget(props.id, k, v)
     }
   }
-  graph.updateWidget(props.id, '__pluginOutputs', JSON.stringify(outputs))
   const node = graph.nodes.find((n) => n.id === props.id)
   if (node) {
-    node.data.outputs = { ...(node.data.outputs ?? {}), ...outputs }
+    node.data.outputs = replaceOutputs ? { ...outputs } : { ...(node.data.outputs ?? {}), ...outputs }
     if (previewUrl) node.data.preview = previewUrl
     if (outputs.schema && !node.data.previewText) {
       node.data.previewText = outputs.schema.slice(0, 240)
@@ -144,6 +197,7 @@ function handleSaveOutputs(
       node.data.previewText = outputs.TEXT.slice(0, 240)
     }
   }
+  graph.updateWidget(props.id, '__pluginOutputs', JSON.stringify(outputs))
 }
 
 function postInitToInlineIframe() {
@@ -220,8 +274,43 @@ async function handleInlineMessage(event: MessageEvent) {
     return
   }
 
+  if (msg.type === 'cf:dynamic-outputs') {
+    const rawPorts = Array.isArray(msg.ports) ? msg.ports : []
+    const nextPorts: DynamicOutputPort[] = []
+    for (const item of rawPorts) {
+      if (!item || typeof item !== 'object') continue
+      const r = item as Record<string, unknown>
+      const id = String(r.id ?? '').trim()
+      if (!id) continue
+      const rawType = String(r.type ?? 'MEDIA').toUpperCase() as PortType
+      nextPorts.push({
+        id,
+        label: typeof r.label === 'string' && r.label.trim() ? r.label.trim() : id,
+        type: rawType in PORT_COLORS ? rawType : 'MEDIA',
+        top: typeof r.top === 'number' && Number.isFinite(r.top) ? Math.round(r.top) : 0,
+        visible: r.visible !== false,
+      })
+    }
+    const prevLayoutKey = dynamicOutputPorts.value
+      .map((p) => `${p.id}:${p.type}:${p.top}:${p.visible ? 1 : 0}`)
+      .join('|')
+    const nextLayoutKey = nextPorts
+      .map((p) => `${p.id}:${p.type}:${p.top}:${p.visible ? 1 : 0}`)
+      .join('|')
+    if (prevLayoutKey !== nextLayoutKey) {
+      dynamicOutputPorts.value = nextPorts
+      nextTick(() => updateNodeInternals([props.id]))
+    }
+    const nextMetaJson = JSON.stringify(nextPorts.map(({ id, label, type }) => ({ id, label, type })))
+    if (String(props.data.widgets?.__pluginDynamicOutputs ?? '') !== nextMetaJson) {
+      graph.updateWidget(props.id, '__pluginDynamicOutputs', nextMetaJson)
+    }
+    return
+  }
+
   if (msg.type === 'cf:save') {
-    const nextOutputs: Record<string, string> = { ...currentOutputs.value }
+    const replaceOutputs = msg.replaceOutputs === true
+    const nextOutputs: Record<string, string> = replaceOutputs ? {} : { ...currentOutputs.value }
     if (msg.outputs && typeof msg.outputs === 'object') {
       for (const [k, v] of Object.entries(msg.outputs as Record<string, unknown>)) {
         if (typeof v === 'string') nextOutputs[k] = v
@@ -243,7 +332,7 @@ async function handleInlineMessage(event: MessageEvent) {
         }
       }
     }
-    handleSaveOutputs(nextOutputs, undefined, nextWidgets)
+    handleSaveOutputs(nextOutputs, undefined, nextWidgets, replaceOutputs)
     if (!msg.silent) {
       toast.push('success', '已保存到画布节点', props.data.title)
     }
@@ -327,7 +416,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <BaseNode :id="id" :data="data" :selected="selected">
+  <BaseNode :id="id" :data="data" :selected="selected" :flush-content="flushContent">
     <template #header-actions>
       <template v-if="def?.pluginUiView?.mode === 'inline' && resolvedUiUrl">
         <button
@@ -342,15 +431,24 @@ onBeforeUnmount(() => {
     </template>
 
     <template #widgets>
-      <div class="mt-1.5 flex min-h-0 flex-1 flex-col gap-2">
+      <div
+        class="flex min-h-0 flex-1 flex-col"
+        :class="flushContent ? 'mt-0 gap-0' : 'mt-1.5 gap-2'"
+      >
         <!-- 声明式参数表单 -->
-        <WidgetField
-          v-for="widget in def?.widgets ?? []"
-          :key="widget.key"
-          :widget="widget"
-          :value="data.widgets[widget.key] ?? widget.default"
-          @update="(val: WidgetValue) => onWidgetUpdate(widget.key, val)"
-        />
+        <div
+          v-if="(def?.widgets ?? []).length > 0"
+          class="flex flex-col gap-2"
+          :class="flushContent && 'px-2.5 pt-1.5'"
+        >
+          <WidgetField
+            v-for="widget in def?.widgets ?? []"
+            :key="widget.key"
+            :widget="widget"
+            :value="data.widgets[widget.key] ?? widget.default"
+            @update="(val: WidgetValue) => onWidgetUpdate(widget.key, val)"
+          />
+        </div>
 
         <!-- 交互快照预览（非内联视图时展示） -->
         <div
@@ -367,27 +465,53 @@ onBeforeUnmount(() => {
         <!-- 内联 UI 视图：直接在工作区画布内渲染（全屏弹窗回退打开时自动卸载，保证永远单实例） -->
         <div
           v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc && !modalOpen"
-          ref="inlineWrapRef"
-          class="nodrag nopan relative min-h-[260px] flex-1 overflow-hidden rounded-xl bg-black/15"
+          class="nodrag nopan relative min-h-[260px] flex-1"
           :style="data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
           @mousedown.stop
           @wheel.stop
         >
           <div
-            v-if="inlineLoading"
-            class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/25"
+            ref="inlineWrapRef"
+            class="relative h-full w-full overflow-hidden"
+            :class="flushContent ? 'rounded-b-xl bg-black/10' : 'rounded-xl bg-black/15'"
           >
-            <a-spin size="small" />
+            <div
+              v-if="inlineLoading"
+              class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/25"
+            >
+              <a-spin size="small" />
+            </div>
+
+            <iframe
+              ref="inlineIframeRef"
+              :src="inlineSrc"
+              class="absolute left-0 top-0 border-0"
+              :style="inlineIframeStyle"
+              allow="clipboard-read; clipboard-write; fullscreen"
+              @load="handleInlineLoad"
+            />
           </div>
 
-          <iframe
-            ref="inlineIframeRef"
-            :src="inlineSrc"
-            class="absolute left-0 top-0 border-0"
-            :style="inlineIframeStyle"
-            allow="clipboard-read; clipboard-write; fullscreen"
-            @load="handleInlineLoad"
-          />
+          <!-- 插件上报的逐条动态输出口（对齐 iframe 内列表行中心） -->
+          <div
+            v-for="port in renderedDynamicOutputs"
+            :key="port.id"
+            class="pointer-events-none absolute right-0 z-20 flex h-[15px] -translate-y-1/2 items-center transition-opacity duration-75"
+            :class="port.visible ? 'opacity-100' : 'opacity-0'"
+            :style="{ top: `${port.clampedTop}px` }"
+          >
+            <Handle
+              type="source"
+              :position="Position.Right"
+              :id="port.id"
+              :class="port.visible ? 'pointer-events-auto' : 'pointer-events-none'"
+              :title="`${port.label || port.id}（${PORT_LABELS[port.type]}）`"
+              :style="{
+                '--handle-color': PORT_COLORS[port.type],
+                right: flushContent ? '-5px' : '-11px',
+              }"
+            />
+          </div>
         </div>
 
         <!-- 弹窗式交互入口按钮 -->

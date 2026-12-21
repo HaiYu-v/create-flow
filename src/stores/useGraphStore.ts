@@ -20,6 +20,7 @@ import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
   buildPlan,
   countIssues,
+  findPluginDynamicOutputPort,
   isStoryboardAudioLoopHandle,
   isStoryboardLoopHandle,
   resolvePortType,
@@ -703,6 +704,8 @@ export const useGraphStore = defineStore('graph', () => {
       if (node.data.kind === 'jev-judge' && typeof handle === 'string' && handle.startsWith('jev-branch-')) {
         return { id: handle, label: '分支', type: 'MEDIA' as PortType }
       }
+      const dynamicPluginPort = findPluginDynamicOutputPort(node, handle)
+      if (dynamicPluginPort) return dynamicPluginPort
       return NODE_DEFS[node.data.kind]?.outputs.find((port) => port.id === handle) ?? null
     }
 

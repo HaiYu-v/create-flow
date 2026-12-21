@@ -185,6 +185,7 @@ export function validateManifest(raw: unknown): PluginManifest {
             height: typeof uiRaw.height === 'number' ? uiRaw.height : undefined,
             width: typeof uiRaw.width === 'number' ? uiRaw.width : undefined,
             nativeViewport: uiRaw.nativeViewport === true ? true : undefined,
+            flushContent: uiRaw.flushContent === true ? true : undefined,
           }
         : undefined,
     })

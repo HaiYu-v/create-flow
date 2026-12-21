@@ -2,6 +2,7 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import type { ExecutionPlan, PlanStep } from '@/types/plan'
 import type { FlowEdge, FlowNode, ValidationIssue } from '@/types/graph'
 import {
+  findPluginDynamicOutputPort,
   isNonDataFlowEdge,
   isStoryboardLoopHandle,
   outputPortId,
@@ -25,6 +26,7 @@ export {
   collectCachedOutputs,
   extractBoundToolsForNode,
   extractUpstreamInputsForNode,
+  findPluginDynamicOutputPort,
   isStoryboardAudioLoopHandle,
   isStoryboardLoopHandle,
   outputPortId,

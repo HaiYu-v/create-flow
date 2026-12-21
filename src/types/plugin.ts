@@ -12,6 +12,8 @@ export interface PluginNodeUiView {
   width?: number
   /** 为 true 时按 1:1 原生视口渲染 iframe（不做 1440px 虚拟缩放），适合常规表单/列表类插件组件 */
   nativeViewport?: boolean
+  /** 为 true 时移除宿主机节点内容区的左右内边距，使插件列表可贴边铺满 */
+  flushContent?: boolean
 }
 
 export interface PluginNodeManifest {
