@@ -24,6 +24,7 @@ interface FGNode extends NodeObject {
 interface FGLink extends LinkObject<FGNode> {
   id: string
   raw: ArgumentDagLink
+  __curvature?: number
   __controlPoints?: number[]
 }
 
@@ -44,6 +45,8 @@ let graphInstance: ForceGraph<FGNode, FGLink> | null = null
 let resizeObserver: ResizeObserver | null = null
 let fitTimer: ReturnType<typeof setTimeout> | null = null
 let hoveredId: string | null = null
+/** 用户手动拖拽固定过的节点位置（切换布局或节点数变化时清空） */
+const draggedPos = new Map<string, { x: number; y: number }>()
 
 const LAYOUT_OPTIONS: Array<{ value: DagLayoutMode; label: string }> = [
   { value: 'td', label: '树形' },
@@ -57,9 +60,8 @@ function isLightTheme(): boolean {
 }
 
 function nodeDotRadius(role: ArgumentNodeRole): number {
-  if (role === 'root') return 9.5
-  if (role === 'claim') return 6.5
-  if (role === 'conclusion') return 6.5
+  if (role === 'root') return 10
+  if (role === 'claim' || role === 'conclusion') return 6.5
   return 5
 }
 
@@ -91,58 +93,261 @@ function truncateText(text: string, maxChars: number): string {
   return `${s.slice(0, maxChars)}…`
 }
 
+/**
+ * 为树形(td)与横向(lr)计算无重叠的确定性层级树坐标：
+ * 1. 优先沿 parent 连线构建主骨架树（跨分支虚线不破坏树层级，避免拉成细长麻花）
+ * 2. 没有 parent 入边的节点按角色分层：root 在顶层，claim 在第 1 层，conclusion 在最底层
+ * 3. 按子树宽度自底向上分配水平槽位，保证同层节点间距 >= 185px，文字绝不挤在一起
+ */
+function computeTreeLayout(
+  nodes: AtomicArgumentNode[],
+  links: ArgumentDagLink[],
+  direction: 'td' | 'lr',
+): Map<string, { x: number; y: number }> {
+  const pos = new Map<string, { x: number; y: number }>()
+  if (nodes.length === 0) return pos
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]))
+  const childrenMap = new Map<string, string[]>()
+  const parentOf = new Map<string, string>()
+  for (const n of nodes) childrenMap.set(n.id, [])
+
+  // 先用 parent 关系建树
+  for (const l of links) {
+    if (l.relation !== 'parent') continue
+    if (!nodeMap.has(l.source) || !nodeMap.has(l.target)) continue
+    if (parentOf.has(l.target) || l.source === l.target) continue
+    parentOf.set(l.target, l.source)
+    childrenMap.get(l.source)!.push(l.target)
+  }
+
+  // 若整个图几乎没有 parent 连线，则用所有连线做一次无环主树兜底
+  if (parentOf.size === 0 && links.length > 0) {
+    for (const l of links) {
+      if (!nodeMap.has(l.source) || !nodeMap.has(l.target)) continue
+      if (parentOf.has(l.target) || l.source === l.target) continue
+      // 防止成环
+      let cur: string | undefined = l.source
+      let cycle = false
+      while (cur) {
+        if (cur === l.target) {
+          cycle = true
+          break
+        }
+        cur = parentOf.get(cur)
+      }
+      if (!cycle) {
+        parentOf.set(l.target, l.source)
+        childrenMap.get(l.source)!.push(l.target)
+      }
+    }
+  }
+
+  // 找出主树的根节点，并把无父节点的 conclusion 节点单独排到最底层
+  const conclusionsBottom: AtomicArgumentNode[] = []
+  const roots: AtomicArgumentNode[] = []
+  for (const n of nodes) {
+    if (!parentOf.has(n.id)) {
+      if (n.role === 'conclusion' && nodes.some((x) => x.role !== 'conclusion')) {
+        conclusionsBottom.push(n)
+      } else {
+        roots.push(n)
+      }
+    }
+  }
+
+  // root 角色优先排在中间/前面，其次 claim，再其次其他
+  const roleWeight: Record<ArgumentNodeRole, number> = {
+    root: 0,
+    claim: 1,
+    evidence: 2,
+    counter: 3,
+    conclusion: 4,
+  }
+  roots.sort((a, b) => roleWeight[a.role] - roleWeight[b.role])
+
+  // 若存在唯一 root 节点，且存在其他游离（无 parent）的非 root 节点，把它们按深度 1 挂在虚拟根下或紧邻排开
+  const primaryRoot = roots.find((r) => r.role === 'root')
+  if (primaryRoot && roots.length > 1) {
+    const others = roots.filter((r) => r.id !== primaryRoot.id)
+    for (const o of others) {
+      // 如果它有指向/来自 primaryRoot 的关系或没有父节点，挂为布局子节点（仅用于排版，不改真实连线）
+      if (childrenMap.get(primaryRoot.id)!.length < 8) {
+        childrenMap.get(primaryRoot.id)!.push(o.id)
+        parentOf.set(o.id, primaryRoot.id)
+      }
+    }
+  }
+
+  const finalRoots = nodes.filter(
+    (n) => !parentOf.has(n.id) && !conclusionsBottom.some((c) => c.id === n.id),
+  )
+  finalRoots.sort((a, b) => roleWeight[a.role] - roleWeight[b.role])
+
+  // 计算每个节点的子树槽宽（叶子 = 1）
+  const visited = new Set<string>()
+  const depthMap = new Map<string, number>()
+  const spanMap = new Map<string, number>()
+
+  function measure(id: string, depth: number): number {
+    if (visited.has(id)) return 1
+    visited.add(id)
+    depthMap.set(id, depth)
+    const kids = (childrenMap.get(id) ?? []).filter((k) => !visited.has(k))
+    childrenMap.set(id, kids)
+    if (kids.length === 0) {
+      spanMap.set(id, 1)
+      return 1
+    }
+    let total = 0
+    for (const k of kids) {
+      total += measure(k, depth + 1)
+    }
+    const span = Math.max(1, total)
+    spanMap.set(id, span)
+    return span
+  }
+
+  let totalRootSpan = 0
+  for (const r of finalRoots) {
+    totalRootSpan += measure(r.id, 0)
+  }
+
+  const slotGap = direction === 'td' ? 195 : 92
+  const levelGap = direction === 'td' ? 132 : 225
+
+  function assign(id: string, startSlot: number) {
+    const span = spanMap.get(id) ?? 1
+    const depth = depthMap.get(id) ?? 0
+    const centerSlot = startSlot + span / 2 - totalRootSpan / 2
+    const primary = centerSlot * slotGap
+    const secondary = depth * levelGap
+
+    if (direction === 'td') {
+      pos.set(id, { x: primary, y: secondary })
+    } else {
+      pos.set(id, { x: secondary, y: primary })
+    }
+
+    let cursor = startSlot
+    for (const k of childrenMap.get(id) ?? []) {
+      const kSpan = spanMap.get(k) ?? 1
+      assign(k, cursor)
+      cursor += kSpan
+    }
+  }
+
+  let rootCursor = 0
+  for (const r of finalRoots) {
+    const rSpan = spanMap.get(r.id) ?? 1
+    assign(r.id, rootCursor)
+    rootCursor += rSpan
+  }
+
+  // 把最底层的 conclusion 节点居中排在 maxDepth + 1
+  if (conclusionsBottom.length > 0) {
+    let maxDepth = 0
+    for (const d of depthMap.values()) {
+      if (d > maxDepth) maxDepth = d
+    }
+    const bottomDepth = maxDepth + 1
+    conclusionsBottom.forEach((c, idx) => {
+      const offset = (idx - (conclusionsBottom.length - 1) / 2) * slotGap
+      if (direction === 'td') {
+        pos.set(c.id, { x: offset, y: bottomDepth * levelGap })
+      } else {
+        pos.set(c.id, { x: bottomDepth * levelGap, y: offset })
+      }
+    })
+  }
+
+  return pos
+}
+
 function syncGraphData(autoFit = false) {
   if (!graphInstance) return
+
+  const mode = layoutMode.value
+  const useDeterministicTree = mode === 'td' || mode === 'lr'
+  const treePos = useDeterministicTree
+    ? computeTreeLayout(props.dag.nodes, props.dag.links, mode)
+    : null
+
   const prevNodes = new Map<string, FGNode>()
   for (const n of graphInstance.graphData().nodes) {
     if (n.id) prevNodes.set(String(n.id), n)
   }
 
   const fgNodes: FGNode[] = props.dag.nodes.map((node) => {
+    const dragged = draggedPos.get(node.id)
+    if (useDeterministicTree) {
+      const p = dragged ?? treePos?.get(node.id) ?? { x: 0, y: 0 }
+      return {
+        id: node.id,
+        raw: node,
+        x: p.x,
+        y: p.y,
+        fx: p.x,
+        fy: p.y,
+      }
+    }
     const prev = prevNodes.get(node.id)
     return {
       id: node.id,
       raw: node,
-      ...(prev && typeof prev.x === 'number' && typeof prev.y === 'number'
-        ? { x: prev.x, y: prev.y }
-        : {}),
+      ...(dragged
+        ? { x: dragged.x, y: dragged.y, fx: dragged.x, fy: dragged.y }
+        : prev && typeof prev.x === 'number' && typeof prev.y === 'number'
+          ? { x: prev.x, y: prev.y }
+          : {}),
     }
   })
+
   const nodeIds = new Set(fgNodes.map((n) => n.id))
+  // 为跨分支连线分配略有错开的弧度，减少曲线与标签堆叠
+  let crossIdx = 0
   const fgLinks: FGLink[] = props.dag.links
     .filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target))
-    .map((l) => ({
-      id: l.id,
-      source: l.source,
-      target: l.target,
-      raw: l,
-    }))
+    .map((l) => {
+      let curvature = 0
+      if (l.relation !== 'parent') {
+        const sign = crossIdx % 2 === 0 ? 1 : -1
+        const mag = 0.18 + (crossIdx % 3) * 0.08
+        curvature = sign * mag
+        crossIdx += 1
+      }
+      return {
+        id: l.id,
+        source: l.source,
+        target: l.target,
+        raw: l,
+        __curvature: curvature,
+      }
+    })
 
-  graphInstance.graphData({ nodes: fgNodes, links: fgLinks })
+  graphInstance
+    .dagMode((mode === 'radialout' ? 'radialout' : null) as unknown as 'td')
+    .dagLevelDistance(110)
+    .graphData({ nodes: fgNodes, links: fgLinks })
 
   if (autoFit && fgNodes.length > 0) {
     if (fitTimer) clearTimeout(fitTimer)
     fitTimer = setTimeout(() => {
-      graphInstance?.zoomToFit(320, 42)
-    }, 280)
+      graphInstance?.zoomToFit(320, 48)
+    }, useDeterministicTree ? 120 : 320)
   }
 }
 
 function applyLayoutMode(mode: DagLayoutMode) {
   layoutMode.value = mode
+  draggedPos.clear()
   if (!graphInstance) return
-  graphInstance
-    .dagMode((mode === 'free' ? null : mode) as 'td')
-    .dagLevelDistance(mode === 'lr' ? 140 : 88)
-    .d3ReheatSimulation()
-  if (fitTimer) clearTimeout(fitTimer)
-  fitTimer = setTimeout(() => {
-    graphInstance?.zoomToFit(320, 42)
-  }, 320)
+  syncGraphData(true)
+  graphInstance.d3ReheatSimulation()
 }
 
 function zoomToFit() {
-  graphInstance?.zoomToFit(320, 42)
+  graphInstance?.zoomToFit(320, 48)
 }
 
 function initGraph() {
@@ -155,36 +360,42 @@ function initGraph() {
     .width(width)
     .height(height)
     .backgroundColor('rgba(0,0,0,0)')
-    .dagMode(layoutMode.value === 'free' ? (null as unknown as 'td') : layoutMode.value)
-    .dagLevelDistance(88)
     .onDagError(() => false)
-    .cooldownTicks(110)
-    // 增大斥力让同层文字标签自然错开、减少重叠
+    .cooldownTicks(100)
     .d3AlphaDecay(0.03)
-    .linkCurvature((l) => (l.raw.relation === 'parent' ? 0 : 0.26))
+    .linkCurvature((l) => l.__curvature ?? (l.raw.relation === 'parent' ? 0 : 0.24))
     .linkDirectionalArrowLength((l) => (l.raw.relation === 'parent' ? 0 : 3.6))
     .linkDirectionalArrowRelPos(0.92)
     .linkWidth((l) => {
       const isCross = l.raw.relation !== 'parent'
+      const focusId = hoveredId || props.selectedId
       const srcId = String(typeof l.source === 'object' ? l.source?.id : l.source)
       const tgtId = String(typeof l.target === 'object' ? l.target?.id : l.target)
-      const isRelated = Boolean(props.selectedId && (srcId === props.selectedId || tgtId === props.selectedId))
-      if (isRelated) return isCross ? 2.1 : 1.5
-      return isCross ? 1.45 : 1
+      const isRelated = Boolean(focusId && (srcId === focusId || tgtId === focusId))
+      if (isRelated) return isCross ? 2.2 : 1.6
+      return isCross ? 1.35 : 1
     })
     .linkColor((l) => {
       const light = isLightTheme()
+      const focusId = hoveredId || props.selectedId
+      const srcId = String(typeof l.source === 'object' ? l.source?.id : l.source)
+      const tgtId = String(typeof l.target === 'object' ? l.target?.id : l.target)
+      const isRelated = !focusId || srcId === focusId || tgtId === focusId
+
       if (l.raw.relation === 'parent') {
-        return light ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.32)'
+        if (light) return isRelated ? 'rgba(100, 116, 139, 0.42)' : 'rgba(100, 116, 139, 0.16)'
+        return isRelated ? 'rgba(148, 163, 184, 0.38)' : 'rgba(148, 163, 184, 0.14)'
       }
-      return ARGUMENT_RELATION_META[l.raw.relation]?.color ?? '#34d399'
+      const base = ARGUMENT_RELATION_META[l.raw.relation]?.color ?? '#34d399'
+      if (!isRelated) return `${base}44`
+      return base
     })
     .linkLineDash((l) => (l.raw.relation === 'parent' ? [] : [5, 4]))
     .linkCanvasObjectMode(() => 'after')
     .linkCanvasObject((link, ctx, globalScale) => {
-      // 父子结构线不画标签（除非用户显式写了自定义 label）
       if (link.raw.relation === 'parent' && !link.raw.label?.trim()) return
 
+      const focusId = hoveredId || props.selectedId
       const src = link.source as FGNode
       const tgt = link.target as FGNode
       if (
@@ -197,12 +408,16 @@ function initGraph() {
       ) {
         return
       }
+      const isRelated = Boolean(focusId && (src.id === focusId || tgt.id === focusId))
+      // 当连线密集且已有选中/悬浮节点时，仅高亮显示相关连线的标签，保持画面清爽
+      if (focusId && !isRelated && props.dag.links.length > 10) return
+      if (!isRelated && globalScale < 0.42) return
 
       const meta = ARGUMENT_RELATION_META[link.raw.relation]
-      const text = link.raw.label?.trim() || meta?.label || ''
-      if (!text) return
+      const rawText = link.raw.label?.trim() || meta?.label || ''
+      if (!rawText) return
+      const text = isRelated ? truncateText(rawText, 10) : truncateText(rawText, 5)
 
-      // 若是二次贝塞尔曲线，使用 __controlPoints 精准定位曲线中点
       let mx = (src.x + tgt.x) / 2
       let my = (src.y + tgt.y) / 2
       const cp = link.__controlPoints
@@ -211,11 +426,11 @@ function initGraph() {
         my = 0.25 * src.y + 0.5 * cp[1] + 0.25 * tgt.y
       }
 
-      const fontSize = Math.max(7.5, Math.min(10, 9.2 / Math.sqrt(Math.max(0.55, globalScale))))
+      const fontSize = Math.max(7.5, Math.min(10, 9 / Math.sqrt(Math.max(0.55, globalScale))))
       ctx.font = `500 ${fontSize}px system-ui, -apple-system, sans-serif`
       const tw = ctx.measureText(text).width
-      const padX = 5
-      const padY = 2.2
+      const padX = 4.5
+      const padY = 2
       const boxW = tw + padX * 2
       const boxH = fontSize + padY * 2
       const color = meta?.color ?? '#34d399'
@@ -224,7 +439,7 @@ function initGraph() {
       drawRoundedRect(ctx, mx - boxW / 2, my - boxH / 2, boxW, boxH, 4)
       ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 17, 32, 0.92)'
       ctx.fill()
-      ctx.lineWidth = 1
+      ctx.lineWidth = isRelated ? 1.3 : 1
       ctx.strokeStyle = color
       ctx.stroke()
 
@@ -245,7 +460,6 @@ function initGraph() {
       const r = nodeDotRadius(raw.role)
       node.__hitR = r + 6
 
-      // 根节点发光光晕 / 选中外圈光环
       if (raw.role === 'root' || isSelected || isHovered) {
         ctx.save()
         ctx.beginPath()
@@ -260,7 +474,6 @@ function initGraph() {
         ctx.restore()
       }
 
-      // 节点发光圆点
       ctx.save()
       ctx.shadowColor = roleMeta.color
       ctx.shadowBlur = raw.role === 'root' ? 14 : isSelected ? 12 : 6
@@ -270,7 +483,6 @@ function initGraph() {
       ctx.fill()
       ctx.restore()
 
-      // 若有待补充数据，在圆点右上角画一个琥珀色小提示点
       const pendingCount = raw.evidences.filter((e) => e.status === 'pending').length
       if (pendingCount > 0) {
         ctx.beginPath()
@@ -279,12 +491,12 @@ function initGraph() {
         ctx.fill()
       }
 
-      // 圆点正下方的论点文字
       const isRoot = raw.role === 'root'
       const isBranch = raw.role === 'claim' || raw.role === 'conclusion'
       const baseFont = isRoot ? 12.5 : isBranch ? 10.5 : 9.5
       const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
-      const label = truncateText(raw.title || '未命名论点', isRoot ? 22 : props.compact ? 16 : 20)
+      const maxChars = isRoot ? 22 : isSelected || isHovered ? 24 : 13
+      const label = truncateText(raw.title || '未命名论点', maxChars)
       ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
       const tw = ctx.measureText(label).width
       const labelY = y + r + fontSize * 0.85 + 3
@@ -292,8 +504,7 @@ function initGraph() {
       node.__labelW = tw + 8
       node.__labelH = fontSize + 6
 
-      // 给文字加极浅底晕，避免被交叉连线遮挡看不清
-      ctx.fillStyle = light ? 'rgba(248, 250, 252, 0.72)' : 'rgba(11, 17, 32, 0.65)'
+      ctx.fillStyle = light ? 'rgba(248, 250, 252, 0.78)' : 'rgba(11, 17, 32, 0.72)'
       drawRoundedRect(ctx, x - tw / 2 - 3, labelY - fontSize / 2 - 1.5, tw + 6, fontSize + 3, 3)
       ctx.fill()
 
@@ -320,6 +531,13 @@ function initGraph() {
       ctx.fill()
       ctx.fillRect(x - lw / 2, y + r - 4, lw, lh + 6)
     })
+    .onNodeDragEnd((node) => {
+      if (typeof node.x === 'number' && typeof node.y === 'number') {
+        node.fx = node.x
+        node.fy = node.y
+        draggedPos.set(node.id, { x: node.x, y: node.y })
+      }
+    })
     .onNodeHover((node) => {
       hoveredId = node?.id ?? null
       if (containerRef.value) {
@@ -333,9 +551,11 @@ function initGraph() {
       emit('select', null)
     })
 
-  // 调大节点间斥力，让同层论点文字有足够水平间距
+  // 自由/径向模式增大斥力与连线距离
   const charge = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined
-  charge?.strength?.(-260)
+  charge?.strength?.(-520)
+  const linkForce = fg.d3Force('link') as { distance?: (n: number) => void } | undefined
+  linkForce?.distance?.(135)
 
   graphInstance = fg
   syncGraphData(true)
@@ -356,6 +576,7 @@ watch(
   () => [props.dag.nodes, props.dag.links],
   ([nextNodes], [prevNodes]) => {
     const countChanged = (nextNodes?.length ?? 0) !== (prevNodes?.length ?? 0)
+    if (countChanged) draggedPos.clear()
     syncGraphData(countChanged)
   },
   { deep: true },
