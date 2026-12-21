@@ -115,6 +115,34 @@ function commitElaboration() {
   }
 }
 
+// 数据验实项编辑态（默认预览，双击进入编辑，失焦保存）
+const editingEvidenceId = ref<string | null>(null)
+const evidenceDraft = ref('')
+const evidenceInputRef = ref<unknown>(null)
+
+function startEditEvidence(ev: ArgumentEvidence, mouseEv?: MouseEvent) {
+  if (!node.value || node.value.locked) return
+  const raw = ev.content ?? ''
+  const offset = resolveDblClickOffset(mouseEv, raw)
+  evidenceDraft.value = raw
+  editingEvidenceId.value = ev.id
+  nextTick(() => {
+    const target = Array.isArray(evidenceInputRef.value)
+      ? evidenceInputRef.value[0]
+      : evidenceInputRef.value
+    focusTextareaAtOffset(target, offset)
+  })
+}
+
+function commitEvidence(ev: ArgumentEvidence) {
+  if (editingEvidenceId.value !== ev.id) return
+  editingEvidenceId.value = null
+  if (!node.value || node.value.locked) return
+  if (evidenceDraft.value !== ev.content) {
+    updateEvidence(ev.id, { content: evidenceDraft.value })
+  }
+}
+
 watch(
   () => props.selectedId,
   () => {
@@ -122,6 +150,7 @@ watch(
     newLinkTarget.value = undefined
     newLinkLabel.value = ''
     editingElaboration.value = false
+    editingEvidenceId.value = null
   },
 )
 
@@ -162,6 +191,8 @@ function addEvidence(status: 'verified' | 'pending' = 'verified') {
     status,
   }
   patchNode({ evidences: [...node.value.evidences, next] })
+  // 新增条目后直接进入编辑态，方便输入
+  startEditEvidence(next)
 }
 
 function updateEvidence(evId: string, patch: Partial<ArgumentEvidence>) {
@@ -465,13 +496,26 @@ function submitAddLink() {
               </div>
 
               <a-textarea
-                :value="ev.content"
+                v-if="editingEvidenceId === ev.id && !node.locked"
+                ref="evidenceInputRef"
+                v-model:value="evidenceDraft"
                 :auto-size="{ minRows: 1, maxRows: 4 }"
                 size="small"
-                :disabled="node.locked"
                 :placeholder="ev.status === 'pending' ? '一句话描述待如何验实这个数据…' : '一句话描述这个数据怎么验实…'"
-                @update:value="(v: string) => updateEvidence(ev.id, { content: v })"
+                @blur="commitEvidence(ev)"
               />
+              <div
+                v-else
+                class="min-h-[24px] select-text whitespace-pre-wrap break-words rounded px-1.5 py-1 text-[10.5px] leading-relaxed text-ui-200 transition"
+                :class="!node.locked ? 'cursor-text hover:bg-[var(--overlay-soft)]' : ''"
+                :title="!node.locked ? '双击编辑' : undefined"
+                @dblclick.stop="startEditEvidence(ev, $event)"
+              >
+                <span v-if="ev.content.trim()">{{ ev.content }}</span>
+                <span v-else class="text-ui-500">
+                  {{ node.locked ? '暂无验实描述' : '双击填写一句话验实描述' }}
+                </span>
+              </div>
             </div>
           </div>
         </div>
