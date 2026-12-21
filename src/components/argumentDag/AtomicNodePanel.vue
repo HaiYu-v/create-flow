@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  Eraser,
   Eye,
   GitBranchPlus,
   Leaf,
@@ -105,6 +106,18 @@ const isFactNode = computed(() => node.value?.kind === 'fact')
 function patchNode(patch: Partial<AtomicArgumentNode>) {
   if (!node.value) return
   emit('update-node', { ...node.value, ...patch })
+}
+
+function clearNodeContent() {
+  if (!node.value || node.value.locked) return
+  patchNode({
+    elaboration: '',
+    evidences: [],
+    narrativeRole: '',
+    transitionHint: '',
+  })
+  editingElaboration.value = false
+  toast.push('info', '已清空节点内容', '节点名已保留')
 }
 
 function addEvidence(status: 'verified' | 'pending' = 'verified') {
@@ -242,7 +255,19 @@ function submitAddLink() {
             </a-button>
           </a-tooltip>
 
-          <a-tooltip title="删除论点">
+          <a-tooltip title="清空节点内容（保留节点名）">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center text-ui-400 hover:text-warn"
+              :disabled="node.locked"
+              @click.stop="clearNodeContent"
+            >
+              <Eraser :size="12" />
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip title="删除节点">
             <a-button
               type="text"
               danger
@@ -259,26 +284,22 @@ function submitAddLink() {
 
       <!-- 主体滚动内容区 -->
       <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
-        <!-- 原子论点/事实主张 -->
+        <!-- 节点名 -->
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-medium text-ui-400">
-            {{ isFactNode ? '事实主张' : '原子论点' }}
-          </span>
+          <span class="text-[10px] font-medium text-ui-400">节点名</span>
           <a-input
             :value="node.title"
             size="small"
             :disabled="node.locked"
-            :placeholder="isFactNode ? '一句话客观事实或数据结论' : '一句话明确主张（不可再分）'"
+            placeholder="请输入节点名称"
             @update:value="(v: string) => patchNode({ title: v })"
           />
         </div>
 
-        <!-- 论点阐述/事实说明（Markdown 渲染与编辑） -->
+        <!-- 节点内容（Markdown 渲染与编辑） -->
         <div class="flex flex-col gap-1">
           <div class="flex items-center justify-between gap-1">
-            <span class="text-[10px] font-medium text-ui-400">
-              {{ isFactNode ? '事实说明' : '论点阐述' }}
-            </span>
+            <span class="text-[10px] font-medium text-ui-400">节点内容</span>
             <button
               v-if="!node.locked"
               type="button"
@@ -297,7 +318,7 @@ function submitAddLink() {
             :auto-size="{ minRows: 4, maxRows: 10 }"
             size="small"
             class="font-mono text-[11px]"
-            :placeholder="isFactNode ? '支持 Markdown：补充统计口径、时间范围或背景条件…' : '支持 Markdown：展开核心机制与逻辑推演…'"
+            placeholder="支持 Markdown 格式…"
             @update:value="(v: string) => patchNode({ elaboration: v })"
           />
           <div
@@ -308,13 +329,7 @@ function submitAddLink() {
           >
             <MarkdownRenderer v-if="node.elaboration.trim()" :source="node.elaboration" />
             <span v-else class="text-[10.5px] text-ui-500">
-              {{
-                node.locked
-                  ? '暂无内容'
-                  : isFactNode
-                    ? '点击编辑事实说明（支持 Markdown）'
-                    : '点击编辑论点阐述（支持 Markdown）'
-              }}
+              {{ node.locked ? '暂无内容' : '点击编辑节点内容（支持 Markdown）' }}
             </span>
           </div>
         </div>
