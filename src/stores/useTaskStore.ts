@@ -415,7 +415,7 @@ export const useTaskStore = defineStore('task', () => {
     const targetStep = stepMap.get(nodeId)
     if (!targetStep) return
 
-    const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'prompt-template'])
+    const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'pdf-input', 'prompt-template'])
     const isPureAggregator = (type: PlanStep['type']) =>
       PURE_TYPES.has(type) || isPreviewWorkNodeKind(type)
 

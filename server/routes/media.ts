@@ -1,7 +1,8 @@
 import { createReadStream, existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extractPdfTextFromBuffer } from '../utils/pdfParser'
 import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
   cacheMediaBuffer,
@@ -95,6 +96,120 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
   if (runArtifactsMatch && req.method === 'GET') {
     const runId = decodeURIComponent(runArtifactsMatch[1])
     sendJson(res, 200, { ok: true, runId, items: listRunArtifacts(runId) })
+    return true
+  }
+
+  // --- PDF Upload & Text Extraction ---
+  if (req.method === 'POST' && pathname === '/api/media/parse-pdf') {
+    try {
+      const fullContentType = String(req.headers['content-type'] ?? 'application/octet-stream')
+      const rawMime = fullContentType.split(';')[0].trim().toLowerCase()
+
+      if (rawMime === 'application/json') {
+        const body = (await readJsonBody(req)) as { filePath?: unknown } | undefined
+        const rawPath = typeof body?.filePath === 'string' ? body.filePath : ''
+        const resolvedPath = resolveLocalFilePath(rawPath)
+        if (!resolvedPath) {
+          sendJson(res, 404, { error: 'PDF 文件不存在' })
+          return true
+        }
+        const buf = await readFile(resolvedPath)
+        const info = await stat(resolvedPath)
+        const parsed = await extractPdfTextFromBuffer(buf)
+        sendJson(res, 200, {
+          ok: true,
+          filename: basename(resolvedPath),
+          filePath: resolvedPath,
+          size: info.size,
+          pages: parsed.pages,
+          text: parsed.text,
+          charCount: parsed.text.length,
+        })
+        return true
+      }
+
+      const rawNameHeader = req.headers['x-file-name']
+      const rawName =
+        url.searchParams.get('name') ??
+        (Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? ''))
+      let fileName = 'document.pdf'
+      try {
+        fileName = basename(decodeURIComponent(rawName || 'document.pdf')) || 'document.pdf'
+      } catch {
+        fileName = basename(rawName || 'document.pdf') || 'document.pdf'
+      }
+
+      const MAX_PDF_BYTES = 100 * 1024 * 1024
+      let buffer: Buffer = await readRawBody(req, MAX_PDF_BYTES)
+      if (buffer.byteLength === 0) {
+        sendJson(res, 400, { error: '上传文件为空' })
+        return true
+      }
+
+      // 兼容 multipart/form-data 上传
+      if (rawMime === 'multipart/form-data') {
+        const bMatch = fullContentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)
+        const boundary = (bMatch?.[1] || bMatch?.[2] || '').trim()
+        if (boundary) {
+          const delim = Buffer.from(`--${boundary}`)
+          const sep = Buffer.from('\r\n\r\n')
+          let pos = buffer.indexOf(delim)
+          while (pos >= 0) {
+            const partStart = pos + delim.length
+            if (buffer.subarray(partStart, partStart + 2).toString('utf8') === '--') break
+            const nextPos = buffer.indexOf(delim, partStart)
+            if (nextPos < 0) break
+            const hdrEnd = buffer.indexOf(sep, partStart)
+            if (hdrEnd > partStart && hdrEnd < nextPos) {
+              const hdrText = buffer.subarray(partStart, hdrEnd).toString('utf8')
+              const bodyStart = hdrEnd + 4
+              let bodyEnd = nextPos
+              if (bodyEnd >= 2 && buffer[bodyEnd - 2] === 13 && buffer[bodyEnd - 1] === 10) {
+                bodyEnd -= 2
+              }
+              const fnMatch = hdrText.match(/filename="([^"]+)"/i)
+              if (fnMatch?.[1]) {
+                fileName = basename(fnMatch[1]) || fileName
+                buffer = buffer.subarray(bodyStart, bodyEnd)
+                break
+              }
+            }
+            pos = nextPos
+          }
+        }
+      }
+
+      const isPdfMagic = buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+      const isPdfExt = extname(fileName).toLowerCase() === '.pdf'
+      if (!isPdfMagic && !isPdfExt) {
+        sendJson(res, 400, { error: '文件不是有效的 PDF' })
+        return true
+      }
+
+      const parsed = await extractPdfTextFromBuffer(buffer)
+
+      // 统一保存到用户配置的素材目录下 pdf 子目录
+      const pdfDir = join(resolveMediaDir(), 'pdf')
+      await mkdir(pdfDir, { recursive: true })
+      const safeStem = basename(fileName, extname(fileName))
+        .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+        .trim() || 'document'
+      const savedName = `${safeStem}-${Date.now().toString(36)}.pdf`
+      const savedPath = join(pdfDir, savedName)
+      await writeFile(savedPath, buffer)
+
+      sendJson(res, 200, {
+        ok: true,
+        filename: fileName,
+        filePath: savedPath,
+        size: buffer.byteLength,
+        pages: parsed.pages,
+        text: parsed.text,
+        charCount: parsed.text.length,
+      })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
     return true
   }
 

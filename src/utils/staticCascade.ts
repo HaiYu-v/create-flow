@@ -220,7 +220,13 @@ function syncStaticNodeOutput(
   }
 
   // 4. 输入/数据类静态源节点：同步其最新编辑值到 outputs（仅保留当前值，不合并旧键）
-  if (kind === 'text-input' || kind === 'image-input' || kind === 'system-prompt' || kind === 'text-tree') {
+  if (
+    kind === 'text-input' ||
+    kind === 'image-input' ||
+    kind === 'pdf-input' ||
+    kind === 'system-prompt' ||
+    kind === 'text-tree'
+  ) {
     const fresh = collectCachedOutputs(node)
     const prev = node.data.outputs ?? {}
     const freshKeys = Object.keys(fresh)

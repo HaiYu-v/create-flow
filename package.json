@@ -45,6 +45,7 @@
     "sortablejs": "^1.15.7",
     "three": "^0.187.0",
     "typescript": "5.9.2",
+    "unpdf": "^3.1.0",
     "vue": "3.5.45",
     "wavesurfer.js": "^8.1.0",
     "zod": "^4.6.7"

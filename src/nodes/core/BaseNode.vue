@@ -41,6 +41,7 @@ watch(
 const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>> = {
   'text-input': { w: 190, h: 128 },
   'image-input': { w: 190, h: 150 },
+  'pdf-input': { w: 220, h: 160 },
   'text-to-image': { w: 220, h: 156 },
   'prompt-template': { w: 200, h: 132 },
   'api-request': { w: 280, h: 180 },
@@ -185,6 +186,8 @@ const summary = computed(() => {
   switch (props.data.kind) {
     case 'image-input':
       return String(widgets.file ?? '') ? '已选择图片' : '未选择图片'
+    case 'pdf-input':
+      return String(widgets.filename ?? '') ? `${widgets.filename}${Number(widgets.pages) > 0 ? ` · ${widgets.pages} 页` : ''}` : '未选择 PDF'
     case 'text-to-image':
       return `${widgets.clarity ?? '1K'} · ${widgets.aspectRatio ?? '1:1'} · ×${widgets.count}`
     case 'text-to-text':

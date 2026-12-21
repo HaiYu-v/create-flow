@@ -96,6 +96,50 @@ export async function uploadMediaCacheFile(
   return { ok: true, url: data.url, kind: data.kind, filename: data.filename }
 }
 
+export interface PdfParseResult {
+  ok: boolean
+  filename?: string
+  filePath?: string
+  size?: number
+  pages?: number
+  text?: string
+  charCount?: number
+  error?: string
+}
+
+export async function parsePdfFile(baseUrl: string, file: File): Promise<PdfParseResult> {
+  const root = cleanBaseUrl(baseUrl)
+  const fileName = file.name || 'document.pdf'
+  const response = await fetch(`${root}/api/media/parse-pdf?name=${encodeURIComponent(fileName)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/pdf',
+    },
+    body: file,
+  })
+  const data = (await response.json().catch(() => ({}))) as PdfParseResult
+  if (!response.ok || !data.ok) {
+    return { ok: false, error: data.error || `HTTP ${response.status}` }
+  }
+  return data
+}
+
+export async function parsePdfPath(baseUrl: string, filePath: string): Promise<PdfParseResult> {
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/media/parse-pdf`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ filePath }),
+  })
+  const data = (await response.json().catch(() => ({}))) as PdfParseResult
+  if (!response.ok || !data.ok) {
+    return { ok: false, error: data.error || `HTTP ${response.status}` }
+  }
+  return data
+}
+
 /* ── 本地 CLI 检测与会话发现 ───────────────────────────── */
 
 

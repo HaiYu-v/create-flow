@@ -20,6 +20,7 @@ export type NodeCategory = 'input' | 'generate' | 'transform' | 'output'
 export type BuiltinNodeKind =
   | 'text-input'
   | 'image-input'
+  | 'pdf-input'
   | 'text-to-image'
   | 'text-to-text'
   | 'text-to-audio'

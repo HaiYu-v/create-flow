@@ -4,6 +4,7 @@ import type { FlowEdge, FlowNode } from '@/types/graph'
 const ESTIMATED_HEIGHT: Record<string, number> = {
   'text-input': 190,
   'image-input': 230,
+  'pdf-input': 240,
   'text-to-image': 175,
   'text-to-text': 150,
   'image-to-text': 150,

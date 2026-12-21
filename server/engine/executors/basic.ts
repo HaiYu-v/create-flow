@@ -10,6 +10,7 @@ import {
   parseVisualConfigUniqueKeys,
 } from '../../agent/index'
 import { listTasks } from '../../storage/taskStore'
+import { extractPdfTextFromBuffer } from '../../utils/pdfParser'
 import {
   formatFileName,
   inferExtFromMime,
@@ -80,6 +81,30 @@ async function execImageInput(ctx: ExecutorContext): Promise<AutoExecuteResult> 
       }
       const file = String(step.params?.file ?? '')
       return { handled: true, outputs: { IMAGE: file }, previewUrl: file || undefined }
+}
+
+async function execPdfInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step } = ctx
+  const filePath = paramStr(step, 'filePath').trim()
+  let text = String(step.params?.text ?? '')
+  let pages = Number(step.params?.pages ?? 0)
+  if (!text.trim() && filePath && existsSync(filePath)) {
+    const buf = await readFile(filePath)
+    const parsed = await extractPdfTextFromBuffer(buf)
+    text = parsed.text
+    pages = parsed.pages
+  }
+  return {
+    handled: true,
+    outputs: {
+      TEXT: text,
+      ...(filePath ? { FILE: filePath } : {}),
+    },
+    previewText: text || undefined,
+    logMessage: text.trim()
+      ? `PDF 已输出（${pages > 0 ? `${pages} 页，` : ''}${text.length} 字）`
+      : 'PDF 未包含可提取文本',
+  }
 }
 
 async function execPromptTemplate(ctx: ExecutorContext): Promise<AutoExecuteResult> {
@@ -599,6 +624,7 @@ async function execTaskList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
 export const basicExecutors: Record<string, NodeExecutor> = {
   'text-input': execTextInput,
   'image-input': execImageInput,
+  'pdf-input': execPdfInput,
   'prompt-template': execPromptTemplate,
   preview: execPreview,
   'json-preview': execJsonPreview,

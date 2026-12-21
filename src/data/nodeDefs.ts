@@ -126,6 +126,7 @@ export const CATEGORY_ORDER: NodeCategory[] = ['input', 'generate', 'transform',
 const STATIC_NODE_KINDS = new Set<string>([
   'text-input',
   'image-input',
+  'pdf-input',
   'prompt-template',
   'preview',
   'json-preview',

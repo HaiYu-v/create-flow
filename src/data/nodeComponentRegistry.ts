@@ -22,6 +22,7 @@ const WorkPreviewNode = lazyNode(() => import('@/nodes/publish/WorkPreviewNode.v
 export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'text-input': lazyNode(() => import('@/nodes/core/TextInputNode.vue')),
   'image-input': lazyNode(() => import('@/nodes/core/ImageInputNode.vue')),
+  'pdf-input': lazyNode(() => import('@/nodes/core/PdfInputNode.vue')),
   'text-to-image': lazyNode(() => import('@/nodes/ai/TextToImageNode.vue')),
   'text-to-text': BaseNode,
   'text-to-audio': lazyNode(() => import('@/nodes/ai/TextToAudioNode.vue')),

@@ -125,6 +125,11 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     if (file) out.IMAGE = file
     else delete out.IMAGE
   }
+  if (node.data.kind === 'pdf-input') {
+    const text = String(node.data.widgets?.text ?? '').trim()
+    if (text) out.TEXT = text
+    else delete out.TEXT
+  }
   if (node.data.kind === 'storyboard') {
     const items = String(node.data.widgets?.items ?? '').trim()
     if (items) out.ITEMS_JSON = items
