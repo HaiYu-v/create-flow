@@ -94,6 +94,42 @@ function truncateText(text: string, maxChars: number): string {
   return `${s.slice(0, maxChars)}…`
 }
 
+/** 将文本按像素宽度折行，最多返回 maxLines 行，超出部分末尾加省略号 */
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines = 2,
+): string[] {
+  const s = text.trim().replace(/\s+/g, ' ')
+  if (!s) return ['未命名论点']
+  const lines: string[] = []
+  let line = ''
+  let i = 0
+  while (i < s.length) {
+    const ch = s[i]
+    const next = line + ch
+    if (ctx.measureText(next).width > maxWidth && line.length > 0) {
+      lines.push(line)
+      if (lines.length === maxLines) {
+        // 第 maxLines 行截断并补充省略号
+        let last = lines[maxLines - 1]
+        while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+          last = last.slice(0, -1)
+        }
+        lines[maxLines - 1] = `${last}…`
+        return lines
+      }
+      line = ch === ' ' ? '' : ch
+    } else {
+      line = next
+    }
+    i += 1
+  }
+  if (line) lines.push(line)
+  return lines.slice(0, maxLines)
+}
+
 /**
  * 为树形(td)与横向(lr)计算无重叠的确定性层级树坐标：
  * 1. 优先沿 parent 连线构建主骨架树（跨分支虚线不破坏树层级，避免拉成细长麻花）
@@ -533,26 +569,25 @@ function initGraph() {
       const isBranch = raw.role === 'claim' || raw.role === 'conclusion'
       const baseFont = isRoot ? 12.5 : isSelected ? 11.2 : isBranch ? 10.5 : 9.5
       const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
-      const maxChars = isRoot ? 22 : isSelected || isHovered ? 26 : 13
-      const label = truncateText(raw.title || '未命名论点', maxChars)
       ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
-      const tw = ctx.measureText(label).width
-      const padX = isSelected ? 6 : 3
-      const padY = isSelected ? 3 : 1.5
-      const labelY = y + r + fontSize * 0.85 + 4
 
-      node.__labelW = tw + padX * 2 + 2
-      node.__labelH = fontSize + padY * 2 + 2
+      // 最多支持 2 行，超出按像素宽度截断并显示省略号
+      const maxLabelW = isRoot ? 240 : isSelected || isHovered ? 190 : 162
+      const lines = wrapTextLines(ctx, raw.title || '未命名论点', maxLabelW, 2)
+      const lineHeight = fontSize * 1.32
+      const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
+      const textBlockH = lines.length * lineHeight
+      const padX = isSelected ? 6 : 3.5
+      const padY = isSelected ? 3.5 : 2
+      const boxTop = y + r + 4
+      const boxW = maxLineW + padX * 2
+      const boxH = textBlockH + padY * 2
+
+      node.__labelW = boxW + 2
+      node.__labelH = boxH + 2
 
       // 选中节点标题加高亮胶囊背景与同色描边
-      drawRoundedRect(
-        ctx,
-        x - tw / 2 - padX,
-        labelY - fontSize / 2 - padY,
-        tw + padX * 2,
-        fontSize + padY * 2,
-        isSelected ? 5 : 3,
-      )
+      drawRoundedRect(ctx, x - boxW / 2, boxTop, boxW, boxH, isSelected ? 5 : 3)
       ctx.fillStyle = isSelected
         ? light
           ? 'rgba(255, 255, 255, 0.96)'
@@ -576,7 +611,10 @@ function initGraph() {
           : '#cbd5e1'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(label, x, labelY)
+      lines.forEach((ln, idx) => {
+        const ly = boxTop + padY + lineHeight * (idx + 0.5)
+        ctx.fillText(ln, x, ly)
+      })
       ctx.restore()
     })
     .autoPauseRedraw(false)
