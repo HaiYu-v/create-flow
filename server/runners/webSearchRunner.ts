@@ -1,4 +1,11 @@
 import { resolveCredential } from '../storage/credentials'
+import {
+  formatAgentReachItemsAsMarkdown,
+  normalizeAgentReachChannel,
+  runAgentReachCommand,
+} from './agentReachRunner'
+
+export type WebSearchProvider = 'deepseek' | 'agent-reach'
 
 export interface WebSearchResultItem {
   title: string
@@ -9,15 +16,19 @@ export interface WebSearchResultItem {
 }
 
 export interface WebSearchRequest {
+  provider?: WebSearchProvider
   query: string
   count?: number
   oriQuestion?: string
   baseUrl?: string
   apiKeyEnv?: string
+  channel?: string
+  cliPath?: string
   timeoutSec?: number
 }
 
 export interface WebSearchResponse {
+  provider: WebSearchProvider
   model: string
   query: string
   answer: string
@@ -26,13 +37,16 @@ export interface WebSearchResponse {
 }
 
 export interface WebFetchRequest {
+  provider?: WebSearchProvider
   url: string
   baseUrl?: string
   apiKeyEnv?: string
+  cliPath?: string
   timeoutSec?: number
 }
 
 export interface WebFetchResponse {
+  provider: WebSearchProvider
   model: string
   url: string
   title: string
@@ -209,11 +223,44 @@ async function callDeepSeekAnthropicWeb(opts: {
   return { model, parsed: parseAnthropicWebPayload(data) }
 }
 
-/** 调用 DeepSeek Anthropic 协议内置联网搜索（deepseek_web_search，免独立搜索费） */
+/** 联网搜索（支持 DeepSeek 模型内置联网 与 本地 agent-reach CLI） */
 export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResponse> {
   const query = req.query.trim()
   if (!query) throw new Error('搜索关键词不能为空')
   const count = Math.max(1, Math.min(30, Math.round(Number(req.count ?? 10) || 10)))
+  const provider: WebSearchProvider = req.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+
+  if (provider === 'agent-reach') {
+    const channel = normalizeAgentReachChannel(req.channel)
+    const timeoutSec = Math.max(10, Math.min(180, Math.round(Number(req.timeoutSec ?? 60) || 60)))
+    const env = await runAgentReachCommand(
+      [channel, 'search', query, '--limit', String(count), '--timeout', String(timeoutSec)],
+      { cliPath: req.cliPath, timeoutSec },
+    )
+    const items = Array.isArray(env.items) ? env.items : []
+    const results: WebSearchResultItem[] = items.slice(0, count).map((item) => {
+      const url = String(item.url ?? '').trim()
+      const title = String(item.title ?? '').trim() || url || '（无标题）'
+      const snippet = String(item.text ?? '').trim().slice(0, 600)
+      return {
+        title,
+        url,
+        snippet,
+        ...(item.author ? { site_name: String(item.author).trim() } : {}),
+        ...(item.published_at ? { published_at: String(item.published_at).trim() } : {}),
+      }
+    })
+    const backendLabel = String(env.backend ?? '').trim()
+    return {
+      provider: 'agent-reach',
+      model: `agent-reach:${channel}${backendLabel ? `/${backendLabel}` : ''}`,
+      query,
+      answer: formatAgentReachItemsAsMarkdown(items.slice(0, count)),
+      count: results.length,
+      results,
+    }
+  }
+
   const prompt = [
     `请务必调用 deepseek_web_search 工具实时检索以下关键词，并基于检索结果给出客观、准确的中文整理（不要凭记忆编造未检索到的信息）：`,
     `搜索词：${query}`,
@@ -237,6 +284,7 @@ export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResp
     throw new Error(`DeepSeek 服务端未触发联网搜索工具，拒绝返回未验证内容（query: ${query}）`)
   }
   return {
+    provider: 'deepseek',
     model,
     query,
     answer: parsed.answer,
@@ -245,12 +293,44 @@ export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResp
   }
 }
 
-/** 调用 DeepSeek Anthropic 协议内置网页读取（deepseek_read_url，免独立抓取费） */
+/** 网页读取（支持 DeepSeek 模型内置读取 与 本地 agent-reach read 自动分流） */
 export async function runWebFetch(req: WebFetchRequest): Promise<WebFetchResponse> {
   const targetUrl = req.url.trim()
   if (!/^https?:\/\//i.test(targetUrl)) {
     throw new Error('请输入有效的 http:// 或 https:// 网址')
   }
+  const provider: WebSearchProvider = req.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+
+  if (provider === 'agent-reach') {
+    const timeoutSec = Math.max(10, Math.min(180, Math.round(Number(req.timeoutSec ?? 60) || 60)))
+    const env = await runAgentReachCommand(['read', targetUrl, '--timeout', String(timeoutSec)], {
+      cliPath: req.cliPath,
+      timeoutSec,
+    })
+    const items = Array.isArray(env.items) ? env.items : []
+    const content = formatAgentReachItemsAsMarkdown(items)
+    const sources: WebSearchResultItem[] = items
+      .filter((item) => Boolean(String(item.url ?? '').trim() || String(item.title ?? '').trim()))
+      .map((item) => ({
+        title: String(item.title ?? '').trim() || String(item.url ?? targetUrl).trim(),
+        url: String(item.url ?? targetUrl).trim(),
+        snippet: String(item.text ?? '').trim().slice(0, 600),
+        ...(item.author ? { site_name: String(item.author).trim() } : {}),
+        ...(item.published_at ? { published_at: String(item.published_at).trim() } : {}),
+      }))
+    const channelLabel = String(env.channel ?? 'read').trim() || 'read'
+    const backendLabel = String(env.backend ?? '').trim()
+    const title = String(items[0]?.title ?? '').trim() || sources[0]?.title || targetUrl
+    return {
+      provider: 'agent-reach',
+      model: `agent-reach:${channelLabel}${backendLabel ? `/${backendLabel}` : ''}`,
+      url: targetUrl,
+      title,
+      content,
+      sources,
+    }
+  }
+
   const prompt = `请务必调用 deepseek_read_url 工具真实读取以下网页，并将页面核心正文整理为清晰简洁的 Markdown（严禁凭记忆编造，若网页无法访问请如实说明）：\n${targetUrl}`
   const { model, parsed } = await callDeepSeekAnthropicWeb({
     prompt,
@@ -267,6 +347,7 @@ export async function runWebFetch(req: WebFetchRequest): Promise<WebFetchRespons
   }
   const title = parsed.sources.find((s) => s.url === targetUrl)?.title || parsed.sources[0]?.title || targetUrl
   return {
+    provider: 'deepseek',
     model,
     url: targetUrl,
     title,

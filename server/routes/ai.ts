@@ -35,7 +35,8 @@ import {
   type GoalTreeNodeStatus,
 } from '../agent/goalTaskTree'
 import { subscribeLiveEvents } from '../agent/livePatchBus'
-import { runWebFetch, runWebSearch } from '../runners/webSearchRunner'
+import { getAgentReachStatus } from '../runners/agentReachRunner'
+import { runWebFetch, runWebSearch, type WebSearchProvider } from '../runners/webSearchRunner'
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
@@ -149,12 +150,27 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  // --- DeepSeek Built-in Web Search / Fetch quick test endpoint ---
+  // --- Agent Reach CLI status check ---
+  if (req.method === 'GET' && pathname === '/api/web-search/agent-reach/status') {
+    const cliPath = new URL(req.url || '/', 'http://127.0.0.1').searchParams.get('cliPath')?.trim() || ''
+    try {
+      const status = await getAgentReachStatus(cliPath)
+      sendJson(res, 200, { ok: true, ...status })
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  // --- Web Search / Fetch quick test endpoint (DeepSeek / Agent Reach) ---
   if (req.method === 'POST' && pathname === '/api/web-search/test') {
     const body = (await readJsonBody(req)) as {
+      provider?: WebSearchProvider
       query?: string
       baseUrl?: string
       apiKeyEnv?: string
+      channel?: string
+      cliPath?: string
       count?: number
     }
     try {
@@ -163,19 +179,25 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         sendJson(res, 400, { error: '请输入搜索词或网址' })
         return true
       }
+      const provider: WebSearchProvider = body.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
       if (/^https?:\/\//i.test(raw)) {
         const fetched = await runWebFetch({
+          provider,
           url: raw,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
+          cliPath: body.cliPath,
         })
         sendJson(res, 200, { ok: true, mode: 'fetch', ...fetched })
       } else {
         const searched = await runWebSearch({
+          provider,
           query: raw,
           count: body.count,
           baseUrl: body.baseUrl,
           apiKeyEnv: body.apiKeyEnv,
+          channel: body.channel,
+          cliPath: body.cliPath,
         })
         sendJson(res, 200, { ok: true, mode: 'search', ...searched })
       }

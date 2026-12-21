@@ -210,7 +210,7 @@ export const INTEGRATION_NODE_DEFS = {
     category: 'input',
     icon: Globe,
     description:
-      '基于 DeepSeek 模型服务端内置联网（Responses API web_search，免独立搜索费）的联网搜索与网页读取工具：连入任意智能体顶部「工具」口即可赋予 web_search 与 web_fetch 能力。',
+      '支持 DeepSeek 模型内置联网与本地 Agent Reach（多平台搜索与网页读取）：连入智能体顶部「工具」口即可赋予 web_search 与 web_fetch 能力。',
     width: 304,
     inputs: [
       { id: 'query', label: '搜索词/网址', type: 'TEXT', optional: true },
@@ -220,8 +220,17 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '搜索结果', type: 'TEXT' },
     ],
     widgets: [
+      { key: 'provider', label: '搜索方式', kind: 'select', default: 'deepseek', options: ['deepseek', 'agent-reach'] },
       { key: 'baseUrl', label: 'API 地址', kind: 'text', default: 'https://api.deepseek.com' },
       { key: 'apiKeyEnv', label: '密钥名', kind: 'text', default: 'DEEPSEEK_API_KEY' },
+      {
+        key: 'channel',
+        label: '默认渠道',
+        kind: 'select',
+        default: 'web',
+        options: ['web', 'bilibili', 'github', 'youtube', 'v2ex', 'xiaohongshu', 'reddit', 'twitter', 'xueqiu', 'boss', 'linkedin', 'facebook', 'instagram', 'xiaoyuzhou'],
+      },
+      { key: 'cliPath', label: 'CLI 路径', kind: 'text', default: '' },
       { key: 'defaultCount', label: '参考来源数', kind: 'number', default: 10, min: 1, max: 30, step: 1 },
       { key: 'query', label: '搜索词/网址', kind: 'text', default: '' },
       { key: 'note', label: '补充说明', kind: 'text', default: '' },

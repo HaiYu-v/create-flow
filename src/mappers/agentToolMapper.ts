@@ -53,8 +53,11 @@ export interface AgentToolEntry {
   clipMaxHeight?: number
   clipWithAudio?: boolean
   webSearchConfig?: {
+    provider?: 'deepseek' | 'agent-reach'
     baseUrl?: string
     apiKeyEnv?: string
+    channel?: string
+    cliPath?: string
     defaultCount?: number
   }
   visualConfig?: string
@@ -352,6 +355,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
 
       if (src.data.kind === 'web-search') {
         const rawCount = Number(src.data.widgets?.defaultCount)
+        const provider = src.data.widgets?.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
         entries.push({
           toolKind: 'web-search',
           nodeId: src.id,
@@ -360,8 +364,11 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           note: String(src.data.widgets?.note ?? ''),
           webSearchConfig: {
+            provider,
             baseUrl: String(src.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
             apiKeyEnv: String(src.data.widgets?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'),
+            channel: String(src.data.widgets?.channel ?? 'web'),
+            cliPath: String(src.data.widgets?.cliPath ?? ''),
             defaultCount: Number.isFinite(rawCount) && rawCount >= 1 ? Math.min(30, Math.round(rawCount)) : 10,
           },
           forwardedInputs: {},

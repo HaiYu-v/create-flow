@@ -1,12 +1,23 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Globe, Search } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { Globe, RefreshCw, Search, Terminal } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useCredentialStore } from '@/stores/useCredentialStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
+
+type SearchProvider = 'deepseek' | 'agent-reach'
+
+interface AgentReachStatus {
+  installed: boolean
+  compatible: boolean
+  isWrongPyPiPackage: boolean
+  exePath: string
+  version: string
+  message: string
+}
 
 const props = defineProps<{
   id: string
@@ -19,6 +30,33 @@ const credentials = useCredentialStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
 
+const providerOptions = [
+  { label: 'DeepSeek', value: 'deepseek' },
+  { label: 'Agent Reach', value: 'agent-reach' },
+]
+
+const channelOptions = [
+  { label: '网页 (web)', value: 'web' },
+  { label: 'B站 (bilibili)', value: 'bilibili' },
+  { label: 'GitHub', value: 'github' },
+  { label: 'YouTube', value: 'youtube' },
+  { label: 'V2EX', value: 'v2ex' },
+  { label: '小红书', value: 'xiaohongshu' },
+  { label: 'Reddit', value: 'reddit' },
+  { label: 'Twitter / X', value: 'twitter' },
+  { label: '雪球', value: 'xueqiu' },
+  { label: 'Boss 直聘', value: 'boss' },
+  { label: 'LinkedIn', value: 'linkedin' },
+  { label: 'Facebook', value: 'facebook' },
+  { label: 'Instagram', value: 'instagram' },
+  { label: '小宇宙', value: 'xiaoyuzhou' },
+]
+
+const provider = computed<SearchProvider>({
+  get: () => (props.data.widgets?.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'),
+  set: (v) => graph.updateWidget(props.id, 'provider', v),
+})
+
 const baseUrl = computed({
   get: () => String(props.data.widgets?.baseUrl ?? 'https://api.deepseek.com'),
   set: (v: string) => graph.updateWidget(props.id, 'baseUrl', v),
@@ -27,6 +65,16 @@ const baseUrl = computed({
 const apiKeyEnv = computed({
   get: () => String(props.data.widgets?.apiKeyEnv ?? 'DEEPSEEK_API_KEY'),
   set: (v: string) => graph.updateWidget(props.id, 'apiKeyEnv', v),
+})
+
+const channel = computed({
+  get: () => String(props.data.widgets?.channel ?? 'web') || 'web',
+  set: (v: string) => graph.updateWidget(props.id, 'channel', v),
+})
+
+const cliPath = computed({
+  get: () => String(props.data.widgets?.cliPath ?? ''),
+  set: (v: string) => graph.updateWidget(props.id, 'cliPath', v),
 })
 
 const defaultCount = computed<number>({
@@ -56,6 +104,51 @@ const credentialOptions = computed(() => {
   return Array.from(names).map((name) => ({ label: name, value: name }))
 })
 
+const checkingStatus = ref(false)
+const reachStatus = ref<AgentReachStatus | null>(null)
+
+async function checkAgentReachStatus() {
+  if (checkingStatus.value) return
+  checkingStatus.value = true
+  try {
+    const qs = cliPath.value.trim() ? `?cliPath=${encodeURIComponent(cliPath.value.trim())}` : ''
+    const res = await fetch(`${settings.normalizedUrl}/api/web-search/agent-reach/status${qs}`)
+    const data = (await res.json()) as { ok?: boolean; error?: string } & Partial<AgentReachStatus>
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`)
+    }
+    reachStatus.value = {
+      installed: Boolean(data.installed),
+      compatible: Boolean(data.compatible),
+      isWrongPyPiPackage: Boolean(data.isWrongPyPiPackage),
+      exePath: String(data.exePath ?? ''),
+      version: String(data.version ?? ''),
+      message: String(data.message ?? ''),
+    }
+  } catch (err) {
+    reachStatus.value = {
+      installed: false,
+      compatible: false,
+      isWrongPyPiPackage: false,
+      exePath: '',
+      version: '',
+      message: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    checkingStatus.value = false
+  }
+}
+
+watch(
+  provider,
+  (val) => {
+    if (val === 'agent-reach' && !reachStatus.value) {
+      void checkAgentReachStatus()
+    }
+  },
+  { immediate: true },
+)
+
 const testing = ref(false)
 const testSummary = ref('')
 
@@ -69,9 +162,12 @@ async function handleQuickTest() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        provider: provider.value,
         query: q,
         baseUrl: baseUrl.value,
         apiKeyEnv: apiKeyEnv.value,
+        channel: channel.value,
+        cliPath: cliPath.value,
         count: defaultCount.value,
       }),
     })
@@ -106,50 +202,122 @@ async function handleQuickTest() {
 </script>
 
 <template>
-  <!-- DeepSeek 模型内置联网工具组件（Responses API web_search，免独立搜索费） -->
+  <!-- 联网搜索工具节点（支持 DeepSeek 内置联网 / 本地 Agent Reach） -->
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
       <div class="nodrag nopan mt-2 flex flex-col gap-1.5" @mousedown.stop>
-        <!-- DeepSeek 密钥 + 参考来源条数 -->
-        <div class="flex items-center gap-1.5">
-          <a-select
-            v-model:value="apiKeyEnv"
-            :options="credentialOptions"
-            size="small"
-            show-search
-            class="min-w-0 flex-1"
-            placeholder="选择密钥（DEEPSEEK_API_KEY）"
-          />
-          <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="期望参考来源数（1~30）">
-            <span>来源</span>
-            <a-input-number
-              v-model:value="defaultCount"
-              :min="1"
-              :max="30"
-              size="small"
-              :style="{ width: '50px' }"
-              class="mono"
-            />
-          </div>
-        </div>
-
-        <!-- 接口地址 -->
-        <a-input
-          v-model:value="baseUrl"
+        <!-- 搜索方式切换 -->
+        <a-segmented
+          v-model:value="provider"
+          :options="providerOptions"
           size="small"
-          placeholder="https://api.deepseek.com"
-        >
-          <template #prefix>
-            <Globe :size="11" class="text-ui-500" />
-          </template>
-        </a-input>
+          block
+        />
+
+        <!-- DeepSeek 配置 -->
+        <template v-if="provider === 'deepseek'">
+          <div class="flex items-center gap-1.5">
+            <a-select
+              v-model:value="apiKeyEnv"
+              :options="credentialOptions"
+              size="small"
+              show-search
+              class="min-w-0 flex-1"
+              placeholder="选择密钥（DEEPSEEK_API_KEY）"
+            />
+            <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="期望参考来源数（1~30）">
+              <span>来源</span>
+              <a-input-number
+                v-model:value="defaultCount"
+                :min="1"
+                :max="30"
+                size="small"
+                :style="{ width: '50px' }"
+                class="mono"
+              />
+            </div>
+          </div>
+
+          <a-input
+            v-model:value="baseUrl"
+            size="small"
+            placeholder="https://api.deepseek.com"
+          >
+            <template #prefix>
+              <Globe :size="11" class="text-ui-500" />
+            </template>
+          </a-input>
+        </template>
+
+        <!-- Agent Reach 配置 -->
+        <template v-else>
+          <div class="flex items-center gap-1.5">
+            <a-select
+              v-model:value="channel"
+              :options="channelOptions"
+              size="small"
+              show-search
+              class="min-w-0 flex-1"
+              placeholder="默认搜索渠道"
+            />
+            <div class="flex shrink-0 items-center gap-1 text-[10px] text-ui-400" title="期望参考来源数（1~30）">
+              <span>条数</span>
+              <a-input-number
+                v-model:value="defaultCount"
+                :min="1"
+                :max="30"
+                size="small"
+                :style="{ width: '50px' }"
+                class="mono"
+              />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1">
+            <a-input
+              v-model:value="cliPath"
+              size="small"
+              placeholder="自动检测 agent-reach"
+              class="min-w-0 flex-1"
+            >
+              <template #prefix>
+                <Terminal :size="11" class="text-ui-500" />
+              </template>
+            </a-input>
+            <a-button
+              size="small"
+              :loading="checkingStatus"
+              title="检测 agent-reach 状态"
+              class="flex shrink-0 items-center justify-center"
+              @click="checkAgentReachStatus"
+            >
+              <template #icon>
+                <RefreshCw :size="11" />
+              </template>
+            </a-button>
+          </div>
+
+          <!-- CLI 状态提示 -->
+          <div
+            v-if="reachStatus"
+            class="truncate rounded-md px-2 py-1 text-[10px]"
+            :class="
+              reachStatus.compatible
+                ? 'bg-emerald-500/10 text-emerald-300'
+                : 'bg-amber-500/10 text-amber-300'
+            "
+            :title="reachStatus.exePath ? `${reachStatus.message}\n${reachStatus.exePath}` : reachStatus.message"
+          >
+            {{ reachStatus.message }}
+          </div>
+        </template>
 
         <!-- 搜索词/网址 + 快捷测试 -->
         <div class="flex items-center gap-1">
           <a-input
             v-model:value="query"
             size="small"
-            placeholder="输入问题、关键词或 https:// 网址测试…"
+            placeholder="输入关键词或 https:// 网址测试…"
             @press-enter="handleQuickTest"
           />
           <a-button

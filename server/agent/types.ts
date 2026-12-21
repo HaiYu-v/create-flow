@@ -417,8 +417,11 @@ export interface AgentToolRecord {
   clipMaxHeight?: number
   clipWithAudio?: boolean
   webSearchConfig?: {
+    provider?: 'deepseek' | 'agent-reach'
     baseUrl?: string
     apiKeyEnv?: string
+    channel?: string
+    cliPath?: string
     defaultCount?: number
   }
   projectReadConfig?: {
@@ -676,8 +679,11 @@ export interface AgentToolHost {
     nodeId: string
     name: string
     usageNote?: string
+    provider: 'deepseek' | 'agent-reach'
     baseUrl: string
     apiKeyEnv: string
+    channel: string
+    cliPath: string
     defaultCount: number
     note: string
   }>

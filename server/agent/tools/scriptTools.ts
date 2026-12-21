@@ -425,28 +425,43 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
   }
 
-  // 2.4b Web Search & Fetch tools (Free built-in / DeepSeek Search & Fetch API)
+  // 2.4b Web Search & Fetch tools (DeepSeek built-in / Agent Reach CLI)
   if (host.webSearchTools.length > 0) {
     const resolveWs = (toolName?: string) =>
       (toolName ? host.webSearchTools.find((w) => w.name === toolName) : undefined) ??
       host.webSearchTools[0]
+    const hasAgentReach = host.webSearchTools.some((w) => w.provider === 'agent-reach')
 
     tools.web_search = tool({
-      description:
-        '通过 DeepSeek 模型服务端内置联网搜索实时网页信息（免独立搜索费），返回整理后的回答与引用来源列表。',
+      description: hasAgentReach
+        ? '联网搜索实时信息（支持 DeepSeek 内置联网或本地 Agent Reach 多平台搜索），返回整理结果与引用来源列表。'
+        : '通过 DeepSeek 模型服务端内置联网搜索实时网页信息（免独立搜索费），返回整理后的回答与引用来源列表。',
       inputSchema: z.object({
         query: z.string().min(1).max(200).describe('搜索关键词或问题'),
         count: z.number().int().min(1).max(30).optional().describe('期望参考来源数量（1~30）'),
+        channel: z
+          .string()
+          .max(32)
+          .optional()
+          .describe('可选（仅 Agent Reach 生效）：搜索渠道，如 web / bilibili / github / youtube / v2ex / xiaohongshu / reddit / twitter / xueqiu'),
         ori_question: z.string().max(200).optional().describe('可选：用户原始提问背景'),
         toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
       }),
-      execute: async ({ query, count, ori_question, toolName }) => {
+      execute: async ({ query, count, channel, ori_question, toolName }) => {
         const cfg = resolveWs(toolName)
-        host.pushLog(`[联网搜索] 搜索「${query}」…`)
+        const activeChannel = channel?.trim() || cfg.channel
+        host.pushLog(
+          cfg.provider === 'agent-reach'
+            ? `[联网搜索 · ${activeChannel}] 搜索「${query}」…`
+            : `[联网搜索] 搜索「${query}」…`,
+        )
         try {
           const res = await runWebSearch({
+            provider: cfg.provider,
             query,
             count: count ?? cfg.defaultCount,
+            channel: activeChannel,
+            cliPath: cfg.cliPath,
             oriQuestion: ori_question,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
@@ -462,7 +477,9 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
     })
 
     tools.web_fetch = tool({
-      description: '通过 DeepSeek 模型服务端内置联网读取指定 URL 的网页正文并整理为 Markdown（免独立抓取费）。',
+      description: hasAgentReach
+        ? '读取指定 URL 的网页或平台内容（DeepSeek 内置读取或 Agent Reach 自动按链接选渠道）。'
+        : '通过 DeepSeek 模型服务端内置联网读取指定 URL 的网页正文并整理为 Markdown（免独立抓取费）。',
       inputSchema: z.object({
         url: z.string().url().describe('目标网页完整 URL（http:// 或 https://）'),
         toolName: z.string().optional().describe('联网搜索节点名；仅连接 1 个时可省略'),
@@ -472,7 +489,9 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
         host.pushLog(`[网页抓取] 读取 ${url.slice(0, 60)}…`)
         try {
           const res = await runWebFetch({
+            provider: cfg.provider,
             url,
+            cliPath: cfg.cliPath,
             baseUrl: cfg.baseUrl,
             apiKeyEnv: cfg.apiKeyEnv,
           })
