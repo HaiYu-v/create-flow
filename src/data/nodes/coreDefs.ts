@@ -63,11 +63,11 @@ export const CORE_NODE_DEFS = {
   },
   'pdf-input': {
     kind: 'pdf-input',
-    title: 'PDF 输入',
-    typeName: 'PdfInput',
+    title: '文件输入',
+    typeName: 'FileInput',
     category: 'input',
     icon: FileText,
-    description: '选择或拖入 PDF 文件，自动解析并输出文本内容。',
+    description: '选择或拖入 PDF / MD / TXT 文件，自动解析并输出文本内容。',
     width: 280,
     inputs: [],
     outputs: [
@@ -84,7 +84,7 @@ export const CORE_NODE_DEFS = {
         kind: 'textarea',
         default: '',
         rows: 6,
-        placeholder: '拖入或选择 PDF 后自动解析文本',
+        placeholder: '拖入或选择 PDF / MD / TXT 后自动输出文本',
       },
     ],
   },

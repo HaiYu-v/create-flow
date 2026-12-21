@@ -99,26 +99,42 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  // --- PDF Upload & Text Extraction ---
-  if (req.method === 'POST' && pathname === '/api/media/parse-pdf') {
+  // --- File Upload & Text Extraction (PDF / MD / TXT) ---
+  if (req.method === 'POST' && (pathname === '/api/media/parse-file' || pathname === '/api/media/parse-pdf')) {
     try {
       const fullContentType = String(req.headers['content-type'] ?? 'application/octet-stream')
       const rawMime = fullContentType.split(';')[0].trim().toLowerCase()
+
+      const parseByKind = async (
+        buf: Buffer,
+        fileName: string,
+        existingPath?: string,
+      ): Promise<{ pages: number; text: string; method: 'text' | 'ocr' | 'plain' }> => {
+        const ext = extname(fileName).toLowerCase()
+        const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-'
+        if (isPdfMagic || ext === '.pdf') {
+          const parsed = await extractPdfTextFromBuffer(buf, existingPath)
+          return { pages: parsed.pages, text: parsed.text, method: parsed.method }
+        }
+        const text = buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+        return { pages: 0, text, method: 'plain' }
+      }
 
       if (rawMime === 'application/json') {
         const body = (await readJsonBody(req)) as { filePath?: unknown } | undefined
         const rawPath = typeof body?.filePath === 'string' ? body.filePath : ''
         const resolvedPath = resolveLocalFilePath(rawPath)
         if (!resolvedPath) {
-          sendJson(res, 404, { error: 'PDF 文件不存在' })
+          sendJson(res, 404, { error: '文件不存在' })
           return true
         }
         const buf = await readFile(resolvedPath)
         const info = await stat(resolvedPath)
-        const parsed = await extractPdfTextFromBuffer(buf, resolvedPath)
+        const name = basename(resolvedPath)
+        const parsed = await parseByKind(buf, name, resolvedPath)
         sendJson(res, 200, {
           ok: true,
-          filename: basename(resolvedPath),
+          filename: name,
           filePath: resolvedPath,
           size: info.size,
           pages: parsed.pages,
@@ -133,15 +149,15 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
       const rawName =
         url.searchParams.get('name') ??
         (Array.isArray(rawNameHeader) ? rawNameHeader[0] : (rawNameHeader ?? ''))
-      let fileName = 'document.pdf'
+      let fileName = 'document'
       try {
-        fileName = basename(decodeURIComponent(rawName || 'document.pdf')) || 'document.pdf'
+        fileName = basename(decodeURIComponent(rawName || 'document')) || 'document'
       } catch {
-        fileName = basename(rawName || 'document.pdf') || 'document.pdf'
+        fileName = basename(rawName || 'document') || 'document'
       }
 
-      const MAX_PDF_BYTES = 100 * 1024 * 1024
-      let buffer: Buffer = await readRawBody(req, MAX_PDF_BYTES)
+      const MAX_FILE_BYTES = 100 * 1024 * 1024
+      let buffer: Buffer = await readRawBody(req, MAX_FILE_BYTES)
       if (buffer.byteLength === 0) {
         sendJson(res, 400, { error: '上传文件为空' })
         return true
@@ -180,24 +196,32 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         }
       }
 
+      const ext = extname(fileName).toLowerCase()
       const isPdfMagic = buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-'
-      const isPdfExt = extname(fileName).toLowerCase() === '.pdf'
-      if (!isPdfMagic && !isPdfExt) {
-        sendJson(res, 400, { error: '文件不是有效的 PDF' })
+      const isPdf = isPdfMagic || ext === '.pdf'
+      const isTextDoc =
+        ext === '.md' ||
+        ext === '.markdown' ||
+        ext === '.txt' ||
+        rawMime === 'text/markdown' ||
+        rawMime === 'text/plain'
+      if (!isPdf && !isTextDoc) {
+        sendJson(res, 400, { error: '仅支持 PDF / MD / TXT 文件' })
         return true
       }
 
-      // 统一保存到用户配置的素材目录下 pdf 子目录
-      const pdfDir = join(resolveMediaDir(), 'pdf')
-      await mkdir(pdfDir, { recursive: true })
+      // 统一保存到用户配置的素材目录下
+      const targetDir = join(resolveMediaDir(), isPdf ? 'pdf' : 'files')
+      await mkdir(targetDir, { recursive: true })
+      const safeExt = ext || (isPdf ? '.pdf' : '.txt')
       const safeStem = basename(fileName, extname(fileName))
         .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
         .trim() || 'document'
-      const savedName = `${safeStem}-${Date.now().toString(36)}.pdf`
-      const savedPath = join(pdfDir, savedName)
+      const savedName = `${safeStem}-${Date.now().toString(36)}${safeExt}`
+      const savedPath = join(targetDir, savedName)
       await writeFile(savedPath, buffer)
 
-      const parsed = await extractPdfTextFromBuffer(buffer, savedPath)
+      const parsed = await parseByKind(buffer, fileName, savedPath)
 
       sendJson(res, 200, {
         ok: true,

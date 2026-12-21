@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { Copy, FileText, FileUp, RefreshCw, X } from '@lucide/vue'
 import { Spin as ASpin } from 'ant-design-vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import { parsePdfFile, parsePdfPath } from '@/services/mediaApi'
+import { parseInputFile, parseInputFilePath } from '@/services/mediaApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -46,22 +46,26 @@ function triggerPick() {
   fileInputRef.value?.click()
 }
 
-function isPdfFile(file: File): boolean {
-  return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+const SUPPORTED_EXT_RE = /\.(pdf|md|markdown|txt)$/i
+
+function isSupportedFile(file: File): boolean {
+  if (SUPPORTED_EXT_RE.test(file.name)) return true
+  const t = (file.type || '').toLowerCase()
+  return t === 'application/pdf' || t === 'text/markdown' || t === 'text/plain'
 }
 
 async function handleFile(file: File) {
-  if (!isPdfFile(file)) {
-    toast.push('warning', '请选择 PDF 文件')
+  if (!isSupportedFile(file)) {
+    toast.push('warning', '请选择 PDF / MD / TXT 文件')
     return
   }
   parsing.value = true
   parseError.value = ''
   try {
-    const res = await parsePdfFile(settings.normalizedUrl, file)
+    const res = await parseInputFile(settings.normalizedUrl, file)
     if (!res.ok) {
       parseError.value = res.error || '解析失败'
-      toast.push('error', 'PDF 解析失败', res.error)
+      toast.push('error', '文件解析失败', res.error)
       return
     }
     const extracted = res.text ?? ''
@@ -72,14 +76,16 @@ async function handleFile(file: File) {
     graph.updateWidget(props.id, 'text', extracted)
 
     if (!extracted.trim()) {
-      toast.push('warning', '未提取到文本', '可能是纯图片扫描版 PDF')
+      toast.push('warning', '未提取到文本', '文件内容为空或无法识别')
+    } else if ((res.pages ?? 0) > 0) {
+      toast.push('success', '文件解析完成', `共 ${res.pages} 页，${extracted.length} 字`)
     } else {
-      toast.push('success', 'PDF 解析完成', `共 ${res.pages ?? 0} 页，${extracted.length} 字`)
+      toast.push('success', '文件解析完成', `共 ${extracted.length} 字`)
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     parseError.value = msg
-    toast.push('error', 'PDF 解析失败', msg)
+    toast.push('error', '文件解析失败', msg)
   } finally {
     parsing.value = false
   }
@@ -90,7 +96,7 @@ async function reparse() {
   parsing.value = true
   parseError.value = ''
   try {
-    const res = await parsePdfPath(settings.normalizedUrl, filePath.value)
+    const res = await parseInputFilePath(settings.normalizedUrl, filePath.value)
     if (!res.ok) {
       parseError.value = res.error || '重新解析失败'
       toast.push('error', '重新解析失败', res.error)
@@ -101,9 +107,11 @@ async function reparse() {
     graph.updateWidget(props.id, 'size', res.size ?? fileSize.value)
     graph.updateWidget(props.id, 'text', extracted)
     if (!extracted.trim()) {
-      toast.push('warning', '未提取到文本', '可能是纯图片扫描版 PDF')
+      toast.push('warning', '未提取到文本', '文件内容为空或无法识别')
+    } else if ((res.pages ?? 0) > 0) {
+      toast.push('success', '已重新解析', `共 ${res.pages} 页，${extracted.length} 字`)
     } else {
-      toast.push('success', '已重新解析', `共 ${res.pages ?? 0} 页，${extracted.length} 字`)
+      toast.push('success', '已重新解析', `共 ${extracted.length} 字`)
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -164,11 +172,11 @@ function onDrop(e: DragEvent) {
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
     <template #widgets>
-      <!-- 隐藏的 PDF 文件选择器 -->
+      <!-- 隐藏的文件选择器 -->
       <input
         ref="fileInputRef"
         type="file"
-        accept=".pdf,application/pdf"
+        accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"
         class="hidden"
         @change="onFileChange"
       />
@@ -188,7 +196,7 @@ function onDrop(e: DragEvent) {
           class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-ui-950/75 backdrop-blur-[1px]"
         >
           <a-spin size="small" />
-          <span class="text-[10px] text-ui-300">正在解析 PDF…</span>
+          <span class="text-[10px] text-ui-300">正在解析文件…</span>
         </div>
 
         <!-- 拖拽覆盖提示 -->
@@ -197,10 +205,10 @@ function onDrop(e: DragEvent) {
           class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-lg bg-accent/15 text-accent-hi"
         >
           <FileUp :size="18" />
-          <span class="text-[10px] font-medium">松开解析 PDF</span>
+          <span class="text-[10px] font-medium">松开解析文件</span>
         </div>
 
-        <!-- 空状态：点击或拖入 PDF -->
+        <!-- 空状态：点击或拖入文件 -->
         <button
           v-if="!hasFile"
           type="button"
@@ -211,8 +219,8 @@ function onDrop(e: DragEvent) {
           <span class="flex size-8 items-center justify-center rounded-lg bg-accent/15 text-accent-hi">
             <FileUp :size="16" :stroke-width="1.8" />
           </span>
-          <span class="text-[10.5px] font-medium text-ui-200">点击选择或拖入 PDF</span>
-          <span class="text-[9px] text-ui-500">自动解析并输出文本</span>
+          <span class="text-[10.5px] font-medium text-ui-200">点击选择或拖入文件</span>
+          <span class="text-[9px] text-ui-500">支持 PDF / MD / TXT</span>
         </button>
 
         <!-- 已加载状态：文件信息 + 文本预览 -->
@@ -258,7 +266,7 @@ function onDrop(e: DragEvent) {
               <button
                 type="button"
                 class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
-                title="更换 PDF"
+                title="更换文件"
                 @mousedown.stop
                 @click.stop="triggerPick"
               >
@@ -290,7 +298,7 @@ function onDrop(e: DragEvent) {
             v-else
             class="flex min-h-[48px] flex-1 items-center justify-center rounded-lg bg-ui-950/40 px-2 text-center text-[9.5px] text-amber-400/90"
           >
-            {{ parseError || '未提取到文本（可能是扫描版 PDF）' }}
+            {{ parseError || '未提取到文本（文件内容为空或无法识别）' }}
           </div>
         </div>
       </div>

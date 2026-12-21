@@ -104,16 +104,17 @@ export interface PdfParseResult {
   pages?: number
   text?: string
   charCount?: number
+  method?: 'text' | 'ocr' | 'plain'
   error?: string
 }
 
-export async function parsePdfFile(baseUrl: string, file: File): Promise<PdfParseResult> {
+export async function parseInputFile(baseUrl: string, file: File): Promise<PdfParseResult> {
   const root = cleanBaseUrl(baseUrl)
-  const fileName = file.name || 'document.pdf'
-  const response = await fetch(`${root}/api/media/parse-pdf?name=${encodeURIComponent(fileName)}`, {
+  const fileName = file.name || 'document'
+  const response = await fetch(`${root}/api/media/parse-file?name=${encodeURIComponent(fileName)}`, {
     method: 'POST',
     headers: {
-      'Content-Type': file.type || 'application/pdf',
+      'Content-Type': file.type || 'application/octet-stream',
     },
     body: file,
   })
@@ -124,9 +125,9 @@ export async function parsePdfFile(baseUrl: string, file: File): Promise<PdfPars
   return data
 }
 
-export async function parsePdfPath(baseUrl: string, filePath: string): Promise<PdfParseResult> {
+export async function parseInputFilePath(baseUrl: string, filePath: string): Promise<PdfParseResult> {
   const root = cleanBaseUrl(baseUrl)
-  const response = await fetch(`${root}/api/media/parse-pdf`, {
+  const response = await fetch(`${root}/api/media/parse-file`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -139,6 +140,9 @@ export async function parsePdfPath(baseUrl: string, filePath: string): Promise<P
   }
   return data
 }
+
+export const parsePdfFile = parseInputFile
+export const parsePdfPath = parseInputFilePath
 
 /* ── 本地 CLI 检测与会话发现 ───────────────────────────── */
 

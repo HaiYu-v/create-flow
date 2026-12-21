@@ -89,10 +89,17 @@ async function execPdfInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   let text = String(step.params?.text ?? '')
   let pages = Number(step.params?.pages ?? 0)
   if (!text.trim() && filePath && existsSync(filePath)) {
-    const buf = await readFile(filePath)
-    const parsed = await extractPdfTextFromBuffer(buf, filePath)
-    text = parsed.text
-    pages = parsed.pages
+    const ext = extname(filePath).toLowerCase()
+    if (ext === '.pdf') {
+      const buf = await readFile(filePath)
+      const parsed = await extractPdfTextFromBuffer(buf, filePath)
+      text = parsed.text
+      pages = parsed.pages
+    } else {
+      const buf = await readFile(filePath)
+      text = buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      pages = 0
+    }
   }
   return {
     handled: true,
@@ -102,8 +109,8 @@ async function execPdfInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     },
     previewText: text || undefined,
     logMessage: text.trim()
-      ? `PDF 已输出（${pages > 0 ? `${pages} 页，` : ''}${text.length} 字）`
-      : 'PDF 未包含可提取文本',
+      ? `文件已输出（${pages > 0 ? `${pages} 页，` : ''}${text.length} 字）`
+      : '文件未包含可提取文本',
   }
 }
 

@@ -187,7 +187,7 @@ const summary = computed(() => {
     case 'image-input':
       return String(widgets.file ?? '') ? '已选择图片' : '未选择图片'
     case 'pdf-input':
-      return String(widgets.filename ?? '') ? `${widgets.filename}${Number(widgets.pages) > 0 ? ` · ${widgets.pages} 页` : ''}` : '未选择 PDF'
+      return String(widgets.filename ?? '') ? `${widgets.filename}${Number(widgets.pages) > 0 ? ` · ${widgets.pages} 页` : ''}` : '未选择文件'
     case 'text-to-image':
       return `${widgets.clarity ?? '1K'} · ${widgets.aspectRatio ?? '1:1'} · ×${widgets.count}`
     case 'text-to-text':
