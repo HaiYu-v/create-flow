@@ -454,17 +454,53 @@ function initGraph() {
       const isHovered = hoveredId === node.id
       const light = isLightTheme()
 
+      // 若有选中节点，检查当前节点是否与其直接相连，弱化无关节点突出焦点
+      const activeId = props.selectedId
+      const isNeighbor = Boolean(
+        activeId &&
+          !isSelected &&
+          props.dag.links.some(
+            (l) =>
+              (l.source === activeId && l.target === node.id) ||
+              (l.target === activeId && l.source === node.id),
+          ),
+      )
+      const isDimmed = Boolean(activeId && !isSelected && !isHovered && !isNeighbor)
+
+      ctx.save()
+      if (isDimmed) ctx.globalAlpha = 0.38
+
       const r = nodeDotRadius(raw.role)
       node.__hitR = r + 6
 
-      if (raw.role === 'root' || isSelected || isHovered) {
+      // 选中态：脉冲外光环 + 清晰高亮描边圈
+      if (isSelected) {
+        const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260)
         ctx.save()
         ctx.beginPath()
-        ctx.arc(x, y, r + (isSelected ? 4.5 : 3), 0, Math.PI * 2)
+        ctx.arc(x, y, r + 6 + pulse * 3.5, 0, Math.PI * 2)
+        ctx.fillStyle = roleMeta.bg
+        ctx.globalAlpha = 0.55 - pulse * 0.25
+        ctx.fill()
+        ctx.restore()
+
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2)
         ctx.fillStyle = roleMeta.bg
         ctx.fill()
-        if (isSelected) {
-          ctx.lineWidth = 1.5
+        ctx.lineWidth = 2
+        ctx.strokeStyle = roleMeta.color
+        ctx.stroke()
+        ctx.restore()
+      } else if (raw.role === 'root' || isHovered) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(x, y, r + (isHovered ? 4 : 3), 0, Math.PI * 2)
+        ctx.fillStyle = roleMeta.bg
+        ctx.fill()
+        if (isHovered) {
+          ctx.lineWidth = 1.2
           ctx.strokeStyle = roleMeta.color
           ctx.stroke()
         }
@@ -473,11 +509,16 @@ function initGraph() {
 
       ctx.save()
       ctx.shadowColor = roleMeta.color
-      ctx.shadowBlur = raw.role === 'root' ? 14 : isSelected ? 12 : 6
+      ctx.shadowBlur = isSelected ? 18 : raw.role === 'root' ? 14 : isHovered ? 12 : 6
       ctx.beginPath()
       ctx.arc(x, y, r, 0, Math.PI * 2)
       ctx.fillStyle = roleMeta.color
       ctx.fill()
+      if (isSelected) {
+        ctx.lineWidth = 1.6
+        ctx.strokeStyle = light ? '#0f172a' : '#ffffff'
+        ctx.stroke()
+      }
       ctx.restore()
 
       const pendingCount = raw.evidences.filter((e) => e.status === 'pending').length
@@ -490,32 +531,55 @@ function initGraph() {
 
       const isRoot = raw.role === 'root'
       const isBranch = raw.role === 'claim' || raw.role === 'conclusion'
-      const baseFont = isRoot ? 12.5 : isBranch ? 10.5 : 9.5
+      const baseFont = isRoot ? 12.5 : isSelected ? 11.2 : isBranch ? 10.5 : 9.5
       const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
-      const maxChars = isRoot ? 22 : isSelected || isHovered ? 24 : 13
+      const maxChars = isRoot ? 22 : isSelected || isHovered ? 26 : 13
       const label = truncateText(raw.title || '未命名论点', maxChars)
       ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
       const tw = ctx.measureText(label).width
-      const labelY = y + r + fontSize * 0.85 + 3
+      const padX = isSelected ? 6 : 3
+      const padY = isSelected ? 3 : 1.5
+      const labelY = y + r + fontSize * 0.85 + 4
 
-      node.__labelW = tw + 8
-      node.__labelH = fontSize + 6
+      node.__labelW = tw + padX * 2 + 2
+      node.__labelH = fontSize + padY * 2 + 2
 
-      ctx.fillStyle = light ? 'rgba(248, 250, 252, 0.78)' : 'rgba(11, 17, 32, 0.72)'
-      drawRoundedRect(ctx, x - tw / 2 - 3, labelY - fontSize / 2 - 1.5, tw + 6, fontSize + 3, 3)
+      // 选中节点标题加高亮胶囊背景与同色描边
+      drawRoundedRect(
+        ctx,
+        x - tw / 2 - padX,
+        labelY - fontSize / 2 - padY,
+        tw + padX * 2,
+        fontSize + padY * 2,
+        isSelected ? 5 : 3,
+      )
+      ctx.fillStyle = isSelected
+        ? light
+          ? 'rgba(255, 255, 255, 0.96)'
+          : 'rgba(15, 23, 42, 0.95)'
+        : light
+          ? 'rgba(248, 250, 252, 0.78)'
+          : 'rgba(11, 17, 32, 0.72)'
       ctx.fill()
+      if (isSelected) {
+        ctx.lineWidth = 1.25
+        ctx.strokeStyle = roleMeta.color
+        ctx.stroke()
+      }
 
       ctx.fillStyle = light
         ? isRoot || isSelected
           ? '#0f172a'
           : '#334155'
         : isRoot || isSelected
-          ? '#f8fafc'
+          ? '#ffffff'
           : '#cbd5e1'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(label, x, labelY)
+      ctx.restore()
     })
+    .autoPauseRedraw(false)
     .enableNodeDrag(false)
     .nodePointerAreaPaint((node, paintColor, ctx) => {
       const x = node.x ?? 0
