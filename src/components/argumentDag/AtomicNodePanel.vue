@@ -16,7 +16,6 @@ import {
   ARGUMENT_ROLE_META,
   type ArgumentDagData,
   type ArgumentEvidence,
-  type ArgumentNodeKind,
   type ArgumentNodeRole,
   type ArgumentRelationType,
   type AtomicArgumentNode,
@@ -60,7 +59,6 @@ const candidateTargets = computed(() => {
 })
 
 const roleTabs: Array<{ value: ArgumentNodeRole; label: string; color: string }> = [
-  { value: 'root', label: '核心', color: ARGUMENT_ROLE_META.root.color },
   { value: 'claim', label: '分论', color: ARGUMENT_ROLE_META.claim.color },
   { value: 'evidence', label: '事实', color: ARGUMENT_ROLE_META.evidence.color },
   { value: 'counter', label: '反驳', color: ARGUMENT_ROLE_META.counter.color },
@@ -96,15 +94,6 @@ watch(
 )
 
 const isFactNode = computed(() => node.value?.kind === 'fact')
-
-function switchNodeKind(nextKind: ArgumentNodeKind) {
-  if (!node.value || node.value.locked) return
-  if (nextKind === 'fact') {
-    patchNode({ kind: 'fact', role: 'evidence' })
-  } else {
-    patchNode({ kind: 'argument', role: node.value.role === 'evidence' ? 'claim' : node.value.role })
-  }
-}
 
 function patchNode(patch: Partial<AtomicArgumentNode>) {
   if (!node.value) return
@@ -181,69 +170,14 @@ function submitAddLink() {
 
     <!-- 已选中：原子节点详情与编辑 -->
     <template v-else>
-      <!-- 顶部操作栏 -->
-      <div class="flex shrink-0 flex-col gap-1.5 bg-ui-900/60 px-2.5 py-1.5">
-        <div class="flex items-center justify-between gap-1.5">
-          <a-segmented
-            :value="node.kind"
-            size="small"
-            class="shrink-0"
-            :disabled="node.locked"
-            :options="[
-              { label: '论点', value: 'argument' },
-              { label: '事实', value: 'fact' },
-            ]"
-            @update:value="(v: ArgumentNodeKind) => switchNodeKind(v)"
-          />
-
-          <div class="flex items-center gap-1">
-            <a-tooltip title="添加子论点">
-              <a-button
-                type="text"
-                size="small"
-                class="flex items-center justify-center gap-0.5 text-[10.5px]"
-                @click.stop="emit('add-child', node.id)"
-              >
-                <GitBranchPlus :size="12" />
-                <span>子节点</span>
-              </a-button>
-            </a-tooltip>
-
-            <a-tooltip :title="node.locked ? '解锁节点' : '锁定节点（防止 AI 修改）'">
-              <a-button
-                type="text"
-                size="small"
-                class="flex items-center justify-center"
-                :class="node.locked ? 'text-warn' : 'text-ui-400'"
-                @click.stop="patchNode({ locked: !node.locked })"
-              >
-                <Lock v-if="node.locked" :size="12" />
-                <Unlock v-else :size="12" />
-              </a-button>
-            </a-tooltip>
-
-            <a-tooltip title="删除论点">
-              <a-button
-                type="text"
-                danger
-                size="small"
-                class="flex items-center justify-center"
-                :disabled="node.locked"
-                @click.stop="emit('delete-node', node.id)"
-              >
-                <Trash2 :size="12" />
-              </a-button>
-            </a-tooltip>
-          </div>
-        </div>
-
-        <!-- 节点类型 Tab 选择栏 -->
-        <div class="grid grid-cols-5 gap-1 rounded-md bg-ui-950/65 p-0.5">
+      <!-- 顶部操作栏：左上角节点类型 Tab，右侧操作按钮 -->
+      <div class="flex shrink-0 items-center justify-between gap-1.5 bg-ui-900/60 px-2.5 py-1.5">
+        <div class="flex min-w-0 items-center gap-0.5 rounded-md bg-ui-950/65 p-0.5">
           <button
             v-for="tab in roleTabs"
             :key="tab.value"
             type="button"
-            class="flex items-center justify-center gap-1 rounded px-1 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50"
+            class="flex shrink-0 items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50"
             :class="
               node.role === tab.value
                 ? 'bg-[var(--overlay-hover)] font-medium text-ui-100 shadow-sm'
@@ -259,6 +193,46 @@ function submitAddLink() {
             />
             <span>{{ tab.label }}</span>
           </button>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-0.5">
+          <a-tooltip title="添加子论点">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center gap-0.5 text-[10.5px]"
+              @click.stop="emit('add-child', node.id)"
+            >
+              <GitBranchPlus :size="12" />
+              <span>子节点</span>
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip :title="node.locked ? '解锁节点' : '锁定节点（防止 AI 修改）'">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center"
+              :class="node.locked ? 'text-warn' : 'text-ui-400'"
+              @click.stop="patchNode({ locked: !node.locked })"
+            >
+              <Lock v-if="node.locked" :size="12" />
+              <Unlock v-else :size="12" />
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip title="删除论点">
+            <a-button
+              type="text"
+              danger
+              size="small"
+              class="flex items-center justify-center"
+              :disabled="node.locked"
+              @click.stop="emit('delete-node', node.id)"
+            >
+              <Trash2 :size="12" />
+            </a-button>
+          </a-tooltip>
         </div>
       </div>
 
