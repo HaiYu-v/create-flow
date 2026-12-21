@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { piTool as tool } from '../piRuntime'
+import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import type { AgentToolHost } from '../types'
 import type {
   ArgumentDagData,
   ArgumentDagLink,
@@ -17,10 +18,6 @@ import {
   wouldCreateCycle,
 } from '../../../src/utils/argumentDag'
 
-export interface ArgumentDagModeContext {
-  dag: ArgumentDagData
-}
-
 const KIND_ENUM = z.enum(['argument', 'fact'])
 const ROLE_ENUM = z.enum(['root', 'claim', 'evidence', 'counter', 'conclusion'])
 const RELATION_ENUM = z.enum(['parent', 'support', 'causal', 'progressive', 'contrast', 'rebut'])
@@ -34,42 +31,63 @@ const EVIDENCE_SCHEMA = z.object({
     .describe('verified=已核实数据，pending=待补充数据占位'),
 })
 
-export function registerArgumentDagTools(
-  tools: Record<string, ReturnType<typeof tool>>,
-  initialDag: ArgumentDagData,
-  emitSync: (dagJson: string) => void,
-  pushLog: (msg: string) => void,
-): { getWorkingDag: () => ArgumentDagData } {
-  let workingDag = parseArgumentDag(JSON.stringify(initialDag))
+/**
+ * 为已挂载「论点树」工具节点的任意智能体注册论点树读写工具。
+ * 支持同时连接多个论点树节点（通过可选参数 dagName 指定，默认第 1 个）。
+ */
+export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<string, Tool>) {
+  if (host.argumentDagTools.length === 0) return
 
-  const persist = () => {
-    emitSync(JSON.stringify(workingDag))
+  const resolveDagTarget = (dagName?: string) =>
+    (dagName ? host.argumentDagTools.find((t) => t.name === dagName) : undefined) ??
+    host.argumentDagTools[0]
+
+  const readWorkingDag = (target: AgentToolHost['argumentDagTools'][number]): ArgumentDagData =>
+    parseArgumentDag(target.dagJson)
+
+  const saveWorkingDag = (
+    target: AgentToolHost['argumentDagTools'][number],
+    next: ArgumentDagData,
+  ) => {
+    const serialized = JSON.stringify(next)
+    target.dagJson = serialized
+    host.emitWidgetSync?.(target.nodeId, 'dagJson', serialized)
   }
 
   tools.get_argument_dag = tool({
     description:
-      '读取当前「论点树」完整状态：主题、所有原子论点节点（含阐述与数据支撑）、父子与跨分支语义连线、叙事顺序以及当前文章字数。',
-    inputSchema: z.object({}),
-    execute: async () => ({
-      ok: true,
-      stats: getArgumentDagStats(workingDag),
-      dag: {
-        ...workingDag,
-        article: workingDag.article
-          ? `[已生成文章，共 ${workingDag.article.length} 字；如需查看全文请直接读取或覆盖]`
-          : '',
-      },
+      '读取已连入「论点树」节点的完整状态：主题、所有原子节点（分论/事实/反驳/结论、Markdown 论述、数据支撑、锁定与叶点状态）、父子与跨分支语义连线、叙事顺序以及当前文章字数。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
     }),
+    execute: async ({ dagName }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      const dag = readWorkingDag(target)
+      return {
+        ok: true,
+        dagName: target.name,
+        locked: target.locked,
+        stats: getArgumentDagStats(dag),
+        dag: {
+          ...dag,
+          article: dag.article
+            ? `[已生成文章，共 ${dag.article.length} 字]`
+            : '',
+        },
+      }
+    },
   })
 
   tools.upsert_argument_node = tool({
     description:
-      '新增或更新一个原子论点节点（论点主张、阐述、数据支撑、叙事角色与过渡提示）。可同时传入 parentId 与 relation 直接连到父节点下；已锁定的节点不可修改。',
+      '新增或更新一个原子节点（标题、类型、Markdown 论述、数据支撑、叙事角色与过渡提示）。节点分为论点（claim/counter/conclusion，无需数据）与事实（evidence，需数据支持）；已锁定节点不可修改；已设为叶点的节点不可再往下细分添加 parent 子节点。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       id: z.string().optional().describe('节点 ID；不传则新建原子节点'),
-      kind: KIND_ENUM.optional().describe('节点类型：argument=论点（无需数据支持），fact=事实（需要数据/信源支持）。不传时 role=evidence 自动归为 fact，其余为 argument'),
+      kind: KIND_ENUM.optional().describe('argument=论点（无需数据支持），fact=事实（需要数据支持）。不传时 role=evidence 自动归为 fact'),
       title: z.string().describe('一句话核心主张或客观事实'),
-      role: ROLE_ENUM.default('claim').describe('节点角色'),
+      role: ROLE_ENUM.default('claim').describe('节点角色：root/claim/evidence/counter/conclusion'),
       elaboration: z.string().default('').describe('论点阐述或事实说明（Markdown 格式）'),
       evidences: z
         .array(EVIDENCE_SCHEMA)
@@ -83,6 +101,11 @@ export function registerArgumentDagTools(
       linkLabel: z.string().optional().describe('可选：与 parentId 连线的自定义说明'),
     }),
     execute: async (args) => {
+      const target = resolveDagTarget(args.dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+
+      const workingDag = readWorkingDag(target)
       const existingIdx = args.id
         ? workingDag.nodes.findIndex((n) => n.id === args.id)
         : -1
@@ -92,7 +115,21 @@ export function registerArgumentDagTools(
           error: `节点「${workingDag.nodes[existingIdx].title}」已锁定，不可修改`,
         }
       }
-      const nodeId = existingIdx !== -1 ? workingDag.nodes[existingIdx].id : args.id?.trim() || genArgumentId('arg')
+
+      if (args.parentId?.trim()) {
+        const parentId = args.parentId.trim()
+        const parentNode = workingDag.nodes.find((n) => n.id === parentId)
+        const rel: ArgumentRelationType = (args.relation ?? 'parent') as ArgumentRelationType
+        if (parentNode && rel === 'parent' && parentNode.isLeaf) {
+          return {
+            ok: false,
+            error: `节点「${parentNode.title}」已设为叶点，不能再往下细分添加子节点`,
+          }
+        }
+      }
+
+      const nodeId =
+        existingIdx !== -1 ? workingDag.nodes[existingIdx].id : args.id?.trim() || genArgumentId('arg')
       const prev = existingIdx !== -1 ? workingDag.nodes[existingIdx] : undefined
       const evidences: ArgumentEvidence[] = args.evidences
         ? args.evidences.map((e, idx) => ({
@@ -145,12 +182,6 @@ export function registerArgumentDagTools(
         const parentId = args.parentId.trim()
         const parentNode = workingDag.nodes.find((n) => n.id === parentId)
         const rel: ArgumentRelationType = (args.relation ?? 'parent') as ArgumentRelationType
-        if (parentNode && rel === 'parent' && parentNode.isLeaf) {
-          return {
-            ok: false,
-            error: `节点「${parentNode.title}」已设为叶点，不能再往下细分添加子节点`,
-          }
-        }
         if (parentNode && parentId !== nodeId && !wouldCreateCycle(workingDag.links, parentId, nodeId)) {
           const exists = workingDag.links.some(
             (l) => l.source === parentId && l.target === nodeId && l.relation === rel,
@@ -168,10 +199,11 @@ export function registerArgumentDagTools(
         }
       }
 
-      persist()
-      pushLog(`[论点树] ${existingIdx !== -1 ? '更新' : '新增'}原子论点「${nextNode.title}」`)
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] ${existingIdx !== -1 ? '更新' : '新增'}节点「${nextNode.title}」`)
       return {
         ok: true,
+        dagName: target.name,
         node: nextNode,
         ...(linkAdded ? { linkAdded } : {}),
         stats: getArgumentDagStats(workingDag),
@@ -180,39 +212,47 @@ export function registerArgumentDagTools(
   })
 
   tools.delete_argument_node = tool({
-    description: '删除指定原子论点节点及其关联连线（已锁定节点不可删除）。',
+    description: '删除指定原子节点及其关联连线（已锁定节点不可删除）。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       nodeId: z.string().describe('要删除的原子节点 ID'),
     }),
-    execute: async ({ nodeId }) => {
-      const target = workingDag.nodes.find((n) => n.id === nodeId)
-      if (!target) return { ok: false, error: `未找到节点 ${nodeId}` }
-      if (target.locked) return { ok: false, error: `节点「${target.title}」已锁定，不可删除` }
+    execute: async ({ dagName, nodeId }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
+      const node = workingDag.nodes.find((n) => n.id === nodeId)
+      if (!node) return { ok: false, error: `未找到节点 ${nodeId}` }
+      if (node.locked) return { ok: false, error: `节点「${node.title}」已锁定，不可删除` }
       workingDag.nodes = workingDag.nodes.filter((n) => n.id !== nodeId)
       workingDag.links = workingDag.links.filter((l) => l.source !== nodeId && l.target !== nodeId)
       workingDag.narrativeOrder = workingDag.narrativeOrder.filter((id) => id !== nodeId)
-      persist()
-      pushLog(`[论点树] 删除原子论点「${target.title}」`)
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 删除节点「${node.title}」`)
       return { ok: true, deletedId: nodeId, stats: getArgumentDagStats(workingDag) }
     },
   })
 
   tools.upsert_argument_link = tool({
     description:
-      '在两个原子论点之间新增或更新一条有向语义连线（parent/support/causal/progressive/contrast/rebut），自动检测 DAG 环路。',
+      '在两个原子节点之间新增或更新一条有向语义连线（parent/support/causal/progressive/contrast/rebut），自动检测环路并阻止在叶点下添加 parent 子节点。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       source: z.string().describe('起点原子节点 ID'),
       target: z.string().describe('终点原子节点 ID'),
       relation: RELATION_ENUM.describe('语义关系类型'),
       label: z.string().optional().describe('可选自定义关系说明'),
     }),
-    execute: async ({ source, target, relation, label }) => {
+    execute: async ({ dagName, source, target: targetNodeId, relation, label }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
       const sourceNode = workingDag.nodes.find((n) => n.id === source)
-      if (!sourceNode) {
-        return { ok: false, error: `未找到起点节点 ${source}` }
-      }
-      if (!workingDag.nodes.some((n) => n.id === target)) {
-        return { ok: false, error: `未找到终点节点 ${target}` }
+      if (!sourceNode) return { ok: false, error: `未找到起点节点 ${source}` }
+      if (!workingDag.nodes.some((n) => n.id === targetNodeId)) {
+        return { ok: false, error: `未找到终点节点 ${targetNodeId}` }
       }
       if (relation === 'parent' && sourceNode.isLeaf) {
         return {
@@ -220,27 +260,27 @@ export function registerArgumentDagTools(
           error: `节点「${sourceNode.title}」已设为叶点，不能再往下细分添加子节点`,
         }
       }
-      if (wouldCreateCycle(workingDag.links, source, target)) {
+      if (wouldCreateCycle(workingDag.links, source, targetNodeId)) {
         return { ok: false, error: '该连线会形成环路，DAG 不允许出现闭环' }
       }
       const existing = workingDag.links.find(
-        (l) => l.source === source && l.target === target && l.relation === relation,
+        (l) => l.source === source && l.target === targetNodeId && l.relation === relation,
       )
       if (existing) {
         if (label !== undefined) existing.label = label.trim() || undefined
-        persist()
+        saveWorkingDag(target, workingDag)
         return { ok: true, link: existing, updated: true }
       }
       const link: ArgumentDagLink = {
         id: genArgumentId('lnk'),
         source,
-        target,
+        target: targetNodeId,
         relation: relation as ArgumentRelationType,
         ...(label?.trim() ? { label: label.trim() } : {}),
       }
       workingDag.links.push(link)
-      persist()
-      pushLog(`[论点树] 新增连线 ${source} —(${label || relation})→ ${target}`)
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 新增连线 ${source} —(${label || relation})→ ${targetNodeId}`)
       return { ok: true, link }
     },
   })
@@ -248,23 +288,29 @@ export function registerArgumentDagTools(
   tools.delete_argument_link = tool({
     description: '删除指定 ID 的关系连线。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       linkId: z.string().describe('连线 ID'),
     }),
-    execute: async ({ linkId }) => {
+    execute: async ({ dagName, linkId }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
       const before = workingDag.links.length
       workingDag.links = workingDag.links.filter((l) => l.id !== linkId)
       if (workingDag.links.length === before) {
         return { ok: false, error: `未找到连线 ${linkId}` }
       }
-      persist()
+      saveWorkingDag(target, workingDag)
       return { ok: true, deletedId: linkId }
     },
   })
 
   tools.replace_argument_dag = tool({
     description:
-      '一次性批量写入整棵论点 DAG 树（适合首次讨论主题后快速构建完整骨架）。已锁定的现有节点会被自动保留。',
+      '一次性批量写入整棵论点 DAG 树。已锁定的现有节点会被自动保留，叶点下不会生成新的 parent 子节点。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       topic: z.string().optional().describe('文章主题或核心立场'),
       nodes: z
         .array(
@@ -273,14 +319,14 @@ export function registerArgumentDagTools(
             kind: KIND_ENUM.optional().describe('argument=论点（无需数据支持），fact=事实（需要数据支持）'),
             title: z.string().describe('一句话原子论点或客观事实'),
             role: ROLE_ENUM.default('claim'),
-            elaboration: z.string().default(''),
+            elaboration: z.string().default('').describe('Markdown 格式的论述'),
             evidences: z.array(EVIDENCE_SCHEMA).default([]),
             isLeaf: z.boolean().optional(),
             narrativeRole: z.string().optional(),
             transitionHint: z.string().optional(),
           }),
         )
-        .describe('原子论点节点列表'),
+        .describe('原子节点列表'),
       links: z
         .array(
           z.object({
@@ -295,6 +341,10 @@ export function registerArgumentDagTools(
       narrativeOrder: z.array(z.string()).optional().describe('可选：叙事层线性顺序节点 ID 列表'),
     }),
     execute: async (args) => {
+      const target = resolveDagTarget(args.dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
       const lockedNodes = workingDag.nodes.filter((n) => n.locked)
       const lockedIds = new Set(lockedNodes.map((n) => n.id))
       const incomingNodes: AtomicArgumentNode[] = args.nodes
@@ -303,21 +353,21 @@ export function registerArgumentDagTools(
           const role = n.role as ArgumentNodeRole
           const kind: ArgumentNodeKind = n.kind ?? (role === 'evidence' ? 'fact' : 'argument')
           return {
-          id: n.id.trim(),
-          kind,
-          title: n.title.trim(),
-          role,
-          elaboration: n.elaboration ?? '',
-          evidences: (n.evidences ?? []).map((e, i) => ({
-            id: e.id?.trim() || genArgumentId(`ev${i}`),
-            content: e.content.trim(),
-            ...(e.source?.trim() ? { source: e.source.trim() } : {}),
-            status: e.status === 'pending' ? 'pending' : 'verified',
-          })),
-          locked: false,
-          isLeaf: n.isLeaf === true,
-          ...(n.narrativeRole?.trim() ? { narrativeRole: n.narrativeRole.trim() } : {}),
-          ...(n.transitionHint?.trim() ? { transitionHint: n.transitionHint.trim() } : {}),
+            id: n.id.trim(),
+            kind,
+            title: n.title.trim(),
+            role,
+            elaboration: n.elaboration ?? '',
+            evidences: (n.evidences ?? []).map((e, i) => ({
+              id: e.id?.trim() || genArgumentId(`ev${i}`),
+              content: e.content.trim(),
+              ...(e.source?.trim() ? { source: e.source.trim() } : {}),
+              status: e.status === 'pending' ? 'pending' : 'verified',
+            })),
+            locked: false,
+            isLeaf: n.isLeaf === true,
+            ...(n.narrativeRole?.trim() ? { narrativeRole: n.narrativeRole.trim() } : {}),
+            ...(n.transitionHint?.trim() ? { transitionHint: n.transitionHint.trim() } : {}),
           }
         })
 
@@ -345,23 +395,22 @@ export function registerArgumentDagTools(
         narrativeOrder: [],
         article: workingDag.article,
       }
-      const rawOrder =
+      nextDag.narrativeOrder =
         args.narrativeOrder && args.narrativeOrder.length > 0
           ? args.narrativeOrder.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
           : topoSortArgumentDag(nextDag)
-      nextDag.narrativeOrder = rawOrder
-      workingDag = nextDag
-      persist()
-      const stats = getArgumentDagStats(workingDag)
-      pushLog(`[论点树] 已写入完整图谱（${stats.nodeCount} 论点 / ${stats.linkCount} 连线）`)
+      saveWorkingDag(target, nextDag)
+      const stats = getArgumentDagStats(nextDag)
+      host.pushLog(`[论点树] 已写入完整图谱（${stats.nodeCount} 节点 / ${stats.linkCount} 连线）`)
       return { ok: true, stats }
     },
   })
 
   tools.set_narrative_order = tool({
     description:
-      '编排「叙事层」线性阅读顺序：将 DAG 节点按最适合读者阅读的节奏拉平排序（如把震撼数据前置当钩子、把反驳放中段制造冲突），可同时更新节点的叙事角色和过渡提示。',
+      '编排「叙事层」线性阅读顺序：将 DAG 节点按最适合读者阅读的节奏拉平排序，可同时更新节点的叙事角色和过渡提示。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       order: z.array(z.string()).describe('按阅读先后排列的原子节点 ID 列表'),
       annotations: z
         .array(
@@ -374,7 +423,11 @@ export function registerArgumentDagTools(
         .optional()
         .describe('可选：为节点补充叙事角色与过渡提示'),
     }),
-    execute: async ({ order, annotations }) => {
+    execute: async ({ dagName, order, annotations }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
       const validIds = new Set(workingDag.nodes.map((n) => n.id))
       const cleanOrder = order.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
       workingDag.narrativeOrder = cleanOrder
@@ -388,43 +441,28 @@ export function registerArgumentDagTools(
           if (ann.transitionHint !== undefined) n.transitionHint = ann.transitionHint.trim() || undefined
         }
       }
-      persist()
-      pushLog(`[论点树] 已更新叙事顺序（共 ${cleanOrder.length} 节）`)
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 已更新叙事顺序（共 ${cleanOrder.length} 节）`)
       return { ok: true, narrativeOrder: cleanOrder }
     },
   })
 
   tools.set_argument_article = tool({
     description:
-      '将「表达层」最终生成的 Markdown 文章写入组件。必须严格遵循信源隔离原则：只使用原子节点已核实的数据，缺数据的位置保留 [待补充数据] 占位。',
+      '将「表达层」最终生成的 Markdown 文章写入论点树节点。严格遵循信源隔离原则：只使用事实节点已核实的数据，缺数据的位置保留 [待补充数据] 占位。',
     inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       article: z.string().describe('完整的 Markdown 文章正文'),
     }),
-    execute: async ({ article }) => {
+    execute: async ({ dagName, article }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
       workingDag.article = article.trim()
-      persist()
-      pushLog(`[论点树] 已写入成文（${workingDag.article.length} 字）`)
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 已写入成文（${workingDag.article.length} 字）`)
       return { ok: true, length: workingDag.article.length }
     },
   })
-
-  return {
-    getWorkingDag: () => workingDag,
-  }
-}
-
-export function buildArgumentDagSystemPromptBlock(dag: ArgumentDagData): string {
-  const stats = getArgumentDagStats(dag)
-  const lines = [
-    '你当前是「论点树（DAG）」写作智能体：将文章创作拆解为「逻辑层（原子论点 DAG）→ 叙事层（线性大纲）→ 表达层（严格信源成文）」三层工程流水线。',
-    `当前状态：主题「${dag.topic || '未设定'}」，共 ${stats.nodeCount} 个节点（${stats.argumentCount} 论点 / ${stats.factCount} 事实）、${stats.linkCount} 条语义连线、${stats.verifiedEvidence} 条已核实数据、${stats.pendingEvidence} 条待补充数据、叙事编排 ${stats.narrativeCount} 节、成文 ${stats.articleChars} 字。`,
-    '### 核心铁律（严格遵守）',
-    '1. **区分「论点」与「事实」**：节点分为 `kind: "argument"`（论点：观点、判断、逻辑推演、机制分析，**不需要**数据支持）与 `kind: "fact"`（事实：具体统计数字、案例、财报、论文结论，**只有事实点才需要**填写 `evidences`）。不要强行给纯逻辑/观点论点塞数据支撑。',
-    '2. **严格信源隔离（防幻觉）**：严禁凭记忆编造任何数字、年份、财报或案例。事实点只允许引用用户提供的材料、上游连入的资料或已挂载工具查到的真实数据；若某个**事实点**缺少数据支撑，在 `evidences` 中显式写入 `status: "pending"`，并在成文时使用 `[待补充数据]` 占位。',
-    '3. **原子化拆解（保深度）**：每个节点必须是一个不可再分的原子论点或单一事实（拒绝“分析现状、提出建议”式空话），写清核心主张 `title` 与 Markdown 格式的阐述 `elaboration`。',
-    '3. **语义化 DAG 连线**：父子拆解用 `parent`，跨分支逻辑必须标注明确语义：`support`（支撑）、`causal`（因果）、`progressive`（递进）、`contrast`（对比/转折）、`rebut`（反驳），不可形成环路。',
-    '4. **先叙事编排再成文（去 PPT 味）**：不要直接按树机械拼接段落；先调用 `set_narrative_order` 按读者阅读节奏拉平排序（例如把震撼数据前置做开头钩子、把反驳放中段制造冲突）并写好 `transitionHint`，最后严格按叙事顺序与原子节点素材调用 `set_argument_article` 成文。',
-    '5. **实时同步与状态约束**：讨论中每确定论点、修改阐述、补充数据、调整叙事顺序或生成文章时，立即调用对应工具同步到画布图谱。已锁定（`locked: true`）的节点不可修改或删除；已设为叶点（`isLeaf: true`）的节点不可再往下细分添加 `parent` 子节点。',
-  ]
-  return `<argument_dag>\n${lines.join('\n')}\n</argument_dag>`
 }

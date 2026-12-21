@@ -30,12 +30,6 @@ import {
 } from '../../src/utils/directorTimeline'
 import { registerDirectorTimelineTools } from './tools/directorTimelineTools'
 import {
-  buildArgumentDagSystemPromptBlock,
-  registerArgumentDagTools,
-  type ArgumentDagModeContext,
-} from './tools/argumentDagTools'
-import { createEmptyArgumentDag, parseArgumentDag } from '../../src/utils/argumentDag'
-import {
   extractStrictJson,
   type AiSdkModel,
   type ReactAgentContext,
@@ -212,8 +206,6 @@ export interface ChatAgentOptions {
       builtinMemory: string
     }>
   }
-  /** 「论点树」模式上下文：当前原子论点 DAG、叙事顺序与成文 */
-  argumentDagMode?: ArgumentDagModeContext
   goalMode?: {
     goalText: string
     runningNodes?: Array<{
@@ -1861,19 +1853,6 @@ export default makeScene2D(function* (view) {
     }
     }
 
-    // 「论点树（DAG）」专属工具：原子论点、语义连线、叙事顺序与成文
-    const activeArgumentDagMode =
-      this.chatOpts.argumentDagMode ??
-      (this.ctx.step.type === 'argument-dag' ? { dag: parseArgumentDag(this.ctx.step.params?.dagJson) } : undefined)
-    if (activeArgumentDagMode) {
-      registerArgumentDagTools(
-        tools,
-        activeArgumentDagMode.dag ?? createEmptyArgumentDag(),
-        (dagJson) => this.emitWidgetSync(this.ctx.step.id, 'dagJson', dagJson),
-        (msg) => this.pushLog(msg),
-      )
-    }
-
     // 「提示词调优」专属工具：查看并修改所连子智能体的内置记忆
     const activeTunerMode =
       this.chatOpts.tunerMode ??
@@ -2541,13 +2520,6 @@ export default makeScene2D(function* (view) {
           .join('\n\n')}\n</canvas_storyboard>`
       : ''
 
-    const adm =
-      this.chatOpts.argumentDagMode ??
-      (this.ctx.step.type === 'argument-dag'
-        ? { dag: parseArgumentDag(this.ctx.step.params?.dagJson) }
-        : undefined)
-    const argumentDagBlock = adm ? buildArgumentDagSystemPromptBlock(adm.dag) : ''
-
     const tm =
       this.chatOpts.tunerMode ??
       (this.ctx.step.type === 'prompt-tuner' ? { targets: [], versions: {} } : undefined)
@@ -2723,7 +2695,7 @@ export default makeScene2D(function* (view) {
       const override = await super.buildSystemPrompt()
       const sb = this.chatOpts.storyboard
       const sbOverrideScript = sb?.script?.trim() ? `<script>\n${sb.script.trim()}\n</script>` : ''
-      return [override, reactOutputBlock, qualityJudgeBlock, tunerBlock, argumentDagBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
+      return [override, reactOutputBlock, qualityJudgeBlock, tunerBlock, goalBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, sbOverrideScript, summaryBlock].filter(Boolean).join('\n\n')
     }
     const base = await super.buildSystemPrompt()
     const sb = this.chatOpts.storyboard
@@ -2737,7 +2709,7 @@ export default makeScene2D(function* (view) {
           .filter(Boolean)
           .join('\n\n')}\n</storyboard>`
       : ''
-    return [base, reactOutputBlock, qualityJudgeBlock, tunerBlock, argumentDagBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, summaryBlock].filter(Boolean).join('\n\n')
+    return [base, reactOutputBlock, qualityJudgeBlock, tunerBlock, goalBlock, sbBlock, csbBlock, cardListBlock, directorTimelineBlock, publishBlock, summaryBlock].filter(Boolean).join('\n\n')
   }
 
   protected override buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {

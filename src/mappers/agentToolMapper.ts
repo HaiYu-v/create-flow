@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -63,6 +63,7 @@ export interface AgentToolEntry {
   visualConfig?: string
   taskTableName?: string
   treeJson?: string
+  dagJson?: string
   upstreamVariables?: string[]
   kbId?: string
   topK?: number
@@ -591,6 +592,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           ...(usageNote ? { usageNote } : {}),
           locked: src.data.locked === true,
           treeJson: String(src.data.widgets?.treeJson ?? '[]'),
+          forwardedInputs: {},
+        })
+        continue
+      }
+
+      if (src.data.kind === 'argument-dag') {
+        entries.push({
+          toolKind: 'argument-dag',
+          nodeId: src.id,
+          name,
+          nodeKind: src.data.kind,
+          ...(usageNote ? { usageNote } : {}),
+          locked: src.data.locked === true || toolReadOnly,
+          ...(toolReadOnly ? { readOnly: true } : {}),
+          dagJson: String(src.data.widgets?.dagJson ?? '{}'),
           forwardedInputs: {},
         })
         continue

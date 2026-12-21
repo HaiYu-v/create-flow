@@ -11,10 +11,9 @@ import {
   Maximize2,
   Trash2,
 } from '@lucide/vue'
-import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import ArgumentDagWorkspace from '@/components/argumentDag/ArgumentDagWorkspace.vue'
-import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
+import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -133,6 +132,7 @@ function addRootNode() {
       elaboration: '',
       evidences: [],
       locked: false,
+      isLeaf: false,
     })
     draft.narrativeOrder.push(newId)
   })
@@ -294,21 +294,12 @@ async function copyArticle() {
     /* ignore */
   }
 }
-
-/** 对话请求携带当前完整论点 DAG 快照 */
-function buildArgumentDagExtraPayload() {
-  return {
-    argumentDagMode: {
-      dag: dag.value,
-    },
-  }
-}
 </script>
 
 <template>
-  <AgentNodeShell :id="id" :data="data" :selected="selected" :show-model-select="false">
+  <BaseNode :id="id" :data="data" :selected="selected">
     <!-- 头部扩展按钮：放大展开宽屏图谱 -->
-    <template #header-actions-extra>
+    <template #header-actions>
       <a-tooltip title="放大图谱工作台">
         <button
           type="button"
@@ -321,22 +312,9 @@ function buildArgumentDagExtraPayload() {
       </a-tooltip>
     </template>
 
-    <template #default="{ model }">
-    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2">
-      <!-- 上区域：智能体对话面板（常驻显示） -->
-      <div class="flex min-h-[190px] flex-[0.85] flex-col overflow-hidden rounded-lg bg-ui-950/50 p-1.5">
-        <AgentChatPanel
-          :node-id="id"
-          :node-title="data.title"
-          :data="data"
-          :model="model"
-          :extra-payload="buildArgumentDagExtraPayload"
-        />
-      </div>
-
-      <!-- 下区域：图谱（左 DAG Tree + 右原子节点） / 叙事与成文 -->
-      <div class="flex min-h-[270px] flex-[1.15] flex-col gap-1.5 overflow-hidden">
-        <!-- 下区域顶部栏：视图切换 + 主题与统计 -->
+    <template #widgets>
+      <div class="nodrag nopan mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+        <!-- 顶部栏：视图切换 + 主题与统计 -->
         <div class="flex shrink-0 items-center gap-1.5" @mousedown.stop>
           <a-segmented
             v-model:value="view"
@@ -344,7 +322,10 @@ function buildArgumentDagExtraPayload() {
             class="shrink-0"
             :options="[
               { label: `图谱 (${stats.nodeCount})`, value: 'graph' },
-              { label: stats.articleChars > 0 ? `成文 (${stats.articleChars}字)` : '叙事与成文', value: 'article' },
+              {
+                label: stats.articleChars > 0 ? `成文 (${stats.articleChars}字)` : '叙事与成文',
+                value: 'article',
+              },
             ]"
           />
           <a-input
@@ -385,191 +366,190 @@ function buildArgumentDagExtraPayload() {
           class="flex min-h-0 flex-1 flex-row overflow-hidden"
           @wheel.stop
         >
-        <!-- 左侧：叙事层线性大纲排序 -->
-        <div
-          class="flex min-h-0 shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2"
-          :style="{ width: `calc(${narrativePct}% - 4px)` }"
-        >
-          <div class="flex items-center justify-between gap-1">
-            <span class="text-[10.5px] font-medium text-ui-300">
-              叙事顺序 ({{ narrativeItems.length }})
-            </span>
-            <button
-              type="button"
-              class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click.stop="fillNarrativeByTopo"
-            >
-              <ListOrdered :size="11" />
-              <span>按拓扑填充</span>
-            </button>
-          </div>
-
+          <!-- 左侧：叙事层线性大纲排序 -->
           <div
-            v-if="narrativeItems.length === 0"
-            class="py-3 text-center text-[10.5px] text-ui-500"
+            class="flex min-h-0 shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2"
+            :style="{ width: `calc(${narrativePct}% - 4px)` }"
           >
-            暂无叙事编排，可在「对话」让智能体编排或点击「按拓扑填充」
-          </div>
-
-          <div v-else class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-            <div
-              v-for="(item, idx) in narrativeItems"
-              :key="item.id"
-              class="flex items-center gap-1.5 rounded-md bg-ui-900/60 px-2 py-1 text-[10.5px]"
-            >
-              <span class="mono w-4 shrink-0 text-[10px] text-ui-500">{{ idx + 1 }}.</span>
-              <span
-                class="inline-block size-1.5 shrink-0 rounded-full"
-                :style="{ backgroundColor: ARGUMENT_ROLE_META[item.role]?.color }"
-              />
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[10.5px] font-medium text-ui-300">
+                叙事顺序 ({{ narrativeItems.length }})
+              </span>
               <button
                 type="button"
-                class="min-w-0 flex-1 truncate text-left text-ui-200 hover:text-accent-hi"
-                @click.stop="
-                  selectedNodeId = item.id;
-                  view = 'graph'
-                "
+                class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                @click.stop="fillNarrativeByTopo"
               >
-                {{ item.title }}
+                <ListOrdered :size="11" />
+                <span>按拓扑填充</span>
               </button>
-              <span
-                v-if="item.narrativeRole"
-                class="shrink-0 rounded bg-accent/15 px-1 py-0.2 text-[9.5px] text-accent-hi"
+            </div>
+
+            <div
+              v-if="narrativeItems.length === 0"
+              class="py-3 text-center text-[10.5px] text-ui-500"
+            >
+              暂无叙事编排，可通过已连入的智能体编排或点击「按拓扑填充」
+            </div>
+
+            <div v-else class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+              <div
+                v-for="(item, idx) in narrativeItems"
+                :key="item.id"
+                class="flex items-center gap-1.5 rounded-md bg-ui-900/60 px-2 py-1 text-[10.5px]"
               >
-                {{ item.narrativeRole }}
-              </span>
-              <div class="flex shrink-0 items-center gap-0.5">
+                <span class="mono w-4 shrink-0 text-[10px] text-ui-500">{{ idx + 1 }}.</span>
+                <span
+                  class="inline-block size-1.5 shrink-0 rounded-full"
+                  :style="{ backgroundColor: ARGUMENT_ROLE_META[item.role]?.color }"
+                />
                 <button
                   type="button"
-                  class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
-                  :disabled="idx === 0"
-                  @click.stop="moveNarrative(idx, -1)"
+                  class="min-w-0 flex-1 truncate text-left text-ui-200 hover:text-accent-hi"
+                  @click.stop="
+                    selectedNodeId = item.id;
+                    view = 'graph'
+                  "
                 >
-                  <ArrowUp :size="10" />
+                  {{ item.title }}
+                </button>
+                <span
+                  v-if="item.narrativeRole"
+                  class="shrink-0 rounded bg-accent/15 px-1 py-0.2 text-[9.5px] text-accent-hi"
+                >
+                  {{ item.narrativeRole }}
+                </span>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
+                    :disabled="idx === 0"
+                    @click.stop="moveNarrative(idx, -1)"
+                  >
+                    <ArrowUp :size="10" />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
+                    :disabled="idx === narrativeItems.length - 1"
+                    @click.stop="moveNarrative(idx, 1)"
+                  >
+                    <ArrowDown :size="10" />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded text-ui-500 hover:text-danger"
+                    @click.stop="removeFromNarrative(item.id)"
+                  >
+                    <Trash2 :size="10" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 中间：可拖拽调整宽度的分隔条 -->
+          <div
+            class="nodrag nopan group flex w-2 shrink-0 cursor-col-resize items-center justify-center"
+            title="拖拽调整左右宽度"
+            @mousedown.stop.prevent
+            @pointerdown="startNarrativeDrag"
+          >
+            <div
+              class="h-8 w-[3px] rounded-full transition"
+              :class="
+                isDraggingNarrative
+                  ? 'h-14 bg-accent'
+                  : 'bg-ui-600/50 group-hover:h-12 group-hover:bg-accent/75'
+              "
+            />
+          </div>
+
+          <!-- 表达层：成文预览与编辑 -->
+          <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
+            <div class="flex shrink-0 items-center justify-between gap-1">
+              <span class="text-[10.5px] font-medium text-ui-300">最终成文</span>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click.stop="editingArticle = !editingArticle"
+                >
+                  <Eye v-if="editingArticle" :size="10.5" />
+                  <Edit3 v-else :size="10.5" />
+                  <span>{{ editingArticle ? '预览' : '编辑' }}</span>
                 </button>
                 <button
                   type="button"
-                  class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
-                  :disabled="idx === narrativeItems.length - 1"
-                  @click.stop="moveNarrative(idx, 1)"
+                  class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click.stop="copyArticle"
                 >
-                  <ArrowDown :size="10" />
+                  <Check v-if="copiedArticle" :size="10.5" class="text-emerald-400" />
+                  <Copy v-else :size="10.5" />
+                  <span>{{ copiedArticle ? '已复制' : '复制' }}</span>
                 </button>
-                <button
-                  type="button"
-                  class="flex size-5 items-center justify-center rounded text-ui-500 hover:text-danger"
-                  @click.stop="removeFromNarrative(item.id)"
-                >
-                  <Trash2 :size="10" />
-                </button>
+              </div>
+            </div>
+
+            <a-textarea
+              v-if="editingArticle"
+              :value="dag.article"
+              class="min-h-0 flex-1 font-mono text-[11px]"
+              placeholder="通过智能体调用论点树工具生成文章，或在此直接编辑…"
+              @update:value="updateArticle"
+            />
+            <div
+              v-else
+              class="min-h-0 flex-1 overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
+            >
+              <MarkdownRenderer v-if="dag.article.trim()" :source="dag.article" />
+              <div v-else class="py-6 text-center text-[10.5px] text-ui-500">
+                尚未生成正文，可将顶部「论点树工具」连入智能体后协作生成
               </div>
             </div>
           </div>
         </div>
-
-        <!-- 中间：可拖拽调整宽度的分隔条 -->
-        <div
-          class="nodrag nopan group flex w-2 shrink-0 cursor-col-resize items-center justify-center"
-          title="拖拽调整左右宽度"
-          @mousedown.stop.prevent
-          @pointerdown="startNarrativeDrag"
-        >
-          <div
-            class="h-8 w-[3px] rounded-full transition"
-            :class="
-              isDraggingNarrative
-                ? 'h-14 bg-accent'
-                : 'bg-ui-600/50 group-hover:h-12 group-hover:bg-accent/75'
-            "
-          />
-        </div>
-
-        <!-- 表达层：成文预览与编辑 -->
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
-          <div class="flex shrink-0 items-center justify-between gap-1">
-            <span class="text-[10.5px] font-medium text-ui-300">最终成文</span>
-            <div class="flex items-center gap-1">
-              <button
-                type="button"
-                class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click.stop="editingArticle = !editingArticle"
-              >
-                <Eye v-if="editingArticle" :size="10.5" />
-                <Edit3 v-else :size="10.5" />
-                <span>{{ editingArticle ? '预览' : '编辑' }}</span>
-              </button>
-              <button
-                type="button"
-                class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click.stop="copyArticle"
-              >
-                <Check v-if="copiedArticle" :size="10.5" class="text-emerald-400" />
-                <Copy v-else :size="10.5" />
-                <span>{{ copiedArticle ? '已复制' : '复制' }}</span>
-              </button>
-            </div>
-          </div>
-
-          <a-textarea
-            v-if="editingArticle"
-            :value="dag.article"
-            class="min-h-0 flex-1 font-mono text-[11px]"
-            placeholder="在「对话」中让智能体按叙事顺序生成文章，或在此直接编辑…"
-            @update:value="updateArticle"
-          />
-          <div
-            v-else
-            class="min-h-0 flex-1 overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
-          >
-            <MarkdownRenderer v-if="dag.article.trim()" :source="dag.article" />
-            <div v-else class="py-6 text-center text-[10.5px] text-ui-500">
-              尚未生成正文，可在上方对话区让智能体根据论点图谱与叙事顺序成文
-            </div>
-          </div>
-        </div>
-        </div>
       </div>
-    </div>
 
-    <!-- 放大弹窗：宽屏编辑左侧 DAG Tree + 右侧原子节点 -->
-    <a-modal
-      v-model:open="expandModalOpen"
-      :title="dag.topic ? `论点图谱 · ${dag.topic}` : '论点图谱工作台'"
-      width="86vw"
-      :footer="null"
-      centered
-      destroy-on-close
-    >
-      <div class="flex h-[74vh] flex-col gap-2">
-        <div class="flex shrink-0 items-center gap-2">
-          <a-input
-            :value="dag.topic"
-            placeholder="文章主题 / 核心立场…"
-            @update:value="updateTopic"
-          />
-          <span class="mono shrink-0 text-[11px] text-ui-400">
-            {{ stats.nodeCount }} 论点 · {{ stats.linkCount }} 连线 ·
-            <span class="text-emerald-400">{{ stats.verifiedEvidence }} 核实数据</span>
-            <span v-if="stats.pendingEvidence > 0" class="ml-1 text-amber-400">
-              · {{ stats.pendingEvidence }} 待补充
+      <!-- 放大弹窗：宽屏编辑左侧 DAG Tree + 右侧原子节点 -->
+      <a-modal
+        v-model:open="expandModalOpen"
+        :title="dag.topic ? `论点图谱 · ${dag.topic}` : '论点图谱工作台'"
+        width="86vw"
+        :footer="null"
+        centered
+        destroy-on-close
+      >
+        <div class="flex h-[74vh] flex-col gap-2">
+          <div class="flex shrink-0 items-center gap-2">
+            <a-input
+              :value="dag.topic"
+              placeholder="文章主题 / 核心立场…"
+              @update:value="updateTopic"
+            />
+            <span class="mono shrink-0 text-[11px] text-ui-400">
+              {{ stats.nodeCount }} 节点 · {{ stats.linkCount }} 连线 ·
+              <span class="text-emerald-400">{{ stats.verifiedEvidence }} 核实数据</span>
+              <span v-if="stats.pendingEvidence > 0" class="ml-1 text-amber-400">
+                · {{ stats.pendingEvidence }} 待补充
+              </span>
             </span>
-          </span>
-        </div>
+          </div>
 
-        <ArgumentDagWorkspace
-          :dag="dag"
-          :selected-id="selectedNodeId"
-          @select="selectedNodeId = $event"
-          @add-root="addRootNode"
-          @add-child="addChildNode"
-          @update-node="updateNode"
-          @delete-node="deleteNode"
-          @add-link="addLink"
-          @delete-link="deleteLink"
-          @clear="clearDag"
-        />
-      </div>
-    </a-modal>
+          <ArgumentDagWorkspace
+            :dag="dag"
+            :selected-id="selectedNodeId"
+            @select="selectedNodeId = $event"
+            @add-root="addRootNode"
+            @add-child="addChildNode"
+            @update-node="updateNode"
+            @delete-node="deleteNode"
+            @add-link="addLink"
+            @delete-link="deleteLink"
+            @clear="clearDag"
+          />
+        </div>
+      </a-modal>
     </template>
-  </AgentNodeShell>
+  </BaseNode>
 </template>

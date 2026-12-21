@@ -118,6 +118,13 @@ export class ReactAgentRunner {
     treeJson: string
     usageNote?: string
   }> = []
+  protected readonly argumentDagTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    dagJson: string
+    usageNote?: string
+  }> = []
   protected readonly textInputTools: Array<{
     nodeId: string
     name: string
@@ -570,6 +577,14 @@ export class ReactAgentRunner {
           treeJson: String(t.treeJson ?? '[]'),
           usageNote: t.usageNote?.trim() || undefined,
         })
+      } else if (t.toolKind === 'argument-dag') {
+        this.argumentDagTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          locked: t.locked === true || t.readOnly === true,
+          dagJson: String(t.dagJson ?? '{}'),
+          usageNote: t.usageNote?.trim() || undefined,
+        })
       } else if (t.toolKind === 'text-input') {
         this.textInputTools.push({
           nodeId: t.nodeId,
@@ -833,6 +848,7 @@ export class ReactAgentRunner {
       jsonPreviewTools: this.jsonPreviewTools,
       taskListTools: this.taskListTools,
       textTreeTools: this.textTreeTools,
+      argumentDagTools: this.argumentDagTools,
       textInputTools: this.textInputTools,
       imageInputTools: this.imageInputTools,
       promptTemplateTools: this.promptTemplateTools,
@@ -1522,6 +1538,24 @@ export class ReactAgentRunner {
         `- 当前 **${rootCount}** 个根节点（${tt.locked ? '已锁定 · 仅可读取' : '可读写树形 Markdown，自动保护已锁定节点'}）。`,
         tt.usageNote ? `- **使用备注**：${tt.usageNote}` : '',
         `- **调用**：\`get_text_tree({ treeName: "${tt.name}" })\`${tt.locked ? '' : ' / `upsert_tree_node` / `set_text_tree` / `delete_tree_node`'}`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const ad of this.argumentDagTools) {
+      let topic = ''
+      let nodeCount = 0
+      try {
+        const parsed = JSON.parse(ad.dagJson || '{}') as { topic?: string; nodes?: unknown[] }
+        topic = String(parsed.topic ?? '').trim()
+        nodeCount = Array.isArray(parsed.nodes) ? parsed.nodes.length : 0
+      } catch {
+        /* ignore */
+      }
+      const details = [
+        `### 论点树 · ${ad.name}`,
+        `- 主题「${topic || '未设定'}」，当前 **${nodeCount}** 个原子节点（${ad.locked ? '已锁定 · 仅可读取' : '可读写 DAG 论点图谱；节点分「分论/反驳/结论」(无需数据) 与「事实」(需数据支持)；保护已锁定节点与叶点'}）。`,
+        ad.usageNote ? `- **使用备注**：${ad.usageNote}` : '',
+        `- **调用**：\`get_argument_dag({ dagName: "${ad.name}" })\`${ad.locked ? '' : ' / `upsert_argument_node` / `delete_argument_node` / `upsert_argument_link` / `delete_argument_link` / `replace_argument_dag` / `set_narrative_order` / `set_argument_article`'}`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }

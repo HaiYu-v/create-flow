@@ -369,7 +369,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -433,6 +433,7 @@ export interface AgentToolRecord {
   visualConfig?: string
   taskTableName?: string
   treeJson?: string
+  dagJson?: string
   upstreamVariables?: string[]
   kbId?: string
   topK?: number
@@ -710,6 +711,13 @@ export interface AgentToolHost {
     name: string
     locked: boolean
     treeJson: string
+    usageNote?: string
+  }>
+  readonly argumentDagTools: Array<{
+    nodeId: string
+    name: string
+    locked: boolean
+    dagJson: string
     usageNote?: string
   }>
   readonly textInputTools: Array<{

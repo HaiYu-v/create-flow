@@ -135,6 +135,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
   const jsonPreviewTools: AgentToolHost['jsonPreviewTools'] = []
   const taskListTools: AgentToolHost['taskListTools'] = []
   const textTreeTools: AgentToolHost['textTreeTools'] = []
+  const argumentDagTools: AgentToolHost['argumentDagTools'] = []
   const textInputTools: AgentToolHost['textInputTools'] = []
   const imageInputTools: AgentToolHost['imageInputTools'] = []
   const promptTemplateTools: AgentToolHost['promptTemplateTools'] = []
@@ -277,6 +278,17 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
         name,
         locked: w.locked === true || isReadOnly,
         treeJson: String(w.treeJson ?? '[]'),
+        usageNote,
+      })
+      continue
+    }
+
+    if (kind === 'argument-dag') {
+      argumentDagTools.push({
+        nodeId: src.id,
+        name,
+        locked: w.locked === true || isReadOnly,
+        dagJson: String(w.dagJson ?? '{}'),
         usageNote,
       })
       continue
@@ -560,6 +572,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
     jsonPreviewTools,
     taskListTools,
     textTreeTools,
+    argumentDagTools,
     textInputTools,
     imageInputTools,
     promptTemplateTools,

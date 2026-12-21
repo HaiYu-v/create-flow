@@ -229,24 +229,22 @@ export const AI_NODE_DEFS = {
       { key: 'versionsJson', label: '提示词版本', kind: 'text', default: '{}' },
     ],
   }),
-  'argument-dag': defineAgentNode({
+  'argument-dag': {
     kind: 'argument-dag',
     title: '论点树',
     typeName: 'ArgumentDag',
     category: 'generate',
     icon: GitFork,
     description:
-      '基于智能体的原子论点 DAG 写作组件：左侧展示交互式论点 DAG 图谱，点击后右侧编辑原子论点的阐述、数据支撑与语义连线，并支持叙事编排与严格信源成文。',
+      '原子论点 DAG 写作组件：对外提供论点树工具供智能体读写；左侧展示交互式论点 DAG 图谱，点击后右侧编辑原子节点（分论/事实/反驳/结论、Markdown 论述、数据支撑、叶点与锁定），并支持叙事编排与成文预览。',
     width: 680,
-    inputs: [
-      { id: 'prompt', label: '参考资料', type: 'MEDIA', optional: true, multiple: true },
-    ],
+    inputs: [],
     outputs: [
       { id: 'TEXT', label: '文章', type: 'TEXT' },
+      { id: 'JSON', label: '图谱 JSON', type: 'TEXT' },
+      { id: 'ARGUMENT_DAG_TOOL', label: '论点树工具', type: 'TOOL', placement: 'top' },
     ],
     widgets: [
-      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
-      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
       {
         key: 'dagJson',
         label: '论点图谱数据',
@@ -255,7 +253,7 @@ export const AI_NODE_DEFS = {
         default: '{"topic":"","nodes":[],"links":[],"narrativeOrder":[],"article":""}',
       },
     ],
-  }),
+  },
   'agent-memory': {
     kind: 'agent-memory',
     title: '记忆',

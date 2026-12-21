@@ -7,6 +7,7 @@ import { saveStructuredMaterial } from '../../storage/mediaCache'
 import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
 import type { AgentToolHost, MemoryItemRecord } from '../types'
+import { registerArgumentDagHostTools } from './argumentDagTools'
 
 export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string, Tool>) {
   // 1. Memory list tools (ReAct can read / add / update / delete; locking or readOnly blocks writes)
@@ -1447,4 +1448,6 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
     }
   }
 
+  // 2.11 Argument DAG (论点树) read/write tools
+  registerArgumentDagHostTools(host, tools)
 }

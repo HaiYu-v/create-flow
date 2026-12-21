@@ -10,6 +10,7 @@ import {
   parseVisualConfigUniqueKeys,
 } from '../../agent/index'
 import { listTasks } from '../../storage/taskStore'
+import { exportArgumentDagMarkdown, parseArgumentDag } from '../../../src/utils/argumentDag'
 import { looksLikeSrt, parseFileBuffer, srtToPlainText } from '../../utils/fileTextParser'
 import {
   formatFileName,
@@ -705,6 +706,19 @@ async function execTaskList(ctx: ExecutorContext): Promise<AutoExecuteResult> {
       }
 }
 
+async function execArgumentDag(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { step } = ctx
+  const dag = parseArgumentDag(paramStr(step, 'dagJson'))
+  const textOut = dag.article.trim() || exportArgumentDagMarkdown(dag)
+  const jsonOut = JSON.stringify(dag, null, 2)
+  return {
+    handled: true,
+    outputs: { TEXT: textOut, JSON: jsonOut, OUT: textOut },
+    previewText: textOut || jsonOut,
+    logMessage: `论点树已输出（${dag.nodes.length} 节点 · ${textOut.length} 字）`,
+  }
+}
+
 export const basicExecutors: Record<string, NodeExecutor> = {
   'text-input': execTextInput,
   'image-input': execImageInput,
@@ -714,5 +728,6 @@ export const basicExecutors: Record<string, NodeExecutor> = {
   'json-preview': execJsonPreview,
   'save-file': execSaveFile,
   'text-tree': execTextTree,
+  'argument-dag': execArgumentDag,
   'task-list': execTaskList,
 }
