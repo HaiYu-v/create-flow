@@ -52,6 +52,7 @@ export function buildCliWorkflowSection(nodeId: string, profile: CliAgentProfile
     '### 协作与 MCP 通信规范',
     '',
     `- **当前节点 ID**：\`${nodeId}\``,
+    `- **组件工具调用**：操作已连入本节点「工具」口的画布组件（如 JSON 预览/议题预览、预览节点、记忆、文本树、任务列表、知识库、脚本等）时，先调用 \`list_node_tools({ nodeId: "${nodeId}" })\` 查看可用工具及参数，再调用 \`call_node_tool({ nodeId: "${nodeId}", toolName: "...", args: { ... } })\` 执行（自动落盘并实时刷新画布）。`,
     `- **输出回传**：需要把最终结果（文本、JSON、或生成的图片/视频/音频文件路径）传递给下游节点时，调用 CreateFlow MCP 工具 \`cli_submit_output({ nodeId: "${nodeId}", output: "...", outputType: "MEDIA|TEXT|IMAGE|VIDEO|AUDIO" })\`。`,
   ]
   if (parents.length > 0) {

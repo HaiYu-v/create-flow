@@ -1320,7 +1320,7 @@ export async function runCliPrompt(options: {
     }
   }
   const mcpHint = effectiveMcpNodeId
-    ? `\n\n[CreateFlow MCP 通道]\n当前 Cli端 节点 ID: "${effectiveMcpNodeId}"（工作目录 AGENTS.md 的「## 工作流规划」已同步完整系统提示词与协作规范）。\n- 回传下游输出：调用 \`cli_submit_output({ nodeId: "${effectiveMcpNodeId}", output: "...", outputType: "MEDIA|TEXT|IMAGE|VIDEO|AUDIO" })\`\n- 向父节点汇报：调用 \`report_to_parent({ nodeId: "${effectiveMcpNodeId}", parentName?, message: "...", ok: true })\`\n- 向互联智能体发消息：调用 \`send_agent_message({ nodeId: "${effectiveMcpNodeId}", agentName: "...", message: "..." })\``
+    ? `\n\n[CreateFlow MCP 通道]\n当前 Cli端 节点 ID: "${effectiveMcpNodeId}"（工作目录 AGENTS.md 的「## 工作流规划」已同步完整系统提示词与协作规范）。\n- 操作已连入的组件工具（JSON 预览/记忆/文本树/任务列表等）：先调用 \`list_node_tools({ nodeId: "${effectiveMcpNodeId}" })\`，再调用 \`call_node_tool({ nodeId: "${effectiveMcpNodeId}", toolName: "...", args: { ... } })\`\n- 回传下游输出：调用 \`cli_submit_output({ nodeId: "${effectiveMcpNodeId}", output: "...", outputType: "MEDIA|TEXT|IMAGE|VIDEO|AUDIO" })\`\n- 向父节点汇报：调用 \`report_to_parent({ nodeId: "${effectiveMcpNodeId}", parentName?, message: "...", ok: true })\`\n- 向互联智能体发消息：调用 \`send_agent_message({ nodeId: "${effectiveMcpNodeId}", agentName: "...", message: "..." })\``
     : ''
   const composedPrompt = [mediaPromptBlock, prompt.trim()].filter(Boolean).join('\n\n') + mcpHint
   const nodeKey = String(nodeId ?? '').trim()

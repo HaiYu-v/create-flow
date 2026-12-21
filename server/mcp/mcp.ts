@@ -8,6 +8,7 @@ import type { WorkflowEngine } from '../engine/engine'
 import { broadcastLivePatches } from '../agent/livePatchBus'
 import { recordGoalDispatch, updateGoalTreeNode } from '../agent/goalTaskTree'
 import { recordCliMcpOutput } from './cliOutputBus'
+import { callNodeToolForMcp, listNodeToolsForMcp } from './nodeToolBridge'
 
 export interface WorkspaceEvent {
   type: 'workspace_updated' | 'run_started' | 'media-updated' | 'node_prompts_updated'
@@ -917,6 +918,37 @@ export function createCreateFlowMcpServer(
         status: 'sent',
       })
     },
+  )
+
+  server.registerTool(
+    'list_node_tools',
+    {
+      title: '查看节点已绑定的组件工具',
+      description:
+        '列出指定画布节点（如 Cli端 节点）通过「工具」口连入的所有组件工具（JSON 预览增删改查、预览节点、记忆、文本树、任务列表、知识库、脚本、联网搜索等）及其参数 JSON Schema。调用 call_node_tool 前先调用本工具查看可用工具名与参数结构。',
+      inputSchema: {
+        nodeId: z.string().describe('当前 Cli端 或智能体节点的 ID'),
+      },
+    },
+    async ({ nodeId }) => jsonText(await listNodeToolsForMcp(db, nodeId)),
+  )
+
+  server.registerTool(
+    'call_node_tool',
+    {
+      title: '调用节点已绑定的组件工具',
+      description:
+        '代理执行指定画布节点通过「工具」口连入的任意组件工具（例如 get_json_preview / add_json_preview_items / update_json_preview_item / save_memory / update_text_tree 等），自动持久化到项目并实时同步刷新画布 UI。',
+      inputSchema: {
+        nodeId: z.string().describe('当前 Cli端 或智能体节点的 ID'),
+        toolName: z.string().describe('要调用的组件工具名称（通过 list_node_tools 获取）'),
+        args: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('传给该组件工具的参数对象（与 list_node_tools 返回的 inputSchema 一致）'),
+      },
+    },
+    async ({ nodeId, toolName, args }) => jsonText(await callNodeToolForMcp(db, nodeId, toolName, args)),
   )
 
   return server
