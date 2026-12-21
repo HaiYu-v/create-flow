@@ -25,6 +25,7 @@ const emit = defineEmits<{
     payload: { source: string; target: string; relation: ArgumentRelationType; label?: string },
   ): void
   (e: 'delete-link', linkId: string): void
+  (e: 'clear'): void
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -79,6 +80,7 @@ onBeforeUnmount(() => {
         :compact="compact"
         @select="emit('select', $event)"
         @add-root="emit('add-root')"
+        @clear="emit('clear')"
       />
     </div>
 

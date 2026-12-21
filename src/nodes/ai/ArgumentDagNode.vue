@@ -212,6 +212,29 @@ function deleteLink(linkId: string) {
   })
 }
 
+async function clearDag() {
+  if (dag.value.nodes.length === 0) return
+  const hasLocked = dag.value.nodes.some((n) => n.locked)
+  const ok = await confirm.ask({
+    title: '清空论点图谱？',
+    message: hasLocked
+      ? '将清空所有未锁定论点及其连线，已锁定节点会保留。'
+      : '将清空当前所有原子论点、连线与叙事顺序。',
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  mutateDag((draft) => {
+    const kept = draft.nodes.filter((n) => n.locked)
+    const keptIds = new Set(kept.map((n) => n.id))
+    draft.nodes = kept
+    draft.links = draft.links.filter((l) => keptIds.has(l.source) && keptIds.has(l.target))
+    draft.narrativeOrder = draft.narrativeOrder.filter((id) => keptIds.has(id))
+  })
+  selectedNodeId.value = dag.value.nodes[0]?.id ?? null
+  toast.push('info', hasLocked ? '已清空未锁定论点' : '已清空论点图谱')
+}
+
 // 叙事层顺序管理
 const narrativeItems = computed(() =>
   dag.value.narrativeOrder
@@ -343,6 +366,7 @@ function buildArgumentDagExtraPayload() {
           @delete-node="deleteNode"
           @add-link="addLink"
           @delete-link="deleteLink"
+          @clear="clearDag"
         />
 
         <!-- 视图 2：叙事层顺序（左） + 表达层成文（右） -->
@@ -533,6 +557,7 @@ function buildArgumentDagExtraPayload() {
           @delete-node="deleteNode"
           @add-link="addLink"
           @delete-link="deleteLink"
+          @clear="clearDag"
         />
       </div>
     </a-modal>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ForceGraph, { type LinkObject, type NodeObject } from 'force-graph'
-import { LocateFixed, Plus } from '@lucide/vue'
+import { LocateFixed, Plus, Trash2 } from '@lucide/vue'
 import {
   ARGUMENT_RELATION_META,
   ARGUMENT_ROLE_META,
@@ -37,6 +37,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', nodeId: string | null): void
   (e: 'add-root'): void
+  (e: 'clear'): void
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
@@ -621,6 +622,16 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="pointer-events-auto flex items-center gap-1">
+        <a-tooltip title="清空图谱">
+          <button
+            type="button"
+            class="flex size-[24px] items-center justify-center rounded-md bg-ui-900/80 text-ui-300 backdrop-blur-sm transition hover:bg-danger/20 hover:text-danger disabled:opacity-35"
+            :disabled="dag.nodes.length === 0"
+            @click.stop="emit('clear')"
+          >
+            <Trash2 :size="12" />
+          </button>
+        </a-tooltip>
         <a-tooltip title="居中适配">
           <button
             type="button"
