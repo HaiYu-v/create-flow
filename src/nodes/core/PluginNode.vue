@@ -36,6 +36,9 @@ const { updateNodeInternals } = useVueFlow()
 const modalOpen = ref(false)
 const modalRouteOverride = ref('')
 const modalTitleOverride = ref('')
+const modalPresentation = ref<'fullscreen' | 'dialog'>('fullscreen')
+const modalDialogWidth = ref<number | string | undefined>(undefined)
+const modalDialogHeight = ref<number | string | undefined>(undefined)
 const inlineWrapRef = ref<HTMLElement | null>(null)
 const inlineIframeRef = ref<HTMLIFrameElement | null>(null)
 const inlineLoading = ref(true)
@@ -111,6 +114,9 @@ watch(modalOpen, (isOpen) => {
   if (!isOpen) {
     modalRouteOverride.value = ''
     modalTitleOverride.value = ''
+    modalPresentation.value = 'fullscreen'
+    modalDialogWidth.value = undefined
+    modalDialogHeight.value = undefined
   }
 })
 
@@ -265,6 +271,11 @@ async function handleInlineMessage(event: MessageEvent) {
   if (msg.type === 'cf:open-modal') {
     modalRouteOverride.value = typeof msg.route === 'string' ? msg.route : ''
     modalTitleOverride.value = typeof msg.title === 'string' ? msg.title : ''
+    modalPresentation.value = msg.fullscreen === true ? 'fullscreen' : 'dialog'
+    modalDialogWidth.value =
+      typeof msg.width === 'number' || typeof msg.width === 'string' ? msg.width : undefined
+    modalDialogHeight.value =
+      typeof msg.height === 'number' || typeof msg.height === 'string' ? msg.height : undefined
     modalOpen.value = true
     return
   }
@@ -531,7 +542,7 @@ onBeforeUnmount(() => {
     </template>
   </BaseNode>
 
-  <!-- 弹窗工作台（modal 模式主入口 / 插件内调用 cf:open-modal 打开） -->
+  <!-- 弹窗工作台（modal 模式全屏工作台 / 插件内调用 cf:open-modal 默认以居中弹窗打开） -->
   <PluginUiModal
     v-if="def?.pluginUiView && modalUiUrl"
     v-model:open="modalOpen"
@@ -543,6 +554,9 @@ onBeforeUnmount(() => {
     :inputs="upstreamInputs"
     :widgets="data.widgets"
     :outputs="currentOutputs"
+    :presentation="modalPresentation"
+    :dialog-width="modalDialogWidth"
+    :dialog-height="modalDialogHeight"
     @save-outputs="handleSaveOutputs"
   />
 </template>

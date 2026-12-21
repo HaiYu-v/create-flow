@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ExternalLink, Minimize2, RefreshCw } from '@lucide/vue'
 import { savePluginAssetApi } from '@/services/pluginApi'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -17,6 +17,9 @@ const props = defineProps<{
   inputs: Record<string, string>
   widgets: Record<string, WidgetValue>
   outputs: Record<string, string>
+  presentation?: 'fullscreen' | 'dialog'
+  dialogWidth?: number | string
+  dialogHeight?: number | string
 }>()
 
 const emit = defineEmits<{
@@ -25,6 +28,7 @@ const emit = defineEmits<{
     outputs: Record<string, string>,
     previewUrl?: string,
     widgets?: Record<string, WidgetValue>,
+    replaceOutputs?: boolean,
   ): void
 }>()
 
@@ -33,6 +37,12 @@ const toast = useToastStore()
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const loading = ref(true)
 const reloadSeq = ref(0)
+const isDialog = computed(() => props.presentation === 'dialog')
+const resolvedDialogWidth = computed(() => props.dialogWidth ?? 'min(1120px, 90vw)')
+const resolvedDialogHeight = computed(() => {
+  if (typeof props.dialogHeight === 'number') return `${props.dialogHeight}px`
+  return props.dialogHeight ?? 'min(720px, 80vh)'
+})
 
 const fullSrc = computed(() => {
   if (!props.uiUrl) return ''
@@ -70,6 +80,10 @@ function reloadIframe() {
   reloadSeq.value += 1
 }
 
+watch(open, (isOpen) => {
+  if (isOpen) loading.value = true
+})
+
 function handleKeydown(event: KeyboardEvent) {
   if (open.value && event.key === 'Escape') {
     open.value = false
@@ -93,7 +107,8 @@ async function handleWindowMessage(event: MessageEvent) {
   }
 
   if (data.type === 'cf:save') {
-    const nextOutputs: Record<string, string> = { ...props.outputs }
+    const replaceOutputs = data.replaceOutputs === true
+    const nextOutputs: Record<string, string> = replaceOutputs ? {} : { ...props.outputs }
     if (data.outputs && typeof data.outputs === 'object') {
       for (const [k, v] of Object.entries(data.outputs as Record<string, unknown>)) {
         if (typeof v === 'string') nextOutputs[k] = v
@@ -115,7 +130,7 @@ async function handleWindowMessage(event: MessageEvent) {
         }
       }
     }
-    emit('save-outputs', nextOutputs, undefined, nextWidgets)
+    emit('save-outputs', nextOutputs, undefined, nextWidgets, replaceOutputs)
     if (!data.silent) {
       toast.push('success', '已保存到画布节点', props.title)
     }
@@ -158,8 +173,50 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <!-- 居中弹窗模式（如素材列表选择素材弹窗） -->
+  <a-modal
+    v-if="isDialog"
+    v-model:open="open"
+    :width="resolvedDialogWidth"
+    centered
+    destroy-on-close
+    :footer="null"
+    :body-style="{ padding: '0' }"
+  >
+    <template #title>
+      <div class="flex items-center justify-between gap-2 pr-7">
+        <span class="truncate text-[13px] font-medium text-ui-100">{{ title }}</span>
+        <a-button size="small" class="flex items-center gap-1" @click="reloadIframe">
+          <RefreshCw :size="12" />
+          <span>刷新</span>
+        </a-button>
+      </div>
+    </template>
+
+    <!-- 弹窗 iframe 内容区 -->
+    <div
+      class="relative w-full overflow-hidden rounded-b-lg bg-black/20"
+      :style="{ height: resolvedDialogHeight }"
+    >
+      <div
+        v-if="loading"
+        class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/30"
+      >
+        <a-spin tip="正在加载..." />
+      </div>
+      <iframe
+        v-if="fullSrc"
+        ref="iframeRef"
+        :src="fullSrc"
+        class="h-full w-full border-0"
+        allow="clipboard-read; clipboard-write"
+        @load="handleIframeLoad"
+      />
+    </div>
+  </a-modal>
+
   <!-- 全屏预览层 -->
-  <Teleport to="body">
+  <Teleport v-else to="body">
     <div
       v-if="open"
       class="fixed inset-0 z-[1000] flex flex-col bg-ui-950"
