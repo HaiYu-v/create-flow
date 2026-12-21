@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -48,6 +48,45 @@ const selectedNodeId = ref<string | null>(null)
 const expandModalOpen = ref(false)
 const editingArticle = ref(false)
 const copiedArticle = ref(false)
+
+// 叙事与成文左右分栏拖拽调宽
+const articleSplitRef = ref<HTMLDivElement | null>(null)
+const narrativePct = ref(38)
+const isDraggingNarrative = ref(false)
+
+function onNarrativeSplitMove(e: PointerEvent) {
+  const el = articleSplitRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const pct = ((e.clientX - rect.left) / rect.width) * 100
+  narrativePct.value = Math.min(72, Math.max(20, pct))
+}
+
+function stopNarrativeDrag() {
+  if (!isDraggingNarrative.value) return
+  isDraggingNarrative.value = false
+  window.removeEventListener('pointermove', onNarrativeSplitMove)
+  window.removeEventListener('pointerup', stopNarrativeDrag)
+  window.removeEventListener('pointercancel', stopNarrativeDrag)
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+}
+
+function startNarrativeDrag(e: PointerEvent) {
+  e.preventDefault()
+  e.stopPropagation()
+  isDraggingNarrative.value = true
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', onNarrativeSplitMove)
+  window.addEventListener('pointerup', stopNarrativeDrag)
+  window.addEventListener('pointercancel', stopNarrativeDrag)
+}
+
+onBeforeUnmount(() => {
+  stopNarrativeDrag()
+})
 
 const dag = computed<ArgumentDagData>(() => parseArgumentDag(props.data.widgets?.dagJson))
 const stats = computed(() => getArgumentDagStats(dag.value))
@@ -307,9 +346,17 @@ function buildArgumentDagExtraPayload() {
         />
 
         <!-- 视图 2：叙事层顺序（左） + 表达层成文（右） -->
-        <div v-else class="flex min-h-0 flex-1 flex-row gap-2 overflow-hidden" @wheel.stop>
+        <div
+          v-else
+          ref="articleSplitRef"
+          class="flex min-h-0 flex-1 flex-row overflow-hidden"
+          @wheel.stop
+        >
         <!-- 左侧：叙事层线性大纲排序 -->
-        <div class="flex min-h-0 w-[250px] shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2">
+        <div
+          class="flex min-h-0 shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2"
+          :style="{ width: `calc(${narrativePct}% - 4px)` }"
+        >
           <div class="flex items-center justify-between gap-1">
             <span class="text-[10.5px] font-medium text-ui-300">
               叙事顺序 ({{ narrativeItems.length }})
@@ -387,8 +434,25 @@ function buildArgumentDagExtraPayload() {
           </div>
         </div>
 
+        <!-- 中间：可拖拽调整宽度的分隔条 -->
+        <div
+          class="nodrag nopan group flex w-2 shrink-0 cursor-col-resize items-center justify-center"
+          title="拖拽调整左右宽度"
+          @mousedown.stop.prevent
+          @pointerdown="startNarrativeDrag"
+        >
+          <div
+            class="h-8 w-[3px] rounded-full transition"
+            :class="
+              isDraggingNarrative
+                ? 'h-14 bg-accent'
+                : 'bg-ui-600/50 group-hover:h-12 group-hover:bg-accent/75'
+            "
+          />
+        </div>
+
         <!-- 表达层：成文预览与编辑 -->
-        <div class="flex min-h-0 flex-1 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
           <div class="flex shrink-0 items-center justify-between gap-1">
             <span class="text-[10.5px] font-medium text-ui-300">最终成文</span>
             <div class="flex items-center gap-1">
