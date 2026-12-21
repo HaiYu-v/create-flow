@@ -522,18 +522,8 @@ function parseRawItems(raw: unknown): CanvasShotItem[] {
                       cueId: typeof t.cueId === 'string' ? t.cueId : undefined,
                       offsetSec:
                         typeof t.offsetSec === 'number' && Number.isFinite(t.offsetSec) ? t.offsetSec : undefined,
-                      sfx: typeof t.sfx === 'string' && t.sfx.trim() ? t.sfx.trim() : undefined,
-                      sfxVolume:
-                        typeof t.sfxVolume === 'number' && Number.isFinite(t.sfxVolume)
-                          ? Math.max(0, Math.min(1, t.sfxVolume))
-                          : undefined,
                     }))
                 : undefined,
-              sfx: typeof x.sfx === 'string' && x.sfx.trim() ? x.sfx.trim() : undefined,
-              sfxVolume:
-                typeof x.sfxVolume === 'number' && Number.isFinite(x.sfxVolume)
-                  ? Math.max(0, Math.min(1, x.sfxVolume))
-                  : undefined,
               code: String(x.code ?? ''),
               lockCode: x.lockCode === true,
               lockAudio: x.lockAudio === true,
