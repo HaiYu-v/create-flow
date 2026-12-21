@@ -3,6 +3,7 @@ import { dirname, extname } from 'node:path'
 import {
   defaultPluginsDir,
   ensurePluginProxyTarget,
+  executePluginNodeDirect,
   getPluginById,
   installPluginFromDirectory,
   installPluginFromZipBuffer,
@@ -133,6 +134,31 @@ export async function handlePluginRoutes(ctx: RouteContext): Promise<boolean> {
             ? err.message
             : String(err)
       sendJson(res, 503, { code: 503, message: msg, error: msg })
+    }
+    return true
+  }
+
+  // POST /api/plugins/:id/run/:nodeKey — 由插件 UI 直接调用自身节点执行器
+  const runMatch = pathname.match(/^\/api\/plugins\/([^/]+)\/run\/([^/]+)$/)
+  if (runMatch && req.method === 'POST') {
+    const pluginId = decodeURIComponent(runMatch[1]!)
+    const nodeKey = decodeURIComponent(runMatch[2]!)
+    const body = (await readJsonBody(req)) as {
+      inputs?: Record<string, string>
+      widgets?: Record<string, WidgetValue>
+    } | undefined
+    const hostHeader = req.headers.host || `127.0.0.1:${process.env.PORT || '8188'}`
+    try {
+      const result = await executePluginNodeDirect({
+        pluginId,
+        nodeKey,
+        inputs: body?.inputs,
+        widgets: body?.widgets,
+        hostBaseUrl: `http://${hostHeader}`,
+      })
+      sendJson(res, 200, { ok: true, ...result })
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
     }
     return true
   }

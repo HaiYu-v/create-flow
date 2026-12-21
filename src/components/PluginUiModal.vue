@@ -87,6 +87,11 @@ async function handleWindowMessage(event: MessageEvent) {
     return
   }
 
+  if (data.type === 'cf:close-modal') {
+    open.value = false
+    return
+  }
+
   if (data.type === 'cf:save') {
     const nextOutputs: Record<string, string> = { ...props.outputs }
     if (data.outputs && typeof data.outputs === 'object') {

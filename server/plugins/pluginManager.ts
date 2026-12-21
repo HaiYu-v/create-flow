@@ -421,6 +421,7 @@ function buildPluginExecutor(plugin: InstalledPluginRecord, node: PluginNodeMani
         resourcesDir: resolveMediaDir(),
         pluginDir: plugin.installDir,
         uiEntryUrl: plugin.uiEntryUrl ?? '',
+        hostBaseUrl: String(params.__hostBaseUrl ?? `http://127.0.0.1:${process.env.PORT || '8188'}`),
       },
     }
 
@@ -617,6 +618,40 @@ export function listPlugins(): InstalledPluginRecord[] {
 
 export function getPluginById(id: string): InstalledPluginRecord | undefined {
   return cachedPlugins.find((p) => p.id === id)
+}
+
+/** 供插件前端 UI 直接调用对应节点的 runner（复用与工作流执行完全相同的逻辑） */
+export async function executePluginNodeDirect(opts: {
+  pluginId: string
+  nodeKey: string
+  inputs?: Record<string, string>
+  widgets?: Record<string, WidgetValue>
+  hostBaseUrl?: string
+}): Promise<AutoExecuteResult> {
+  const plugin = getPluginById(opts.pluginId)
+  if (!plugin || !plugin.enabled) {
+    throw new Error(`插件未安装或未启用：${opts.pluginId}`)
+  }
+  const node = plugin.manifest.nodes.find((n) => n.key === opts.nodeKey)
+  if (!node) {
+    throw new Error(`插件 ${opts.pluginId} 中未找到节点：${opts.nodeKey}`)
+  }
+  const executor = buildPluginExecutor(plugin, node)
+  return await executor({
+    step: {
+      id: `direct-${Date.now()}`,
+      type: makePluginNodeKind(plugin.id, node.key),
+      title: node.title,
+      executor: 'auto',
+      inputs: {},
+      params: {
+        ...(opts.widgets ?? {}),
+        ...(opts.hostBaseUrl ? { __hostBaseUrl: opts.hostBaseUrl } : {}),
+      },
+    },
+    resolvedInputs: opts.inputs ?? {},
+    runId: `plugin-direct-${Date.now()}`,
+  } as ExecutorContext)
 }
 
 export function installPluginFromDirectory(opts: {

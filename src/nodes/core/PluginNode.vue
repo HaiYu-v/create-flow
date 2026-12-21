@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ExternalLink, Maximize2, Minimize2, RefreshCw } from '@lucide/vue'
+import { ExternalLink, RefreshCw } from '@lucide/vue'
 import BaseNode from './BaseNode.vue'
 import WidgetField from '@/components/WidgetField.vue'
 import PluginUiModal from '@/components/PluginUiModal.vue'
@@ -24,38 +24,12 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const modalOpen = ref(false)
+const modalRouteOverride = ref('')
+const modalTitleOverride = ref('')
 const inlineWrapRef = ref<HTMLElement | null>(null)
-const isNativeFullscreen = ref(false)
 const inlineIframeRef = ref<HTMLIFrameElement | null>(null)
 const inlineLoading = ref(true)
 const inlineReloadSeq = ref(0)
-
-async function openFullscreenPreview() {
-  const el = inlineWrapRef.value
-  if (el && typeof el.requestFullscreen === 'function') {
-    try {
-      await el.requestFullscreen()
-      return
-    } catch {
-      /* 不支持或被拦截时回退到单实例全屏弹层 */
-    }
-  }
-  modalOpen.value = true
-}
-
-async function exitFullscreenPreview() {
-  if (document.fullscreenElement) {
-    try {
-      await document.exitFullscreen()
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-function handleFullscreenChange() {
-  isNativeFullscreen.value = Boolean(inlineWrapRef.value && document.fullscreenElement === inlineWrapRef.value)
-}
 
 const def = computed(() => NODE_DEFS[props.data.kind])
 
@@ -65,6 +39,26 @@ const resolvedUiUrl = computed(() => {
   const base = `${cleanBaseUrl(settings.normalizedUrl)}${rel.startsWith('/') ? '' : '/'}${rel}`
   const route = def.value?.pluginUiView?.route?.trim() || ''
   return route ? `${base}${route}` : base
+})
+
+const modalUiUrl = computed(() => {
+  const rel = def.value?.pluginUiUrl
+  if (!rel) return resolvedUiUrl.value
+  const override = modalRouteOverride.value.trim()
+  if (!override) return resolvedUiUrl.value
+  const base = `${cleanBaseUrl(settings.normalizedUrl)}${rel.startsWith('/') ? '' : '/'}${rel}`
+  return `${base}${override.startsWith('#') ? override : `#${override}`}`
+})
+
+const modalDisplayTitle = computed(
+  () => modalTitleOverride.value.trim() || `${def.value?.pluginName || '插件'} · ${props.data.title}`,
+)
+
+watch(modalOpen, (isOpen) => {
+  if (!isOpen) {
+    modalRouteOverride.value = ''
+    modalTitleOverride.value = ''
+  }
 })
 
 const inlineSrc = computed(() => {
@@ -214,6 +208,18 @@ async function handleInlineMessage(event: MessageEvent) {
     return
   }
 
+  if (msg.type === 'cf:open-modal') {
+    modalRouteOverride.value = typeof msg.route === 'string' ? msg.route : ''
+    modalTitleOverride.value = typeof msg.title === 'string' ? msg.title : ''
+    modalOpen.value = true
+    return
+  }
+
+  if (msg.type === 'cf:close-modal') {
+    modalOpen.value = false
+    return
+  }
+
   if (msg.type === 'cf:save') {
     const nextOutputs: Record<string, string> = { ...currentOutputs.value }
     if (msg.outputs && typeof msg.outputs === 'object') {
@@ -278,7 +284,7 @@ const inlineIframeStyle = computed(() => {
     return { width: '100%', height: '100%' }
   }
   const { w, h } = inlineBoxSize.value
-  if (isNativeFullscreen.value || w <= 0 || h <= 0 || w >= VIRTUAL_INLINE_MIN_W) {
+  if (w <= 0 || h <= 0 || w >= VIRTUAL_INLINE_MIN_W) {
     return { width: '100%', height: '100%' }
   }
   const scale = w / VIRTUAL_INLINE_MIN_W
@@ -311,14 +317,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('message', handleInlineMessage)
-  document.addEventListener('fullscreenchange', handleFullscreenChange)
 })
 
 onBeforeUnmount(() => {
   inlineResizeObserver?.disconnect()
   inlineResizeObserver = null
   window.removeEventListener('message', handleInlineMessage)
-  document.removeEventListener('fullscreenchange', handleFullscreenChange)
 })
 </script>
 
@@ -333,15 +337,6 @@ onBeforeUnmount(() => {
           @click.stop="reloadInlineIframe"
         >
           <RefreshCw :size="11" />
-        </button>
-        <button
-          class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 text-[10px] text-ui-200 transition-colors duration-150 hover:bg-accent/20 hover:text-accent-hi"
-          title="全屏预览"
-          @mousedown.stop
-          @click.stop="openFullscreenPreview"
-        >
-          <Maximize2 :size="10" />
-          <span>全屏</span>
         </button>
       </template>
     </template>
@@ -374,7 +369,7 @@ onBeforeUnmount(() => {
           v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc && !modalOpen"
           ref="inlineWrapRef"
           class="nodrag nopan relative min-h-[260px] flex-1 overflow-hidden rounded-xl bg-black/15"
-          :style="isNativeFullscreen || data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
+          :style="data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
           @mousedown.stop
           @wheel.stop
         >
@@ -383,17 +378,6 @@ onBeforeUnmount(() => {
             class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/25"
           >
             <a-spin size="small" />
-          </div>
-
-          <!-- 原生全屏时左上角悬浮退出按钮 -->
-          <div
-            v-if="isNativeFullscreen"
-            class="absolute left-4 top-4 z-20 flex items-center gap-1.5"
-          >
-            <a-button type="primary" size="small" shape="round" @click="exitFullscreenPreview">
-              <Minimize2 :size="12" />
-              <span>退出全屏</span>
-            </a-button>
           </div>
 
           <iframe
@@ -423,15 +407,15 @@ onBeforeUnmount(() => {
     </template>
   </BaseNode>
 
-  <!-- 全屏弹窗工作台（modal 模式主入口 / inline 模式点击右上角全屏查看） -->
+  <!-- 弹窗工作台（modal 模式主入口 / 插件内调用 cf:open-modal 打开） -->
   <PluginUiModal
-    v-if="def?.pluginUiView && resolvedUiUrl"
+    v-if="def?.pluginUiView && modalUiUrl"
     v-model:open="modalOpen"
-    :title="`${def.pluginName || '插件'} · ${data.title}`"
+    :title="modalDisplayTitle"
     :plugin-id="def.pluginId || ''"
     :node-id="id"
     :node-key="def.pluginNodeKey || ''"
-    :ui-url="resolvedUiUrl"
+    :ui-url="modalUiUrl"
     :inputs="upstreamInputs"
     :widgets="data.widgets"
     :outputs="currentOutputs"
