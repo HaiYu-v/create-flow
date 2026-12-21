@@ -67,21 +67,21 @@ export const ARGUMENT_ROLE_META: Record<
   ArgumentNodeRole,
   { label: string; color: string; bg: string }
 > = {
-  root: { label: '核心论点', color: '#7c6ff7', bg: 'rgba(124, 111, 247, 0.16)' },
-  claim: { label: '分论点', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.16)' },
-  evidence: { label: '论据/案例', color: '#10b981', bg: 'rgba(16, 185, 129, 0.16)' },
-  counter: { label: '反驳/质疑', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.16)' },
-  conclusion: { label: '结论/收束', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
+  root: { label: '核心论点', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.22)' },
+  claim: { label: '分论点', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
+  evidence: { label: '论据/案例', color: '#34d399', bg: 'rgba(52, 211, 153, 0.2)' },
+  counter: { label: '反驳/质疑', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.2)' },
+  conclusion: { label: '结论/收束', color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.2)' },
 }
 
 export const ARGUMENT_RELATION_META: Record<
   ArgumentRelationType,
   { label: string; color: string; dashed?: boolean }
 > = {
-  parent: { label: '拆解', color: '#8b95a5' },
-  support: { label: '支撑', color: '#10b981' },
-  causal: { label: '因果', color: '#3b82f6' },
-  progressive: { label: '递进', color: '#8b5cf6' },
-  contrast: { label: '对比/转折', color: '#f59e0b', dashed: true },
-  rebut: { label: '反驳', color: '#f43f5e', dashed: true },
+  parent: { label: '拆解', color: '#64748b' },
+  support: { label: '支撑', color: '#34d399', dashed: true },
+  causal: { label: '因果', color: '#f59e0b', dashed: true },
+  progressive: { label: '递进', color: '#a78bfa', dashed: true },
+  contrast: { label: '对比/转折', color: '#38bdf8', dashed: true },
+  rebut: { label: '反驳', color: '#fb7185', dashed: true },
 }

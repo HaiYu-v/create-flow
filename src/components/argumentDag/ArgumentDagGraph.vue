@@ -7,6 +7,7 @@ import {
   ARGUMENT_ROLE_META,
   type ArgumentDagData,
   type ArgumentDagLink,
+  type ArgumentNodeRole,
   type AtomicArgumentNode,
 } from '@/types/argumentDag'
 
@@ -15,13 +16,15 @@ type DagLayoutMode = 'td' | 'lr' | 'radialout' | 'free'
 interface FGNode extends NodeObject {
   id: string
   raw: AtomicArgumentNode
-  __pillW?: number
-  __pillH?: number
+  __hitR?: number
+  __labelW?: number
+  __labelH?: number
 }
 
 interface FGLink extends LinkObject<FGNode> {
   id: string
   raw: ArgumentDagLink
+  __controlPoints?: number[]
 }
 
 const props = defineProps<{
@@ -51,6 +54,13 @@ const LAYOUT_OPTIONS: Array<{ value: DagLayoutMode; label: string }> = [
 
 function isLightTheme(): boolean {
   return document.documentElement.classList.contains('theme-light')
+}
+
+function nodeDotRadius(role: ArgumentNodeRole): number {
+  if (role === 'root') return 9.5
+  if (role === 'claim') return 6.5
+  if (role === 'conclusion') return 6.5
+  return 5
 }
 
 function drawRoundedRect(
@@ -83,7 +93,6 @@ function truncateText(text: string, maxChars: number): string {
 
 function syncGraphData(autoFit = false) {
   if (!graphInstance) return
-  // 保留已有节点的坐标以减少重排抖动
   const prevNodes = new Map<string, FGNode>()
   for (const n of graphInstance.graphData().nodes) {
     if (n.id) prevNodes.set(String(n.id), n)
@@ -114,8 +123,8 @@ function syncGraphData(autoFit = false) {
   if (autoFit && fgNodes.length > 0) {
     if (fitTimer) clearTimeout(fitTimer)
     fitTimer = setTimeout(() => {
-      graphInstance?.zoomToFit(320, 36)
-    }, 260)
+      graphInstance?.zoomToFit(320, 42)
+    }, 280)
   }
 }
 
@@ -124,16 +133,16 @@ function applyLayoutMode(mode: DagLayoutMode) {
   if (!graphInstance) return
   graphInstance
     .dagMode((mode === 'free' ? null : mode) as 'td')
-    .dagLevelDistance(mode === 'lr' ? 118 : 74)
+    .dagLevelDistance(mode === 'lr' ? 140 : 88)
     .d3ReheatSimulation()
   if (fitTimer) clearTimeout(fitTimer)
   fitTimer = setTimeout(() => {
-    graphInstance?.zoomToFit(320, 36)
+    graphInstance?.zoomToFit(320, 42)
   }, 320)
 }
 
 function zoomToFit() {
-  graphInstance?.zoomToFit(320, 36)
+  graphInstance?.zoomToFit(320, 42)
 }
 
 function initGraph() {
@@ -147,25 +156,35 @@ function initGraph() {
     .height(height)
     .backgroundColor('rgba(0,0,0,0)')
     .dagMode(layoutMode.value === 'free' ? (null as unknown as 'td') : layoutMode.value)
-    .dagLevelDistance(74)
+    .dagLevelDistance(88)
     .onDagError(() => false)
-    .cooldownTicks(100)
-    .linkDirectionalArrowLength(5)
-    .linkDirectionalArrowRelPos(0.88)
+    .cooldownTicks(110)
+    // 增大斥力让同层文字标签自然错开、减少重叠
+    .d3AlphaDecay(0.03)
+    .linkCurvature((l) => (l.raw.relation === 'parent' ? 0 : 0.26))
+    .linkDirectionalArrowLength((l) => (l.raw.relation === 'parent' ? 0 : 3.6))
+    .linkDirectionalArrowRelPos(0.92)
     .linkWidth((l) => {
-      const isSelectedLink =
-        props.selectedId &&
-        (String(typeof l.source === 'object' ? l.source?.id : l.source) === props.selectedId ||
-          String(typeof l.target === 'object' ? l.target?.id : l.target) === props.selectedId)
-      return isSelectedLink ? 2 : 1.25
+      const isCross = l.raw.relation !== 'parent'
+      const srcId = String(typeof l.source === 'object' ? l.source?.id : l.source)
+      const tgtId = String(typeof l.target === 'object' ? l.target?.id : l.target)
+      const isRelated = Boolean(props.selectedId && (srcId === props.selectedId || tgtId === props.selectedId))
+      if (isRelated) return isCross ? 2.1 : 1.5
+      return isCross ? 1.45 : 1
     })
     .linkColor((l) => {
-      const meta = ARGUMENT_RELATION_META[l.raw.relation]
-      return meta?.color ?? '#8b95a5'
+      const light = isLightTheme()
+      if (l.raw.relation === 'parent') {
+        return light ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.32)'
+      }
+      return ARGUMENT_RELATION_META[l.raw.relation]?.color ?? '#34d399'
     })
-    .linkLineDash((l) => (ARGUMENT_RELATION_META[l.raw.relation]?.dashed ? [4, 3] : []))
+    .linkLineDash((l) => (l.raw.relation === 'parent' ? [] : [5, 4]))
     .linkCanvasObjectMode(() => 'after')
     .linkCanvasObject((link, ctx, globalScale) => {
+      // 父子结构线不画标签（除非用户显式写了自定义 label）
+      if (link.raw.relation === 'parent' && !link.raw.label?.trim()) return
+
       const src = link.source as FGNode
       const tgt = link.target as FGNode
       if (
@@ -178,27 +197,41 @@ function initGraph() {
       ) {
         return
       }
+
       const meta = ARGUMENT_RELATION_META[link.raw.relation]
       const text = link.raw.label?.trim() || meta?.label || ''
       if (!text) return
-      // 默认父子拆解在缩放很小时不画文字以免遮挡，跨分支关系始终显示
-      if (link.raw.relation === 'parent' && !link.raw.label?.trim() && globalScale < 0.75) return
 
-      const mx = (src.x + tgt.x) / 2
-      const my = (src.y + tgt.y) / 2
-      const fontSize = Math.max(7.5, Math.min(10, 9 / Math.sqrt(Math.max(0.5, globalScale))))
+      // 若是二次贝塞尔曲线，使用 __controlPoints 精准定位曲线中点
+      let mx = (src.x + tgt.x) / 2
+      let my = (src.y + tgt.y) / 2
+      const cp = link.__controlPoints
+      if (Array.isArray(cp) && cp.length >= 2) {
+        mx = 0.25 * src.x + 0.5 * cp[0] + 0.25 * tgt.x
+        my = 0.25 * src.y + 0.5 * cp[1] + 0.25 * tgt.y
+      }
+
+      const fontSize = Math.max(7.5, Math.min(10, 9.2 / Math.sqrt(Math.max(0.55, globalScale))))
       ctx.font = `500 ${fontSize}px system-ui, -apple-system, sans-serif`
       const tw = ctx.measureText(text).width
-      const padX = 4
-      const padY = 2
+      const padX = 5
+      const padY = 2.2
+      const boxW = tw + padX * 2
+      const boxH = fontSize + padY * 2
+      const color = meta?.color ?? '#34d399'
       const light = isLightTheme()
-      ctx.fillStyle = light ? 'rgba(255,255,255,0.88)' : 'rgba(18,21,28,0.88)'
-      drawRoundedRect(ctx, mx - tw / 2 - padX, my - fontSize / 2 - padY, tw + padX * 2, fontSize + padY * 2, 4)
+
+      drawRoundedRect(ctx, mx - boxW / 2, my - boxH / 2, boxW, boxH, 4)
+      ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.94)' : 'rgba(11, 17, 32, 0.92)'
       ctx.fill()
-      ctx.fillStyle = meta?.color ?? (light ? '#475569' : '#94a3b8')
+      ctx.lineWidth = 1
+      ctx.strokeStyle = color
+      ctx.stroke()
+
+      ctx.fillStyle = color
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText(text, mx, my)
+      ctx.fillText(text, mx, my + 0.4)
     })
     .nodeCanvasObject((node, ctx, globalScale) => {
       const x = node.x ?? 0
@@ -209,93 +242,83 @@ function initGraph() {
       const isHovered = hoveredId === node.id
       const light = isLightTheme()
 
-      const label = truncateText(raw.title || '未命名论点', props.compact ? 11 : 15)
-      const fontSize = Math.max(9.5, Math.min(12.5, 11 / Math.sqrt(Math.max(0.6, globalScale))))
-      ctx.font = `${isSelected ? '600' : '500'} ${fontSize}px system-ui, -apple-system, sans-serif`
-      const textWidth = ctx.measureText(label).width
+      const r = nodeDotRadius(raw.role)
+      node.__hitR = r + 6
 
-      const verifiedCount = raw.evidences.filter((e) => e.status === 'verified').length
-      const pendingCount = raw.evidences.filter((e) => e.status === 'pending').length
-      const hasBadge = verifiedCount > 0 || pendingCount > 0
-
-      const padX = 10
-      const pillH = Math.max(24, fontSize + 13)
-      const badgeExtra = hasBadge ? 22 : 0
-      const pillW = Math.max(66, textWidth + padX * 2 + 10 + badgeExtra)
-      node.__pillW = pillW
-      node.__pillH = pillH
-
-      const left = x - pillW / 2
-      const top = y - pillH / 2
-
-      // 选中光晕
-      if (isSelected) {
+      // 根节点发光光晕 / 选中外圈光环
+      if (raw.role === 'root' || isSelected || isHovered) {
         ctx.save()
-        ctx.shadowColor = roleMeta.color
-        ctx.shadowBlur = 12
-        drawRoundedRect(ctx, left - 1.5, top - 1.5, pillW + 3, pillH + 3, 9)
+        ctx.beginPath()
+        ctx.arc(x, y, r + (isSelected ? 4.5 : 3), 0, Math.PI * 2)
         ctx.fillStyle = roleMeta.bg
         ctx.fill()
+        if (isSelected) {
+          ctx.lineWidth = 1.5
+          ctx.strokeStyle = roleMeta.color
+          ctx.stroke()
+        }
         ctx.restore()
       }
 
-      // 节点卡片底色
-      drawRoundedRect(ctx, left, top, pillW, pillH, 8)
-      ctx.fillStyle = light
-        ? isSelected
-          ? '#ffffff'
-          : isHovered
-            ? '#f8fafc'
-            : '#f1f5f9'
-        : isSelected
-          ? '#1e2433'
-          : isHovered
-            ? '#1a202d'
-            : '#141821'
-      ctx.fill()
-
-      // 边框
-      ctx.lineWidth = isSelected ? 1.8 : 1
-      ctx.strokeStyle = isSelected
-        ? roleMeta.color
-        : isHovered
-          ? roleMeta.color
-          : light
-            ? 'rgba(100,116,139,0.28)'
-            : 'rgba(148,163,184,0.22)'
-      ctx.stroke()
-
-      // 左侧角色色点
+      // 节点发光圆点
+      ctx.save()
+      ctx.shadowColor = roleMeta.color
+      ctx.shadowBlur = raw.role === 'root' ? 14 : isSelected ? 12 : 6
       ctx.beginPath()
-      ctx.arc(left + 9, y, 3.2, 0, Math.PI * 2)
+      ctx.arc(x, y, r, 0, Math.PI * 2)
       ctx.fillStyle = roleMeta.color
       ctx.fill()
+      ctx.restore()
 
-      // 论点标题
-      ctx.fillStyle = light ? '#0f172a' : '#e5e7eb'
-      ctx.textAlign = 'left'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(label, left + 16, y + 0.5)
-
-      // 右侧数据状态小圆点/数字
-      if (hasBadge) {
-        const badgeText = pendingCount > 0 ? `?${pendingCount}` : `${verifiedCount}`
-        const badgeColor = pendingCount > 0 ? '#f59e0b' : '#10b981'
-        const bx = left + pillW - 12
-        ctx.font = `600 ${Math.max(7.5, fontSize - 2.5)}px ui-monospace, monospace`
-        ctx.fillStyle = badgeColor
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(badgeText, bx, y + 0.5)
+      // 若有待补充数据，在圆点右上角画一个琥珀色小提示点
+      const pendingCount = raw.evidences.filter((e) => e.status === 'pending').length
+      if (pendingCount > 0) {
+        ctx.beginPath()
+        ctx.arc(x + r * 0.85, y - r * 0.85, 2.5, 0, Math.PI * 2)
+        ctx.fillStyle = '#f59e0b'
+        ctx.fill()
       }
+
+      // 圆点正下方的论点文字
+      const isRoot = raw.role === 'root'
+      const isBranch = raw.role === 'claim' || raw.role === 'conclusion'
+      const baseFont = isRoot ? 12.5 : isBranch ? 10.5 : 9.5
+      const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
+      const label = truncateText(raw.title || '未命名论点', isRoot ? 22 : props.compact ? 16 : 20)
+      ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
+      const tw = ctx.measureText(label).width
+      const labelY = y + r + fontSize * 0.85 + 3
+
+      node.__labelW = tw + 8
+      node.__labelH = fontSize + 6
+
+      // 给文字加极浅底晕，避免被交叉连线遮挡看不清
+      ctx.fillStyle = light ? 'rgba(248, 250, 252, 0.72)' : 'rgba(11, 17, 32, 0.65)'
+      drawRoundedRect(ctx, x - tw / 2 - 3, labelY - fontSize / 2 - 1.5, tw + 6, fontSize + 3, 3)
+      ctx.fill()
+
+      ctx.fillStyle = light
+        ? isRoot || isSelected
+          ? '#0f172a'
+          : '#334155'
+        : isRoot || isSelected
+          ? '#f8fafc'
+          : '#cbd5e1'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(label, x, labelY)
     })
     .nodePointerAreaPaint((node, paintColor, ctx) => {
-      const w = (node.__pillW ?? 88) + 6
-      const h = (node.__pillH ?? 28) + 6
-      const x = (node.x ?? 0) - w / 2
-      const y = (node.y ?? 0) - h / 2
+      const x = node.x ?? 0
+      const y = node.y ?? 0
+      const r = node.__hitR ?? 12
+      const lw = node.__labelW ?? 80
+      const lh = node.__labelH ?? 16
       ctx.fillStyle = paintColor
-      ctx.fillRect(x, y, w, h)
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillRect(x - lw / 2, y + r - 4, lw, lh + 6)
     })
     .onNodeHover((node) => {
       hoveredId = node?.id ?? null
@@ -309,6 +332,10 @@ function initGraph() {
     .onBackgroundClick(() => {
       emit('select', null)
     })
+
+  // 调大节点间斥力，让同层论点文字有足够水平间距
+  const charge = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined
+  charge?.strength?.(-260)
 
   graphInstance = fg
   syncGraphData(true)
@@ -349,13 +376,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="relative flex h-full min-h-[240px] w-full flex-col overflow-hidden rounded-lg bg-ui-950/70"
+    class="relative flex h-full min-h-[240px] w-full flex-col overflow-hidden rounded-lg bg-[#0b1120] [.theme-light_&]:bg-slate-50"
     @mousedown.stop
     @wheel.stop
   >
     <!-- 顶部浮层工具栏：布局切换与快捷操作 -->
     <div class="pointer-events-none absolute inset-x-2 top-2 z-10 flex items-center justify-between gap-1.5">
-      <div class="pointer-events-auto flex items-center gap-0.5 rounded-md bg-ui-900/85 p-0.5 backdrop-blur-sm">
+      <div class="pointer-events-auto flex items-center gap-0.5 rounded-md bg-ui-900/80 p-0.5 backdrop-blur-sm">
         <button
           v-for="opt in LAYOUT_OPTIONS"
           :key="opt.value"
@@ -376,7 +403,7 @@ onBeforeUnmount(() => {
         <a-tooltip title="居中适配">
           <button
             type="button"
-            class="flex size-[24px] items-center justify-center rounded-md bg-ui-900/85 text-ui-300 backdrop-blur-sm transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            class="flex size-[24px] items-center justify-center rounded-md bg-ui-900/80 text-ui-300 backdrop-blur-sm transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
             @click.stop="zoomToFit"
           >
             <LocateFixed :size="12" />
