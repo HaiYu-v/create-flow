@@ -500,7 +500,7 @@ async function copyArticle() {
             />
             <div
               v-else
-              class="min-h-0 flex-1 overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
+              class="min-h-0 flex-1 select-text overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
             >
               <MarkdownRenderer v-if="dag.article.trim()" :source="dag.article" />
               <div v-else class="py-6 text-center text-[10.5px] text-ui-500">

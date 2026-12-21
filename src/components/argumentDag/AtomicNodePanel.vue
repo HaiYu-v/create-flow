@@ -358,7 +358,7 @@ function submitAddLink() {
           />
           <div
             v-else
-            class="min-h-[64px] rounded-md bg-ui-900/55 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200 transition"
+            class="min-h-[64px] select-text rounded-md bg-ui-900/55 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200 transition"
             :class="!node.locked ? 'cursor-text hover:bg-ui-900/75' : ''"
             :title="!node.locked ? '双击编辑' : undefined"
             @dblclick.stop="startEditElaboration"
