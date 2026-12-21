@@ -70,7 +70,7 @@ export function registerArgumentDagTools(
       kind: KIND_ENUM.optional().describe('节点类型：argument=论点（无需数据支持），fact=事实（需要数据/信源支持）。不传时 role=evidence 自动归为 fact，其余为 argument'),
       title: z.string().describe('一句话核心主张或客观事实'),
       role: ROLE_ENUM.default('claim').describe('节点角色'),
-      elaboration: z.string().default('').describe('论点阐述或事实说明'),
+      elaboration: z.string().default('').describe('论点阐述或事实说明（Markdown 格式）'),
       evidences: z
         .array(EVIDENCE_SCHEMA)
         .optional()
@@ -402,7 +402,7 @@ export function buildArgumentDagSystemPromptBlock(dag: ArgumentDagData): string 
     '### 核心铁律（严格遵守）',
     '1. **区分「论点」与「事实」**：节点分为 `kind: "argument"`（论点：观点、判断、逻辑推演、机制分析，**不需要**数据支持）与 `kind: "fact"`（事实：具体统计数字、案例、财报、论文结论，**只有事实点才需要**填写 `evidences`）。不要强行给纯逻辑/观点论点塞数据支撑。',
     '2. **严格信源隔离（防幻觉）**：严禁凭记忆编造任何数字、年份、财报或案例。事实点只允许引用用户提供的材料、上游连入的资料或已挂载工具查到的真实数据；若某个**事实点**缺少数据支撑，在 `evidences` 中显式写入 `status: "pending"`，并在成文时使用 `[待补充数据]` 占位。',
-    '3. **原子化拆解（保深度）**：每个节点必须是一个不可再分的原子论点或单一事实（拒绝“分析现状、提出建议”式空话），写清核心主张 `title` 与阐述 `elaboration`。',
+    '3. **原子化拆解（保深度）**：每个节点必须是一个不可再分的原子论点或单一事实（拒绝“分析现状、提出建议”式空话），写清核心主张 `title` 与 Markdown 格式的阐述 `elaboration`。',
     '3. **语义化 DAG 连线**：父子拆解用 `parent`，跨分支逻辑必须标注明确语义：`support`（支撑）、`causal`（因果）、`progressive`（递进）、`contrast`（对比/转折）、`rebut`（反驳），不可形成环路。',
     '4. **先叙事编排再成文（去 PPT 味）**：不要直接按树机械拼接段落；先调用 `set_narrative_order` 按读者阅读节奏拉平排序（例如把震撼数据前置做开头钩子、把反驳放中段制造冲突）并写好 `transitionHint`，最后严格按叙事顺序与原子节点素材调用 `set_argument_article` 成文。',
     '5. **实时同步**：讨论中每确定论点、修改阐述、补充数据、调整叙事顺序或生成文章时，立即调用对应工具同步到画布图谱，让用户在左侧 DAG 与右侧原子节点面板实时可见。',

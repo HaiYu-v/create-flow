@@ -4,6 +4,8 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Edit3,
+  Eye,
   GitBranchPlus,
   Link2,
   Lock,
@@ -11,6 +13,7 @@ import {
   Trash2,
   Unlock,
 } from '@lucide/vue'
+import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import {
   ARGUMENT_RELATION_META,
   ARGUMENT_ROLE_META,
@@ -83,6 +86,8 @@ const showAddLink = ref(false)
 const newLinkTarget = ref<string | undefined>(undefined)
 const newLinkRelation = ref<ArgumentRelationType>('support')
 const newLinkLabel = ref('')
+// 论述 Markdown 编辑/预览切换（默认预览）
+const editingElaboration = ref(false)
 
 watch(
   () => props.selectedId,
@@ -90,6 +95,7 @@ watch(
     showAddLink.value = false
     newLinkTarget.value = undefined
     newLinkLabel.value = ''
+    editingElaboration.value = false
   },
 )
 
@@ -252,19 +258,50 @@ function submitAddLink() {
           />
         </div>
 
-        <!-- 论点阐述/事实说明 -->
+        <!-- 论点阐述/事实说明（Markdown 渲染与编辑） -->
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-medium text-ui-400">
-            {{ isFactNode ? '事实说明' : '论点阐述' }}
-          </span>
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-medium text-ui-400">
+              {{ isFactNode ? '事实说明' : '论点阐述' }}
+            </span>
+            <button
+              v-if="!node.locked"
+              type="button"
+              class="inline-flex items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              @click.stop="editingElaboration = !editingElaboration"
+            >
+              <Eye v-if="editingElaboration" :size="10" />
+              <Edit3 v-else :size="10" />
+              <span>{{ editingElaboration ? '预览' : '编辑' }}</span>
+            </button>
+          </div>
+
           <a-textarea
+            v-if="editingElaboration && !node.locked"
             :value="node.elaboration"
-            :auto-size="{ minRows: 3, maxRows: 7 }"
+            :auto-size="{ minRows: 4, maxRows: 10 }"
             size="small"
-            :disabled="node.locked"
-            :placeholder="isFactNode ? '补充统计口径、时间范围或背景条件…' : '展开核心机制与逻辑推演…'"
+            class="font-mono text-[11px]"
+            :placeholder="isFactNode ? '支持 Markdown：补充统计口径、时间范围或背景条件…' : '支持 Markdown：展开核心机制与逻辑推演…'"
             @update:value="(v: string) => patchNode({ elaboration: v })"
           />
+          <div
+            v-else
+            class="min-h-[64px] rounded-md bg-ui-900/55 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200 transition"
+            :class="!node.locked ? 'cursor-text hover:bg-ui-900/75' : ''"
+            @click.stop="!node.locked && (editingElaboration = true)"
+          >
+            <MarkdownRenderer v-if="node.elaboration.trim()" :source="node.elaboration" />
+            <span v-else class="text-[10.5px] text-ui-500">
+              {{
+                node.locked
+                  ? '暂无内容'
+                  : isFactNode
+                    ? '点击编辑事实说明（支持 Markdown）'
+                    : '点击编辑论点阐述（支持 Markdown）'
+              }}
+            </span>
+          </div>
         </div>
 
         <!-- 数据与事实支撑（仅「事实」节点需要） -->
