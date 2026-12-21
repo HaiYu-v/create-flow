@@ -4,7 +4,8 @@ import Sortable from 'sortablejs'
 import { Boxes, Lock, Workflow, X } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import { useProjectStore } from '@/stores/useProjectStore'
-import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
+import { isToolTab, NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
+import { resolvePluginMenuIcon } from '@/utils/pluginMenuIcon'
 import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { MenuItem } from '@/types/menu'
 import type { WorkbenchTab } from '@/stores/useTabsStore'
@@ -22,7 +23,7 @@ let unlockAxis: (() => void) | null = null
 
 const menuItems = computed<MenuItem[]>(() => {
   const target = menu.value ? tabs.tabs.find((tab) => tab.key === menu.value!.key) : null
-  const isSpecial = target?.kind === 'nodes' || target?.key === NODE_LIBRARY_TAB_KEY
+  const isSpecial = isToolTab(target)
   return [
     ...(!isSpecial
       ? [
@@ -40,7 +41,7 @@ const menuItems = computed<MenuItem[]>(() => {
 
 function isSpecialTab(key: string): boolean {
   const tab = tabs.tabs.find((item) => item.key === key)
-  return tab?.kind === 'nodes' || key === NODE_LIBRARY_TAB_KEY
+  return isToolTab(tab)
 }
 
 function activate(key: string) {
@@ -73,7 +74,7 @@ function closeTab(key: string) {
 }
 
 async function startRename(tab: WorkbenchTab) {
-  if (tab.kind === 'nodes' || tab.key === NODE_LIBRARY_TAB_KEY) return
+  if (isToolTab(tab)) return
   renamingKey.value = tab.key
   renameValue.value = tab.title
   await nextTick()
@@ -192,6 +193,12 @@ onBeforeUnmount(() => {
       <span class="flex size-3.5 shrink-0 items-center justify-center">
         <Boxes
           v-if="tab.kind === 'nodes' || tab.key === NODE_LIBRARY_TAB_KEY"
+          :size="11"
+          :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
+        />
+        <component
+          :is="resolvePluginMenuIcon(tab.icon)"
+          v-else-if="tab.kind === 'plugin'"
           :size="11"
           :class="tab.key === tabs.activeKey ? 'text-accent-hi' : 'text-ui-500'"
         />

@@ -2,15 +2,34 @@ import { acceptHMRUpdate, defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export const NODE_LIBRARY_TAB_KEY = '__node_library__'
+export const PLUGIN_TAB_PREFIX = '__plugin__:'
 
-export type WorkbenchTabKind = 'workflow' | 'nodes'
+export type WorkbenchTabKind = 'workflow' | 'nodes' | 'plugin'
 
-/** One tab = one open pipeline or tool view (e.g. Node Library). Locked tabs survive "close all" and cannot be dragged. */
+/** One tab = one open pipeline or tool view (e.g. Node Library, plugin sidebar page). Locked tabs survive "close all" and cannot be dragged. */
 export interface WorkbenchTab {
   key: string
   title: string
   locked: boolean
   kind?: WorkbenchTabKind
+  /** 插件菜单图标名（kind === 'plugin' 时使用） */
+  icon?: string
+  /** 插件菜单 ID（kind === 'plugin' 时为 `${pluginId}:${menuKey}`） */
+  pluginMenuId?: string
+}
+
+export function makePluginTabKey(pluginMenuId: string): string {
+  return `${PLUGIN_TAB_PREFIX}${pluginMenuId}`
+}
+
+export function isToolTab(tab: Pick<WorkbenchTab, 'key' | 'kind'> | null | undefined): boolean {
+  if (!tab) return false
+  return (
+    tab.kind === 'nodes' ||
+    tab.kind === 'plugin' ||
+    tab.key === NODE_LIBRARY_TAB_KEY ||
+    tab.key.startsWith(PLUGIN_TAB_PREFIX)
+  )
 }
 
 /**
@@ -22,20 +41,34 @@ export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<WorkbenchTab[]>([])
   const activeKey = ref('')
 
-  function open(key: string, title: string, kind: WorkbenchTabKind = 'workflow') {
+  function open(
+    key: string,
+    title: string,
+    kind: WorkbenchTabKind = 'workflow',
+    extra?: Pick<WorkbenchTab, 'icon' | 'pluginMenuId'>,
+  ) {
     const existing = tabs.value.find((tab) => tab.key === key)
     if (existing) {
       existing.title = title
       existing.kind = kind
+      if (extra?.icon !== undefined) existing.icon = extra.icon
+      if (extra?.pluginMenuId !== undefined) existing.pluginMenuId = extra.pluginMenuId
       activeKey.value = key
       return
     }
-    tabs.value = [...tabs.value, { key, title, locked: false, kind }]
+    tabs.value = [...tabs.value, { key, title, locked: false, kind, ...extra }]
     activeKey.value = key
   }
 
   function openNodeLibrary() {
     open(NODE_LIBRARY_TAB_KEY, '节点库', 'nodes')
+  }
+
+  function openPluginMenu(entry: { id: string; title: string; icon?: string }) {
+    open(makePluginTabKey(entry.id), entry.title, 'plugin', {
+      icon: entry.icon,
+      pluginMenuId: entry.id,
+    })
   }
 
   function activate(key: string) {
@@ -114,6 +147,7 @@ export const useTabsStore = defineStore('tabs', () => {
     activeKey,
     open,
     openNodeLibrary,
+    openPluginMenu,
     activate,
     rename,
     close,

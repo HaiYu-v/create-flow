@@ -56,7 +56,12 @@ import { useNodePromptStore } from '@/stores/useNodePromptStore'
 import { usePluginStore, type PluginSidebarMenuEntry } from '@/stores/usePluginStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
+import {
+  isToolTab,
+  NODE_LIBRARY_TAB_KEY,
+  PLUGIN_TAB_PREFIX,
+  useTabsStore,
+} from '@/stores/useTabsStore'
 import { pingServer, subscribeWorkspaceEvents } from '@/services/workflowApi'
 import { computeLayout } from '@/utils/autoLayout'
 import type { NodeKind } from '@/types/graph'
@@ -129,30 +134,99 @@ const canvas = ref<HTMLElement | null>(null)
 const jsonOpen = ref(false)
 const settingsOpen = ref(false)
 const paletteOpen = ref(false)
-const activePluginMenu = ref<PluginSidebarMenuEntry | null>(null)
 const hasNodeLibraryTab = computed(() =>
   tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY),
 )
 const isNodeLibraryTabActive = computed(
-  () => !activePluginMenu.value && tabs.activeKey === NODE_LIBRARY_TAB_KEY,
+  () => tabs.activeKey === NODE_LIBRARY_TAB_KEY,
+)
+const activeTab = computed(() => tabs.tabs.find((t) => t.key === tabs.activeKey) ?? null)
+const isToolTabActive = computed(() => isToolTab(activeTab.value))
+
+/** 记录每个插件最近一次激活的菜单项，切回其他标签时保持对应 iframe 停留在原路由 */
+const lastActivePluginMenus = ref<Record<string, PluginSidebarMenuEntry>>({})
+
+const activePluginTabMenu = computed<PluginSidebarMenuEntry | null>(() => {
+  const tab = activeTab.value
+  if (!tab || tab.kind !== 'plugin') return null
+  const menuId = tab.pluginMenuId ?? tab.key.slice(PLUGIN_TAB_PREFIX.length)
+  return plugins.sidebarMenus.find((m) => m.id === menuId) ?? null
+})
+
+watch(
+  activePluginTabMenu,
+  (entry) => {
+    if (!entry) return
+    lastActivePluginMenus.value = {
+      ...lastActivePluginMenus.value,
+      [entry.pluginId]: entry,
+    }
+  },
+  { immediate: true },
+)
+
+/** 按 pluginId 聚合当前已打开的插件菜单标签，同插件共用一个保活 iframe */
+const openPluginTabGroups = computed<Array<{ pluginId: string; menu: PluginSidebarMenuEntry }>>(
+  () => {
+    const grouped = new globalThis.Map<string, PluginSidebarMenuEntry[]>()
+    for (const tab of tabs.tabs) {
+      if (tab.kind !== 'plugin' && !tab.key.startsWith(PLUGIN_TAB_PREFIX)) continue
+      const menuId = tab.pluginMenuId ?? tab.key.slice(PLUGIN_TAB_PREFIX.length)
+      const entry = plugins.sidebarMenus.find((m) => m.id === menuId)
+      if (!entry) continue
+      const list = grouped.get(entry.pluginId) ?? []
+      list.push(entry)
+      grouped.set(entry.pluginId, list)
+    }
+    const result: Array<{ pluginId: string; menu: PluginSidebarMenuEntry }> = []
+    for (const [pluginId, entries] of grouped.entries()) {
+      const current = activePluginTabMenu.value
+      const last = lastActivePluginMenus.value[pluginId]
+      const menu =
+        current?.pluginId === pluginId
+          ? current
+          : last && entries.some((e) => e.id === last.id)
+            ? last
+            : entries[0]
+      result.push({ pluginId, menu })
+    }
+    return result
+  },
 )
 
 function openNodeLibraryTab() {
-  activePluginMenu.value = null
   tabs.openNodeLibrary()
 }
 
-function selectPluginMenu(item: PluginSidebarMenuEntry) {
-  activePluginMenu.value = item
+function openPluginMenuTab(item: PluginSidebarMenuEntry) {
+  tabs.openPluginMenu(item)
 }
 
 watch(
   () => plugins.sidebarMenus,
   (menus) => {
-    if (!activePluginMenu.value) return
-    const next = menus.find((m) => m.id === activePluginMenu.value?.id)
-    if (!next) activePluginMenu.value = null
-    else activePluginMenu.value = next
+    if (!plugins.initialized) return
+    const validMap = new globalThis.Map(menus.map((m) => [m.id, m]))
+    const toClose: string[] = []
+    for (const tab of tabs.tabs) {
+      if (tab.kind !== 'plugin' && !tab.key.startsWith(PLUGIN_TAB_PREFIX)) continue
+      const menuId = tab.pluginMenuId ?? tab.key.slice(PLUGIN_TAB_PREFIX.length)
+      const matched = validMap.get(menuId)
+      if (!matched) {
+        toClose.push(tab.key)
+      } else {
+        if (tab.title !== matched.title) tab.title = matched.title
+        if (tab.icon !== matched.icon) tab.icon = matched.icon
+      }
+    }
+    for (const key of toClose) {
+      const next = tabs.close(key)
+      if (next && !isToolTab(tabs.tabs.find((t) => t.key === next)) && projects.activeId !== next) {
+        projects.select(next)
+      } else if (!next) {
+        projects.deactivate()
+      }
+    }
   },
 )
 /** 首运行：没确认过版本须知就先弹 */
@@ -334,8 +408,7 @@ useCanvasShortcuts({
 
 function addNodeAtCenter(kind: NodeKind) {
   if (!NODE_DEFS[kind]) return
-  if (activePluginMenu.value) activePluginMenu.value = null
-  if (isNodeLibraryTabActive.value && projects.activeId) {
+  if (isToolTabActive.value && projects.activeId) {
     tabs.activate(projects.activeId)
   }
   const rect = canvas.value?.getBoundingClientRect()
@@ -579,31 +652,31 @@ const antdTheme = computed(() => {
         <!-- 左侧：导航与项目面板 -->
         <SideNav
           :collapsed="settings.panelCollapsed"
-          :active-plugin-menu-id="activePluginMenu?.id"
           @toggle="settings.toggleCollapsed()"
           @open-settings="settingsOpen = true"
           @open-nodes-tab="openNodeLibraryTab"
-          @select-plugin-menu="selectPluginMenu"
-          @select-canvas="activePluginMenu = null"
+          @open-plugin-tab="openPluginMenuTab"
         />
 
-        <!-- 插件侧栏独立视图（保活，同插件切菜单不重载） -->
-        <PluginSidebarView
-          v-if="activePluginMenu"
-          :menu="activePluginMenu"
-        />
-
-        <!-- 主工作区：顶部标签栏 + 画布/节点库 + 属性检查器 -->
-        <div v-else class="flex min-w-0 flex-1 flex-col">
+        <!-- 主工作区：顶部标签栏 + 画布/节点库/插件视图 + 属性检查器 -->
+        <div class="flex min-w-0 flex-1 flex-col">
           <div class="flex h-11 shrink-0 items-center bg-ui-900 pr-2">
             <TabStrip />
-            <ActionBar v-if="!isNodeLibraryTabActive" @open-json="jsonOpen = true" />
+            <ActionBar v-if="!isToolTabActive" @open-json="jsonOpen = true" />
           </div>
 
           <!-- 节点库标签页内容（保活，切换标签不重置状态与滚动位置） -->
           <NodeLibraryView v-if="hasNodeLibraryTab" v-show="isNodeLibraryTabActive" />
 
-          <div v-show="!isNodeLibraryTabActive" class="flex min-h-0 flex-1 flex-col">
+          <!-- 插件菜单标签页内容（按插件保活，同插件切菜单只发 postMessage 不重刷） -->
+          <PluginSidebarView
+            v-for="group in openPluginTabGroups"
+            :key="group.pluginId"
+            v-show="activePluginTabMenu?.pluginId === group.pluginId"
+            :menu="group.menu"
+          />
+
+          <div v-show="!isToolTabActive" class="flex min-h-0 flex-1 flex-col">
           <div class="flex min-h-0 flex-1">
             <!-- 画布主容器 -->
             <main

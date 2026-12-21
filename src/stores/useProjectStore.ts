@@ -10,7 +10,7 @@ import {
 import { bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
+import { isToolTab, NODE_LIBRARY_TAB_KEY, useTabsStore } from '@/stores/useTabsStore'
 import type { SerializedWorkflow } from '@/types/workflow'
 
 const STORAGE_KEY = 'createflow.projects.v1'
@@ -174,13 +174,27 @@ export const useProjectStore = defineStore('projects', () => {
             }
           }
           const tabs = useTabsStore()
-          const hadNodeLib = tabs.tabs.some((t) => t.key === NODE_LIBRARY_TAB_KEY)
-          const wasNodeLibActive = tabs.activeKey === NODE_LIBRARY_TAB_KEY
+          const prevToolTabs = tabs.tabs.filter((t) => isToolTab(t))
+          const prevActiveToolKey = isToolTab(tabs.tabs.find((t) => t.key === tabs.activeKey))
+            ? tabs.activeKey
+            : ''
           tabs.reset()
           tabs.open(current.id, current.name)
-          if (hadNodeLib) {
-            tabs.openNodeLibrary()
-            if (!wasNodeLibActive) tabs.activate(current.id)
+          for (const t of prevToolTabs) {
+            if (t.kind === 'nodes' || t.key === NODE_LIBRARY_TAB_KEY) {
+              tabs.openNodeLibrary()
+            } else {
+              tabs.open(t.key, t.title, t.kind, {
+                icon: t.icon,
+                pluginMenuId: t.pluginMenuId,
+              })
+            }
+            if (t.locked) tabs.toggleLock(t.key)
+          }
+          if (prevActiveToolKey) {
+            tabs.activate(prevActiveToolKey)
+          } else {
+            tabs.activate(current.id)
           }
         }
         clearLegacyLocalStorage()
