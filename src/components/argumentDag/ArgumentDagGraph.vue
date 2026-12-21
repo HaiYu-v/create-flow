@@ -46,8 +46,8 @@ let graphInstance: ForceGraph<FGNode, FGLink> | null = null
 let resizeObserver: ResizeObserver | null = null
 let fitTimer: ReturnType<typeof setTimeout> | null = null
 let hoveredId: string | null = null
-/** 用户手动拖拽固定过的节点位置（切换布局或节点数变化时清空） */
-const draggedPos = new Map<string, { x: number; y: number }>()
+let pointerDownPos: { x: number; y: number } | null = null
+let cleanupPointerListeners: (() => void) | null = null
 
 const LAYOUT_OPTIONS: Array<{ value: DagLayoutMode; label: string }> = [
   { value: 'td', label: '树形' },
@@ -280,9 +280,8 @@ function syncGraphData(autoFit = false) {
   }
 
   const fgNodes: FGNode[] = props.dag.nodes.map((node) => {
-    const dragged = draggedPos.get(node.id)
     if (useDeterministicTree) {
-      const p = dragged ?? treePos?.get(node.id) ?? { x: 0, y: 0 }
+      const p = treePos?.get(node.id) ?? { x: 0, y: 0 }
       return {
         id: node.id,
         raw: node,
@@ -296,11 +295,9 @@ function syncGraphData(autoFit = false) {
     return {
       id: node.id,
       raw: node,
-      ...(dragged
-        ? { x: dragged.x, y: dragged.y, fx: dragged.x, fy: dragged.y }
-        : prev && typeof prev.x === 'number' && typeof prev.y === 'number'
-          ? { x: prev.x, y: prev.y }
-          : {}),
+      ...(prev && typeof prev.x === 'number' && typeof prev.y === 'number'
+        ? { x: prev.x, y: prev.y }
+        : {}),
     }
   })
 
@@ -341,7 +338,6 @@ function syncGraphData(autoFit = false) {
 
 function applyLayoutMode(mode: DagLayoutMode) {
   layoutMode.value = mode
-  draggedPos.clear()
   if (!graphInstance) return
   syncGraphData(true)
   graphInstance.d3ReheatSimulation()
@@ -520,6 +516,7 @@ function initGraph() {
       ctx.textBaseline = 'middle'
       ctx.fillText(label, x, labelY)
     })
+    .enableNodeDrag(false)
     .nodePointerAreaPaint((node, paintColor, ctx) => {
       const x = node.x ?? 0
       const y = node.y ?? 0
@@ -532,25 +529,6 @@ function initGraph() {
       ctx.fill()
       ctx.fillRect(x - lw / 2, y + r - 4, lw, lh + 6)
     })
-    .onNodeDragEnd((node) => {
-      if (typeof node.x === 'number' && typeof node.y === 'number') {
-        node.fx = node.x
-        node.fy = node.y
-        draggedPos.set(node.id, { x: node.x, y: node.y })
-      }
-    })
-    .onNodeHover((node) => {
-      hoveredId = node?.id ?? null
-      if (containerRef.value) {
-        containerRef.value.style.cursor = node ? 'pointer' : 'grab'
-      }
-    })
-    .onNodeClick((node) => {
-      emit('select', node.id)
-    })
-    .onBackgroundClick(() => {
-      emit('select', null)
-    })
 
   // 自由/径向模式增大斥力与连线距离
   const charge = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined
@@ -560,6 +538,73 @@ function initGraph() {
 
   graphInstance = fg
   syncGraphData(true)
+
+  // 兼容外层画布 CSS transform scale 缩放：使用归一化坐标直接做节点命中检测
+  const canvasEl = el.querySelector('canvas')
+  const findNodeAtPointer = (clientX: number, clientY: number): FGNode | null => {
+    if (!graphInstance || !canvasEl) return null
+    const rect = canvasEl.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const scaleX = canvasEl.clientWidth > 0 ? canvasEl.clientWidth / rect.width : 1
+    const scaleY = canvasEl.clientHeight > 0 ? canvasEl.clientHeight / rect.height : 1
+    const localX = (clientX - rect.left) * scaleX
+    const localY = (clientY - rect.top) * scaleY
+    const pt = graphInstance.screen2GraphCoords(localX, localY)
+    const nodes = graphInstance.graphData().nodes
+    // 倒序遍历，优先命中上层节点
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const n = nodes[i]
+      const nx = n.x ?? 0
+      const ny = n.y ?? 0
+      const r = (n.__hitR ?? 12) + 4
+      const dx = pt.x - nx
+      const dy = pt.y - ny
+      if (dx * dx + dy * dy <= r * r) return n
+      const lw = (n.__labelW ?? 80) + 6
+      const lh = (n.__labelH ?? 16) + 6
+      if (pt.x >= nx - lw / 2 && pt.x <= nx + lw / 2 && pt.y >= ny + r * 0.3 && pt.y <= ny + r * 0.3 + lh + 6) {
+        return n
+      }
+    }
+    return null
+  }
+
+  const onPointerMove = (e: PointerEvent) => {
+    const hit = findNodeAtPointer(e.clientX, e.clientY)
+    hoveredId = hit?.id ?? null
+    if (canvasEl) {
+      canvasEl.style.cursor = hit ? 'pointer' : 'grab'
+    }
+  }
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return
+    pointerDownPos = { x: e.clientX, y: e.clientY }
+  }
+  const onPointerUp = (e: PointerEvent) => {
+    if (!pointerDownPos) return
+    const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y)
+    pointerDownPos = null
+    if (dist > 6) return
+    const hit = findNodeAtPointer(e.clientX, e.clientY)
+    emit('select', hit ? hit.id : null)
+  }
+  const onPointerLeave = () => {
+    hoveredId = null
+    pointerDownPos = null
+  }
+
+  if (canvasEl) {
+    canvasEl.addEventListener('pointermove', onPointerMove)
+    canvasEl.addEventListener('pointerdown', onPointerDown)
+    canvasEl.addEventListener('pointerup', onPointerUp)
+    canvasEl.addEventListener('pointerleave', onPointerLeave)
+    cleanupPointerListeners = () => {
+      canvasEl.removeEventListener('pointermove', onPointerMove)
+      canvasEl.removeEventListener('pointerdown', onPointerDown)
+      canvasEl.removeEventListener('pointerup', onPointerUp)
+      canvasEl.removeEventListener('pointerleave', onPointerLeave)
+    }
+  }
 
   resizeObserver = new ResizeObserver((entries) => {
     const entry = entries[0]
@@ -577,7 +622,6 @@ watch(
   () => [props.dag.nodes, props.dag.links],
   ([nextNodes], [prevNodes]) => {
     const countChanged = (nextNodes?.length ?? 0) !== (prevNodes?.length ?? 0)
-    if (countChanged) draggedPos.clear()
     syncGraphData(countChanged)
   },
   { deep: true },
@@ -589,6 +633,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (fitTimer) clearTimeout(fitTimer)
+  cleanupPointerListeners?.()
+  cleanupPointerListeners = null
   resizeObserver?.disconnect()
   resizeObserver = null
   graphInstance?._destructor()
