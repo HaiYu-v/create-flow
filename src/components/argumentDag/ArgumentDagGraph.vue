@@ -402,7 +402,7 @@ onBeforeUnmount(() => {
       class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center"
     >
       <div class="text-[11.5px] font-medium text-ui-300">暂无原子论点</div>
-      <div class="text-[10px] text-ui-500">切到「对话」让智能体拆解，或点右上角手动添加</div>
+      <div class="text-[10px] text-ui-500">在上方对话区让智能体拆解，或点右上角手动添加</div>
     </div>
 
     <!-- 底部角色图例 -->

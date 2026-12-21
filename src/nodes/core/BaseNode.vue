@@ -58,7 +58,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   agent: { w: 300, h: 210 },
   'chat-agent': { w: 380, h: 360 },
   'prompt-tuner': { w: 380, h: 360 },
-  'argument-dag': { w: 620, h: 460 },
+  'argument-dag': { w: 640, h: 620 },
   'agent-memory': { w: 260, h: 190 },
   'python-scripts': { w: 280, h: 190 },
   'vector-kb': { w: 300, h: 220 },

@@ -43,7 +43,7 @@ const graph = useGraphStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 
-const view = ref<'graph' | 'chat' | 'article'>('graph')
+const view = ref<'graph' | 'article'>('graph')
 const selectedNodeId = ref<string | null>(null)
 const expandModalOpen = ref(false)
 const editingArticle = ref(false)
@@ -251,25 +251,31 @@ function buildArgumentDagExtraPayload() {
     </template>
 
     <template #default="{ model }">
-    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5">
-      <!-- 顶部视图切换：图谱 / 对话 / 叙事与成文 -->
-      <a-segmented
-        v-model:value="view"
-        size="small"
-        block
-        class="shrink-0"
-        :options="[
-          { label: `图谱 (${stats.nodeCount})`, value: 'graph' },
-          { label: '对话', value: 'chat' },
-          { label: stats.articleChars > 0 ? `成文 (${stats.articleChars}字)` : '叙事与成文', value: 'article' },
-        ]"
-        @mousedown.stop
-      />
+    <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-2">
+      <!-- 上区域：智能体对话面板（常驻显示） -->
+      <div class="flex min-h-[190px] flex-[0.85] flex-col overflow-hidden rounded-lg bg-ui-950/50 p-1.5">
+        <AgentChatPanel
+          :node-id="id"
+          :node-title="data.title"
+          :data="data"
+          :model="model"
+          :extra-payload="buildArgumentDagExtraPayload"
+        />
+      </div>
 
-      <!-- 视图 1：逻辑层（左侧 DAG Tree + 右侧原子节点） -->
-      <div v-if="view === 'graph'" class="flex min-h-0 flex-1 flex-col gap-1.5">
-        <!-- 主题与状态摘要条 -->
+      <!-- 下区域：图谱（左 DAG Tree + 右原子节点） / 叙事与成文 -->
+      <div class="flex min-h-[270px] flex-[1.15] flex-col gap-1.5 overflow-hidden">
+        <!-- 下区域顶部栏：视图切换 + 主题与统计 -->
         <div class="flex shrink-0 items-center gap-1.5" @mousedown.stop>
+          <a-segmented
+            v-model:value="view"
+            size="small"
+            class="shrink-0"
+            :options="[
+              { label: `图谱 (${stats.nodeCount})`, value: 'graph' },
+              { label: stats.articleChars > 0 ? `成文 (${stats.articleChars}字)` : '叙事与成文', value: 'article' },
+            ]"
+          />
           <a-input
             :value="dag.topic"
             size="small"
@@ -285,8 +291,9 @@ function buildArgumentDagExtraPayload() {
           </span>
         </div>
 
-        <!-- 左 DAG Tree + 右原子节点 -->
+        <!-- 视图 1：逻辑层（左侧 DAG Tree + 右侧原子节点） -->
         <ArgumentDagWorkspace
+          v-if="view === 'graph'"
           :dag="dag"
           :selected-id="selectedNodeId"
           compact
@@ -298,21 +305,9 @@ function buildArgumentDagExtraPayload() {
           @add-link="addLink"
           @delete-link="deleteLink"
         />
-      </div>
 
-      <!-- 视图 2：智能体讨论面板 -->
-      <div v-show="view === 'chat'" class="flex min-h-0 flex-1 flex-col">
-        <AgentChatPanel
-          :node-id="id"
-          :node-title="data.title"
-          :data="data"
-          :model="model"
-          :extra-payload="buildArgumentDagExtraPayload"
-        />
-      </div>
-
-      <!-- 视图 3：叙事层顺序 + 表达层成文 -->
-      <div v-if="view === 'article'" class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" @wheel.stop>
+        <!-- 视图 2：叙事层顺序 + 表达层成文 -->
+        <div v-else class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" @wheel.stop>
         <!-- 叙事层：线性大纲排序 -->
         <div class="flex max-h-[38%] shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2">
           <div class="flex items-center justify-between gap-1">
@@ -431,9 +426,10 @@ function buildArgumentDagExtraPayload() {
           >
             <MarkdownRenderer v-if="dag.article.trim()" :source="dag.article" />
             <div v-else class="py-6 text-center text-[10.5px] text-ui-500">
-              尚未生成正文，切到「对话」让智能体根据论点图谱与叙事顺序成文
+              尚未生成正文，可在上方对话区让智能体根据论点图谱与叙事顺序成文
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>
