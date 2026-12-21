@@ -162,7 +162,6 @@ async function handleClearAll() {
 function buildGitCanvasPayload() {
   return {
     title: props.data.title || '分镜-canvas',
-    resolution: resolution.value,
     subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
     items: items.value,
@@ -272,7 +271,6 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
     const data = (await resp.json().catch(() => ({}))) as {
       items?: CanvasShotItem[]
       settings?: {
-        resolution?: string
         subtitleLeadMs?: number
         subtitleGapMs?: number
       }
@@ -282,7 +280,6 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
       throw new Error(data.error || `回滚失败 (${resp.status})`)
     }
     items.value = data.items
-    if (data.settings?.resolution) resolution.value = data.settings.resolution
     if (typeof data.settings?.subtitleLeadMs === 'number') subtitleLeadMs.value = data.settings.subtitleLeadMs
     if (typeof data.settings?.subtitleGapMs === 'number') subtitleGapMs.value = data.settings.subtitleGapMs
     toast.push('success', `已回滚到版本 ${shortHash}`, `已恢复 ${data.items.length} 个分镜`)
@@ -307,19 +304,6 @@ const textModel = computed({
 const parallelTools = computed({
   get: () => props.data.widgets.parallelTools === true,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
-})
-
-const resolution = computed({
-  get: () => String(props.data.widgets.resolution ?? '1920x1080'),
-  set: (v: string) => graph.updateWidget(props.id, 'resolution', v),
-})
-
-const parsedSize = computed(() => {
-  const [w, h] = resolution.value.split('x').map(Number)
-  return {
-    width: Number.isFinite(w) && w >= 320 ? w : 1920,
-    height: Number.isFinite(h) && h >= 240 ? h : 1080,
-  }
 })
 
 const subtitleLeadMs = computed({
@@ -647,8 +631,8 @@ function buildCanvasChatExtra() {
   return {
     canvasStoryboard: {
       items: items.value,
-      width: parsedSize.value.width,
-      height: parsedSize.value.height,
+      width: 1920,
+      height: 1080,
       script: resolveHandleText('script'),
       prompt: resolveHandleText('prompt'),
     },
@@ -733,18 +717,6 @@ function resolveMediaHref(raw: string): string {
                 size="small"
                 title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
               />
-            </div>
-
-            <!-- 分辨率 -->
-            <div>
-              <div class="mb-0.5 text-[9px] text-ui-500">分辨率</div>
-              <select v-model="resolution" class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200">
-                <option value="1920x1080">16:9 1080p</option>
-                <option value="1080x1920">9:16 竖屏</option>
-                <option value="1080x1440">3:4 竖屏</option>
-                <option value="1080x1080">1:1 方形</option>
-                <option value="1280x720">16:9 720p</option>
-              </select>
             </div>
           </div>
 

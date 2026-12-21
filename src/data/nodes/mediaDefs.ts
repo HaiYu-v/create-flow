@@ -86,7 +86,6 @@ export const MEDIA_NODE_DEFS = {
       { key: 'sessionsJson', label: '会话列表', kind: 'text', default: '' },
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
       { key: 'textModel', label: '分镜模型', kind: 'model', modelKind: 'text', default: '' },
-      { key: 'resolution', label: '分辨率', kind: 'text', default: '1920x1080' },
       { key: 'items', label: '分镜列表', kind: 'textarea', rows: 4, default: '' },
     ],
   }),
