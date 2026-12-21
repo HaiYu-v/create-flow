@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowRight,
   CheckCircle2,
@@ -27,6 +27,7 @@ import {
   type AtomicArgumentNode,
 } from '@/types/argumentDag'
 import { genArgumentId, wouldCreateCycle } from '@/utils/argumentDag'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import { useToastStore } from '@/stores/useToastStore'
 
 const props = defineProps<{
@@ -89,8 +90,30 @@ const showAddLink = ref(false)
 const newLinkTarget = ref<string | undefined>(undefined)
 const newLinkRelation = ref<ArgumentRelationType>('support')
 const newLinkLabel = ref('')
-// 论述 Markdown 编辑/预览切换（默认预览）
+// 论述 Markdown 编辑/预览切换（默认预览，双击进入编辑并定位到鼠标所在行，失焦保存）
 const editingElaboration = ref(false)
+const elaborationDraft = ref('')
+const elaborationInputRef = ref<unknown>(null)
+
+function startEditElaboration(ev?: MouseEvent) {
+  if (!node.value || node.value.locked) return
+  const raw = node.value.elaboration ?? ''
+  const offset = resolveDblClickOffset(ev, raw)
+  elaborationDraft.value = raw
+  editingElaboration.value = true
+  nextTick(() => {
+    focusTextareaAtOffset(elaborationInputRef.value, offset)
+  })
+}
+
+function commitElaboration() {
+  if (!editingElaboration.value) return
+  const current = node.value
+  editingElaboration.value = false
+  if (current && !current.locked && elaborationDraft.value !== current.elaboration) {
+    patchNode({ elaboration: elaborationDraft.value })
+  }
+}
 
 watch(
   () => props.selectedId,
@@ -306,7 +329,7 @@ function submitAddLink() {
           />
         </div>
 
-        <!-- 节点内容（Markdown 渲染与编辑） -->
+        <!-- 节点内容（Markdown 渲染，双击进入编辑并定位行，失焦保存） -->
         <div class="flex flex-col gap-1">
           <div class="flex items-center justify-between gap-1">
             <span class="text-[10px] font-medium text-ui-400">节点内容</span>
@@ -314,7 +337,8 @@ function submitAddLink() {
               v-if="!node.locked"
               type="button"
               class="inline-flex items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click.stop="editingElaboration = !editingElaboration"
+              @mousedown.prevent
+              @click.stop="editingElaboration ? commitElaboration() : startEditElaboration()"
             >
               <Eye v-if="editingElaboration" :size="10" />
               <Edit3 v-else :size="10" />
@@ -324,22 +348,24 @@ function submitAddLink() {
 
           <a-textarea
             v-if="editingElaboration && !node.locked"
-            :value="node.elaboration"
+            ref="elaborationInputRef"
+            v-model:value="elaborationDraft"
             :auto-size="{ minRows: 4, maxRows: 10 }"
             size="small"
             class="font-mono text-[11px]"
-            placeholder="支持 Markdown 格式…"
-            @update:value="(v: string) => patchNode({ elaboration: v })"
+            placeholder="支持 Markdown 格式，失焦自动保存…"
+            @blur="commitElaboration"
           />
           <div
             v-else
             class="min-h-[64px] rounded-md bg-ui-900/55 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200 transition"
             :class="!node.locked ? 'cursor-text hover:bg-ui-900/75' : ''"
-            @click.stop="!node.locked && (editingElaboration = true)"
+            :title="!node.locked ? '双击编辑' : undefined"
+            @dblclick.stop="startEditElaboration"
           >
             <MarkdownRenderer v-if="node.elaboration.trim()" :source="node.elaboration" />
             <span v-else class="text-[10.5px] text-ui-500">
-              {{ node.locked ? '暂无内容' : '点击编辑节点内容（支持 Markdown）' }}
+              {{ node.locked ? '暂无内容' : '双击编辑节点内容（支持 Markdown）' }}
             </span>
           </div>
         </div>
