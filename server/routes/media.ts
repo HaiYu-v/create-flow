@@ -115,7 +115,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         }
         const buf = await readFile(resolvedPath)
         const info = await stat(resolvedPath)
-        const parsed = await extractPdfTextFromBuffer(buf)
+        const parsed = await extractPdfTextFromBuffer(buf, resolvedPath)
         sendJson(res, 200, {
           ok: true,
           filename: basename(resolvedPath),
@@ -124,6 +124,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
           pages: parsed.pages,
           text: parsed.text,
           charCount: parsed.text.length,
+          method: parsed.method,
         })
         return true
       }
@@ -186,8 +187,6 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         return true
       }
 
-      const parsed = await extractPdfTextFromBuffer(buffer)
-
       // 统一保存到用户配置的素材目录下 pdf 子目录
       const pdfDir = join(resolveMediaDir(), 'pdf')
       await mkdir(pdfDir, { recursive: true })
@@ -198,6 +197,8 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
       const savedPath = join(pdfDir, savedName)
       await writeFile(savedPath, buffer)
 
+      const parsed = await extractPdfTextFromBuffer(buffer, savedPath)
+
       sendJson(res, 200, {
         ok: true,
         filename: fileName,
@@ -206,6 +207,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         pages: parsed.pages,
         text: parsed.text,
         charCount: parsed.text.length,
+        method: parsed.method,
       })
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })

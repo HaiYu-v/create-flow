@@ -90,7 +90,7 @@ async function execPdfInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   let pages = Number(step.params?.pages ?? 0)
   if (!text.trim() && filePath && existsSync(filePath)) {
     const buf = await readFile(filePath)
-    const parsed = await extractPdfTextFromBuffer(buf)
+    const parsed = await extractPdfTextFromBuffer(buf, filePath)
     text = parsed.text
     pages = parsed.pages
   }
