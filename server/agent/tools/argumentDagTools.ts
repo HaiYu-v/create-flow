@@ -77,7 +77,8 @@ export function registerArgumentDagTools(
         .describe('仅 fact（事实）节点需要的数据/信源支撑列表；论点节点无需填写'),
       narrativeRole: z.string().optional().describe('叙事角色（如：开头钩子/冲突引入/数据实锤/收束升华）'),
       transitionHint: z.string().optional().describe('叙事层衔接上下文的过渡提示'),
-      parentId: z.string().optional().describe('可选：父节点 ID，自动建立 parentId -> 本节点 的连线'),
+      parentId: z.string().optional().describe('可选：父节点 ID，自动建立 parentId -> 本节点 的连线（叶点不可作为父节点）'),
+      isLeaf: z.boolean().optional().describe('是否设为叶点（true 后不能再往下细分添加子节点）'),
       relation: RELATION_ENUM.optional().describe('与 parentId 的语义关系，默认 parent'),
       linkLabel: z.string().optional().describe('可选：与 parentId 连线的自定义说明'),
     }),
@@ -113,6 +114,7 @@ export function registerArgumentDagTools(
         elaboration: args.elaboration ?? prev?.elaboration ?? '',
         evidences,
         locked: prev?.locked ?? false,
+        isLeaf: args.isLeaf !== undefined ? args.isLeaf : prev?.isLeaf ?? false,
         ...(args.narrativeRole !== undefined
           ? args.narrativeRole.trim()
             ? { narrativeRole: args.narrativeRole.trim() }
@@ -141,9 +143,15 @@ export function registerArgumentDagTools(
       let linkAdded: ArgumentDagLink | undefined
       if (args.parentId?.trim()) {
         const parentId = args.parentId.trim()
-        const parentExists = workingDag.nodes.some((n) => n.id === parentId)
-        if (parentExists && parentId !== nodeId && !wouldCreateCycle(workingDag.links, parentId, nodeId)) {
-          const rel: ArgumentRelationType = (args.relation ?? 'parent') as ArgumentRelationType
+        const parentNode = workingDag.nodes.find((n) => n.id === parentId)
+        const rel: ArgumentRelationType = (args.relation ?? 'parent') as ArgumentRelationType
+        if (parentNode && rel === 'parent' && parentNode.isLeaf) {
+          return {
+            ok: false,
+            error: `节点「${parentNode.title}」已设为叶点，不能再往下细分添加子节点`,
+          }
+        }
+        if (parentNode && parentId !== nodeId && !wouldCreateCycle(workingDag.links, parentId, nodeId)) {
           const exists = workingDag.links.some(
             (l) => l.source === parentId && l.target === nodeId && l.relation === rel,
           )
@@ -199,11 +207,18 @@ export function registerArgumentDagTools(
       label: z.string().optional().describe('可选自定义关系说明'),
     }),
     execute: async ({ source, target, relation, label }) => {
-      if (!workingDag.nodes.some((n) => n.id === source)) {
+      const sourceNode = workingDag.nodes.find((n) => n.id === source)
+      if (!sourceNode) {
         return { ok: false, error: `未找到起点节点 ${source}` }
       }
       if (!workingDag.nodes.some((n) => n.id === target)) {
         return { ok: false, error: `未找到终点节点 ${target}` }
+      }
+      if (relation === 'parent' && sourceNode.isLeaf) {
+        return {
+          ok: false,
+          error: `节点「${sourceNode.title}」已设为叶点，不能再往下细分添加子节点`,
+        }
       }
       if (wouldCreateCycle(workingDag.links, source, target)) {
         return { ok: false, error: '该连线会形成环路，DAG 不允许出现闭环' }
@@ -260,6 +275,7 @@ export function registerArgumentDagTools(
             role: ROLE_ENUM.default('claim'),
             elaboration: z.string().default(''),
             evidences: z.array(EVIDENCE_SCHEMA).default([]),
+            isLeaf: z.boolean().optional(),
             narrativeRole: z.string().optional(),
             transitionHint: z.string().optional(),
           }),
@@ -299,16 +315,19 @@ export function registerArgumentDagTools(
             status: e.status === 'pending' ? 'pending' : 'verified',
           })),
           locked: false,
+          isLeaf: n.isLeaf === true,
           ...(n.narrativeRole?.trim() ? { narrativeRole: n.narrativeRole.trim() } : {}),
           ...(n.transitionHint?.trim() ? { transitionHint: n.transitionHint.trim() } : {}),
           }
         })
 
       const mergedNodes = [...lockedNodes, ...incomingNodes]
+      const mergedMap = new Map(mergedNodes.map((n) => [n.id, n]))
       const validIds = new Set(mergedNodes.map((n) => n.id))
       const cleanLinks: ArgumentDagLink[] = []
       for (const l of args.links ?? []) {
         if (!validIds.has(l.source) || !validIds.has(l.target) || l.source === l.target) continue
+        if (l.relation === 'parent' && mergedMap.get(l.source)?.isLeaf) continue
         if (wouldCreateCycle(cleanLinks, l.source, l.target)) continue
         cleanLinks.push({
           id: genArgumentId('lnk'),
@@ -405,7 +424,7 @@ export function buildArgumentDagSystemPromptBlock(dag: ArgumentDagData): string 
     '3. **原子化拆解（保深度）**：每个节点必须是一个不可再分的原子论点或单一事实（拒绝“分析现状、提出建议”式空话），写清核心主张 `title` 与 Markdown 格式的阐述 `elaboration`。',
     '3. **语义化 DAG 连线**：父子拆解用 `parent`，跨分支逻辑必须标注明确语义：`support`（支撑）、`causal`（因果）、`progressive`（递进）、`contrast`（对比/转折）、`rebut`（反驳），不可形成环路。',
     '4. **先叙事编排再成文（去 PPT 味）**：不要直接按树机械拼接段落；先调用 `set_narrative_order` 按读者阅读节奏拉平排序（例如把震撼数据前置做开头钩子、把反驳放中段制造冲突）并写好 `transitionHint`，最后严格按叙事顺序与原子节点素材调用 `set_argument_article` 成文。',
-    '5. **实时同步**：讨论中每确定论点、修改阐述、补充数据、调整叙事顺序或生成文章时，立即调用对应工具同步到画布图谱，让用户在左侧 DAG 与右侧原子节点面板实时可见。',
+    '5. **实时同步与状态约束**：讨论中每确定论点、修改阐述、补充数据、调整叙事顺序或生成文章时，立即调用对应工具同步到画布图谱。已锁定（`locked: true`）的节点不可修改或删除；已设为叶点（`isLeaf: true`）的节点不可再往下细分添加 `parent` 子节点。',
   ]
   return `<argument_dag>\n${lines.join('\n')}\n</argument_dag>`
 }

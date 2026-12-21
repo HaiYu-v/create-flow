@@ -566,6 +566,28 @@ function initGraph() {
         ctx.fill()
       }
 
+      // 锁定节点：左下角琥珀色小锁点
+      if (raw.locked) {
+        ctx.beginPath()
+        ctx.arc(x - r * 0.85, y - r * 0.85, 2.6, 0, Math.PI * 2)
+        ctx.fillStyle = '#f59e0b'
+        ctx.fill()
+        ctx.lineWidth = 0.8
+        ctx.strokeStyle = '#0b1120'
+        ctx.stroke()
+      }
+
+      // 叶点：底部居中翡翠小圆环标记（不可再细分）
+      if (raw.isLeaf) {
+        ctx.beginPath()
+        ctx.arc(x + r * 0.85, y + r * 0.85, 2.3, 0, Math.PI * 2)
+        ctx.fillStyle = '#10b981'
+        ctx.fill()
+        ctx.lineWidth = 0.8
+        ctx.strokeStyle = '#0b1120'
+        ctx.stroke()
+      }
+
       const isRoot = raw.role === 'root'
       const isBranch = raw.role === 'claim' || raw.role === 'conclusion'
       const baseFont = isRoot ? 12.5 : isSelected ? 11.2 : isBranch ? 10.5 : 9.5

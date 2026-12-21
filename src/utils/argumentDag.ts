@@ -74,6 +74,7 @@ function normalizeNode(raw: unknown, idx: number): AtomicArgumentNode | null {
     elaboration: String(r.elaboration ?? ''),
     evidences,
     locked: r.locked === true,
+    isLeaf: r.isLeaf === true,
     ...(narrativeRole ? { narrativeRole } : {}),
     ...(transitionHint ? { transitionHint } : {}),
   }

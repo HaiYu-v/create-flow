@@ -34,8 +34,10 @@ export interface AtomicArgumentNode {
   elaboration: string
   /** 仅事实点需要：绑定在原子节点上的数据/事实支撑 */
   evidences: ArgumentEvidence[]
-  /** 锁定后智能体不可修改或删除 */
+  /** 锁定后不可再修改或删除 */
   locked?: boolean
+  /** 叶点：开启后为叶子节点，不能再往下细分添加子节点 */
+  isLeaf?: boolean
   /** 叙事层角色（如：开头钩子 / 冲突引入 / 展开论证 / 数据实锤 / 收束升华） */
   narrativeRole?: string
   /** 叙事层与上下文的过渡提示 */

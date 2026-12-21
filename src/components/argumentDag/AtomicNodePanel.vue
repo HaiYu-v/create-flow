@@ -7,6 +7,7 @@ import {
   Edit3,
   Eye,
   GitBranchPlus,
+  Leaf,
   Link2,
   Lock,
   Plus,
@@ -202,11 +203,12 @@ function submitAddLink() {
         </div>
 
         <div class="flex shrink-0 items-center gap-0.5">
-          <a-tooltip title="添加子论点">
+          <a-tooltip :title="node.isLeaf ? '已设为叶点，不能再细分' : '添加子节点'">
             <a-button
               type="text"
               size="small"
               class="flex items-center justify-center gap-0.5 text-[10.5px]"
+              :disabled="node.isLeaf"
               @click.stop="emit('add-child', node.id)"
             >
               <GitBranchPlus :size="12" />
@@ -214,7 +216,20 @@ function submitAddLink() {
             </a-button>
           </a-tooltip>
 
-          <a-tooltip :title="node.locked ? '解锁节点' : '锁定节点（防止 AI 修改）'">
+          <a-tooltip :title="node.isLeaf ? '取消叶点（允许继续细分）' : '设为叶点（不能再往下细分）'">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center"
+              :class="node.isLeaf ? 'text-emerald-400' : 'text-ui-400'"
+              :disabled="node.locked"
+              @click.stop="patchNode({ isLeaf: !node.isLeaf })"
+            >
+              <Leaf :size="12" />
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip :title="node.locked ? '解锁节点' : '锁定节点（锁定后不能再修改）'">
             <a-button
               type="text"
               size="small"

@@ -140,10 +140,15 @@ function addRootNode() {
 }
 
 function addChildNode(parentId: string) {
+  const parent = dag.value.nodes.find((n) => n.id === parentId)
+  if (parent?.isLeaf) {
+    toast.push('warning', '该节点已设为叶点', '叶点不能再往下细分添加子节点')
+    return
+  }
   const newId = genArgumentId('arg')
   mutateDag((draft) => {
-    const parent = draft.nodes.find((n) => n.id === parentId)
-    const isFactChild = parent?.role !== 'root'
+    const p = draft.nodes.find((n) => n.id === parentId)
+    const isFactChild = p?.role !== 'root'
     const childRole = isFactChild ? 'evidence' : 'claim'
     draft.nodes.push({
       id: newId,
@@ -153,6 +158,7 @@ function addChildNode(parentId: string) {
       elaboration: '',
       evidences: [],
       locked: false,
+      isLeaf: false,
     })
     draft.links.push({
       id: genArgumentId('lnk'),
