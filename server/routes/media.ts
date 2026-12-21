@@ -7,6 +7,7 @@ import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
   cacheMediaBuffer,
   deleteCachedMedia,
+  lookupMediaMeta,
   mediaUrlFor,
   readCachedMedia,
   resolveCachedMediaLocalPath,
@@ -217,6 +218,26 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
     }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/media/meta') {
+    const body = (await readJsonBody(req)) as { ids?: unknown } | undefined
+    const rawIds = Array.isArray(body?.ids) ? body.ids : []
+    const ids = Array.from(
+      new Set(
+        rawIds
+          .map((x) => (typeof x === 'string' ? x.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 500),
+      ),
+    )
+    const items: Record<string, { id: string; kind: string; mime: string; name?: string }> = {}
+    for (const id of ids) {
+      const meta = lookupMediaMeta(db, id)
+      if (meta) items[id] = meta
+    }
+    sendJson(res, 200, { items })
     return true
   }
 

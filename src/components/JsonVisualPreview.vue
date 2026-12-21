@@ -35,8 +35,11 @@ import {
   getByPath,
   inferFieldRenderKind,
   inferResourceRenderKind,
+  isVideoUrl,
   pickDefaultFields,
+  resolvePreviewMediaSrc,
   type FieldRenderKind,
+  type MediaKindMap,
   type ResolvedRenderKind,
 } from '@/utils/jsonPreviewHelper'
 import { renderMarkdown } from '@/utils/markdown'
@@ -68,6 +71,7 @@ const props = defineProps<{
   configJson?: string
   externalLocked?: boolean
   deletable?: boolean
+  mediaKinds?: MediaKindMap
 }>()
 
 const emit = defineEmits<{
@@ -81,21 +85,7 @@ const emit = defineEmits<{
 const settings = useSettingsStore()
 
 function resolveMediaSrc(raw: string): string {
-  const s = raw.trim()
-  if (!s) return s
-  const artMatch = /^artifact:\/\/([^/?#\s]+)/i.exec(s)
-  if (artMatch) {
-    return `${settings.normalizedUrl}/api/media/${artMatch[1]}`
-  }
-  if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
-  if (/^file:\/\/\//i.test(s)) {
-    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, '')).replace(/\\/g, '/')
-    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(localPath)}`
-  }
-  if (/^[a-zA-Z]:[\\/]/.test(s) || /^\/(?!api\/)[^\s]+\.[a-z0-9]{2,5}$/i.test(s)) {
-    return `${settings.normalizedUrl}/api/local-file?path=${encodeURIComponent(s.replace(/\\/g, '/'))}`
-  }
-  return s
+  return resolvePreviewMediaSrc(raw, settings.normalizedUrl)
 }
 
 
@@ -293,7 +283,7 @@ const selectedFields = computed<string[]>(() => {
   if (Array.isArray(config.value.selectedFields)) {
     return config.value.selectedFields.filter(Boolean)
   }
-  return pickDefaultFields(allFields.value, flatSampleItems.value, 5)
+  return pickDefaultFields(allFields.value, flatSampleItems.value, 5, props.mediaKinds)
 })
 
 const newFieldKey = ref('')
@@ -426,7 +416,7 @@ function selectAllFields() {
 
 function resetSmartFields() {
   saveConfig({
-    selectedFields: pickDefaultFields(allFields.value, flatSampleItems.value, 5),
+    selectedFields: pickDefaultFields(allFields.value, flatSampleItems.value, 5, props.mediaKinds),
     fieldLabels: {},
     fieldModes: {},
   })
@@ -466,24 +456,23 @@ function cycleFieldMode(field: string) {
   saveConfig({ fieldModes: modes })
 }
 
-const VIDEO_FILE_EXT_RE = /\.(?:mp4|webm|mov|m4v|mkv|ogg)(?:[?#].*)?$/i
-
 function resolveKind(field: string, value: unknown): ResolvedRenderKind {
   const explicit = fieldModeOf(field)
+  const kinds = props.mediaKinds
   if (explicit === 'resource') {
-    return inferResourceRenderKind(value, field)
+    return inferResourceRenderKind(value, field, kinds)
   }
   if (explicit === 'image') {
-    if (typeof value === 'string' && VIDEO_FILE_EXT_RE.test(value.trim())) return 'video'
+    if (typeof value === 'string' && isVideoUrl(value, undefined, kinds)) return 'video'
     if (
       Array.isArray(value) &&
-      value.some((v) => typeof v === 'string' && VIDEO_FILE_EXT_RE.test(v.trim()))
+      value.some((v) => typeof v === 'string' && isVideoUrl(v, undefined, kinds))
     ) {
       return 'video'
     }
   }
   if (explicit !== 'auto') return explicit
-  return inferFieldRenderKind(value, field)
+  return inferFieldRenderKind(value, field, kinds)
 }
 
 function formatPlainValue(val: unknown): string {
@@ -1411,11 +1400,11 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'html'"
             >
               <div
-                v-if="extractHtmlItems(getByPath(record.__raw, String(column.key))).length > 0"
+                v-if="extractHtmlItems(getByPath(record.__raw, String(column.key)), props.mediaKinds).length > 0"
                 class="flex w-full flex-col gap-1.5"
               >
                 <div
-                  v-for="(item, hIdx) in extractHtmlItems(getByPath(record.__raw, String(column.key))).slice(0, 2)"
+                  v-for="(item, hIdx) in extractHtmlItems(getByPath(record.__raw, String(column.key)), props.mediaKinds).slice(0, 2)"
                   :key="hIdx"
                   class="relative h-[112px] w-full cursor-zoom-in overflow-hidden rounded-md bg-white"
                   title="点击放大预览 HTML"
@@ -1452,11 +1441,11 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'image'"
             >
               <div
-                v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 0"
                 class="flex w-full flex-col gap-1.5"
               >
                 <template
-                  v-for="(imgUrl, iIdx) in extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  v-for="(imgUrl, iIdx) in extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).slice(0, 3)"
                   :key="iIdx"
                 >
                   <img
@@ -1481,10 +1470,10 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   </a>
                 </template>
                 <span
-                  v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  v-if="extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 3"
                   class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
                 >
-                  +{{ extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 张
+                  +{{ extractImageUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length - 3 }} 张
                 </span>
               </div>
               <div v-else class="break-all text-[10px] text-ui-300">
@@ -1497,11 +1486,11 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'video'"
             >
               <div
-                v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 0"
                 class="flex w-full flex-col gap-1.5"
               >
                 <template
-                  v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  v-for="(vidUrl, vIdx) in extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).slice(0, 3)"
                   :key="vIdx"
                 >
                   <!-- 表格内视频预览：无进度条，鼠标悬浮静音循环播放，点击直接放大播放，右上角常驻视频标识 -->
@@ -1549,10 +1538,10 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   </div>
                 </template>
                 <span
-                  v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  v-if="extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 3"
                   class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
                 >
-                  +{{ extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 个视频
+                  +{{ extractVideoUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length - 3 }} 个视频
                 </span>
               </div>
               <div v-else class="break-all text-[10px] text-ui-300">
@@ -1565,11 +1554,11 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'audio'"
             >
               <div
-                v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 0"
+                v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 0"
                 class="flex w-full flex-col gap-1.5"
               >
                 <template
-                  v-for="(audUrl, aIdx) in extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).slice(0, 3)"
+                  v-for="(audUrl, aIdx) in extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).slice(0, 3)"
                   :key="aIdx"
                 >
                   <audio
@@ -1592,10 +1581,10 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                   </a>
                 </template>
                 <span
-                  v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length > 3"
+                  v-if="extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length > 3"
                   class="mono self-center rounded bg-ui-850 px-1.5 py-0.5 text-[8.5px] text-ui-400"
                 >
-                  +{{ extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key)).length - 3 }} 个音频
+                  +{{ extractAudioUrls(getByPath(record.__raw, String(column.key)), String(column.key), props.mediaKinds).length - 3 }} 个音频
                 </span>
               </div>
               <div v-else class="break-all text-[10px] text-ui-300">
@@ -1607,7 +1596,7 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
             <div
               v-else-if="resolveKind(String(column.key), getByPath(record.__raw, String(column.key))) === 'markdown'"
               class="json-md max-h-[120px] select-text overflow-y-auto text-[10px] leading-relaxed text-ui-200"
-              v-html="renderMarkdown(formatPlainValue(getByPath(record.__raw, String(column.key))))"
+              v-html="renderMarkdown(formatPlainValue(getByPath(record.__raw, String(column.key))), settings.normalizedUrl)"
             />
 
             <!-- Link -->

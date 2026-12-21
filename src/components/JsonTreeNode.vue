@@ -8,6 +8,8 @@ import {
   isImageUrl,
   isVideoUrl,
   looksLikeMarkdown,
+  resolvePreviewMediaSrc,
+  type MediaKindMap,
 } from '@/utils/jsonPreviewHelper'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -16,9 +18,7 @@ defineOptions({ name: 'JsonTreeNode' })
 const settings = useSettingsStore()
 
 function resolveMediaSrc(raw: string): string {
-  const s = raw.trim()
-  if (s.startsWith('/api/')) return `${settings.normalizedUrl}${s}`
-  return s
+  return resolvePreviewMediaSrc(raw, settings.normalizedUrl)
 }
 
 const props = withDefaults(
@@ -28,6 +28,7 @@ const props = withDefaults(
     depth?: number
     isLast?: boolean
     expandSignal?: { mode: 'expand' | 'collapse'; seq: number }
+    mediaKinds?: MediaKindMap
   }>(),
   {
     depth: 0,
@@ -79,9 +80,9 @@ const comma = computed(() => (props.isLast ? '' : ','))
 const keyHint = computed(() => (typeof props.name === 'string' ? props.name : undefined))
 const strValue = computed(() => (typeof props.value === 'string' ? props.value : ''))
 const mediaSrc = computed(() => resolveMediaSrc(strValue.value))
-const isVid = computed(() => typeof props.value === 'string' && isVideoUrl(props.value, keyHint.value))
-const isAud = computed(() => !isVid.value && typeof props.value === 'string' && isAudioUrl(props.value, keyHint.value))
-const isImg = computed(() => !isVid.value && !isAud.value && typeof props.value === 'string' && isImageUrl(props.value, keyHint.value))
+const isVid = computed(() => typeof props.value === 'string' && isVideoUrl(props.value, keyHint.value, props.mediaKinds))
+const isAud = computed(() => !isVid.value && typeof props.value === 'string' && isAudioUrl(props.value, keyHint.value, props.mediaKinds))
+const isImg = computed(() => !isVid.value && !isAud.value && typeof props.value === 'string' && isImageUrl(props.value, keyHint.value, props.mediaKinds))
 const isLink = computed(() => !isVid.value && !isAud.value && !isImg.value && typeof props.value === 'string' && isHttpUrl(props.value))
 const isMd = computed(
   () =>
@@ -92,7 +93,9 @@ const isMd = computed(
     typeof props.value === 'string' &&
     looksLikeMarkdown(props.value, keyHint.value),
 )
-const mdHtml = computed(() => (showInlinePreview.value && isMd.value ? renderMarkdown(strValue.value) : ''))
+const mdHtml = computed(() =>
+  showInlinePreview.value && isMd.value ? renderMarkdown(strValue.value, settings.normalizedUrl) : '',
+)
 
 const primitiveClass = computed(() => {
   if (props.value === null) return 'text-ui-500 italic'
@@ -260,6 +263,7 @@ const primitiveText = computed(() => {
           :depth="depth + 1"
           :is-last="idx === entries.length - 1"
           :expand-signal="expandSignal"
+          :media-kinds="mediaKinds"
           @preview-image="emit('preview-image', $event)"
           @preview-media="emit('preview-media', $event)"
         />

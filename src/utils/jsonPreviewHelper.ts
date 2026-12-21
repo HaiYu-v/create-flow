@@ -87,10 +87,112 @@ export function isMediaUrlLike(val: unknown): val is string {
   )
 }
 
-export function isImageUrl(val: unknown, keyHint?: string): val is string {
+export type MediaMetaKind = 'image' | 'video' | 'audio' | 'html' | 'text' | 'file'
+export type MediaKindMap = Readonly<Record<string, MediaMetaKind>>
+
+const KNOWN_MEDIA_ID_PREFIX_RE = /^(img|ima|vid|video|aud|audio|htm)-/i
+
+/**
+ * 从 `artifact://<id>` 或本机 `/api/media/<id>` 中提取媒体/临时文件 ID。
+ */
+export function extractMediaIdFromRef(raw: string): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  const artMatch = /^artifact:\/\/([^/?#\s]+)/i.exec(s)
+  if (artMatch) {
+    try {
+      return decodeURIComponent(artMatch[1])
+    } catch {
+      return artMatch[1]
+    }
+  }
+  const mediaMatch =
+    /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?)?\/api\/media\/([^/?#\s]+)/i.exec(s)
+  if (mediaMatch) {
+    try {
+      return decodeURIComponent(mediaMatch[1])
+    } catch {
+      return mediaMatch[1]
+    }
+  }
+  return null
+}
+
+/**
+ * 将 `artifact://<id>`、`/api/...`、`file:///` 或本地绝对路径解析为前端可直接加载的 URL。
+ */
+export function resolvePreviewMediaSrc(raw: string, baseUrl: string): string {
+  const s = raw.trim()
+  if (!s) return s
+  const root = baseUrl.replace(/\/+$/, '')
+  const artMatch = /^artifact:\/\/([^/?#\s]+)/i.exec(s)
+  if (artMatch) {
+    return `${root}/api/media/${artMatch[1]}`
+  }
+  if (s.startsWith('/api/')) return `${root}${s}`
+  if (/^file:\/\/\//i.test(s)) {
+    const localPath = decodeURIComponent(s.replace(/^file:\/\/\/?/i, '')).replace(/\\/g, '/')
+    return `${root}/api/local-file?path=${encodeURIComponent(localPath)}`
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(s) || /^\/(?!api\/)[^\s]+\.[a-z0-9]{2,5}$/i.test(s)) {
+    return `${root}/api/local-file?path=${encodeURIComponent(s.replace(/\\/g, '/'))}`
+  }
+  return s
+}
+
+function lookupKnownMediaKind(val: string, mediaKinds?: MediaKindMap): MediaMetaKind | undefined {
+  if (!mediaKinds) return undefined
+  const id = extractMediaIdFromRef(val)
+  if (!id) return undefined
+  return mediaKinds[id]
+}
+
+/**
+ * 收集 JSON 数据中所有无法仅凭前缀或扩展名判断类型的本机媒体 / artifact ID（如 `tmp-*`）。
+ */
+export function collectUnknownMediaIds(root: unknown, maxCount = 500): string[] {
+  const found = new Set<string>()
+  const stack: Array<{ val: unknown; depth: number }> = [{ val: root, depth: 0 }]
+
+  while (stack.length > 0 && found.size < maxCount) {
+    const cur = stack.pop()!
+    if (typeof cur.val === 'string') {
+      const s = cur.val.trim()
+      if (!s || (!s.includes('artifact://') && !s.includes('/api/media/'))) continue
+      const id = extractMediaIdFromRef(s)
+      if (!id) continue
+      if (KNOWN_MEDIA_ID_PREFIX_RE.test(id)) continue
+      if (IMAGE_EXT_RE.test(s) || VIDEO_EXT_RE.test(s) || AUDIO_EXT_RE.test(s) || HTML_EXT_RE.test(s)) {
+        continue
+      }
+      found.add(id)
+      continue
+    }
+    if (cur.depth >= 8 || cur.val === null || typeof cur.val !== 'object') continue
+    if (Array.isArray(cur.val)) {
+      for (const item of cur.val) {
+        if (item !== null && (typeof item === 'object' || typeof item === 'string')) {
+          stack.push({ val: item, depth: cur.depth + 1 })
+        }
+      }
+    } else {
+      for (const v of Object.values(cur.val as Record<string, unknown>)) {
+        if (v !== null && (typeof v === 'object' || typeof v === 'string')) {
+          stack.push({ val: v, depth: cur.depth + 1 })
+        }
+      }
+    }
+  }
+
+  return Array.from(found)
+}
+
+export function isImageUrl(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
+  const knownKind = lookupKnownMediaKind(s, mediaKinds)
+  if (knownKind) return knownKind === 'image'
   if (s.startsWith('data:video/') || s.startsWith('data:audio/')) return false
   if (VIDEO_EXT_RE.test(s) || AUDIO_EXT_RE.test(s)) return false
   if (/(?:\/api\/media\/|^artifact:\/\/)(vid|video|aud|audio)-/i.test(s)) return false
@@ -111,10 +213,12 @@ export function isImageUrl(val: unknown, keyHint?: string): val is string {
   return false
 }
 
-export function isVideoUrl(val: unknown, keyHint?: string): val is string {
+export function isVideoUrl(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
+  const knownKind = lookupKnownMediaKind(s, mediaKinds)
+  if (knownKind) return knownKind === 'video'
   if (s.startsWith('data:video/') || /(?:\/api\/media\/|^artifact:\/\/)(vid|video)-/i.test(s)) return true
   if (!isMediaUrlLike(s)) return false
   if (VIDEO_EXT_RE.test(s)) return true
@@ -124,10 +228,12 @@ export function isVideoUrl(val: unknown, keyHint?: string): val is string {
   return false
 }
 
-export function isAudioUrl(val: unknown, keyHint?: string): val is string {
+export function isAudioUrl(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
+  const knownKind = lookupKnownMediaKind(s, mediaKinds)
+  if (knownKind) return knownKind === 'audio'
   if (s.startsWith('data:audio/') || /(?:\/api\/media\/|^artifact:\/\/)(aud|audio)-/i.test(s)) return true
   if (!isMediaUrlLike(s)) return false
   if (AUDIO_EXT_RE.test(s)) return true
@@ -154,21 +260,25 @@ export function looksLikeMarkdown(val: unknown, keyHint?: string): boolean {
   return false
 }
 
-export function extractImageUrls(val: unknown, keyHint?: string): string[] {
+export function extractImageUrls(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): string[] {
+  const allow = (s: string) => {
+    const known = lookupKnownMediaKind(s, mediaKinds)
+    return !known || known === 'image'
+  }
   if (typeof val === 'string') {
     const s = val.trim()
-    return s && (isImageUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
+    return s && allow(s) && (isImageUrl(s, keyHint, mediaKinds) || isMediaUrlLike(s)) ? [s] : []
   }
   if (Array.isArray(val)) {
     const out: string[] = []
     for (const item of val) {
-      if (typeof item === 'string' && isMediaUrlLike(item)) {
+      if (typeof item === 'string' && isMediaUrlLike(item) && allow(item.trim())) {
         out.push(item.trim())
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>
         const urlCandidate =
           obj.url ?? obj.src ?? obj.url_default ?? obj.info_list ?? obj.image ?? obj.cover
-        if (typeof urlCandidate === 'string' && isMediaUrlLike(urlCandidate)) {
+        if (typeof urlCandidate === 'string' && isMediaUrlLike(urlCandidate) && allow(urlCandidate.trim())) {
           out.push(urlCandidate.trim())
         }
       }
@@ -178,26 +288,32 @@ export function extractImageUrls(val: unknown, keyHint?: string): string[] {
   return []
 }
 
-export function extractVideoUrls(val: unknown, keyHint?: string): string[] {
+export function extractVideoUrls(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): string[] {
+  const allow = (s: string) => {
+    const known = lookupKnownMediaKind(s, mediaKinds)
+    return !known || known === 'video'
+  }
   if (typeof val === 'string') {
     const s = val.trim()
-    return s && (isVideoUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
+    return s && allow(s) && (isVideoUrl(s, keyHint, mediaKinds) || isMediaUrlLike(s)) ? [s] : []
   }
   if (val && typeof val === 'object' && !Array.isArray(val)) {
     const obj = val as Record<string, unknown>
     const candidate = obj.url ?? obj.src ?? obj.video ?? obj.video_url ?? obj.play_url
-    if (typeof candidate === 'string' && isMediaUrlLike(candidate)) return [candidate.trim()]
+    if (typeof candidate === 'string' && isMediaUrlLike(candidate) && allow(candidate.trim())) {
+      return [candidate.trim()]
+    }
     return []
   }
   if (Array.isArray(val)) {
     const out: string[] = []
     for (const item of val) {
-      if (typeof item === 'string' && isMediaUrlLike(item)) {
+      if (typeof item === 'string' && isMediaUrlLike(item) && allow(item.trim())) {
         out.push(item.trim())
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>
         const candidate = obj.url ?? obj.src ?? obj.video ?? obj.video_url ?? obj.play_url
-        if (typeof candidate === 'string' && isMediaUrlLike(candidate)) {
+        if (typeof candidate === 'string' && isMediaUrlLike(candidate) && allow(candidate.trim())) {
           out.push(candidate.trim())
         }
       }
@@ -207,26 +323,32 @@ export function extractVideoUrls(val: unknown, keyHint?: string): string[] {
   return []
 }
 
-export function extractAudioUrls(val: unknown, keyHint?: string): string[] {
+export function extractAudioUrls(val: unknown, keyHint?: string, mediaKinds?: MediaKindMap): string[] {
+  const allow = (s: string) => {
+    const known = lookupKnownMediaKind(s, mediaKinds)
+    return !known || known === 'audio'
+  }
   if (typeof val === 'string') {
     const s = val.trim()
-    return s && (isAudioUrl(s, keyHint) || isMediaUrlLike(s)) ? [s] : []
+    return s && allow(s) && (isAudioUrl(s, keyHint, mediaKinds) || isMediaUrlLike(s)) ? [s] : []
   }
   if (val && typeof val === 'object' && !Array.isArray(val)) {
     const obj = val as Record<string, unknown>
     const candidate = obj.url ?? obj.src ?? obj.audio ?? obj.audio_url ?? obj.voice_url
-    if (typeof candidate === 'string' && isMediaUrlLike(candidate)) return [candidate.trim()]
+    if (typeof candidate === 'string' && isMediaUrlLike(candidate) && allow(candidate.trim())) {
+      return [candidate.trim()]
+    }
     return []
   }
   if (Array.isArray(val)) {
     const out: string[] = []
     for (const item of val) {
-      if (typeof item === 'string' && isMediaUrlLike(item)) {
+      if (typeof item === 'string' && isMediaUrlLike(item) && allow(item.trim())) {
         out.push(item.trim())
       } else if (item && typeof item === 'object') {
         const obj = item as Record<string, unknown>
         const candidate = obj.url ?? obj.src ?? obj.audio ?? obj.audio_url ?? obj.voice_url
-        if (typeof candidate === 'string' && isMediaUrlLike(candidate)) {
+        if (typeof candidate === 'string' && isMediaUrlLike(candidate) && allow(candidate.trim())) {
           out.push(candidate.trim())
         }
       }
@@ -236,10 +358,12 @@ export function extractAudioUrls(val: unknown, keyHint?: string): string[] {
   return []
 }
 
-export function isHtmlUrl(val: unknown): val is string {
+export function isHtmlUrl(val: unknown, mediaKinds?: MediaKindMap): val is string {
   if (typeof val !== 'string') return false
   const s = val.trim()
   if (!s) return false
+  const knownKind = lookupKnownMediaKind(s, mediaKinds)
+  if (knownKind) return knownKind === 'html'
   if (s.startsWith('data:text/html')) return true
   if (/(?:\/api\/media\/|^artifact:\/\/)htm-/i.test(s)) return true
   if (isMediaUrlLike(s) && HTML_EXT_RE.test(s)) return true
@@ -253,14 +377,17 @@ export function isRawHtmlSnippet(val: unknown): val is string {
   return /^<!doctype\s+html\b/i.test(s) || /^<(?:html|div|section|main|article|svg|canvas|style|iframe|table)\b/i.test(s)
 }
 
-export function extractHtmlItems(val: unknown): Array<{ url?: string; html?: string }> {
+export function extractHtmlItems(
+  val: unknown,
+  mediaKinds?: MediaKindMap,
+): Array<{ url?: string; html?: string }> {
   const pushOne = (v: unknown, out: Array<{ url?: string; html?: string }>) => {
     if (typeof v !== 'string') return
     const s = v.trim()
     if (!s) return
     if (isRawHtmlSnippet(s)) {
       out.push({ html: s })
-    } else if (isHtmlUrl(s)) {
+    } else if (isHtmlUrl(s, mediaKinds)) {
       out.push({ url: s })
     }
   }
@@ -274,44 +401,64 @@ export function extractHtmlItems(val: unknown): Array<{ url?: string; html?: str
 }
 
 /** 资源列（视频 / 图片 / 音频 / HTML / 链接）按单条单元格实际内容自动分流渲染类型 */
-export function inferResourceRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
+export function inferResourceRenderKind(
+  val: unknown,
+  keyHint?: string,
+  mediaKinds?: MediaKindMap,
+): ResolvedRenderKind {
   if (typeof val === 'string') {
-    if (isVideoUrl(val, keyHint)) return 'video'
-    if (isAudioUrl(val, keyHint)) return 'audio'
-    if (isHtmlUrl(val) || isRawHtmlSnippet(val)) return 'html'
-    if (isImageUrl(val, keyHint)) return 'image'
+    if (isVideoUrl(val, keyHint, mediaKinds)) return 'video'
+    if (isAudioUrl(val, keyHint, mediaKinds)) return 'audio'
+    if (isHtmlUrl(val, mediaKinds) || isRawHtmlSnippet(val)) return 'html'
+    if (isImageUrl(val, keyHint, mediaKinds)) return 'image'
     if (isHttpUrl(val)) return 'link'
     return 'text'
   }
   if (Array.isArray(val) && val.length > 0) {
-    if (extractVideoUrls(val, keyHint).some((u) => isVideoUrl(u, keyHint))) return 'video'
-    if (extractAudioUrls(val, keyHint).some((u) => isAudioUrl(u, keyHint))) return 'audio'
-    if (extractHtmlItems(val).length > 0) return 'html'
-    if (extractImageUrls(val, keyHint).some((u) => isImageUrl(u, keyHint))) return 'image'
+    if (extractVideoUrls(val, keyHint, mediaKinds).some((u) => isVideoUrl(u, keyHint, mediaKinds))) {
+      return 'video'
+    }
+    if (extractAudioUrls(val, keyHint, mediaKinds).some((u) => isAudioUrl(u, keyHint, mediaKinds))) {
+      return 'audio'
+    }
+    if (extractHtmlItems(val, mediaKinds).length > 0) return 'html'
+    if (extractImageUrls(val, keyHint, mediaKinds).some((u) => isImageUrl(u, keyHint, mediaKinds))) {
+      return 'image'
+    }
   }
-  return inferFieldRenderKind(val, keyHint)
+  return inferFieldRenderKind(val, keyHint, mediaKinds)
 }
 
-export function inferFieldRenderKind(val: unknown, keyHint?: string): ResolvedRenderKind {
+export function inferFieldRenderKind(
+  val: unknown,
+  keyHint?: string,
+  mediaKinds?: MediaKindMap,
+): ResolvedRenderKind {
   if (typeof val === 'string') {
-    if (isVideoUrl(val, keyHint)) return 'video'
-    if (isAudioUrl(val, keyHint)) return 'audio'
-    if (isHtmlUrl(val) || isRawHtmlSnippet(val)) return 'html'
-    if (isImageUrl(val, keyHint)) return 'image'
+    if (isVideoUrl(val, keyHint, mediaKinds)) return 'video'
+    if (isAudioUrl(val, keyHint, mediaKinds)) return 'audio'
+    if (isHtmlUrl(val, mediaKinds) || isRawHtmlSnippet(val)) return 'html'
+    if (isImageUrl(val, keyHint, mediaKinds)) return 'image'
     if (isHttpUrl(val)) return 'link'
     if (looksLikeMarkdown(val, keyHint)) return 'markdown'
     return 'text'
   }
   if (Array.isArray(val) && val.length > 0) {
-    const vids = extractVideoUrls(val, keyHint).filter((u) => isVideoUrl(u, keyHint))
+    const vids = extractVideoUrls(val, keyHint, mediaKinds).filter((u) =>
+      isVideoUrl(u, keyHint, mediaKinds),
+    )
     if (vids.length > 0 && (vids.length >= val.length / 2 || (keyHint && VIDEO_KEY_RE.test(keyHint)))) {
       return 'video'
     }
-    const auds = extractAudioUrls(val, keyHint).filter((u) => isAudioUrl(u, keyHint))
+    const auds = extractAudioUrls(val, keyHint, mediaKinds).filter((u) =>
+      isAudioUrl(u, keyHint, mediaKinds),
+    )
     if (auds.length > 0 && (auds.length >= val.length / 2 || (keyHint && AUDIO_KEY_RE.test(keyHint)))) {
       return 'audio'
     }
-    const imgs = extractImageUrls(val, keyHint).filter((u) => isImageUrl(u, keyHint))
+    const imgs = extractImageUrls(val, keyHint, mediaKinds).filter((u) =>
+      isImageUrl(u, keyHint, mediaKinds),
+    )
     if (imgs.length > 0 && (imgs.length >= val.length / 2 || (keyHint && IMAGE_KEY_RE.test(keyHint)))) {
       return 'image'
     }
@@ -417,6 +564,7 @@ export function pickDefaultFields(
   allKeys: string[],
   items: Record<string, unknown>[],
   maxCount = 5,
+  mediaKinds?: MediaKindMap,
 ): string[] {
   if (allKeys.length <= maxCount) return [...allKeys]
   const sample = items.slice(0, 5)
@@ -426,7 +574,7 @@ export function pickDefaultFields(
     for (const row of sample) {
       const v = row[k]
       if (v === undefined || v === null || v === '') continue
-      const kind = inferFieldRenderKind(v, k)
+      const kind = inferFieldRenderKind(v, k, mediaKinds)
       if (kind === 'image') score += 45
       else if (kind === 'video' || kind === 'audio') score += 40
       else if (kind === 'markdown') score += 35

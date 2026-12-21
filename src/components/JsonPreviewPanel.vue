@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList, X } from '@lucide/vue'
 import JsonTreeNode from '@/components/JsonTreeNode.vue'
 import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
+import { fetchMediaMetaBatch } from '@/services/mediaApi'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { extractEmbeddedJson } from '@/utils/extractJson'
+import { collectUnknownMediaIds, type MediaMetaKind } from '@/utils/jsonPreviewHelper'
+
+const resolvedMediaKindCache = new Map<string, MediaMetaKind>()
 
 const props = withDefaults(
   defineProps<{
@@ -34,10 +39,58 @@ const emit = defineEmits<{
   'delete-field': [payload: { sourcePath: string; field: string }]
 }>()
 
+const settings = useSettingsStore()
+
 const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => {
   const extracted = extractEmbeddedJson(props.text)
   return extracted.ok ? { ok: true, value: extracted.value } : { ok: false }
 })
+
+// 针对无扩展名、无固定前缀的 artifact://tmp-* 等本地文件句柄，批量向后端查询真实类型
+const mediaKinds = ref<Record<string, MediaMetaKind>>({})
+let metaReqSeq = 0
+
+watch(
+  () => [parsedJson.value, settings.normalizedUrl, settings.serverOnline] as const,
+  async ([parsed, baseUrl]) => {
+    const seq = ++metaReqSeq
+    if (!parsed.ok) {
+      if (Object.keys(mediaKinds.value).length > 0) mediaKinds.value = {}
+      return
+    }
+    const ids = collectUnknownMediaIds(parsed.value)
+    if (ids.length === 0) {
+      if (Object.keys(mediaKinds.value).length > 0) mediaKinds.value = {}
+      return
+    }
+    const root = baseUrl.replace(/\/+$/, '')
+    const next: Record<string, MediaMetaKind> = {}
+    const missing: string[] = []
+    for (const id of ids) {
+      const hit = resolvedMediaKindCache.get(`${root}|${id}`)
+      if (hit) next[id] = hit
+      else missing.push(id)
+    }
+    if (Object.keys(next).length > 0) {
+      mediaKinds.value = next
+    }
+    if (missing.length === 0) return
+    try {
+      const fetched = await fetchMediaMetaBatch(root, missing)
+      if (seq !== metaReqSeq) return
+      const merged: Record<string, MediaMetaKind> = { ...next }
+      for (const [id, meta] of Object.entries(fetched)) {
+        if (!meta?.kind) continue
+        resolvedMediaKindCache.set(`${root}|${id}`, meta.kind)
+        merged[id] = meta.kind
+      }
+      mediaKinds.value = merged
+    } catch {
+      /* 后端暂不可用时保持现有回退判断，恢复在线后会自动重试 */
+    }
+  },
+  { immediate: true },
+)
 
 const viewMode = ref<'visual' | 'tree' | 'raw'>('visual')
 const expandSignal = ref<{ mode: 'expand' | 'collapse'; seq: number }>({
@@ -196,6 +249,7 @@ defineExpose({
       :config-json="visualConfig"
       :external-locked="locked"
       :deletable="deletable"
+      :media-kinds="mediaKinds"
       class="min-h-0 flex-1"
       @update:config-json="emit('update:visualConfig', $event)"
       @delete-row="emit('delete-row', $event)"
@@ -218,6 +272,7 @@ defineExpose({
         v-if="parsedJson.ok && viewMode === 'tree'"
         :value="parsedJson.value"
         :expand-signal="expandSignal"
+        :media-kinds="mediaKinds"
         @preview-image="openLightbox"
         @preview-media="openMediaLightbox"
       />

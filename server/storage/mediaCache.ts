@@ -327,6 +327,48 @@ function locateDirectResourceFile(rawId: string): string | null {
   return locateCachedFile(safeName)
 }
 
+export interface MediaMetaInfo {
+  id: string
+  kind: 'image' | 'video' | 'audio' | 'html' | 'text' | 'file'
+  mime: string
+  name?: string
+}
+
+/**
+ * 轻量元数据查询：在不把视频/图片二进制读入内存的前提下，
+ * 依次查询 media_cache、运行期临时产物（.runs/<runId>/manifest.json）与素材目录直链文件。
+ */
+export function lookupMediaMeta(db: Database, rawId: string): MediaMetaInfo | null {
+  const id = rawId.trim()
+  if (!id) return null
+
+  const record = db.getMedia(id)
+  if (record) {
+    if (!locateCachedFile(record.filename)) return null
+    return {
+      id: record.id,
+      kind: record.kind,
+      mime: record.mime,
+      name: record.prompt || record.filename,
+    }
+  }
+
+  const tempHit = lookupTempArtifact(id)
+  if (tempHit) {
+    return {
+      id: tempHit.entry.id,
+      kind: tempHit.entry.kind,
+      mime: tempHit.entry.mime,
+      name: tempHit.entry.name,
+    }
+  }
+
+  const directPath = locateDirectResourceFile(id)
+  if (!directPath) return null
+  const { mime, kind } = guessMimeByFilename(directPath)
+  return { id, kind, mime, name: basename(directPath) }
+}
+
 export async function readCachedMedia(
   db: Database,
   id: string,

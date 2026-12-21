@@ -15,6 +15,33 @@ export interface MediaCacheItem {
   url: string
 }
 
+export type MediaMetaKind = 'image' | 'audio' | 'video' | 'html' | 'text' | 'file'
+
+export interface MediaMetaItem {
+  id: string
+  kind: MediaMetaKind
+  mime: string
+  name?: string
+}
+
+export async function fetchMediaMetaBatch(
+  baseUrl: string,
+  ids: string[],
+): Promise<Record<string, MediaMetaItem>> {
+  const uniqueIds = Array.from(new Set(ids.map((s) => s.trim()).filter(Boolean)))
+  if (uniqueIds.length === 0) return {}
+  const root = cleanBaseUrl(baseUrl)
+  const response = await fetch(`${root}/api/media/meta`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: uniqueIds }),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const data = (await response.json()) as { items?: Record<string, MediaMetaItem> }
+  return data.items ?? {}
+}
+
 export async function fetchMediaCache(baseUrl: string): Promise<MediaCacheItem[]> {
   const root = cleanBaseUrl(baseUrl)
   const response = await fetch(`${root}/api/media`, { signal: AbortSignal.timeout(5000) })
