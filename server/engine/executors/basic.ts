@@ -10,7 +10,7 @@ import {
   parseVisualConfigUniqueKeys,
 } from '../../agent/index'
 import { listTasks } from '../../storage/taskStore'
-import { extractPdfTextFromBuffer } from '../../utils/pdfParser'
+import { looksLikeSrt, parseFileBuffer, srtToPlainText } from '../../utils/fileTextParser'
 import {
   formatFileName,
   inferExtFromMime,
@@ -84,22 +84,99 @@ async function execImageInput(ctx: ExecutorContext): Promise<AutoExecuteResult> 
 }
 
 async function execPdfInput(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const { step } = ctx
+  const { step, resolvedInputs } = ctx
+  const incoming = (resolvedInputs.file ?? resolvedInputs.in ?? '').trim()
+
+  // 优先处理上游输入口传入的文件/内容
+  if (incoming) {
+    // 1. 本地缓存媒体 URL（/api/media/...）
+    const cachedLocal = resolveCachedMediaLocalPath(incoming)
+    if (cachedLocal && existsSync(cachedLocal)) {
+      const buf = await readFile(cachedLocal)
+      const parsed = await parseFileBuffer(buf, cachedLocal, cachedLocal)
+      return {
+        handled: true,
+        outputs: { TEXT: parsed.text, FILE: cachedLocal },
+        previewText: parsed.text || undefined,
+        logMessage: parsed.text.trim()
+          ? `已解析输入文件（${parsed.pages > 0 ? `${parsed.pages} 页，` : ''}${parsed.text.length} 字）`
+          : '输入文件未包含可提取文本',
+      }
+    }
+
+    // 2. Data URL
+    if (incoming.startsWith('data:')) {
+      const b64Match = incoming.match(/^data:([^;]+);base64,(.+)$/s)
+      if (b64Match) {
+        const mime = b64Match[1].toLowerCase()
+        const ext = mime.includes('pdf') ? '.pdf' : mime.includes('subrip') || mime.includes('srt') ? '.srt' : '.txt'
+        const buf = Buffer.from(b64Match[2], 'base64')
+        const parsed = await parseFileBuffer(buf, `input${ext}`)
+        return {
+          handled: true,
+          outputs: { TEXT: parsed.text },
+          previewText: parsed.text || undefined,
+          logMessage: parsed.text.trim()
+            ? `已解析输入文件（${parsed.pages > 0 ? `${parsed.pages} 页，` : ''}${parsed.text.length} 字）`
+            : '输入文件未包含可提取文本',
+        }
+      }
+    }
+
+    // 3. HTTP(S) URL
+    if (/^https?:\/\/\S+$/i.test(incoming)) {
+      const resp = await fetch(incoming)
+      if (!resp.ok) {
+        throw new Error(`下载上游文件失败（HTTP ${resp.status}）`)
+      }
+      const cleanUrl = incoming.split(/[?#]/)[0]
+      const buf = Buffer.from(await resp.arrayBuffer())
+      const parsed = await parseFileBuffer(buf, cleanUrl)
+      return {
+        handled: true,
+        outputs: { TEXT: parsed.text, FILE: incoming },
+        previewText: parsed.text || undefined,
+        logMessage: parsed.text.trim()
+          ? `已解析远程文件（${parsed.pages > 0 ? `${parsed.pages} 页，` : ''}${parsed.text.length} 字）`
+          : '远程文件未包含可提取文本',
+      }
+    }
+
+    // 4. 本机文件路径
+    if (!incoming.includes('\n') && incoming.length < 500 && existsSync(incoming)) {
+      const buf = await readFile(incoming)
+      const parsed = await parseFileBuffer(buf, incoming, incoming)
+      return {
+        handled: true,
+        outputs: { TEXT: parsed.text, FILE: incoming },
+        previewText: parsed.text || undefined,
+        logMessage: parsed.text.trim()
+          ? `已解析输入文件（${parsed.pages > 0 ? `${parsed.pages} 页，` : ''}${parsed.text.length} 字）`
+          : '输入文件未包含可提取文本',
+      }
+    }
+
+    // 5. 直接传入的内联文本 / SRT 内容
+    const plain = looksLikeSrt(incoming) ? srtToPlainText(incoming) : incoming
+    return {
+      handled: true,
+      outputs: { TEXT: plain },
+      previewText: plain || undefined,
+      logMessage: looksLikeSrt(incoming)
+        ? `已将 SRT 转为纯文本（${plain.length} 字）`
+        : `已输出文本（${plain.length} 字）`,
+    }
+  }
+
+  // 无上游输入：使用节点内选择/拖入的文件
   const filePath = paramStr(step, 'filePath').trim()
   let text = String(step.params?.text ?? '')
   let pages = Number(step.params?.pages ?? 0)
   if (!text.trim() && filePath && existsSync(filePath)) {
-    const ext = extname(filePath).toLowerCase()
-    if (ext === '.pdf') {
-      const buf = await readFile(filePath)
-      const parsed = await extractPdfTextFromBuffer(buf, filePath)
-      text = parsed.text
-      pages = parsed.pages
-    } else {
-      const buf = await readFile(filePath)
-      text = buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
-      pages = 0
-    }
+    const buf = await readFile(filePath)
+    const parsed = await parseFileBuffer(buf, filePath, filePath)
+    text = parsed.text
+    pages = parsed.pages
   }
   return {
     handled: true,

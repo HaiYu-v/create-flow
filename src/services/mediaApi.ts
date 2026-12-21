@@ -104,7 +104,7 @@ export interface PdfParseResult {
   pages?: number
   text?: string
   charCount?: number
-  method?: 'text' | 'ocr' | 'plain'
+  method?: 'text' | 'ocr' | 'plain' | 'srt'
   error?: string
 }
 

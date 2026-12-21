@@ -67,9 +67,11 @@ export const CORE_NODE_DEFS = {
     typeName: 'FileInput',
     category: 'input',
     icon: FileText,
-    description: '选择或拖入 PDF / MD / TXT 文件，自动解析并输出文本内容。',
+    description: '支持选择、拖入或上游传入 PDF / MD / TXT / SRT 文件，自动解析并输出普通文本。',
     width: 280,
-    inputs: [],
+    inputs: [
+      { id: 'file', label: '文件', type: 'MEDIA', optional: true },
+    ],
     outputs: [
       { id: 'TEXT', label: '文本', type: 'TEXT' },
     ],
@@ -84,7 +86,7 @@ export const CORE_NODE_DEFS = {
         kind: 'textarea',
         default: '',
         rows: 6,
-        placeholder: '拖入或选择 PDF / MD / TXT 后自动输出文本',
+        placeholder: '拖入、选择或接入 PDF / MD / TXT / SRT 后自动输出文本',
       },
     ],
   },

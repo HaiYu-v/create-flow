@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { extractPdfTextFromBuffer } from '../utils/pdfParser'
+import { parseFileBuffer } from '../utils/fileTextParser'
 import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
   cacheMediaBuffer,
@@ -99,26 +99,11 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
-  // --- File Upload & Text Extraction (PDF / MD / TXT) ---
+  // --- File Upload & Text Extraction (PDF / MD / TXT / SRT) ---
   if (req.method === 'POST' && (pathname === '/api/media/parse-file' || pathname === '/api/media/parse-pdf')) {
     try {
       const fullContentType = String(req.headers['content-type'] ?? 'application/octet-stream')
       const rawMime = fullContentType.split(';')[0].trim().toLowerCase()
-
-      const parseByKind = async (
-        buf: Buffer,
-        fileName: string,
-        existingPath?: string,
-      ): Promise<{ pages: number; text: string; method: 'text' | 'ocr' | 'plain' }> => {
-        const ext = extname(fileName).toLowerCase()
-        const isPdfMagic = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-'
-        if (isPdfMagic || ext === '.pdf') {
-          const parsed = await extractPdfTextFromBuffer(buf, existingPath)
-          return { pages: parsed.pages, text: parsed.text, method: parsed.method }
-        }
-        const text = buf.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
-        return { pages: 0, text, method: 'plain' }
-      }
 
       if (rawMime === 'application/json') {
         const body = (await readJsonBody(req)) as { filePath?: unknown } | undefined
@@ -131,7 +116,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         const buf = await readFile(resolvedPath)
         const info = await stat(resolvedPath)
         const name = basename(resolvedPath)
-        const parsed = await parseByKind(buf, name, resolvedPath)
+        const parsed = await parseFileBuffer(buf, name, resolvedPath)
         sendJson(res, 200, {
           ok: true,
           filename: name,
@@ -203,10 +188,12 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
         ext === '.md' ||
         ext === '.markdown' ||
         ext === '.txt' ||
+        ext === '.srt' ||
         rawMime === 'text/markdown' ||
-        rawMime === 'text/plain'
+        rawMime === 'text/plain' ||
+        rawMime === 'application/x-subrip'
       if (!isPdf && !isTextDoc) {
-        sendJson(res, 400, { error: '仅支持 PDF / MD / TXT 文件' })
+        sendJson(res, 400, { error: '仅支持 PDF / MD / TXT / SRT 文件' })
         return true
       }
 
@@ -221,7 +208,7 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
       const savedPath = join(targetDir, savedName)
       await writeFile(savedPath, buffer)
 
-      const parsed = await parseByKind(buffer, fileName, savedPath)
+      const parsed = await parseFileBuffer(buffer, fileName, savedPath)
 
       sendJson(res, 200, {
         ok: true,

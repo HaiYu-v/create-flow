@@ -227,6 +227,10 @@ function syncStaticNodeOutput(
     kind === 'system-prompt' ||
     kind === 'text-tree'
   ) {
+    // 若文件输入节点已接入上游连线，不以本地空 widget 覆盖上游解析结果
+    if (kind === 'pdf-input' && edges.some((e) => e.target === node.id && !isNonDataFlowEdge(e, byId))) {
+      return false
+    }
     const fresh = collectCachedOutputs(node)
     const prev = node.data.outputs ?? {}
     const freshKeys = Object.keys(fresh)

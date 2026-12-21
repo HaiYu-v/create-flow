@@ -24,6 +24,8 @@ const filePath = computed(() => String(props.data.widgets.filePath ?? ''))
 const pages = computed(() => Number(props.data.widgets.pages ?? 0))
 const fileSize = computed(() => Number(props.data.widgets.size ?? 0))
 const text = computed(() => String(props.data.widgets.text ?? ''))
+const hasUpstream = computed(() => graph.edges.some((e) => e.target === props.id && e.targetHandle === 'file'))
+const displayText = computed(() => text.value || (hasUpstream.value ? String(props.data.previewText ?? '') : ''))
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const dragCounter = ref(0)
@@ -31,7 +33,7 @@ const isDragging = computed(() => dragCounter.value > 0)
 const parsing = ref(false)
 const parseError = ref('')
 
-const hasFile = computed(() => Boolean(filename.value || filePath.value || text.value))
+const hasFile = computed(() => Boolean(filename.value || filePath.value || displayText.value))
 
 const sizeLabel = computed(() => {
   const bytes = fileSize.value
@@ -46,17 +48,22 @@ function triggerPick() {
   fileInputRef.value?.click()
 }
 
-const SUPPORTED_EXT_RE = /\.(pdf|md|markdown|txt)$/i
+const SUPPORTED_EXT_RE = /\.(pdf|md|markdown|txt|srt)$/i
 
 function isSupportedFile(file: File): boolean {
   if (SUPPORTED_EXT_RE.test(file.name)) return true
   const t = (file.type || '').toLowerCase()
-  return t === 'application/pdf' || t === 'text/markdown' || t === 'text/plain'
+  return (
+    t === 'application/pdf' ||
+    t === 'text/markdown' ||
+    t === 'text/plain' ||
+    t === 'application/x-subrip'
+  )
 }
 
 async function handleFile(file: File) {
   if (!isSupportedFile(file)) {
-    toast.push('warning', '请选择 PDF / MD / TXT 文件')
+    toast.push('warning', '请选择 PDF / MD / TXT / SRT 文件')
     return
   }
   parsing.value = true
@@ -132,9 +139,9 @@ function clearFile() {
 }
 
 async function copyText() {
-  if (!text.value) return
+  if (!displayText.value) return
   try {
-    await navigator.clipboard.writeText(text.value)
+    await navigator.clipboard.writeText(displayText.value)
     toast.push('success', '已复制文本')
   } catch {
     toast.push('error', '复制失败')
@@ -176,7 +183,7 @@ function onDrop(e: DragEvent) {
       <input
         ref="fileInputRef"
         type="file"
-        accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain"
+        accept=".pdf,.md,.markdown,.txt,.srt,application/pdf,text/markdown,text/plain,application/x-subrip"
         class="hidden"
         @change="onFileChange"
       />
@@ -219,8 +226,8 @@ function onDrop(e: DragEvent) {
           <span class="flex size-8 items-center justify-center rounded-lg bg-accent/15 text-accent-hi">
             <FileUp :size="16" :stroke-width="1.8" />
           </span>
-          <span class="text-[10.5px] font-medium text-ui-200">点击选择或拖入文件</span>
-          <span class="text-[9px] text-ui-500">支持 PDF / MD / TXT</span>
+          <span class="text-[10.5px] font-medium text-ui-200">{{ hasUpstream ? '已接入上游文件' : '点击选择或拖入文件' }}</span>
+          <span class="text-[9px] text-ui-500">{{ hasUpstream ? '运行后解析 · 支持 PDF / MD / TXT / SRT' : '支持 PDF / MD / TXT / SRT' }}</span>
         </button>
 
         <!-- 已加载状态：文件信息 + 文本预览 -->
@@ -231,20 +238,20 @@ function onDrop(e: DragEvent) {
               <FileText :size="11" />
             </span>
             <div class="min-w-0 flex-1">
-              <div class="truncate text-[10px] font-medium text-ui-100" :title="filename">
-                {{ filename || '已解析文档' }}
+              <div class="truncate text-[10px] font-medium text-ui-100" :title="filename || '上游文件输出'">
+                {{ filename || (hasUpstream ? '上游文件输出' : '已解析文档') }}
               </div>
               <div class="truncate text-[8.5px] text-ui-500">
                 <span v-if="pages > 0">{{ pages }} 页</span>
                 <span v-if="pages > 0 && sizeLabel"> · </span>
                 <span v-if="sizeLabel">{{ sizeLabel }}</span>
-                <span v-if="(pages > 0 || sizeLabel) && text"> · </span>
-                <span v-if="text">{{ text.length }} 字</span>
+                <span v-if="(pages > 0 || sizeLabel) && displayText"> · </span>
+                <span v-if="displayText">{{ displayText.length }} 字</span>
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-0.5">
               <button
-                v-if="text"
+                v-if="displayText"
                 type="button"
                 class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
                 title="复制文本"
@@ -286,13 +293,13 @@ function onDrop(e: DragEvent) {
 
           <!-- 文本预览区域 -->
           <div
-            v-if="text"
+            v-if="displayText"
             class="nodrag nopan min-h-[56px] flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-ui-950/45 px-2 py-1.5 text-[9.5px] leading-relaxed text-ui-200"
             :class="!data.height && 'max-h-[180px]'"
             @mousedown.stop
             @wheel.stop
           >
-            {{ text }}
+            {{ displayText }}
           </div>
           <div
             v-else
