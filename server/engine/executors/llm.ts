@@ -1,4 +1,5 @@
 import type { CliConfig } from '../../../src/types/model'
+import { formatCliChatHistory, parseCliMessagesJson } from '../../../src/utils/cliChatHistory'
 import { resolveCredential } from '../../storage/credentials'
 import { cacheGeneratedMedia } from '../../storage/mediaCache'
 import { getNodeBuiltinPromptOverride } from '../../storage/nodePrompts'
@@ -173,22 +174,31 @@ async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     },
     onStreamText,
   })
-  const finalOutput = res.mcpOutput !== undefined ? res.mcpOutput : ''
+  const existingMessages = parseCliMessagesJson(paramStr(step, 'messagesJson'))
+  const userText = [
+    ...upstreamMedia.map((m) => (m.length > 140 ? `${m.slice(0, 140)}…` : `[媒体] ${m}`)),
+    manualMessage,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const updatedMessages = [
+    ...existingMessages,
+    ...(userText ? [{ role: 'user', text: userText }] : []),
+    ...(res.text.trim() ? [{ role: 'assistant', text: res.text.trim() }] : []),
+  ]
+  const historyOutput = formatCliChatHistory(updatedMessages)
   const outputs: Record<string, string> = {
-    OUT: finalOutput,
-    TEXT: finalOutput,
+    OUT: historyOutput,
+    TEXT: historyOutput,
   }
-  if (res.mcpOutputType && res.mcpOutputType !== 'MEDIA' && res.mcpOutputType !== 'TEXT' && finalOutput) {
-    outputs[res.mcpOutputType] = finalOutput
+  if (res.mcpOutput && res.mcpOutputType && res.mcpOutputType !== 'MEDIA' && res.mcpOutputType !== 'TEXT') {
+    outputs[res.mcpOutputType] = res.mcpOutput
   }
   return {
     handled: true,
     outputs,
-    previewText: finalOutput || res.text,
-    logMessage:
-      res.mcpOutput !== undefined
-        ? `CLI（${res.commandLabel}）已通过 MCP 回传输出（${finalOutput.length} 字）`
-        : `CLI（${res.commandLabel}）已完成回复，但未通过 MCP 回传输出`,
+    previewText: historyOutput || res.text,
+    logMessage: `CLI（${res.commandLabel}）已完成回复，输出本次会话聊天记录（${historyOutput.length} 字）`,
   }
 }
 

@@ -5,6 +5,7 @@ import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInput
 import type { FlowEdge, FlowNode } from '@/types/graph'
 import type { PlanLink, PlanStep, PlanValue } from '@/types/plan'
 import { buildWorkbenchSceneFromCardList, parseCardListData } from '@/utils/cardListSchema'
+import { formatCliMessagesJson } from '@/utils/cliChatHistory'
 import { shotsToCanvasBoard } from '@/utils/canvasBridge'
 import type { CanvasShotItem } from '@/utils/motionCanvasRuntime'
 import { outputPortId } from './portResolver'
@@ -114,10 +115,19 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     }
   }
   if (node.data.kind === 'cli-client') {
-    const mcpOut = String(node.data.widgets?.mcpOutput ?? '').trim()
-    if (mcpOut) {
-      if (!out.OUT) out.OUT = mcpOut
-      if (!out.TEXT) out.TEXT = mcpOut
+    const historyOut = formatCliMessagesJson(node.data.widgets?.messagesJson)
+    if (historyOut) {
+      out.OUT = historyOut
+      out.TEXT = historyOut
+    } else {
+      const mcpOut = String(node.data.widgets?.mcpOutput ?? '').trim()
+      if (mcpOut) {
+        if (!out.OUT) out.OUT = mcpOut
+        if (!out.TEXT) out.TEXT = mcpOut
+      } else {
+        delete out.OUT
+        delete out.TEXT
+      }
     }
   }
   if (node.data.kind === 'image-input') {

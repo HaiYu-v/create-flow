@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { formatCliChatHistory } from '../../../src/utils/cliChatHistory'
 import { runCliPrompt } from '../../runners/cliRunner'
 import { getDouyinStatus, runDouyinReadCommand } from '../../runners/douyinCliRunner'
 import { getEgoSkillGuide, runEgoNodeScript } from '../../runners/egoBrowserRunner'
@@ -378,9 +379,18 @@ export async function registerScriptTools(host: AgentToolHost, tools: Record<str
             ...(res.traceTimeline && res.traceTimeline.length > 0 ? { traceTimeline: res.traceTimeline } : {}),
             at: Date.now(),
           })
+          const historyText = formatCliChatHistory(target.messages)
           host.emitWidgetSync(target.nodeId, '__CLI_LIVE_STREAM__', '')
           host.emitWidgetSync(target.nodeId, 'messagesJson', JSON.stringify(target.messages.slice(-40)))
-          host.emitWidgetSync(target.nodeId, 'lastResponse', fullReply)
+          host.emitWidgetSync(target.nodeId, 'lastResponse', historyText)
+          host.emitWidgetSync(
+            target.nodeId,
+            '__NODE_OUTPUTS__',
+            JSON.stringify({
+              outputs: { OUT: historyText, TEXT: historyText },
+              previewText: historyText.slice(0, 300),
+            }),
+          )
           host.emitWidgetSync(target.nodeId, '__NODE_STATE__', 'done')
           host.updateLastLog(`[Cli端 · ${target.name}] 收到 ${res.commandLabel} 返回（${fullReply.length} 字）`)
           // 防止超长 CLI 日志撑爆智能体上下文窗口导致下一轮请求失败

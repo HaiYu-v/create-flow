@@ -42,6 +42,7 @@ import {
 import { registerFrontendAgentMessageHandler } from '@/composables/useAgentChat'
 import type { ChatToolCallRecord, ChatTraceEntry } from '@/services/agentApi'
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { formatCliChatHistory } from '@/utils/cliChatHistory'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useProjectStore } from '@/stores/useProjectStore'
@@ -626,6 +627,7 @@ function loadMessagesFromWidget() {
   const raw = String(props.data.widgets.messagesJson ?? '[]').trim()
   if (!raw) {
     messages.value = []
+    syncChatHistoryOutputToNode()
     return
   }
   try {
@@ -642,16 +644,39 @@ function loadMessagesFromWidget() {
   } catch {
     messages.value = []
   }
+  syncChatHistoryOutputToNode()
+}
+
+function syncChatHistoryOutputToNode() {
+  const historyText = formatCliChatHistory(messages.value)
+  if (String(props.data.widgets.lastResponse ?? '') !== historyText) {
+    graph.updateWidget(props.id, 'lastResponse', historyText)
+  }
+  const node = graph.nodes.find((n) => n.id === props.id)
+  if (!node) return
+  const nextOutputs: Record<string, string> = { ...(node.data.outputs ?? {}) }
+  if (historyText) {
+    nextOutputs.OUT = historyText
+    nextOutputs.TEXT = historyText
+    node.data.outputs = nextOutputs
+    node.data.previewText = historyText.slice(0, 300)
+  } else {
+    delete nextOutputs.OUT
+    delete nextOutputs.TEXT
+    node.data.outputs = Object.keys(nextOutputs).length > 0 ? nextOutputs : undefined
+    node.data.previewText = ''
+  }
+  graph.propagateStaticFrom([props.id])
 }
 
 function saveMessagesToWidget() {
   graph.updateWidget(props.id, 'messagesJson', JSON.stringify(messages.value.slice(-60)))
+  syncChatHistoryOutputToNode()
 }
 
 function syncMcpOutputToNode(output: string, meta?: { outputType?: string; summary?: string }) {
   const clean = output.trim()
   graph.updateWidget(props.id, 'mcpOutput', clean)
-  graph.updateWidget(props.id, 'lastResponse', clean)
   if (meta) {
     graph.updateWidget(
       props.id,
@@ -664,32 +689,19 @@ function syncMcpOutputToNode(output: string, meta?: { outputType?: string; summa
     )
   }
   const node = graph.nodes.find((n) => n.id === props.id)
-  if (node) {
-    const nextOutputs: Record<string, string> = {
+  if (node && meta?.outputType && meta.outputType !== 'MEDIA' && meta.outputType !== 'TEXT' && clean) {
+    node.data.outputs = {
       ...(node.data.outputs ?? {}),
-      OUT: clean,
-      TEXT: clean,
+      [meta.outputType]: clean,
     }
-    if (meta?.outputType && meta.outputType !== 'MEDIA' && meta.outputType !== 'TEXT' && clean) {
-      nextOutputs[meta.outputType] = clean
-    }
-    node.data.outputs = nextOutputs
-    node.data.previewText = (meta?.summary || clean).slice(0, 200)
+    graph.propagateStaticFrom([props.id])
   }
 }
 
 function clearMcpOutput() {
   graph.updateWidget(props.id, 'mcpOutput', '')
   graph.updateWidget(props.id, 'mcpOutputMeta', '')
-  graph.updateWidget(props.id, 'lastResponse', '')
-  const node = graph.nodes.find((n) => n.id === props.id)
-  if (node && node.data.outputs) {
-    const next = { ...node.data.outputs }
-    delete next.OUT
-    delete next.TEXT
-    node.data.outputs = next
-    node.data.previewText = ''
-  }
+  syncChatHistoryOutputToNode()
   toast.push('info', '已清空 MCP 输出')
 }
 
