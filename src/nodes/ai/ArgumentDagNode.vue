@@ -306,10 +306,10 @@ function buildArgumentDagExtraPayload() {
           @delete-link="deleteLink"
         />
 
-        <!-- 视图 2：叙事层顺序 + 表达层成文 -->
-        <div v-else class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" @wheel.stop>
-        <!-- 叙事层：线性大纲排序 -->
-        <div class="flex max-h-[38%] shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2">
+        <!-- 视图 2：叙事层顺序（左） + 表达层成文（右） -->
+        <div v-else class="flex min-h-0 flex-1 flex-row gap-2 overflow-hidden" @wheel.stop>
+        <!-- 左侧：叙事层线性大纲排序 -->
+        <div class="flex min-h-0 w-[250px] shrink-0 flex-col gap-1 rounded-lg bg-ui-950/70 p-2">
           <div class="flex items-center justify-between gap-1">
             <span class="text-[10.5px] font-medium text-ui-300">
               叙事顺序 ({{ narrativeItems.length }})
