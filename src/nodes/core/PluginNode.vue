@@ -16,7 +16,7 @@ import type { GraphNodeData, PortType, WidgetValue } from '@/types/graph'
 
 interface DynamicOutputPort {
   id: string
-  label?: string
+  label: string
   type: PortType
   top: number
   visible: boolean
@@ -45,6 +45,8 @@ const inlineLoading = ref(true)
 const inlineReloadSeq = ref(0)
 const dynamicOutputPorts = ref<DynamicOutputPort[]>([])
 
+const def = computed(() => NODE_DEFS[props.data.kind])
+
 function loadPersistedDynamicOutputs() {
   const raw = props.data.widgets?.__pluginDynamicOutputs
   if (typeof raw !== 'string' || !raw.trim()) {
@@ -54,22 +56,22 @@ function loadPersistedDynamicOutputs() {
   try {
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return
-    dynamicOutputPorts.value = parsed
-      .map((item) => {
-        if (!item || typeof item !== 'object') return null
-        const r = item as Record<string, unknown>
-        const id = String(r.id ?? '').trim()
-        if (!id) return null
-        const rawType = String(r.type ?? 'MEDIA').toUpperCase() as PortType
-        return {
-          id,
-          label: String(r.label ?? id),
-          type: rawType in PORT_COLORS ? rawType : 'MEDIA',
-          top: 0,
-          visible: false,
-        }
+    const next: DynamicOutputPort[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const r = item as Record<string, unknown>
+      const id = String(r.id ?? '').trim()
+      if (!id) continue
+      const rawType = String(r.type ?? 'MEDIA').toUpperCase() as PortType
+      next.push({
+        id,
+        label: String(r.label ?? id),
+        type: rawType in PORT_COLORS ? rawType : 'MEDIA',
+        top: 0,
+        visible: false,
       })
-      .filter((p): p is DynamicOutputPort => Boolean(p))
+    }
+    dynamicOutputPorts.value = next
   } catch {
     dynamicOutputPorts.value = []
   }
@@ -86,8 +88,6 @@ const renderedDynamicOutputs = computed(() => {
 })
 
 const flushContent = computed(() => Boolean(def.value?.pluginUiView?.flushContent))
-
-const def = computed(() => NODE_DEFS[props.data.kind])
 
 const resolvedUiUrl = computed(() => {
   const rel = def.value?.pluginUiUrl
@@ -476,14 +476,15 @@ onBeforeUnmount(() => {
         <!-- 内联 UI 视图：直接在工作区画布内渲染（全屏弹窗回退打开时自动卸载，保证永远单实例） -->
         <div
           v-if="def?.pluginUiView?.mode === 'inline' && inlineSrc && !modalOpen"
-          class="nodrag nopan relative min-h-[260px] flex-1"
+          class="nodrag nopan relative min-h-[260px] w-full"
+          :class="data.height ? 'flex-1' : 'shrink-0'"
           :style="data.height ? undefined : { height: `${def.pluginUiView.height ?? 420}px` }"
           @mousedown.stop
           @wheel.stop
         >
           <div
             ref="inlineWrapRef"
-            class="relative h-full w-full overflow-hidden"
+            class="absolute inset-0 overflow-hidden"
             :class="flushContent ? 'rounded-b-xl bg-black/10' : 'rounded-xl bg-black/15'"
           >
             <div
