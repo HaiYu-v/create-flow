@@ -43,7 +43,6 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     'quality-judge',
     'data-filter',
     'prompt-tuner',
-    'argument-dag',
     'cli-client',
   ]
   const agentMemoryKinds: NodeKind[] = [
@@ -78,6 +77,7 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
   const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
   const previewKinds: NodeKind[] = ['preview', 'json-preview']
   const specialKinds = new Set<NodeKind>([
+    'argument-dag',
     'storyboard',
     'canvas-storyboard',
     'card-list',
