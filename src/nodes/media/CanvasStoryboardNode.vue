@@ -3,23 +3,15 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
-  Code2,
   GitBranch,
   GitCommitHorizontal,
   History,
   LoaderCircle,
-  Lock,
-  Mic,
   Pause,
   Play,
   Plus,
   RotateCcw,
-  Save,
-  Sparkles,
   Trash2,
-  Unlock,
-  Upload,
-  Volume2,
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -29,10 +21,8 @@ import ReactToolList from '@/components/ReactToolList.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import {
   collectCachedOutputs,
-  extractBoundToolsForNode,
   renderPromptTemplateLive,
 } from '@/mappers/workflowMapper'
-import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -115,7 +105,7 @@ async function handleClearAll() {
   const hasGit = Boolean(connectedGitNode.value && connectedGitNode.value.data.locked !== true)
   const ok = await confirm.ask({
     title: '清空当前分镜工作台？',
-    message: `将清空所有分镜（含文案/字幕、分镜代码、语音）${hasGit ? '以及已连入的 Git 提交记录' : ''}，无法恢复。`,
+    message: `将清空所有分镜（含分镜描述、字幕、所需素材）${hasGit ? '以及已连入的 Git 提交记录' : ''}，无法恢复。`,
     confirmLabel: '确认清空',
     danger: true,
   })
@@ -123,7 +113,7 @@ async function handleClearAll() {
 
   clearingAll.value = true
   try {
-    // 1. 清空分镜列表（含文案/字幕、代码、语音）
+    // 1. 清空分镜列表
     items.value = []
     const curNode = graph.nodes.find((n) => n.id === props.id)
     if (curNode) {
@@ -344,8 +334,6 @@ const subtitleLeadMs = computed({
   },
 })
 
-const subtitleLeadSec = computed(() => Number((subtitleLeadMs.value / 1000).toFixed(3)))
-
 const subtitleGapMs = computed({
   get: () => {
     const raw = props.data.widgets.subtitleGapMs
@@ -357,53 +345,6 @@ const subtitleGapMs = computed({
     graph.updateWidget(props.id, 'subtitleGapMs', clamped)
   },
 })
-
-const subtitleGapSec = computed(() => Number((subtitleGapMs.value / 1000).toFixed(3)))
-
-const shotMediaInputRef = ref<HTMLInputElement | null>(null)
-const pendingShotMedia = ref<{ idx: number; kind: 'image' | 'video' } | null>(null)
-const uploadingShotMediaIdx = ref<number | null>(null)
-
-function triggerShotMediaUpload(idx: number, kind: 'image' | 'video') {
-  pendingShotMedia.value = { idx, kind }
-  if (shotMediaInputRef.value) {
-    shotMediaInputRef.value.accept = kind === 'video' ? 'video/*' : 'image/*'
-    shotMediaInputRef.value.click()
-  }
-}
-
-async function onShotMediaPicked(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  const pending = pendingShotMedia.value
-  input.value = ''
-  pendingShotMedia.value = null
-  if (!file || !pending) return
-  uploadingShotMediaIdx.value = pending.idx
-  try {
-    const resp = await fetch(
-      `${settings.normalizedUrl}/api/media/upload?name=${encodeURIComponent(file.name)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': file.type || (pending.kind === 'video' ? 'video/mp4' : 'image/png') },
-        body: file,
-      },
-    )
-    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string }
-    if (!resp.ok || !data.url) {
-      throw new Error(data.error || `上传素材失败 (${resp.status})`)
-    }
-    updateRow(pending.idx, {
-      shotType: pending.kind,
-      mediaUrl: data.url,
-    })
-    toast.push('success', pending.kind === 'video' ? '分镜视频已上传' : '分镜图片已上传')
-  } catch (err) {
-    toast.push('error', '上传分镜素材失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    uploadingShotMediaIdx.value = null
-  }
-}
 
 function handleShotTypeChange(idx: number, nextType: CanvasShotType) {
   const row = items.value[idx]
@@ -578,23 +519,6 @@ const items = computed<CanvasShotItem[]>({
   },
 })
 
-const allCodeLocked = computed(
-  () => items.value.length > 0 && items.value.every((it) => it.lockCode === true),
-)
-const allAudioLocked = computed(
-  () => items.value.length > 0 && items.value.every((it) => it.lockAudio === true),
-)
-
-function toggleAllCodeLock() {
-  const target = !allCodeLocked.value
-  items.value = items.value.map((it) => ({ ...it, lockCode: target }))
-}
-
-function toggleAllAudioLock() {
-  const target = !allAudioLocked.value
-  items.value = items.value.map((it) => ({ ...it, lockAudio: target }))
-}
-
 function updateRow(idx: number, patch: Partial<CanvasShotItem>) {
   items.value = items.value.map((it, i) => (i === idx ? { ...it, ...patch } : it))
 }
@@ -645,8 +569,6 @@ function updateRowSubtitle(idx: number, rawSubtitle: string) {
   updateRow(idx, syncSubtitleCollections(row, rawSubtitle))
 }
 
-const audioLoadingId = ref<string | null>(null)
-const batchGeneratingAudio = ref(false)
 const playingAudioKey = ref<string | null>(null)
 let previewAudioEl: HTMLAudioElement | null = null
 
@@ -680,216 +602,16 @@ function toggleInlineAudio(key: string, rawUrl: string, volume = 1) {
   })
 }
 
-function probeAudioDurationSec(url: string): Promise<number | undefined> {
-  return new Promise((resolve) => {
-    const href = resolveMediaHref(url)
-    if (!href) {
-      resolve(undefined)
-      return
+function stopInlineAudio() {
+  if (previewAudioEl) {
+    try {
+      previewAudioEl.pause()
+    } catch {
+      /* ignore */
     }
-    const el = new Audio()
-    const timer = setTimeout(() => {
-      cleanup()
-      resolve(undefined)
-    }, 4000)
-    const cleanup = () => {
-      clearTimeout(timer)
-      el.onloadedmetadata = null
-      el.onerror = null
-    }
-    el.onloadedmetadata = () => {
-      const dur = Number.isFinite(el.duration) && el.duration > 0 ? Number(el.duration.toFixed(2)) : undefined
-      cleanup()
-      resolve(dur)
-    }
-    el.onerror = () => {
-      cleanup()
-      resolve(undefined)
-    }
-    el.src = href
-  })
-}
-
-function findBoundAudioToolStep() {
-  const tools = extractBoundToolsForNode(graph.nodes, graph.edges, props.id)
-  const found = tools.find((t) => (t.toolKind === 'audio-tts' || t.nodeKind === 'text-to-audio') && t.step)
-  return found?.step ?? null
-}
-
-async function synthesizeSingleLineAudio(
-  boundToolStep: NonNullable<ReturnType<typeof findBoundAudioToolStep>>,
-  lineText: string,
-  tag: string,
-): Promise<string> {
-  const textInputId = '__csb_subtitle__'
-  const res = await submitPlan(settings.normalizedUrl, {
-    version: 1,
-    name: `canvas-storyboard-audio-${tag}`,
-    steps: [
-      {
-        id: textInputId,
-        type: 'text-input',
-        title: '分镜字幕',
-        executor: 'auto',
-        params: { text: lineText },
-        inputs: {},
-      },
-      {
-        ...boundToolStep,
-        inputs: {
-          ...boundToolStep.inputs,
-          text: [textInputId, 'TEXT'],
-        },
-      },
-    ],
-  })
-
-  return new Promise<string>((resolve, reject) => {
-    let latestAudio = ''
-    const stop = subscribeRunEvents(
-      settings.normalizedUrl,
-      res.taskId,
-      (ev) => {
-        if (ev.nodeId === boundToolStep.id && ev.outputs) {
-          const url = ev.outputs.AUDIO || Object.values(ev.outputs)[0]
-          if (url) latestAudio = url
-        }
-        if (ev.type === 'done') {
-          stop()
-          resolve(latestAudio)
-        } else if (ev.type === 'error' || ev.type === 'cancelled') {
-          stop()
-          reject(new Error(ev.message || '语音生成失败'))
-        }
-      },
-      () => {
-        stop()
-        resolve(latestAudio)
-      },
-    )
-  })
-}
-
-async function runAudioToolForShot(idx: number, silentSuccess = false): Promise<boolean> {
-  const row = items.value[idx]
-  if (!row) return false
-  if (row.lockAudio) {
-    if (!silentSuccess) toast.push('warning', `分镜 #${idx + 1} 语音已锁定`, '请先解锁再生成语音')
-    return false
+    previewAudioEl = null
   }
-  const subLines = (row.subtitle ?? '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (subLines.length === 0) {
-    if (!silentSuccess) toast.push('warning', `分镜 #${idx + 1} 缺少字幕`, '请先填写本分镜字幕后再生成语音')
-    return false
-  }
-  const boundToolStep = findBoundAudioToolStep()
-  if (!boundToolStep) {
-    toast.push(
-      'warning',
-      '请先注入语音工具',
-      '将「生成语音」节点顶部的「语音工具」连入分镜顶部的「工具」口后再生成语音',
-    )
-    return false
-  }
-
-  audioLoadingId.value = row.id
-  try {
-    // 严格按字幕行逐条生成：一行一个独立语音文件
-    const generated: CanvasLineAudio[] = []
-    let totalDur = 0
-    for (let li = 0; li < subLines.length; li += 1) {
-      const lineText = subLines[li]
-      const audioUrl = await synthesizeSingleLineAudio(
-        boundToolStep,
-        lineText,
-        `${row.name || idx + 1}-L${li + 1}`,
-      )
-      if (!audioUrl) continue
-      const realDur = await probeAudioDurationSec(audioUrl)
-      const entry: CanvasLineAudio = {
-        text: lineText,
-        url: audioUrl,
-        ...(realDur ? { durationSec: realDur } : {}),
-      }
-      generated.push(entry)
-      if (realDur) totalDur += realDur
-    }
-
-    if (generated.length === 0) {
-      if (!silentSuccess) toast.push('warning', `分镜 #${idx + 1} 未返回语音`)
-      return false
-    }
-
-    const syncedCues: CanvasSubtitleCue[] = generated.map((g, gi) => ({
-      id: row.cues?.[gi]?.id || `s${gi + 1}`,
-      text: g.text,
-      audioUrl: g.url,
-      durationSec: g.durationSec,
-      ...(row.cues?.[gi]?.gapAfterSec ? { gapAfterSec: row.cues[gi].gapAfterSec } : {}),
-    }))
-    const gapsTotal = syncedCues.reduce(
-      (sum, c) => sum + subtitleLeadSec.value + (c.gapAfterSec ?? subtitleGapSec.value),
-      0,
-    )
-    const syncedDur = totalDur > 0 ? Number((totalDur + gapsTotal).toFixed(2)) : undefined
-    updateRow(idx, {
-      lineAudios: generated,
-      cues: syncedCues,
-      audio: generated.length === 1 ? generated[0].url : undefined,
-      ...(syncedDur ? { durationSec: syncedDur } : {}),
-    })
-    if (!silentSuccess) {
-      toast.push(
-        'success',
-        `分镜 #${idx + 1} 已生成 ${generated.length} 条逐行语音`,
-        syncedDur ? `总时长已同步为 ${syncedDur}s` : undefined,
-      )
-    }
-    return true
-  } catch (err) {
-    toast.push('error', `分镜 #${idx + 1} 语音生成失败`, err instanceof Error ? err.message : String(err))
-    return false
-  } finally {
-    if (audioLoadingId.value === row.id) audioLoadingId.value = null
-  }
-}
-
-async function generateShotAudio(idx: number) {
-  if (audioLoadingId.value || batchGeneratingAudio.value) return
-  await runAudioToolForShot(idx, false)
-}
-
-async function generateAllAudio() {
-  if (batchGeneratingAudio.value || audioLoadingId.value || items.value.length === 0) return
-  if (!findBoundAudioToolStep()) {
-    toast.push(
-      'warning',
-      '请先注入语音工具',
-      '将「生成语音」节点顶部的「语音工具」连入分镜顶部的「工具」口后再生成语音',
-    )
-    return
-  }
-  batchGeneratingAudio.value = true
-  let okCount = 0
-  try {
-    for (let i = 0; i < items.value.length; i += 1) {
-      const row = items.value[i]
-      if (!row || row.lockAudio || !(row.subtitle ?? '').trim()) continue
-      const ok = await runAudioToolForShot(i, true)
-      if (ok) okCount += 1
-    }
-    if (okCount > 0) {
-      toast.push('success', `已生成 ${okCount} 条分镜语音`)
-    } else {
-      toast.push('warning', '没有可生成语音的分镜', '请先填写字幕或解锁语音')
-    }
-  } finally {
-    batchGeneratingAudio.value = false
-  }
+  playingAudioKey.value = null
 }
 
 function resolveHandleText(handleId: string): string {
@@ -930,66 +652,6 @@ function buildCanvasChatExtra() {
       script: resolveHandleText('script'),
       prompt: resolveHandleText('prompt'),
     },
-  }
-}
-
-// 分镜代码编辑弹窗状态
-const codeModalOpen = ref(false)
-const codeDraftId = ref('')
-const codeDraftName = ref('')
-const codeDraftDesc = ref('')
-const codeDraftSubtitle = ref('')
-const codeDraftBody = ref('')
-const codeDraftIsHtml = ref(false)
-
-function stopInlineAudio() {
-  if (previewAudioEl) {
-    try {
-      previewAudioEl.pause()
-    } catch {
-      /* ignore */
-    }
-    previewAudioEl = null
-  }
-  playingAudioKey.value = null
-}
-
-function openShotCodeEditor(idx: number) {
-  const row = items.value[idx]
-  if (!row) return
-  stopInlineAudio()
-  codeDraftId.value = row.id
-  codeDraftName.value = row.name
-  codeDraftDesc.value = row.desc ?? ''
-  codeDraftSubtitle.value = row.subtitle ?? ''
-  codeDraftIsHtml.value = row.shotType === 'html'
-  codeDraftBody.value = row.shotType === 'html' ? (row.htmlCode ?? '') : (row.code ?? '')
-  codeModalOpen.value = true
-}
-
-function saveShotCodeEditor() {
-  const id = codeDraftId.value
-  if (!id) return
-  const nextName = codeDraftName.value.trim() || '未命名分镜'
-  items.value = items.value.map((it) => {
-    if (it.id !== id) return it
-    const subPatch = syncSubtitleCollections(it, codeDraftSubtitle.value)
-    return {
-      ...it,
-      ...subPatch,
-      name: nextName,
-      desc: codeDraftDesc.value.trim(),
-      ...(it.shotType === 'html' ? { htmlCode: codeDraftBody.value } : { code: codeDraftBody.value }),
-    }
-  })
-  codeModalOpen.value = false
-  toast.push('success', `已保存分镜「${nextName}」`)
-}
-
-function onCodeEditorKeydown(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    e.preventDefault()
-    saveShotCodeEditor()
   }
 }
 
@@ -1084,15 +746,6 @@ function resolveMediaHref(raw: string): string {
                 <option value="1280x720">16:9 720p</option>
               </select>
             </div>
-
-            <!-- 隐藏文件选择器（分镜媒体上传） -->
-            <input
-              ref="shotMediaInputRef"
-              type="file"
-              accept="image/*,video/*"
-              class="hidden"
-              @change="onShotMediaPicked"
-            />
           </div>
 
           <!-- 右侧：智能体对话框 -->
@@ -1120,55 +773,6 @@ function resolveMediaHref(raw: string): string {
 
             <div class="flex items-center gap-1">
               <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded px-1.5 text-[9.5px] transition disabled:opacity-35"
-                :class="
-                  allCodeLocked
-                    ? 'bg-warn/15 text-warn hover:bg-warn/25'
-                    : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                "
-                :disabled="items.length === 0"
-                :title="allCodeLocked ? '解锁所有分镜代码' : '锁定所有分镜代码'"
-                @mousedown.stop
-                @click.stop="toggleAllCodeLock"
-              >
-                <Lock v-if="allCodeLocked" :size="9" />
-                <Unlock v-else :size="9" />
-                <span>锁定代码</span>
-              </button>
-
-              <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded px-1.5 text-[9.5px] transition disabled:opacity-35"
-                :class="
-                  allAudioLocked
-                    ? 'bg-warn/15 text-warn hover:bg-warn/25'
-                    : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                "
-                :disabled="items.length === 0"
-                :title="allAudioLocked ? '解锁所有分镜语音' : '锁定所有分镜语音'"
-                @mousedown.stop
-                @click.stop="toggleAllAudioLock"
-              >
-                <Lock v-if="allAudioLocked" :size="9" />
-                <Mic v-else :size="9" />
-                <span>锁定语音</span>
-              </button>
-
-              <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-warn/15 px-1.5 text-[9.5px] text-warn transition hover:bg-warn/25 disabled:opacity-35"
-                :disabled="items.length === 0 || batchGeneratingAudio || Boolean(audioLoadingId)"
-                title="调用已连入的「生成语音」工具批量为所有未锁定分镜生成配音"
-                @mousedown.stop
-                @click.stop="generateAllAudio"
-              >
-                <LoaderCircle v-if="batchGeneratingAudio" :size="9.5" class="animate-spin" />
-                <Volume2 v-else :size="9.5" />
-                <span>全部配音</span>
-              </button>
-
-              <button
                 v-if="connectedGitNode"
                 type="button"
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-orange-500/18 px-1.5 text-[9.5px] text-orange-300 transition hover:bg-orange-500/30"
@@ -1184,7 +788,7 @@ function resolveMediaHref(raw: string): string {
                 type="button"
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-400 transition hover:bg-danger/20 hover:text-danger disabled:opacity-40"
                 :disabled="clearingAll"
-                title="清空文案、分镜代码、语音及 Git 记录"
+                title="清空所有分镜及 Git 记录"
                 @mousedown.stop
                 @click.stop="handleClearAll"
               >
@@ -1232,7 +836,7 @@ function resolveMediaHref(raw: string): string {
                 :key="row.id"
                 class="grid grid-cols-[minmax(132px,1fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)_minmax(160px,1.5fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_110px]"
               >
-                <!-- 列 1：序号 + 分镜名 + 分镜类型 + 类型专属参数 + 时长 + 快捷操作 -->
+                <!-- 列 1：序号 + 分镜名 + 分镜类型 + 时长 + 快捷操作 -->
                 <div class="flex flex-col justify-between gap-1">
                   <div class="flex items-center gap-1">
                     <span class="mono flex size-4 shrink-0 items-center justify-center rounded bg-sky-500/18 text-[9px] font-semibold text-sky-300">
@@ -1245,7 +849,7 @@ function resolveMediaHref(raw: string): string {
                       @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
                     />
                   </div>
-                  <!-- 分镜类型选择 -->
+                  <!-- 分镜类型 + 时长 -->
                   <div class="flex items-center gap-1">
                     <select
                       :value="row.shotType ?? 'canvas'"
@@ -1257,121 +861,6 @@ function resolveMediaHref(raw: string): string {
                       <option value="image">图片</option>
                       <option value="video">视频</option>
                     </select>
-                  </div>
-                  <!-- 图片类型：推拉/平移动效 + 上传素材 -->
-                  <div v-if="row.shotType === 'image'" class="flex items-center gap-1">
-                    <select
-                      :value="row.imageEffect ?? 'none'"
-                      class="field h-[20px] min-w-0 flex-1 px-1 text-[9px] text-ui-200"
-                      title="图片动效（Ken Burns 推拉/平移）"
-                      @change="
-                        updateRow(idx, {
-                          imageEffect: ($event.target as HTMLSelectElement).value as CanvasImageEffect,
-                          animated: ($event.target as HTMLSelectElement).value !== 'none',
-                        })
-                      "
-                    >
-                      <option value="none">静止</option>
-                      <option value="zoom-in">缓慢推进</option>
-                      <option value="zoom-out">缓慢拉远</option>
-                      <option value="pan-left">向左平移</option>
-                      <option value="pan-right">向右平移</option>
-                    </select>
-                    <button
-                      type="button"
-                      class="flex h-[20px] shrink-0 items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                      :disabled="uploadingShotMediaIdx === idx"
-                      title="上传或更换图片"
-                      @click.stop="triggerShotMediaUpload(idx, 'image')"
-                    >
-                      <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="9" class="animate-spin" />
-                      <Upload v-else :size="9" />
-                      <span>{{ row.mediaUrl ? '换图' : '选图' }}</span>
-                    </button>
-                  </div>
-                  <!-- 视频类型：上传视频 + 保留原声 + 裁剪起止 -->
-                  <div v-else-if="row.shotType === 'video'" class="flex flex-col gap-1">
-                    <div class="flex items-center gap-1">
-                      <button
-                        type="button"
-                        class="flex h-[20px] flex-1 items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                        :disabled="uploadingShotMediaIdx === idx"
-                        title="上传或更换视频片段"
-                        @click.stop="triggerShotMediaUpload(idx, 'video')"
-                      >
-                        <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="9" class="animate-spin" />
-                        <Upload v-else :size="9" />
-                        <span>{{ row.mediaUrl ? '换视频' : '选视频' }}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="flex h-[20px] shrink-0 items-center justify-center rounded px-1.5 text-[9px] transition"
-                        :class="
-                          row.keepAudio
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-[var(--overlay-soft)] text-ui-400 hover:text-ui-200'
-                        "
-                        title="是否保留原视频声音"
-                        @click.stop="updateRow(idx, { keepAudio: !row.keepAudio })"
-                      >
-                        原声
-                      </button>
-                    </div>
-                    <div class="flex items-center gap-1 text-[8.5px] text-ui-500">
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        :value="row.trimStartSec ?? ''"
-                        placeholder="起(s)"
-                        title="视频裁剪起始秒数"
-                        class="field mono h-[18px] min-w-0 flex-1 px-1 text-center text-[9px] text-ui-200 placeholder:text-ui-500"
-                        @change="
-                          updateRow(idx, {
-                            trimStartSec: (() => {
-                              const n = Number(($event.target as HTMLInputElement).value)
-                              return Number.isFinite(n) && n > 0 ? Number(n.toFixed(1)) : undefined
-                            })(),
-                          })
-                        "
-                      />
-                      <span>-</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        :value="row.trimEndSec ?? ''"
-                        placeholder="止(s)"
-                        title="视频裁剪结束秒数（留空不截断）"
-                        class="field mono h-[18px] min-w-0 flex-1 px-1 text-center text-[9px] text-ui-200 placeholder:text-ui-500"
-                        @change="
-                          updateRow(idx, {
-                            trimEndSec: (() => {
-                              const n = Number(($event.target as HTMLInputElement).value)
-                              return Number.isFinite(n) && n > 0 ? Number(n.toFixed(1)) : undefined
-                            })(),
-                          })
-                        "
-                      />
-                    </div>
-                  </div>
-                  <!-- 动画/静态切换 + 时长 -->
-                  <div class="flex items-center gap-1">
-                    <button
-                      v-if="!row.shotType || row.shotType === 'canvas' || row.shotType === 'html'"
-                      type="button"
-                      class="flex h-[20px] shrink-0 items-center justify-center gap-0.5 rounded px-1.5 text-[9px] transition"
-                      :class="
-                        row.animated === false
-                          ? 'bg-ui-800 text-ui-300 hover:bg-ui-750'
-                          : 'bg-sky-500/18 text-sky-300 hover:bg-sky-500/28'
-                      "
-                      :title="row.animated === false ? '当前为静态画面（不播动画），点击切换为动画' : '当前为动画画面，点击切换为静态'"
-                      @click.stop="updateRow(idx, { animated: row.animated === false })"
-                    >
-                      <Sparkles v-if="row.animated !== false" :size="9" />
-                      <span>{{ row.animated === false ? '静态' : '动画' }}</span>
-                    </button>
                     <input
                       type="number"
                       min="0.3"
@@ -1380,7 +869,7 @@ function resolveMediaHref(raw: string): string {
                       :value="row.durationSec ?? ''"
                       :placeholder="`${resolveShotDurationSec(row) || 2.5}s`"
                       title="分镜时长（秒）；留空则自动跟随本分镜「字幕」长度"
-                      class="field mono h-[20px] min-w-0 flex-1 px-1 text-center text-[9.5px] text-ui-200 placeholder:text-ui-500"
+                      class="field mono h-[20px] w-[46px] shrink-0 px-1 text-center text-[9.5px] text-ui-200 placeholder:text-ui-500"
                       @change="
                         updateRow(idx, {
                           durationSec:
@@ -1391,44 +880,8 @@ function resolveMediaHref(raw: string): string {
                       "
                     />
                   </div>
-                  <div class="flex flex-wrap items-center gap-0.5 text-ui-500">
-                    <button
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-sky-300"
-                      title="查看并修改此分镜代码"
-                      @click.stop="openShotCodeEditor(idx)"
-                    >
-                      <Code2 :size="10" />
-                    </button>
-                    <button
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                      :title="row.lockCode ? '解锁代码' : '锁定代码'"
-                      @click.stop="updateRow(idx, { lockCode: !row.lockCode })"
-                    >
-                      <Lock v-if="row.lockCode" :size="10" class="text-amber-300" />
-                      <Unlock v-else :size="10" />
-                    </button>
-                    <button
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)]"
-                      :class="row.lockAudio ? 'text-warn' : 'hover:text-ui-100'"
-                      :title="row.lockAudio ? '解锁语音' : '锁定语音'"
-                      @click.stop="updateRow(idx, { lockAudio: !row.lockAudio })"
-                    >
-                      <Lock v-if="row.lockAudio" :size="9.5" />
-                      <Mic v-else :size="9.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded bg-warn/18 text-warn transition hover:bg-warn/32 disabled:opacity-35"
-                      :title="row.lockAudio ? '语音已锁定' : '按本分镜字幕生成语音'"
-                      :disabled="row.lockAudio || audioLoadingId === row.id || batchGeneratingAudio"
-                      @click.stop="generateShotAudio(idx)"
-                    >
-                      <LoaderCircle v-if="audioLoadingId === row.id" :size="10" class="animate-spin" />
-                      <Volume2 v-else :size="10" />
-                    </button>
+                  <!-- 操作按钮：上移 / 下移 / 删除 -->
+                  <div class="flex items-center gap-0.5 text-ui-500">
                     <button
                       type="button"
                       class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-30"
@@ -1629,77 +1082,6 @@ function resolveMediaHref(raw: string): string {
               <button type="button" class="text-ui-500 hover:text-ui-200" @click="gitDiffText = ''">收起</button>
             </div>
             <pre class="mono m-0 max-h-[220px] overflow-auto whitespace-pre-wrap break-all text-[10px] leading-relaxed text-ui-300">{{ gitDiffText }}</pre>
-          </div>
-        </div>
-      </div>
-    </div>
-  </Teleport>
-
-  <!-- 分镜代码编辑弹窗 -->
-  <Teleport to="body">
-    <div
-      v-if="codeModalOpen"
-      class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-      @mousedown.stop
-      @click.self="codeModalOpen = false"
-    >
-      <div class="flex h-[78vh] w-[760px] max-w-[94vw] flex-col overflow-hidden rounded-xl bg-ui-950 shadow-float">
-        <!-- 弹窗标题栏 -->
-        <div class="flex shrink-0 items-center justify-between gap-2 bg-ui-900/90 px-4 py-2.5">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="flex size-6 items-center justify-center rounded-lg bg-sky-500/18 text-sky-300">
-              <Code2 :size="13" />
-            </span>
-            <span class="truncate text-[13px] font-semibold text-ui-100">
-              编辑分镜代码 · {{ codeDraftName || '未命名分镜' }}
-            </span>
-          </div>
-          <button
-            type="button"
-            class="flex size-7 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-            title="关闭"
-            @click="codeModalOpen = false"
-          >
-            <X :size="15" />
-          </button>
-        </div>
-
-        <!-- 编辑表单 -->
-        <div class="flex min-h-0 flex-1 flex-col gap-2 p-3">
-          <div class="grid grid-cols-[160px_minmax(0,1fr)] gap-2">
-            <input
-              v-model="codeDraftName"
-              class="field h-[28px] px-2 text-[11px]"
-              placeholder="分镜名称"
-            />
-            <input
-              v-model="codeDraftDesc"
-              class="field h-[28px] px-2 text-[11px]"
-              placeholder="分镜描述"
-            />
-          </div>
-          <textarea
-            v-model="codeDraftSubtitle"
-            rows="2"
-            class="field resize-none rounded-lg px-2 py-1.5 text-[11px]"
-            placeholder="本分镜字幕（每行一条）"
-          />
-          <textarea
-            v-model="codeDraftBody"
-            spellcheck="false"
-            class="field mono min-h-0 flex-1 resize-none rounded-lg p-2.5 text-[11px] leading-relaxed text-ui-100"
-            :placeholder="codeDraftIsHtml ? '输入 HTML 代码…' : '输入 Motion Canvas 2D TSX 场景代码…'"
-            @keydown="onCodeEditorKeydown"
-          />
-          <div class="flex shrink-0 items-center justify-between gap-2">
-            <span class="text-[10px] text-ui-500">Ctrl+S 保存</span>
-            <div class="flex items-center gap-1.5">
-              <a-button size="small" @click="codeModalOpen = false">取消</a-button>
-              <a-button type="primary" size="small" @click="saveShotCodeEditor">
-                <template #icon><Save :size="12" /></template>
-                保存
-              </a-button>
-            </div>
           </div>
         </div>
       </div>
