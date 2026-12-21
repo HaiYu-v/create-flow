@@ -431,7 +431,8 @@ function submitAddLink() {
               <ArrowRight :size="10" class="shrink-0 text-ui-500" />
               <button
                 type="button"
-                class="min-w-0 flex-1 truncate text-left text-ui-200 transition hover:text-accent-hi"
+                class="min-w-0 flex-1 line-clamp-2 break-words text-left leading-snug text-ui-200 transition hover:text-accent-hi"
+                :title="nodeMap.get(l.target)?.title ?? l.target"
                 @click.stop="emit('select', l.target)"
               >
                 {{ nodeMap.get(l.target)?.title ?? l.target }}
@@ -452,7 +453,8 @@ function submitAddLink() {
             >
               <button
                 type="button"
-                class="min-w-0 flex-1 truncate text-left text-ui-300 transition hover:text-accent-hi"
+                class="min-w-0 flex-1 line-clamp-2 break-words text-left leading-snug text-ui-300 transition hover:text-accent-hi"
+                :title="nodeMap.get(l.source)?.title ?? l.source"
                 @click.stop="emit('select', l.source)"
               >
                 {{ nodeMap.get(l.source)?.title ?? l.source }}
