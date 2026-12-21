@@ -228,7 +228,7 @@ export async function runWebSearch(req: WebSearchRequest): Promise<WebSearchResp
   const query = req.query.trim()
   if (!query) throw new Error('搜索关键词不能为空')
   const count = Math.max(1, Math.min(30, Math.round(Number(req.count ?? 10) || 10)))
-  const provider: WebSearchProvider = req.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+  const provider: WebSearchProvider = req.provider === 'deepseek' ? 'deepseek' : 'agent-reach'
 
   if (provider === 'agent-reach') {
     const channel = normalizeAgentReachChannel(req.channel)
@@ -299,7 +299,7 @@ export async function runWebFetch(req: WebFetchRequest): Promise<WebFetchRespons
   if (!/^https?:\/\//i.test(targetUrl)) {
     throw new Error('请输入有效的 http:// 或 https:// 网址')
   }
-  const provider: WebSearchProvider = req.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+  const provider: WebSearchProvider = req.provider === 'deepseek' ? 'deepseek' : 'agent-reach'
 
   if (provider === 'agent-reach') {
     const timeoutSec = Math.max(10, Math.min(180, Math.round(Number(req.timeoutSec ?? 60) || 60)))

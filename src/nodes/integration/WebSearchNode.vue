@@ -31,8 +31,8 @@ const settings = useSettingsStore()
 const toast = useToastStore()
 
 const providerOptions = [
-  { label: 'DeepSeek', value: 'deepseek' },
   { label: 'Agent Reach', value: 'agent-reach' },
+  { label: 'DeepSeek', value: 'deepseek' },
 ]
 
 const channelOptions = [
@@ -53,7 +53,7 @@ const channelOptions = [
 ]
 
 const provider = computed<SearchProvider>({
-  get: () => (props.data.widgets?.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'),
+  get: () => (props.data.widgets?.provider === 'deepseek' ? 'deepseek' : 'agent-reach'),
   set: (v) => graph.updateWidget(props.id, 'provider', v),
 })
 

@@ -355,7 +355,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
 
       if (src.data.kind === 'web-search') {
         const rawCount = Number(src.data.widgets?.defaultCount)
-        const provider = src.data.widgets?.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+        const provider = src.data.widgets?.provider === 'deepseek' ? 'deepseek' : 'agent-reach'
         entries.push({
           toolKind: 'web-search',
           nodeId: src.id,

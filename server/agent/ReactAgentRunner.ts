@@ -494,7 +494,7 @@ export class ReactAgentRunner {
           nodeId: t.nodeId,
           name: t.name,
           usageNote: t.usageNote?.trim() || undefined,
-          provider: cfg?.provider === 'agent-reach' ? 'agent-reach' : 'deepseek',
+          provider: cfg?.provider === 'deepseek' ? 'deepseek' : 'agent-reach',
           baseUrl: String(cfg?.baseUrl ?? '').trim() || 'https://api.deepseek.com',
           apiKeyEnv: String(cfg?.apiKeyEnv ?? '').trim() || 'DEEPSEEK_API_KEY',
           channel: String(cfg?.channel ?? '').trim() || 'web',

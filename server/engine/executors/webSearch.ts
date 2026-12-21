@@ -8,7 +8,7 @@ async function executeWebSearch(ctx: ExecutorContext): Promise<AutoExecuteResult
     throw new Error('请输入搜索关键词或要读取的网页 URL')
   }
   const provider: WebSearchProvider =
-    paramStr(step, 'provider', 'deepseek') === 'agent-reach' ? 'agent-reach' : 'deepseek'
+    paramStr(step, 'provider', 'agent-reach') === 'deepseek' ? 'deepseek' : 'agent-reach'
   const baseUrl = paramStr(step, 'baseUrl', 'https://api.deepseek.com')
   const apiKeyEnv = paramStr(step, 'apiKeyEnv', 'DEEPSEEK_API_KEY')
   const channel = paramStr(step, 'channel', 'web')

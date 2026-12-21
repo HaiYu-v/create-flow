@@ -179,7 +179,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         sendJson(res, 400, { error: '请输入搜索词或网址' })
         return true
       }
-      const provider: WebSearchProvider = body.provider === 'agent-reach' ? 'agent-reach' : 'deepseek'
+      const provider: WebSearchProvider = body.provider === 'deepseek' ? 'deepseek' : 'agent-reach'
       if (/^https?:\/\//i.test(raw)) {
         const fetched = await runWebFetch({
           provider,

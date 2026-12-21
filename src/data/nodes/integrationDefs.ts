@@ -220,7 +220,7 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '搜索结果', type: 'TEXT' },
     ],
     widgets: [
-      { key: 'provider', label: '搜索方式', kind: 'select', default: 'deepseek', options: ['deepseek', 'agent-reach'] },
+      { key: 'provider', label: '搜索方式', kind: 'select', default: 'agent-reach', options: ['agent-reach', 'deepseek'] },
       { key: 'baseUrl', label: 'API 地址', kind: 'text', default: 'https://api.deepseek.com' },
       { key: 'apiKeyEnv', label: '密钥名', kind: 'text', default: 'DEEPSEEK_API_KEY' },
       {
