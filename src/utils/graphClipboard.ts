@@ -1,6 +1,13 @@
 import type { FlowEdge, FlowNode, GraphNodeData, NodeKind, PortType } from '@/types/graph'
+import { extractEmbeddedJson } from './extractJson'
 import { makeEdge, nextNodeId } from './graphEdgeUtils'
 import { absoluteNodePosition } from './graphGrouping'
+import {
+  collectFieldPaths,
+  discoverDataSources,
+  getByPath,
+  pickDefaultFields,
+} from './jsonPreviewHelper'
 
 export interface ClipboardNodeItem {
   origId: string
@@ -27,11 +34,65 @@ export interface GraphClipboard {
   edges: ClipboardEdgeItem[]
 }
 
+function parseJsonObject(raw?: unknown): Record<string, unknown> | null {
+  const s = typeof raw === 'string' ? raw.trim() : ''
+  if (!s) return null
+  try {
+    const parsed = JSON.parse(s) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
 function resetClonedNodeData(data: GraphNodeData, titleOverride?: string): GraphNodeData {
   const clonedWidgets = { ...data.widgets }
-  // 确保 JSON 预览 / API 等组件的表格配置在复制粘贴时完整保留（兼容仅存在 outputs.VISUAL_CONFIG 的旧数据）
-  if (!String(clonedWidgets.visualConfig ?? '').trim() && data.outputs?.VISUAL_CONFIG?.trim()) {
-    clonedWidgets.visualConfig = data.outputs.VISUAL_CONFIG.trim()
+  // 确保 JSON 预览 / API 等组件的表格配置与字段在复制粘贴时完整保留
+  const isVisualConfigNode =
+    data.kind === 'json-preview' || data.kind === 'api-request' || data.kind === 'api-filter'
+  const widgetCfg = parseJsonObject(clonedWidgets.visualConfig)
+  const outputCfg = parseJsonObject(data.outputs?.VISUAL_CONFIG)
+  if (isVisualConfigNode || widgetCfg || outputCfg) {
+    const mergedCfg: Record<string, unknown> = { ...(outputCfg ?? {}), ...(widgetCfg ?? {}) }
+    // 若原节点尚未显式保存 selectedFields（依赖数据自动推荐列），在清空 previewText/outputs 前固化当前展示的默认字段
+    if (isVisualConfigNode && !Array.isArray(mergedCfg.selectedFields)) {
+      const rawText = String(
+        data.previewText ?? data.outputs?.JSON ?? data.outputs?.OUT ?? data.outputs?.TEXT ?? '',
+      ).trim()
+      if (rawText) {
+        const extracted = extractEmbeddedJson(rawText)
+        if (extracted.ok) {
+          const sources = discoverDataSources(extracted.value)
+          const savedPath = typeof mergedCfg.sourcePath === 'string' ? mergedCfg.sourcePath : undefined
+          const activeSrc =
+            (savedPath !== undefined ? sources.find((s) => s.path === savedPath) : undefined) ??
+            sources[0]
+          if (activeSrc && activeSrc.items.length > 0) {
+            const allFields = collectFieldPaths(activeSrc.items)
+            if (allFields.length > 0) {
+              const sampleRows = activeSrc.items.slice(0, 5).map((row) => {
+                const flat: Record<string, unknown> = {}
+                for (const f of allFields) flat[f] = getByPath(row, f)
+                return flat
+              })
+              const defaultFields = pickDefaultFields(allFields, sampleRows, 5)
+              if (defaultFields.length > 0) {
+                mergedCfg.selectedFields = defaultFields
+                if (activeSrc.path && mergedCfg.sourcePath === undefined) {
+                  mergedCfg.sourcePath = activeSrc.path
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (Object.keys(mergedCfg).length > 0) {
+      clonedWidgets.visualConfig = JSON.stringify(mergedCfg)
+    }
   }
   return {
     ...data,
