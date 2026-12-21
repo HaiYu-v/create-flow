@@ -1,3 +1,5 @@
+export type ArgumentNodeKind = 'argument' | 'fact'
+
 export type ArgumentNodeRole = 'root' | 'claim' | 'evidence' | 'counter' | 'conclusion'
 
 export type ArgumentRelationType =
@@ -22,13 +24,15 @@ export interface ArgumentEvidence {
 
 export interface AtomicArgumentNode {
   id: string
-  /** 原子论点的一句话核心主张 */
+  /** 节点大类：argument=论点（无需数据支持），fact=事实（需要数据/信源支持） */
+  kind: ArgumentNodeKind
+  /** 原子论点或事实的一句话核心主张 */
   title: string
   /** 节点角色 */
   role: ArgumentNodeRole
-  /** 论点阐述（机制、逻辑推演） */
+  /** 论点阐述或事实说明（机制、逻辑推演） */
   elaboration: string
-  /** 绑定在原子节点上的数据/事实支撑 */
+  /** 仅事实点需要：绑定在原子节点上的数据/事实支撑 */
   evidences: ArgumentEvidence[]
   /** 锁定后智能体不可修改或删除 */
   locked?: boolean
@@ -63,13 +67,21 @@ export interface ArgumentDagData {
   article: string
 }
 
+export const ARGUMENT_KIND_META: Record<
+  ArgumentNodeKind,
+  { label: string; color: string; bg: string }
+> = {
+  argument: { label: '论点', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.16)' },
+  fact: { label: '事实', color: '#34d399', bg: 'rgba(52, 211, 153, 0.16)' },
+}
+
 export const ARGUMENT_ROLE_META: Record<
   ArgumentNodeRole,
   { label: string; color: string; bg: string }
 > = {
   root: { label: '核心论点', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.22)' },
   claim: { label: '分论点', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
-  evidence: { label: '论据/案例', color: '#34d399', bg: 'rgba(52, 211, 153, 0.2)' },
+  evidence: { label: '事实/数据', color: '#34d399', bg: 'rgba(52, 211, 153, 0.2)' },
   counter: { label: '反驳/质疑', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.2)' },
   conclusion: { label: '结论/收束', color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.2)' },
 }

@@ -557,7 +557,8 @@ function initGraph() {
       }
       ctx.restore()
 
-      const pendingCount = raw.evidences.filter((e) => e.status === 'pending').length
+      const pendingCount =
+        raw.kind === 'fact' ? raw.evidences.filter((e) => e.status === 'pending').length : 0
       if (pendingCount > 0) {
         ctx.beginPath()
         ctx.arc(x + r * 0.85, y - r * 0.85, 2.5, 0, Math.PI * 2)

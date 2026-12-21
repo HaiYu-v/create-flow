@@ -16,6 +16,7 @@ import {
   ARGUMENT_ROLE_META,
   type ArgumentDagData,
   type ArgumentEvidence,
+  type ArgumentNodeKind,
   type ArgumentNodeRole,
   type ArgumentRelationType,
   type AtomicArgumentNode,
@@ -82,6 +83,17 @@ watch(
     newLinkLabel.value = ''
   },
 )
+
+const isFactNode = computed(() => node.value?.kind === 'fact')
+
+function switchNodeKind(nextKind: ArgumentNodeKind) {
+  if (!node.value || node.value.locked) return
+  if (nextKind === 'fact') {
+    patchNode({ kind: 'fact', role: 'evidence' })
+  } else {
+    patchNode({ kind: 'argument', role: node.value.role === 'evidence' ? 'claim' : node.value.role })
+  }
+}
 
 function patchNode(patch: Partial<AtomicArgumentNode>) {
   if (!node.value) return
@@ -160,14 +172,27 @@ function submitAddLink() {
     <template v-else>
       <!-- 顶部操作栏 -->
       <div class="flex shrink-0 items-center justify-between gap-1.5 bg-ui-900/60 px-2.5 py-1.5">
-        <a-select
-          :value="node.role"
-          size="small"
-          class="w-[96px]"
-          :disabled="node.locked"
-          :options="roleOptions"
-          @update:value="(v: ArgumentNodeRole) => patchNode({ role: v })"
-        />
+        <div class="flex min-w-0 items-center gap-1.5">
+          <a-segmented
+            :value="node.kind"
+            size="small"
+            class="shrink-0"
+            :disabled="node.locked"
+            :options="[
+              { label: '论点', value: 'argument' },
+              { label: '事实', value: 'fact' },
+            ]"
+            @update:value="(v: ArgumentNodeKind) => switchNodeKind(v)"
+          />
+          <a-select
+            :value="node.role"
+            size="small"
+            class="w-[90px]"
+            :disabled="node.locked"
+            :options="roleOptions"
+            @update:value="(v: ArgumentNodeRole) => patchNode({ role: v })"
+          />
+        </div>
 
         <div class="flex items-center gap-1">
           <a-tooltip title="添加子论点">
@@ -212,33 +237,37 @@ function submitAddLink() {
 
       <!-- 主体滚动内容区 -->
       <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
-        <!-- 原子论点主张 -->
+        <!-- 原子论点/事实主张 -->
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-medium text-ui-400">原子论点</span>
+          <span class="text-[10px] font-medium text-ui-400">
+            {{ isFactNode ? '事实主张' : '原子论点' }}
+          </span>
           <a-input
             :value="node.title"
             size="small"
             :disabled="node.locked"
-            placeholder="一句话明确主张（不可再分）"
+            :placeholder="isFactNode ? '一句话客观事实或数据结论' : '一句话明确主张（不可再分）'"
             @update:value="(v: string) => patchNode({ title: v })"
           />
         </div>
 
-        <!-- 论点阐述 -->
+        <!-- 论点阐述/事实说明 -->
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-medium text-ui-400">论点阐述</span>
+          <span class="text-[10px] font-medium text-ui-400">
+            {{ isFactNode ? '事实说明' : '论点阐述' }}
+          </span>
           <a-textarea
             :value="node.elaboration"
             :auto-size="{ minRows: 3, maxRows: 7 }"
             size="small"
             :disabled="node.locked"
-            placeholder="展开核心机制与逻辑推演…"
+            :placeholder="isFactNode ? '补充统计口径、时间范围或背景条件…' : '展开核心机制与逻辑推演…'"
             @update:value="(v: string) => patchNode({ elaboration: v })"
           />
         </div>
 
-        <!-- 数据与事实支撑 -->
-        <div class="flex flex-col gap-1.5">
+        <!-- 数据与事实支撑（仅「事实」节点需要） -->
+        <div v-if="isFactNode" class="flex flex-col gap-1.5">
           <div class="flex items-center justify-between gap-1">
             <span class="text-[10px] font-medium text-ui-400">
               数据支撑 ({{ node.evidences.length }})

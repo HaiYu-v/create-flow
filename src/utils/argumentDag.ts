@@ -4,6 +4,7 @@ import {
   type ArgumentDagData,
   type ArgumentDagLink,
   type ArgumentEvidence,
+  type ArgumentNodeKind,
   type ArgumentNodeRole,
   type ArgumentRelationType,
   type AtomicArgumentNode,
@@ -52,6 +53,13 @@ function normalizeNode(raw: unknown, idx: number): AtomicArgumentNode | null {
   const r = raw as Record<string, unknown>
   const roleRaw = String(r.role ?? 'claim') as ArgumentNodeRole
   const role: ArgumentNodeRole = VALID_ROLES.has(roleRaw) ? roleRaw : 'claim'
+  const kindRaw = String(r.kind ?? '')
+  const kind: ArgumentNodeKind =
+    kindRaw === 'fact' || kindRaw === 'argument'
+      ? kindRaw
+      : role === 'evidence'
+        ? 'fact'
+        : 'argument'
   const evidencesRaw = Array.isArray(r.evidences) ? r.evidences : []
   const evidences = evidencesRaw
     .map((e, i) => normalizeEvidence(e, i))
@@ -60,7 +68,8 @@ function normalizeNode(raw: unknown, idx: number): AtomicArgumentNode | null {
   const transitionHint = String(r.transitionHint ?? '').trim()
   return {
     id: String(r.id ?? `arg-${idx + 1}`),
-    title: String(r.title ?? `论点 ${idx + 1}`),
+    kind,
+    title: String(r.title ?? (kind === 'fact' ? `事实 ${idx + 1}` : `论点 ${idx + 1}`)),
     role,
     elaboration: String(r.elaboration ?? ''),
     evidences,
@@ -192,23 +201,32 @@ export function topoSortArgumentDag(dag: ArgumentDagData): string[] {
   return order
 }
 
-/** 统计原子节点的数据核实情况 */
+/** 统计原子节点的数据核实情况（仅统计「事实」节点的数据支持） */
 export function getArgumentDagStats(dag: ArgumentDagData) {
   let verifiedEvidence = 0
   let pendingEvidence = 0
   let noEvidenceNodes = 0
+  let argumentCount = 0
+  let factCount = 0
   for (const n of dag.nodes) {
-    if (n.evidences.length === 0) {
-      noEvidenceNodes += 1
-    } else {
-      for (const e of n.evidences) {
-        if (e.status === 'pending') pendingEvidence += 1
-        else verifiedEvidence += 1
+    if (n.kind === 'fact') {
+      factCount += 1
+      if (n.evidences.length === 0) {
+        noEvidenceNodes += 1
+      } else {
+        for (const e of n.evidences) {
+          if (e.status === 'pending') pendingEvidence += 1
+          else verifiedEvidence += 1
+        }
       }
+    } else {
+      argumentCount += 1
     }
   }
   return {
     nodeCount: dag.nodes.length,
+    argumentCount,
+    factCount,
     linkCount: dag.links.length,
     verifiedEvidence,
     pendingEvidence,
@@ -233,7 +251,7 @@ export function exportArgumentDagMarkdown(dag: ArgumentDagData): string {
     lines.push(`## [${roleLabel}] ${n.title}`)
     if (n.narrativeRole) lines.push(`- 叙事角色：${n.narrativeRole}`)
     if (n.elaboration.trim()) lines.push('', n.elaboration.trim())
-    if (n.evidences.length > 0) {
+    if (n.kind === 'fact' && n.evidences.length > 0) {
       lines.push('', '**数据与事实支撑：**')
       for (const ev of n.evidences) {
         const tag = ev.status === 'pending' ? '[待补充数据] ' : ''

@@ -127,6 +127,7 @@ function addRootNode() {
     const isFirst = draft.nodes.length === 0
     draft.nodes.push({
       id: newId,
+      kind: 'argument',
       title: isFirst ? '核心论点' : `新论点 ${draft.nodes.length + 1}`,
       role: isFirst ? 'root' : 'claim',
       elaboration: '',
@@ -142,10 +143,12 @@ function addChildNode(parentId: string) {
   const newId = genArgumentId('arg')
   mutateDag((draft) => {
     const parent = draft.nodes.find((n) => n.id === parentId)
-    const childRole = parent?.role === 'root' ? 'claim' : 'evidence'
+    const isFactChild = parent?.role !== 'root'
+    const childRole = isFactChild ? 'evidence' : 'claim'
     draft.nodes.push({
       id: newId,
-      title: `子论点 ${draft.nodes.length + 1}`,
+      kind: isFactChild ? 'fact' : 'argument',
+      title: `${isFactChild ? '事实' : '子论点'} ${draft.nodes.length + 1}`,
       role: childRole,
       elaboration: '',
       evidences: [],
