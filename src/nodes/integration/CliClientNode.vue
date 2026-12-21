@@ -2,12 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Brain,
+  Check,
   ChevronDown,
   Copy,
   FolderOpen,
   History,
   Maximize2,
   Paperclip,
+  Pencil,
   Plug,
   Plus,
   RefreshCw,
@@ -700,6 +702,48 @@ async function copyText(text: string, label: string) {
   }
 }
 
+const copiedMsgId = ref<string | null>(null)
+let copiedMsgTimer: ReturnType<typeof setTimeout> | null = null
+const editingMsgId = ref<string | null>(null)
+const editingMsgText = ref('')
+
+async function copyChatMessage(item: SharedChatRecord) {
+  const text = item.content ?? ''
+  if (!text.trim()) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedMsgId.value = item.id
+    if (copiedMsgTimer) clearTimeout(copiedMsgTimer)
+    copiedMsgTimer = setTimeout(() => {
+      if (copiedMsgId.value === item.id) copiedMsgId.value = null
+    }, 1500)
+  } catch {
+    toast.push('error', '复制失败')
+  }
+}
+
+function startEditMessage(item: SharedChatRecord) {
+  if (isRunning.value || item.role !== 'user') return
+  editingMsgId.value = item.id
+  editingMsgText.value = item.content
+}
+
+function cancelEditMessage() {
+  editingMsgId.value = null
+  editingMsgText.value = ''
+}
+
+function submitEditMessage(index: number) {
+  const nextText = editingMsgText.value.trim()
+  if (!nextText || isRunning.value) return
+  const target = messages.value[index]
+  if (!target || target.role !== 'user') return
+  cancelEditMessage()
+  messages.value = messages.value.slice(0, index)
+  saveMessagesToWidget()
+  void sendPrompt(nextText)
+}
+
 async function uploadMediaFiles(files: FileList | File[]) {
   const list = Array.from(files)
   if (list.length === 0) return
@@ -1353,9 +1397,69 @@ onBeforeUnmount(() => {
             :live-reasoning="effectiveStreamingReasoning"
             :live-tool-calls="effectiveStreamingToolCalls"
             :live-trace-timeline="effectiveStreamingTraceTimeline"
+            :editing-id="editingMsgId"
             :empty-title="emptyTitle"
             running-label="思考与执行中…"
-          />
+          >
+            <!-- 用户消息内联重编辑态 -->
+            <template #message-editor="{ index }">
+              <div class="w-[92%] space-y-1.5 rounded-xl bg-ui-900 p-2" @mousedown.stop @wheel.stop>
+                <textarea
+                  v-model="editingMsgText"
+                  rows="2"
+                  class="field h-auto w-full resize-none px-2 py-1 text-[10.5px] leading-relaxed"
+                  @keydown.enter.ctrl.prevent="submitEditMessage(index)"
+                  @keydown.esc.prevent="cancelEditMessage"
+                />
+                <div class="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    class="rounded bg-[var(--overlay-soft)] px-2 py-0.5 text-[9.5px] text-ui-300 hover:bg-[var(--overlay-hover)]"
+                    @click.stop="cancelEditMessage"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded bg-accent px-2 py-0.5 text-[9.5px] text-white hover:opacity-90"
+                    @click.stop="submitEditMessage(index)"
+                  >
+                    保存并重发
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- 气泡下方操作栏：与智能体一致（复制 + 用户重编辑） -->
+            <template #message-after="{ item }">
+              <div
+                v-if="editingMsgId !== item.id"
+                class="flex items-center gap-1 px-0.5 pt-0.5 text-[9px] text-ui-500 opacity-0 transition group-hover/msg:opacity-100"
+              >
+                <span v-if="item.badge" class="mr-0.5">{{ item.badge }}</span>
+                <button
+                  v-if="item.content.trim()"
+                  type="button"
+                  class="flex size-4 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  title="复制消息"
+                  @click.stop="copyChatMessage(item)"
+                >
+                  <Check v-if="copiedMsgId === item.id" :size="9" class="text-emerald-400" />
+                  <Copy v-else :size="9" />
+                </button>
+                <button
+                  v-if="item.role === 'user'"
+                  type="button"
+                  class="flex size-4 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-accent-hi disabled:opacity-35"
+                  title="编辑并重新发送"
+                  :disabled="isRunning"
+                  @click.stop="startEditMessage(item)"
+                >
+                  <Pencil :size="9" />
+                </button>
+              </div>
+            </template>
+          </AgentChatHistoryList>
         </div>
 
         <!-- 上游多媒体输入提示条 -->
@@ -1728,9 +1832,69 @@ onBeforeUnmount(() => {
               :live-reasoning="effectiveStreamingReasoning"
               :live-tool-calls="effectiveStreamingToolCalls"
               :live-trace-timeline="effectiveStreamingTraceTimeline"
+              :editing-id="editingMsgId"
               :empty-title="emptyTitle"
               running-label="思考与执行中…"
-            />
+            >
+              <!-- 大窗用户消息内联重编辑态 -->
+              <template #message-editor="{ index }">
+                <div class="w-[82%] space-y-1.5 rounded-xl bg-ui-900 p-2.5">
+                  <textarea
+                    v-model="editingMsgText"
+                    rows="3"
+                    class="field h-auto w-full resize-none px-2.5 py-1.5 text-[12px] leading-relaxed"
+                    @keydown.enter.ctrl.prevent="submitEditMessage(index)"
+                    @keydown.esc.prevent="cancelEditMessage"
+                  />
+                  <div class="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      class="rounded bg-[var(--overlay-soft)] px-2.5 py-1 text-[10.5px] text-ui-300 hover:bg-[var(--overlay-hover)]"
+                      @click.stop="cancelEditMessage"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded bg-accent px-2.5 py-1 text-[10.5px] text-white hover:opacity-90"
+                      @click.stop="submitEditMessage(index)"
+                    >
+                      保存并重发
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 大窗气泡下方操作栏：与智能体一致（复制 + 用户重编辑） -->
+              <template #message-after="{ item }">
+                <div
+                  v-if="editingMsgId !== item.id"
+                  class="flex items-center gap-1 px-0.5 pt-0.5 text-[9.5px] text-ui-500 opacity-0 transition group-hover/msg:opacity-100"
+                >
+                  <span v-if="item.badge" class="mr-0.5">{{ item.badge }}</span>
+                  <button
+                    v-if="item.content.trim()"
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                    title="复制消息"
+                    @click.stop="copyChatMessage(item)"
+                  >
+                    <Check v-if="copiedMsgId === item.id" :size="10.5" class="text-emerald-400" />
+                    <Copy v-else :size="10.5" />
+                  </button>
+                  <button
+                    v-if="item.role === 'user'"
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded hover:bg-[var(--overlay-hover)] hover:text-accent-hi disabled:opacity-35"
+                    title="编辑并重新发送"
+                    :disabled="isRunning"
+                    @click.stop="startEditMessage(item)"
+                  >
+                    <Pencil :size="10.5" />
+                  </button>
+                </div>
+              </template>
+            </AgentChatHistoryList>
           </div>
 
           <!-- 大窗排队消息 -->
