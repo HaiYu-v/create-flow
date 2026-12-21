@@ -141,12 +141,8 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     }
   }
   if (node.data.kind === 'canvas-storyboard') {
-    const liveHtml = String(node.data.widgets?.htmlUrl ?? '').trim()
-    const liveVideo = String(node.data.widgets?.videoUrl ?? '').trim()
-    if (liveHtml) out.HTML = liveHtml
-    else delete out.HTML
-    if (liveVideo) out.VIDEO = liveVideo
-    else delete out.VIDEO
+    delete out.HTML
+    delete out.VIDEO
     const rawItems = String(node.data.widgets?.items ?? '').trim()
     if (rawItems) {
       try {
@@ -158,11 +154,7 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
               sourceNodeId: node.id,
               items: parsed,
               resolution: String(node.data.widgets?.resolution ?? '1920x1080'),
-              fps: Number(node.data.widgets?.fps ?? 30) || 30,
               background: String(node.data.widgets?.background ?? '') || undefined,
-              bgmUrl: String(node.data.widgets?.bgmUrl ?? '') || undefined,
-              bgmVolume: Number(node.data.widgets?.bgmVolume ?? 0.22),
-              sfxVolume: Number(node.data.widgets?.sfxVolume ?? 0.6),
               subtitleGapMs: Number(node.data.widgets?.subtitleGapMs ?? 200),
             }),
           )

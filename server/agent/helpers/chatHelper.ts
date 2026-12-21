@@ -76,7 +76,7 @@ export interface ChatAgentTurnRequest {
     items: CanvasStoryboardShotRecord[]
     width: number
     height: number
-    fps: number
+    fps?: number
     background?: string
     script?: string
     prompt?: string

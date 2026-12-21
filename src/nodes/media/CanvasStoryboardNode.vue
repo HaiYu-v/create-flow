@@ -10,11 +10,11 @@ import {
   LoaderCircle,
   Lock,
   Mic,
-  Music,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Save,
   Sparkles,
   Trash2,
   Unlock,
@@ -25,8 +25,6 @@ import {
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import InlineMarkdownCell from '@/components/InlineMarkdownCell.vue'
-import MotionCanvasPlayerModal from '@/components/MotionCanvasPlayerModal.vue'
-import MotionCanvasThumb from '@/components/MotionCanvasThumb.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import { useReactNode } from '@/composables/useReactNode'
 import {
@@ -43,7 +41,6 @@ import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 import {
-  buildEffectiveShotCode,
   resolveShotDurationSec,
   type CanvasAnimTrigger,
   type CanvasImageEffect,
@@ -118,7 +115,7 @@ async function handleClearAll() {
   const hasGit = Boolean(connectedGitNode.value && connectedGitNode.value.data.locked !== true)
   const ok = await confirm.ask({
     title: '清空当前分镜工作台？',
-    message: `将清空所有分镜（含文案/字幕、分镜代码、语音、音效）、背景音乐 (BGM)、导出缓存${hasGit ? '以及已连入的 Git 提交记录' : ''}，无法恢复。`,
+    message: `将清空所有分镜（含文案/字幕、分镜代码、语音）${hasGit ? '以及已连入的 Git 提交记录' : ''}，无法恢复。`,
     confirmLabel: '确认清空',
     danger: true,
   })
@@ -126,11 +123,8 @@ async function handleClearAll() {
 
   clearingAll.value = true
   try {
-    // 1. 清空分镜列表（含文案/字幕、代码、语音、音效）、BGM 与导出缓存
+    // 1. 清空分镜列表（含文案/字幕、代码、语音）
     items.value = []
-    bgmUrl.value = ''
-    graph.updateWidget(props.id, 'htmlUrl', '')
-    graph.updateWidget(props.id, 'videoUrl', '')
     const curNode = graph.nodes.find((n) => n.id === props.id)
     if (curNode) {
       curNode.data.outputs = {}
@@ -179,13 +173,8 @@ function buildGitCanvasPayload() {
   return {
     title: props.data.title || '分镜-canvas',
     resolution: resolution.value,
-    fps: fps.value,
     subtitleLeadMs: subtitleLeadMs.value,
     subtitleGapMs: subtitleGapMs.value,
-    bgmUrl: bgmUrl.value,
-    masterVolume: masterVolume.value,
-    bgmVolume: bgmVolume.value,
-    sfxVolume: sfxVolume.value,
     items: items.value,
   }
 }
@@ -294,13 +283,8 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
       items?: CanvasShotItem[]
       settings?: {
         resolution?: string
-        fps?: number
         subtitleLeadMs?: number
         subtitleGapMs?: number
-        bgmUrl?: string
-        masterVolume?: number
-        bgmVolume?: number
-        sfxVolume?: number
       }
       error?: string
     }
@@ -309,13 +293,8 @@ async function handleGitRestore(commitHash: string, shortHash: string) {
     }
     items.value = data.items
     if (data.settings?.resolution) resolution.value = data.settings.resolution
-    if (data.settings?.fps) fps.value = data.settings.fps
     if (typeof data.settings?.subtitleLeadMs === 'number') subtitleLeadMs.value = data.settings.subtitleLeadMs
     if (typeof data.settings?.subtitleGapMs === 'number') subtitleGapMs.value = data.settings.subtitleGapMs
-    if (typeof data.settings?.bgmUrl === 'string') bgmUrl.value = data.settings.bgmUrl
-    if (typeof data.settings?.masterVolume === 'number') masterVolume.value = data.settings.masterVolume
-    if (typeof data.settings?.bgmVolume === 'number') bgmVolume.value = data.settings.bgmVolume
-    if (typeof data.settings?.sfxVolume === 'number') sfxVolume.value = data.settings.sfxVolume
     toast.push('success', `已回滚到版本 ${shortHash}`, `已恢复 ${data.items.length} 个分镜`)
     gitModalOpen.value = false
   } catch (err) {
@@ -353,11 +332,6 @@ const parsedSize = computed(() => {
   }
 })
 
-const fps = computed({
-  get: () => Number(props.data.widgets.fps ?? 30) || 30,
-  set: (v: number) => graph.updateWidget(props.id, 'fps', v),
-})
-
 const subtitleLeadMs = computed({
   get: () => {
     const raw = props.data.widgets.subtitleLeadMs
@@ -386,124 +360,9 @@ const subtitleGapMs = computed({
 
 const subtitleGapSec = computed(() => Number((subtitleGapMs.value / 1000).toFixed(3)))
 
-const bgmUrl = computed({
-  get: () => String(props.data.widgets.bgmUrl ?? '').trim(),
-  set: (v: string) => graph.updateWidget(props.id, 'bgmUrl', v),
-})
-
-const masterVolume = computed({
-  get: () => {
-    const raw = props.data.widgets.masterVolume
-    if (raw === undefined || raw === null || raw === '') return 1
-    const n = Number(raw)
-    return Number.isFinite(n) && n >= 0 ? Math.min(2, n) : 1
-  },
-  set: (v: number) => {
-    const clamped = Math.max(0, Math.min(2, v))
-    graph.updateWidget(props.id, 'masterVolume', clamped)
-  },
-})
-
-const bgmVolume = computed({
-  get: () => {
-    const raw = props.data.widgets.bgmVolume
-    if (raw === undefined || raw === null || raw === '') return 0.22
-    const n = Number(raw)
-    return Number.isFinite(n) && n >= 0 ? Math.min(1, n) : 0.22
-  },
-  set: (v: number) => graph.updateWidget(props.id, 'bgmVolume', Math.max(0, Math.min(1, v))),
-})
-
-const sfxVolume = computed({
-  get: () => {
-    const raw = props.data.widgets.sfxVolume
-    if (raw === undefined || raw === null || raw === '') return 0.6
-    const n = Number(raw)
-    return Number.isFinite(n) && n >= 0 ? Math.min(1, n) : 0.6
-  },
-  set: (v: number) => graph.updateWidget(props.id, 'sfxVolume', Math.max(0, Math.min(1, v))),
-})
-
-const generatingSfx = ref(false)
-const sfxFileInputRef = ref<HTMLInputElement | null>(null)
-const pendingSfxRowIdx = ref<number | null>(null)
 const shotMediaInputRef = ref<HTMLInputElement | null>(null)
 const pendingShotMedia = ref<{ idx: number; kind: 'image' | 'video' } | null>(null)
 const uploadingShotMediaIdx = ref<number | null>(null)
-
-async function handleGenerateShotSfx(idx: number, preset: string) {
-  try {
-    const resp = await fetch(`${settings.normalizedUrl}/api/motion-canvas/synth-sfx`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ preset }),
-    })
-    const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string }
-    if (!resp.ok || !data.url) throw new Error(data.error || `生成音效失败 (${resp.status})`)
-    updateRow(idx, { sfx: data.url, sfxVolume: items.value[idx]?.sfxVolume ?? 0.65 })
-    return true
-  } catch (err) {
-    toast.push('error', `分镜 #${idx + 1} 音效生成失败`, err instanceof Error ? err.message : String(err))
-    return false
-  }
-}
-
-async function handleAutoGenerateAllSfx() {
-  if (generatingSfx.value || items.value.length === 0) return
-  generatingSfx.value = true
-  try {
-    // 仅生成一次预设复用，速度极快（开场 chime、动画分镜交替 whoosh/pop、结尾 success）
-    const presets = ['chime', 'whoosh', 'pop', 'success'] as const
-    const urlMap: Record<string, string> = {}
-    for (const p of presets) {
-      const resp = await fetch(`${settings.normalizedUrl}/api/motion-canvas/synth-sfx`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ preset: p }),
-      })
-      const data = (await resp.json().catch(() => ({}))) as { url?: string }
-      if (resp.ok && data.url) urlMap[p] = data.url
-    }
-    const lastIdx = items.value.length - 1
-    let count = 0
-    items.value = items.value.map((row, idx) => {
-      if (row.sfx) return row
-      let chosen = ''
-      if (idx === 0) chosen = urlMap.chime || ''
-      else if (idx === lastIdx) chosen = urlMap.success || ''
-      else if (row.animated !== false) chosen = (idx % 2 === 1 ? urlMap.whoosh : urlMap.pop) || ''
-      if (!chosen) return row
-      count += 1
-      return { ...row, sfx: chosen, sfxVolume: 0.6 }
-    })
-    toast.push('success', count > 0 ? `已为 ${count} 个分镜自动生成音效` : '所有关键分镜已有音效')
-  } catch (err) {
-    toast.push('error', '生成音效失败', err instanceof Error ? err.message : String(err))
-  } finally {
-    generatingSfx.value = false
-  }
-}
-
-async function uploadLocalAudio(file: File): Promise<string> {
-  const resp = await fetch(
-    `${settings.normalizedUrl}/api/media/upload?name=${encodeURIComponent(file.name)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': file.type || 'audio/mpeg' },
-      body: file,
-    },
-  )
-  const data = (await resp.json().catch(() => ({}))) as { url?: string; error?: string }
-  if (!resp.ok || !data.url) {
-    throw new Error(data.error || `上传音频失败 (${resp.status})`)
-  }
-  return data.url
-}
-
-function triggerSfxUpload(idx: number) {
-  pendingSfxRowIdx.value = idx
-  sfxFileInputRef.value?.click()
-}
 
 function triggerShotMediaUpload(idx: number, kind: 'image' | 'video') {
   pendingShotMedia.value = { idx, kind }
@@ -546,17 +405,6 @@ async function onShotMediaPicked(ev: Event) {
   }
 }
 
-function resolveShotEffectiveCode(row: CanvasShotItem): string {
-  const t = row.shotType ?? 'canvas'
-  if (t === 'canvas') return row.code
-  return buildEffectiveShotCode(
-    row,
-    parsedSize.value.width,
-    parsedSize.value.height,
-    resolveShotDurationSec(row, subtitleGapSec.value, subtitleLeadSec.value) || 4,
-  )
-}
-
 function handleShotTypeChange(idx: number, nextType: CanvasShotType) {
   const row = items.value[idx]
   if (!row) return
@@ -570,22 +418,6 @@ function handleShotTypeChange(idx: number, nextType: CanvasShotType) {
     // 保留空代码占位，等待 AI 生成或手动编辑
   }
   updateRow(idx, patch)
-}
-
-async function onSfxFilePicked(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  const idx = pendingSfxRowIdx.value
-  input.value = ''
-  pendingSfxRowIdx.value = null
-  if (!file || idx === null) return
-  try {
-    const url = await uploadLocalAudio(file)
-    updateRow(idx, { sfx: url, sfxVolume: items.value[idx]?.sfxVolume ?? 0.7 })
-    toast.push('success', `分镜 #${idx + 1} 音效已上传`)
-  } catch (err) {
-    toast.push('error', '上传音效失败', err instanceof Error ? err.message : String(err))
-  }
 }
 
 function parseRawItems(raw: unknown): CanvasShotItem[] {
@@ -1104,21 +936,20 @@ function buildCanvasChatExtra() {
       items: items.value,
       width: parsedSize.value.width,
       height: parsedSize.value.height,
-      fps: fps.value,
-      bgmUrl: bgmUrl.value || undefined,
-      masterVolume: masterVolume.value,
-      bgmVolume: bgmVolume.value,
       script: resolveHandleText('script'),
       prompt: resolveHandleText('prompt'),
     },
   }
 }
 
-// 播放器弹窗状态
-const playerOpen = ref(false)
-const playerMode = ref<'single' | 'all'>('single')
-const playerActiveIndex = ref(0)
-const playerInitialShowCode = ref(false)
+// 分镜代码编辑弹窗状态
+const codeModalOpen = ref(false)
+const codeDraftId = ref('')
+const codeDraftName = ref('')
+const codeDraftDesc = ref('')
+const codeDraftSubtitle = ref('')
+const codeDraftBody = ref('')
+const codeDraftIsHtml = ref(false)
 
 function stopInlineAudio() {
   if (previewAudioEl) {
@@ -1132,33 +963,43 @@ function stopInlineAudio() {
   playingAudioKey.value = null
 }
 
-function openSinglePreview(idx: number, withCode = false) {
+function openShotCodeEditor(idx: number) {
+  const row = items.value[idx]
+  if (!row) return
   stopInlineAudio()
-  playerMode.value = 'single'
-  playerActiveIndex.value = idx
-  playerInitialShowCode.value = withCode
-  playerOpen.value = true
+  codeDraftId.value = row.id
+  codeDraftName.value = row.name
+  codeDraftDesc.value = row.desc ?? ''
+  codeDraftSubtitle.value = row.subtitle ?? ''
+  codeDraftIsHtml.value = row.shotType === 'html'
+  codeDraftBody.value = row.shotType === 'html' ? (row.htmlCode ?? '') : (row.code ?? '')
+  codeModalOpen.value = true
 }
 
-function handleSaveShot(payload: {
-  id: string
-  name: string
-  subtitle: string
-  desc: string
-  code: string
-}) {
-  items.value = items.value.map((it) =>
-    it.id === payload.id
-      ? {
-          ...it,
-          name: payload.name,
-          subtitle: payload.subtitle,
-          desc: payload.desc,
-          ...(it.shotType === 'html' ? { htmlCode: payload.code } : { code: payload.code }),
-        }
-      : it,
-  )
-  toast.push('success', `已保存分镜「${payload.name}」`)
+function saveShotCodeEditor() {
+  const id = codeDraftId.value
+  if (!id) return
+  const nextName = codeDraftName.value.trim() || '未命名分镜'
+  items.value = items.value.map((it) => {
+    if (it.id !== id) return it
+    const subPatch = syncSubtitleCollections(it, codeDraftSubtitle.value)
+    return {
+      ...it,
+      ...subPatch,
+      name: nextName,
+      desc: codeDraftDesc.value.trim(),
+      ...(it.shotType === 'html' ? { htmlCode: codeDraftBody.value } : { code: codeDraftBody.value }),
+    }
+  })
+  codeModalOpen.value = false
+  toast.push('success', `已保存分镜「${nextName}」`)
+}
+
+function onCodeEditorKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    saveShotCodeEditor()
+  }
 }
 
 function addShot() {
@@ -1197,47 +1038,6 @@ function moveShot(idx: number, delta: -1 | 1) {
   items.value = next
 }
 
-// 监控分镜内容与合成参数变化：一旦发生修改（手动编辑 / AI 改镜 / Git 回滚 / 音频与参数调整），
-// 自动失效旧版 HTML 与视频缓存，避免打开或传递给下游的仍是旧版产物
-const contentSignature = computed(() =>
-  JSON.stringify([
-    props.data.widgets.items ?? '',
-    props.data.widgets.resolution ?? '',
-    props.data.widgets.fps ?? '',
-    props.data.widgets.subtitleLeadMs ?? '',
-    props.data.widgets.subtitleGapMs ?? '',
-    props.data.widgets.bgmUrl ?? '',
-    props.data.widgets.masterVolume ?? '',
-    props.data.widgets.bgmVolume ?? '',
-    props.data.widgets.sfxVolume ?? '',
-  ]),
-)
-
-watch(contentSignature, (next, prev) => {
-  if (prev === undefined || next === prev) return
-  const oldHtml = String(props.data.widgets.htmlUrl ?? props.data.outputs?.HTML ?? '').trim()
-  const oldVideo = String(props.data.widgets.videoUrl ?? props.data.outputs?.VIDEO ?? '').trim()
-  if (!oldHtml && !oldVideo && !props.data.outputs?.HTML && !props.data.outputs?.VIDEO) return
-
-  if (String(props.data.widgets.htmlUrl ?? '').trim()) {
-    graph.updateWidget(props.id, 'htmlUrl', '')
-  }
-  if (String(props.data.widgets.videoUrl ?? '').trim()) {
-    graph.updateWidget(props.id, 'videoUrl', '')
-  }
-  const curNode = graph.nodes.find((x) => x.id === props.id)
-  if (curNode?.data.outputs) {
-    const nextOutputs = { ...curNode.data.outputs }
-    delete nextOutputs.HTML
-    delete nextOutputs.VIDEO
-    curNode.data.outputs = Object.keys(nextOutputs).length > 0 ? nextOutputs : undefined
-  }
-  if (curNode && curNode.data.preview && (curNode.data.preview === oldHtml || curNode.data.preview === oldVideo)) {
-    curNode.data.preview = undefined
-  }
-  projects.syncActive(graph.toJSON())
-})
-
 function resolveMediaHref(raw: string): string {
   if (!raw) return ''
   return raw.startsWith('/api/') ? `${settings.normalizedUrl}${raw}` : raw
@@ -1267,7 +1067,7 @@ function resolveMediaHref(raw: string): string {
 
     <template #widgets>
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
-        <!-- 顶部区域：左侧为画布与合成设置，右侧为智能体对话框（与视频-图片分镜一致） -->
+        <!-- 顶部区域：左侧为画布设置，右侧为智能体对话框（与视频-图片分镜一致） -->
         <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
           <!-- 左侧：分镜设置项 -->
           <div class="nodrag nopan flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2" @mousedown.stop>
@@ -1281,39 +1081,19 @@ function resolveMediaHref(raw: string): string {
               />
             </div>
 
-            <!-- 分辨率 + 帧率 -->
-            <div class="grid grid-cols-[minmax(0,1fr)_64px] gap-1">
-              <div>
-                <div class="mb-0.5 text-[9px] text-ui-500">分辨率</div>
-                <select v-model="resolution" class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200">
-                  <option value="1920x1080">16:9 1080p</option>
-                  <option value="1080x1920">9:16 竖屏</option>
-                  <option value="1080x1440">3:4 竖屏</option>
-                  <option value="1080x1080">1:1 方形</option>
-                  <option value="1280x720">16:9 720p</option>
-                </select>
-              </div>
-              <div>
-                <div class="mb-0.5 text-[9px] text-ui-500">帧率</div>
-                <select
-                  :value="fps"
-                  class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200"
-                  @change="fps = Number(($event.target as HTMLSelectElement).value)"
-                >
-                  <option :value="30">30fps</option>
-                  <option :value="60">60fps</option>
-                </select>
-              </div>
+            <!-- 分辨率 -->
+            <div>
+              <div class="mb-0.5 text-[9px] text-ui-500">分辨率</div>
+              <select v-model="resolution" class="field h-[24px] w-full px-1 text-[9.5px] text-ui-200">
+                <option value="1920x1080">16:9 1080p</option>
+                <option value="1080x1920">9:16 竖屏</option>
+                <option value="1080x1440">3:4 竖屏</option>
+                <option value="1080x1080">1:1 方形</option>
+                <option value="1280x720">16:9 720p</option>
+              </select>
             </div>
 
-            <!-- 隐藏文件选择器（分镜音效/媒体上传） -->
-            <input
-              ref="sfxFileInputRef"
-              type="file"
-              accept="audio/*"
-              class="hidden"
-              @change="onSfxFilePicked"
-            />
+            <!-- 隐藏文件选择器（分镜媒体上传） -->
             <input
               ref="shotMediaInputRef"
               type="file"
@@ -1397,19 +1177,6 @@ function resolveMediaHref(raw: string): string {
               </button>
 
               <button
-                type="button"
-                class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-emerald-500/15 px-1.5 text-[9.5px] text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-35"
-                :disabled="items.length === 0 || generatingSfx"
-                title="本地自动为开场、动画转场和结尾分镜生成音效"
-                @mousedown.stop
-                @click.stop="handleAutoGenerateAllSfx"
-              >
-                <LoaderCircle v-if="generatingSfx" :size="9.5" class="animate-spin" />
-                <Music v-else :size="9.5" />
-                <span>生成音效</span>
-              </button>
-
-              <button
                 v-if="connectedGitNode"
                 type="button"
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-orange-500/18 px-1.5 text-[9.5px] text-orange-300 transition hover:bg-orange-500/30"
@@ -1425,7 +1192,7 @@ function resolveMediaHref(raw: string): string {
                 type="button"
                 class="nodrag nopan inline-flex h-5 items-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 text-[9.5px] text-ui-400 transition hover:bg-danger/20 hover:text-danger disabled:opacity-40"
                 :disabled="clearingAll"
-                title="清空文案、分镜代码、语音、音效、BGM 及 Git 记录"
+                title="清空文案、分镜代码、语音及 Git 记录"
                 @mousedown.stop
                 @click.stop="handleClearAll"
               >
@@ -1447,14 +1214,13 @@ function resolveMediaHref(raw: string): string {
           </div>
 
           <div class="-mx-2.5 flex min-h-0 flex-1 flex-col overflow-visible bg-ui-900/70">
-            <!-- 表头（4 列：分镜 | 字幕 | 分镜描述 | 画面预览） -->
+            <!-- 表头（3 列：分镜 | 字幕 | 分镜描述） -->
             <div
-              class="grid shrink-0 grid-cols-[minmax(126px,1fr)_minmax(150px,1.7fr)_minmax(150px,1.7fr)_minmax(184px,2.2fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
+              class="grid shrink-0 grid-cols-[minmax(144px,1fr)_minmax(180px,1.8fr)_minmax(180px,1.8fr)] items-center gap-2 bg-[var(--overlay-faint)] py-1 pl-3.5 pr-2 text-[9px] text-ui-500"
             >
               <span>分镜</span>
               <span>字幕</span>
               <span>分镜描述</span>
-              <span class="text-center">画面预览</span>
             </div>
 
             <!-- 分镜行列表 -->
@@ -1471,7 +1237,7 @@ function resolveMediaHref(raw: string): string {
               <div
                 v-for="(row, idx) in items"
                 :key="row.id"
-                class="grid grid-cols-[minmax(126px,1fr)_minmax(150px,1.7fr)_minmax(150px,1.7fr)_minmax(184px,2.2fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_150px]"
+                class="grid grid-cols-[minmax(144px,1fr)_minmax(180px,1.8fr)_minmax(180px,1.8fr)] items-stretch gap-2 bg-[var(--overlay-faint)] py-1.5 pl-3.5 pr-2 [content-visibility:auto] [contain-intrinsic-size:auto_110px]"
               >
                 <!-- 列 1：序号 + 分镜名 + 分镜类型 + 类型专属参数 + 时长 + 快捷操作 -->
                 <div class="flex flex-col justify-between gap-1">
@@ -1552,7 +1318,7 @@ function resolveMediaHref(raw: string): string {
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : 'bg-[var(--overlay-soft)] text-ui-400 hover:text-ui-200'
                         "
-                        title="是否保留原视频声音并混入最终导出"
+                        title="是否保留原视频声音"
                         @click.stop="updateRow(idx, { keepAudio: !row.keepAudio })"
                       >
                         原声
@@ -1637,7 +1403,7 @@ function resolveMediaHref(raw: string): string {
                       type="button"
                       class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)] hover:text-sky-300"
                       title="查看并修改此分镜代码"
-                      @click.stop="openSinglePreview(idx, true)"
+                      @click.stop="openShotCodeEditor(idx)"
                     >
                       <Code2 :size="10" />
                     </button>
@@ -1669,16 +1435,6 @@ function resolveMediaHref(raw: string): string {
                     >
                       <LoaderCircle v-if="audioLoadingId === row.id" :size="10" class="animate-spin" />
                       <Volume2 v-else :size="10" />
-                    </button>
-                    <button
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded transition hover:bg-[var(--overlay-hover)]"
-                      :class="row.sfx ? 'text-emerald-300' : 'hover:text-ui-100'"
-                      :title="row.sfx ? '点击重新生成音效（右键上传本地音效）' : '一键生成本分镜转场音效（右键上传本地音效）'"
-                      @click.stop="handleGenerateShotSfx(idx, idx === 0 ? 'chime' : idx === items.length - 1 ? 'success' : 'whoosh')"
-                      @contextmenu.prevent.stop="triggerSfxUpload(idx)"
-                    >
-                      <Music :size="9.5" />
                     </button>
                     <button
                       type="button"
@@ -1718,7 +1474,7 @@ function resolveMediaHref(raw: string): string {
                     @save="updateRowSubtitle(idx, $event)"
                   />
                   <div
-                    v-if="(row.lineAudios && row.lineAudios.length > 0) || row.audio || row.sfx"
+                    v-if="(row.lineAudios && row.lineAudios.length > 0) || row.audio"
                     class="flex shrink-0 flex-col items-center gap-0.5 pt-0.5"
                   >
                     <template v-if="row.lineAudios && row.lineAudios.length > 0">
@@ -1733,7 +1489,7 @@ function resolveMediaHref(raw: string): string {
                             : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                         "
                         :title="`播放第 ${li + 1} 行：${la.text}${la.durationSec ? ` (${la.durationSec}s)` : ''}`"
-                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url, masterVolume * 1.5)"
+                        @click.stop="toggleInlineAudio(`${row.id}-la-${li}`, la.url, 1)"
                       >
                         <Pause v-if="playingAudioKey === `${row.id}-la-${li}`" :size="9.5" />
                         <Play v-else :size="9.5" />
@@ -1749,26 +1505,10 @@ function resolveMediaHref(raw: string): string {
                           : 'bg-[var(--overlay-soft)] text-ui-300 hover:bg-sky-500/20 hover:text-sky-300'
                       "
                       title="播放本分镜语音"
-                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio, masterVolume * 1.5)"
+                      @click.stop="toggleInlineAudio(`${row.id}-aud`, row.audio, 1)"
                     >
                       <Pause v-if="playingAudioKey === `${row.id}-aud`" :size="9.5" />
                       <Play v-else :size="9.5" />
-                    </button>
-                    <button
-                      v-if="row.sfx"
-                      type="button"
-                      class="flex size-5 items-center justify-center rounded transition"
-                      :class="
-                        playingAudioKey === `${row.id}-sfx`
-                          ? 'bg-emerald-500/35 text-emerald-100'
-                          : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/28'
-                      "
-                      title="播放本分镜音效（右键移除音效）"
-                      @click.stop="toggleInlineAudio(`${row.id}-sfx`, row.sfx, sfxVolume * masterVolume * 1.5)"
-                      @contextmenu.prevent.stop="updateRow(idx, { sfx: undefined })"
-                    >
-                      <Pause v-if="playingAudioKey === `${row.id}-sfx`" :size="9" />
-                      <Music v-else :size="9" />
                     </button>
                   </div>
                 </div>
@@ -1779,41 +1519,6 @@ function resolveMediaHref(raw: string): string {
                   placeholder="双击描述本分镜的画面、构图与动效…"
                   @save="updateRow(idx, { desc: $event })"
                 />
-
-                <!-- 列 4：画面预览（支持 Canvas 动画 / 图片 / 视频 / HTML） -->
-                <div class="flex w-full items-center">
-                  <button
-                    v-if="(row.shotType === 'image' || row.shotType === 'video') && !row.mediaUrl"
-                    type="button"
-                    class="flex h-[88px] w-full flex-col items-center justify-center gap-1 rounded-md bg-[#05070c] text-[10px] text-ui-400 transition hover:bg-ui-800/80 hover:text-ui-200"
-                    :disabled="uploadingShotMediaIdx === idx"
-                    @click.stop="triggerShotMediaUpload(idx, row.shotType)"
-                  >
-                    <LoaderCircle v-if="uploadingShotMediaIdx === idx" :size="14" class="animate-spin" />
-                    <Upload v-else :size="14" />
-                    <span>点击上传{{ row.shotType === 'video' ? '视频片段' : '图片素材' }}</span>
-                  </button>
-                  <MotionCanvasThumb
-                    v-else
-                    :shot-id="row.id"
-                    :name="row.name"
-                    :shot-type="row.shotType"
-                    :html-code="row.htmlCode"
-                    :subtitle="row.subtitle"
-                    :cues="row.cues"
-                    :triggers="row.triggers"
-                    :code="resolveShotEffectiveCode(row)"
-                    :animated="row.shotType === 'image' ? (row.imageEffect ?? 'none') !== 'none' : row.animated"
-                    :duration-sec="resolveShotDurationSec(row, subtitleGapSec, subtitleLeadSec)"
-                    :width="parsedSize.width"
-                    :height="parsedSize.height"
-                    :fps="fps"
-                    :subtitle-lead-ms="subtitleLeadMs"
-                    :subtitle-gap-ms="subtitleGapMs"
-                    @open-preview="openSinglePreview(idx, false)"
-                    @open-code="openSinglePreview(idx, true)"
-                  />
-                </div>
               </div>
             </div>
           </div>
@@ -1930,23 +1635,74 @@ function resolveMediaHref(raw: string): string {
     </div>
   </Teleport>
 
-  <!-- 单分镜 / 全片 Motion Canvas 播放器与代码编辑弹窗 -->
-  <MotionCanvasPlayerModal
-    :open="playerOpen"
-    :mode="playerMode"
-    :scenes="items"
-    :active-index="playerActiveIndex"
-    :width="parsedSize.width"
-    :height="parsedSize.height"
-    :fps="fps"
-    :subtitle-lead-ms="subtitleLeadMs"
-    :subtitle-gap-ms="subtitleGapMs"
-    :bgm-url="bgmUrl || undefined"
-    :master-volume="masterVolume"
-    :bgm-volume="bgmVolume"
-    :sfx-volume="sfxVolume"
-    :initial-show-code="playerInitialShowCode"
-    @close="playerOpen = false"
-    @save-shot="handleSaveShot"
-  />
+  <!-- 分镜代码编辑弹窗 -->
+  <Teleport to="body">
+    <div
+      v-if="codeModalOpen"
+      class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      @mousedown.stop
+      @click.self="codeModalOpen = false"
+    >
+      <div class="flex h-[78vh] w-[760px] max-w-[94vw] flex-col overflow-hidden rounded-xl bg-ui-950 shadow-float">
+        <!-- 弹窗标题栏 -->
+        <div class="flex shrink-0 items-center justify-between gap-2 bg-ui-900/90 px-4 py-2.5">
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="flex size-6 items-center justify-center rounded-lg bg-sky-500/18 text-sky-300">
+              <Code2 :size="13" />
+            </span>
+            <span class="truncate text-[13px] font-semibold text-ui-100">
+              编辑分镜代码 · {{ codeDraftName || '未命名分镜' }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="flex size-7 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            title="关闭"
+            @click="codeModalOpen = false"
+          >
+            <X :size="15" />
+          </button>
+        </div>
+
+        <!-- 编辑表单 -->
+        <div class="flex min-h-0 flex-1 flex-col gap-2 p-3">
+          <div class="grid grid-cols-[160px_minmax(0,1fr)] gap-2">
+            <input
+              v-model="codeDraftName"
+              class="field h-[28px] px-2 text-[11px]"
+              placeholder="分镜名称"
+            />
+            <input
+              v-model="codeDraftDesc"
+              class="field h-[28px] px-2 text-[11px]"
+              placeholder="分镜描述"
+            />
+          </div>
+          <textarea
+            v-model="codeDraftSubtitle"
+            rows="2"
+            class="field resize-none rounded-lg px-2 py-1.5 text-[11px]"
+            placeholder="本分镜字幕（每行一条）"
+          />
+          <textarea
+            v-model="codeDraftBody"
+            spellcheck="false"
+            class="field mono min-h-0 flex-1 resize-none rounded-lg p-2.5 text-[11px] leading-relaxed text-ui-100"
+            :placeholder="codeDraftIsHtml ? '输入 HTML 代码…' : '输入 Motion Canvas 2D TSX 场景代码…'"
+            @keydown="onCodeEditorKeydown"
+          />
+          <div class="flex shrink-0 items-center justify-between gap-2">
+            <span class="text-[10px] text-ui-500">Ctrl+S 保存</span>
+            <div class="flex items-center gap-1.5">
+              <a-button size="small" @click="codeModalOpen = false">取消</a-button>
+              <a-button type="primary" size="small" @click="saveShotCodeEditor">
+                <template #icon><Save :size="12" /></template>
+                保存
+              </a-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>

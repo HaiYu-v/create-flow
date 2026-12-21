@@ -925,54 +925,14 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
         }
       }
       if (scenes.length === 0) {
-        throw new Error('「分镜-canvas」暂无可合成的分镜场景')
+        throw new Error('「分镜-canvas」暂无可编排的分镜场景')
       }
       const resStr = paramStr(step, 'resolution', '1920x1080')
       const [wRaw, hRaw] = resStr.split('x').map(Number)
       const width = Number.isFinite(wRaw) && wRaw >= 320 ? wRaw : 1920
       const height = Number.isFinite(hRaw) && hRaw >= 240 ? hRaw : 1080
-      const fps = Number(step.params?.fps ?? 30) || 30
-      const subtitleGapMs = Number(step.params?.subtitleGapMs ?? 200)
       const background = paramStr(step, 'background') || undefined
-      const bgmUrl = paramStr(step, 'bgmUrl') || undefined
-      const masterVolRaw = step.params?.masterVolume
-      const masterVolume =
-        masterVolRaw !== '' && masterVolRaw !== null && masterVolRaw !== undefined && Number.isFinite(Number(masterVolRaw))
-          ? Math.max(0, Math.min(2, Number(masterVolRaw)))
-          : 1
-      const bgmVolRaw = step.params?.bgmVolume
-      const bgmVolume =
-        bgmVolRaw !== '' && bgmVolRaw !== null && bgmVolRaw !== undefined && Number.isFinite(Number(bgmVolRaw))
-          ? Math.max(0, Math.min(1, Number(bgmVolRaw)))
-          : 0.22
-      const sfxVolRaw = step.params?.sfxVolume
-      const sfxVolume =
-        sfxVolRaw !== '' && sfxVolRaw !== null && sfxVolRaw !== undefined && Number.isFinite(Number(sfxVolRaw))
-          ? Math.max(0, Math.min(1, Number(sfxVolRaw)))
-          : 0.6
 
-      // 若前端已提前打包了最新 HTML 视频（例如「先打包 HTML 再渲染视频」流程），直接复用，避免重复打包
-      const prebuiltHtml = paramStr(step, 'prebuiltHtmlUrl')
-      let bundledUrl = prebuiltHtml
-      let bundledCount = scenes.length
-      if (!bundledUrl) {
-        onStreamText?.(`正在打包 ${scenes.length} 个 Motion Canvas 分镜为独立 HTML 视频…`)
-        const bundled = await bundleMotionCanvasHtml({
-          title: step.title || 'Motion Canvas 分镜视频',
-          width,
-          height,
-          fps,
-          subtitleGapMs: Number.isFinite(subtitleGapMs) && subtitleGapMs >= 0 ? subtitleGapMs : 200,
-          background,
-          bgmUrl,
-          masterVolume,
-          bgmVolume,
-          sfxVolume,
-          scenes,
-        })
-        bundledUrl = bundled.url
-        bundledCount = bundled.sceneCount
-      }
       // 构建供「Canvas编辑台」接收的统一多轨编排 JSON
       const aspect =
         Math.abs(width - height) <= 16 ? '1:1' : height > width ? '9:16' : '16:9'
@@ -980,7 +940,6 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
       const animClips: Array<Record<string, unknown>> = []
       const textClips: Array<Record<string, unknown>> = []
       const voiceClips: Array<Record<string, unknown>> = []
-      const sfxClips: Array<Record<string, unknown>> = []
       for (let i = 0; i < scenes.length; i += 1) {
         const s = scenes[i]
         const dur = Math.max(0.5, Math.round((s.durationSec ?? 4) * 100) / 100)
@@ -1051,25 +1010,6 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
             endScale: 100,
           })
         }
-        if (s.sfx?.trim()) {
-          sfxClips.push({
-            id: `sb-sfx-${s.id || i + 1}`,
-            type: '音效',
-            start,
-            duration: dur,
-            text: `${s.name || `第 ${i + 1} 镜`} 音效`,
-            src: s.sfx.trim(),
-            color: '#34d399',
-            action: '静止',
-            volume: Math.round((s.sfxVolume ?? sfxVolume) * 100),
-            x: 0,
-            y: 0,
-            scale: 100,
-            endX: 0,
-            endY: 0,
-            endScale: 100,
-          })
-        }
         cursor += dur
       }
       const arrangementTracks: Array<Record<string, unknown>> = [
@@ -1078,63 +1018,23 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
         { id: 'track-text-1', kind: 'text', name: '字幕', locked: false, muted: false, clips: textClips },
         { id: 'track-voice-1', kind: 'audio', name: '配音', locked: false, muted: false, clips: voiceClips },
       ]
-      if (sfxClips.length > 0) {
-        arrangementTracks.push({ id: 'track-sfx-1', kind: 'audio', name: '音效', locked: false, muted: false, clips: sfxClips })
-      }
-      if (bgmUrl && cursor > 0) {
-        arrangementTracks.push({
-          id: 'track-bgm-1',
-          kind: 'audio',
-          name: 'BGM',
-          locked: false,
-          muted: false,
-          clips: [{
-            id: 'sb-bgm-1',
-            type: 'BGM',
-            start: 0,
-            duration: Math.round(cursor * 100) / 100,
-            text: '背景音乐',
-            src: bgmUrl,
-            color: '#34d399',
-            action: '静止',
-            volume: Math.round(bgmVolume * 100),
-            x: 0,
-            y: 0,
-            scale: 100,
-            endX: 0,
-            endY: 0,
-            endScale: 100,
-          }],
-        })
-      }
       const timelineJson = JSON.stringify({
         aspect,
-        fps,
         ...(background ? { background } : {}),
         title: step.title || '分镜-canvas',
         sourceNodeId: step.id,
         tracks: arrangementTracks,
       })
 
-      const existingVideo = paramStr(step, 'videoUrl')
       onStepOutputs?.({
         timeline: timelineJson,
-        HTML: bundledUrl,
-        ...(existingVideo ? { VIDEO: existingVideo } : {}),
-        __SYNC_WIDGETS__: JSON.stringify([
-          { nodeId: step.id, key: 'htmlUrl', value: bundledUrl },
-          ...(existingVideo ? [{ nodeId: step.id, key: 'videoUrl', value: existingVideo }] : []),
-        ]),
       })
       return {
         handled: true,
         outputs: {
           timeline: timelineJson,
-          HTML: bundledUrl,
-          ...(existingVideo ? { VIDEO: existingVideo } : {}),
         },
-        previewUrl: bundledUrl,
-        logMessage: `分镜-canvas 已输出编排（${bundledCount} 个分镜）`,
+        logMessage: `分镜-canvas 已输出编排（${scenes.length} 个分镜）`,
       }
 }
 

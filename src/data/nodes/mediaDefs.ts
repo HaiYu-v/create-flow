@@ -76,7 +76,7 @@ export const MEDIA_NODE_DEFS = {
     category: 'generate',
     icon: Film,
     description:
-      '多类型分镜工作台：将视频拆解为多个独立分镜，每个分镜可选 Motion Canvas 2D 代码动效、图片动效（推拉/平移）或视频片段三种类型；支持单分镜预览/编辑、AI 对话编写与修改，最终统一合成独立 HTML 或 MP4 视频。',
+      '多类型分镜工作台：将视频拆解为多个独立分镜，每个分镜可选 Motion Canvas 2D 代码动效、图片动效（推拉/平移）或视频片段三种类型；支持 AI 对话编写与修改代码、生成字幕配音，并输出编排数据到「Canvas编辑台」。',
     width: 860,
     inputs: [
       { id: 'script', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true },
@@ -90,10 +90,7 @@ export const MEDIA_NODE_DEFS = {
       { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
       { key: 'textModel', label: '分镜模型', kind: 'model', modelKind: 'text', default: '' },
       { key: 'resolution', label: '分辨率', kind: 'text', default: '1920x1080' },
-      { key: 'fps', label: '帧率', kind: 'number', default: 30, min: 10, max: 60, step: 1 },
       { key: 'items', label: '分镜列表', kind: 'textarea', rows: 4, default: '' },
-      { key: 'htmlUrl', label: 'HTML 缓存', kind: 'text', default: '' },
-      { key: 'videoUrl', label: '视频缓存', kind: 'text', default: '' },
     ],
   }),
   'card-list': defineAgentNode({
