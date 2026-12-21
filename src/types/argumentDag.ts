@@ -1,0 +1,87 @@
+export type ArgumentNodeRole = 'root' | 'claim' | 'evidence' | 'counter' | 'conclusion'
+
+export type ArgumentRelationType =
+  | 'parent'
+  | 'support'
+  | 'causal'
+  | 'progressive'
+  | 'contrast'
+  | 'rebut'
+
+export type ArgumentEvidenceStatus = 'verified' | 'pending'
+
+export interface ArgumentEvidence {
+  id: string
+  /** 具体数据、事实、案例或引用内容 */
+  content: string
+  /** 信源/出处（如财报、论文、实测数据等） */
+  source?: string
+  /** verified=已核实数据，pending=[待补充数据] 占位 */
+  status: ArgumentEvidenceStatus
+}
+
+export interface AtomicArgumentNode {
+  id: string
+  /** 原子论点的一句话核心主张 */
+  title: string
+  /** 节点角色 */
+  role: ArgumentNodeRole
+  /** 论点阐述（机制、逻辑推演） */
+  elaboration: string
+  /** 绑定在原子节点上的数据/事实支撑 */
+  evidences: ArgumentEvidence[]
+  /** 锁定后智能体不可修改或删除 */
+  locked?: boolean
+  /** 叙事层角色（如：开头钩子 / 冲突引入 / 展开论证 / 数据实锤 / 收束升华） */
+  narrativeRole?: string
+  /** 叙事层与上下文的过渡提示 */
+  transitionHint?: string
+}
+
+export interface ArgumentDagLink {
+  id: string
+  /** 起点原子节点 ID */
+  source: string
+  /** 终点原子节点 ID */
+  target: string
+  /** 语义关系类型 */
+  relation: ArgumentRelationType
+  /** 可选自定义关系说明 */
+  label?: string
+}
+
+export interface ArgumentDagData {
+  /** 文章主题或核心立场 */
+  topic: string
+  /** 逻辑层：原子论点节点列表 */
+  nodes: AtomicArgumentNode[]
+  /** 逻辑层：父子与跨分支语义连线（构成 DAG） */
+  links: ArgumentDagLink[]
+  /** 叙事层：拉平后的线性阅读节点 ID 顺序 */
+  narrativeOrder: string[]
+  /** 表达层：严格按叙事层与原子节点素材生成的 Markdown 文章 */
+  article: string
+}
+
+export const ARGUMENT_ROLE_META: Record<
+  ArgumentNodeRole,
+  { label: string; color: string; bg: string }
+> = {
+  root: { label: '核心论点', color: '#7c6ff7', bg: 'rgba(124, 111, 247, 0.16)' },
+  claim: { label: '分论点', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.16)' },
+  evidence: { label: '论据/案例', color: '#10b981', bg: 'rgba(16, 185, 129, 0.16)' },
+  counter: { label: '反驳/质疑', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.16)' },
+  conclusion: { label: '结论/收束', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)' },
+}
+
+export const ARGUMENT_RELATION_META: Record<
+  ArgumentRelationType,
+  { label: string; color: string; dashed?: boolean }
+> = {
+  parent: { label: '拆解', color: '#8b95a5' },
+  support: { label: '支撑', color: '#10b981' },
+  causal: { label: '因果', color: '#3b82f6' },
+  progressive: { label: '递进', color: '#8b5cf6' },
+  contrast: { label: '对比/转折', color: '#f59e0b', dashed: true },
+  rebut: { label: '反驳', color: '#f43f5e', dashed: true },
+}

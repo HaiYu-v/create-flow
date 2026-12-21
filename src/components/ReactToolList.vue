@@ -93,6 +93,7 @@ function kindLabel(kind: NodeKind): string {
   if (kind === 'chat-agent') return '智能体'
   if (kind === 'goal-agent') return '目标'
   if (kind === 'prompt-tuner') return '提示词调优'
+  if (kind === 'argument-dag') return '论点树'
   if (kind === 'data-filter') return '数据过滤'
   if (kind === 'api-filter') return 'API 筛选'
   if (kind === 'video-download') return '视频下载'

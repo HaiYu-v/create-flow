@@ -284,6 +284,48 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '删除指定序号的 Motion Canvas 分镜（1-based，已锁定的分镜不可删除）。',
     },
   ],
+  'argument-dag': [
+    {
+      name: 'get_argument_dag',
+      label: '读取论点图谱',
+      description: '读取当前论点树的主题、原子论点、语义连线、叙事顺序与文章字数。',
+    },
+    {
+      name: 'upsert_argument_node',
+      label: '新增/更新原子论点',
+      description: '新增或更新一个原子论点节点（含主张、阐述、数据支撑、叙事角色及可选父节点连线）。',
+    },
+    {
+      name: 'delete_argument_node',
+      label: '删除原子论点',
+      description: '删除指定原子论点节点及其关联连线（已锁定节点不可删除）。',
+    },
+    {
+      name: 'upsert_argument_link',
+      label: '新增/更新语义连线',
+      description: '在两个原子论点之间建立有向语义连线（拆解/支撑/因果/递进/对比/反驳），自动检测闭环。',
+    },
+    {
+      name: 'delete_argument_link',
+      label: '删除语义连线',
+      description: '删除指定 ID 的关系连线。',
+    },
+    {
+      name: 'replace_argument_dag',
+      label: '批量写入完整图谱',
+      description: '一次性写入整棵原子论点 DAG 树（自动保留已锁定节点）。',
+    },
+    {
+      name: 'set_narrative_order',
+      label: '编排叙事顺序',
+      description: '将 DAG 节点按读者阅读节奏拉平排序并标注叙事角色与过渡提示。',
+    },
+    {
+      name: 'set_argument_article',
+      label: '写入最终成文',
+      description: '严格按叙事顺序与原子节点已核实数据写入最终 Markdown 文章。',
+    },
+  ],
   'prompt-tuner': [
     {
       name: 'list_child_prompts',

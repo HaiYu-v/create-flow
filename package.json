@@ -32,6 +32,7 @@
     "@webav/av-cliper": "^1.2.8",
     "ant-design-vue": "^4.2.6",
     "esbuild": "^0.28.2",
+    "force-graph": "^1.52.1",
     "katex": "^0.19.1",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",

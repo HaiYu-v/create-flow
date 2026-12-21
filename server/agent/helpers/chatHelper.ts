@@ -118,6 +118,10 @@ export interface ChatAgentTurnRequest {
       builtinMemory: string
     }>
   }
+  /** 「论点树」模式上下文（原子论点 DAG、叙事顺序与成文） */
+  argumentDagMode?: {
+    dag: import('../../../src/types/argumentDag').ArgumentDagData
+  }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {
     goalText: string
@@ -842,6 +846,7 @@ async function executeChatAgentTurnInner(
         publishContext: resolvedPublishContext,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
+        argumentDagMode: req.argumentDagMode,
         qualityJudgeMode: req.qualityJudgeMode,
       },
     )
@@ -1022,6 +1027,7 @@ async function executeChatAgentTurnInner(
         publishContext: resolvedPublishContext,
         goalMode: req.goalMode,
         tunerMode: req.tunerMode,
+        argumentDagMode: req.argumentDagMode,
         qualityJudgeMode: req.qualityJudgeMode,
       },
     )
@@ -1090,6 +1096,7 @@ export async function previewAgentSystemPrompt(req: {
   boundTools?: AgentToolRecord[]
   requireJsonOutput?: boolean
   tunerMode?: ChatAgentTurnRequest['tunerMode']
+  argumentDagMode?: ChatAgentTurnRequest['argumentDagMode']
   goalMode?: ChatAgentTurnRequest['goalMode']
   qualityJudgeMode?: ChatAgentTurnRequest['qualityJudgeMode']
 }): Promise<{ systemPrompt: string }> {
@@ -1126,6 +1133,7 @@ export async function previewAgentSystemPrompt(req: {
     kind === 'goal-agent' ||
     kind === 'quality-judge' ||
     kind === 'prompt-tuner' ||
+    kind === 'argument-dag' ||
     kind === 'canvas-storyboard' ||
     kind === 'card-list' ||
     kind === 'director-timeline' ||
@@ -1136,6 +1144,13 @@ export async function previewAgentSystemPrompt(req: {
         history: [],
         ...(kind === 'prompt-tuner'
           ? { tunerMode: req.tunerMode ?? { targets: [], versions: {} } }
+          : {}),
+        ...(kind === 'argument-dag'
+          ? {
+              argumentDagMode: req.argumentDagMode ?? {
+                dag: { topic: '', nodes: [], links: [], narrativeOrder: [], article: '' },
+              },
+            }
           : {}),
         ...(kind === 'goal-agent'
           ? { goalMode: req.goalMode ?? { goalText: '', canvasNodes: [] } }
@@ -1186,6 +1201,10 @@ export interface CompactChatRequest {
       kind: string
       builtinMemory: string
     }>
+  }
+  /** 「论点树」模式上下文（原子论点 DAG、叙事顺序与成文） */
+  argumentDagMode?: {
+    dag: import('../../../src/types/argumentDag').ArgumentDagData
   }
   /** 「目标」监督模式上下文（目标描述 + 画布节点快照，供目标组件查询节点内部数据与任务树） */
   goalMode?: {

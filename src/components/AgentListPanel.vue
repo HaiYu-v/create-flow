@@ -4,6 +4,7 @@ import { Bot, Check, ChevronRight, Copy, Crosshair, FileText, RefreshCw } from '
 import MarkdownRenderer from './MarkdownRenderer.vue'
 import { CATEGORY_META, NODE_DEFS } from '@/data/nodeDefs'
 import { buildTunerModePayload } from '@/mappers/tunerPayload'
+import { parseArgumentDag } from '@/utils/argumentDag'
 import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -207,6 +208,9 @@ async function loadSystemPromptPreview(nodeId: string) {
         requireJsonOutput,
         ...(target.data.kind === 'prompt-tuner'
           ? { tunerMode: buildTunerModePayload(graph.nodes, graph.edges, target.id) }
+          : {}),
+        ...(target.data.kind === 'argument-dag'
+          ? { argumentDagMode: { dag: parseArgumentDag(target.data.widgets?.dagJson) } }
           : {}),
       }),
     })

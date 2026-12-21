@@ -6,6 +6,7 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import { extractBoundToolsForNode } from '@/mappers/workflowMapper'
 import { buildTunerModePayload } from '@/mappers/tunerPayload'
+import { parseArgumentDag } from '@/utils/argumentDag'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
@@ -86,6 +87,9 @@ async function syncFromTarget(force = false) {
         requireJsonOutput,
         ...(target.data.kind === 'prompt-tuner'
           ? { tunerMode: buildTunerModePayload(graph.nodes, graph.edges, target.id) }
+          : {}),
+        ...(target.data.kind === 'argument-dag'
+          ? { argumentDagMode: { dag: parseArgumentDag(target.data.widgets?.dagJson) } }
           : {}),
       }),
     })

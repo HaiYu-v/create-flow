@@ -628,6 +628,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     'quality-judge',
     'data-filter',
     'prompt-tuner',
+    'argument-dag',
     'api-filter',
     'video-download',
     'storyboard',
@@ -727,6 +728,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           target.nodeKind === 'cli-client' ||
           target.nodeKind === 'quality-judge' ||
           target.nodeKind === 'prompt-tuner' ||
+          target.nodeKind === 'argument-dag' ||
           target.nodeKind === 'storyboard' ||
           target.nodeKind === 'canvas-storyboard' ||
           target.nodeKind === 'card-list' ||
@@ -1185,6 +1187,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             target.nodeKind === 'cli-client' ||
             target.nodeKind === 'quality-judge' ||
             target.nodeKind === 'prompt-tuner' ||
+            target.nodeKind === 'argument-dag' ||
             target.nodeKind === 'storyboard' ||
             target.nodeKind === 'canvas-storyboard' ||
             target.nodeKind === 'card-list' ||

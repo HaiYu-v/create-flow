@@ -1,0 +1,475 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  GitBranchPlus,
+  Link2,
+  Lock,
+  Plus,
+  Trash2,
+  Unlock,
+} from '@lucide/vue'
+import {
+  ARGUMENT_RELATION_META,
+  ARGUMENT_ROLE_META,
+  type ArgumentDagData,
+  type ArgumentEvidence,
+  type ArgumentNodeRole,
+  type ArgumentRelationType,
+  type AtomicArgumentNode,
+} from '@/types/argumentDag'
+import { genArgumentId, wouldCreateCycle } from '@/utils/argumentDag'
+import { useToastStore } from '@/stores/useToastStore'
+
+const props = defineProps<{
+  dag: ArgumentDagData
+  selectedId: string | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'update-node', node: AtomicArgumentNode): void
+  (e: 'add-child', parentId: string): void
+  (e: 'delete-node', nodeId: string): void
+  (e: 'add-link', payload: { source: string; target: string; relation: ArgumentRelationType; label?: string }): void
+  (e: 'delete-link', linkId: string): void
+  (e: 'select', nodeId: string): void
+}>()
+
+const toast = useToastStore()
+
+const node = computed<AtomicArgumentNode | null>(() => {
+  if (!props.selectedId) return null
+  return props.dag.nodes.find((n) => n.id === props.selectedId) ?? null
+})
+
+const nodeMap = computed(() => new Map(props.dag.nodes.map((n) => [n.id, n])))
+
+const incomingLinks = computed(() =>
+  node.value ? props.dag.links.filter((l) => l.target === node.value!.id) : [],
+)
+const outgoingLinks = computed(() =>
+  node.value ? props.dag.links.filter((l) => l.source === node.value!.id) : [],
+)
+
+const candidateTargets = computed(() => {
+  if (!node.value) return []
+  return props.dag.nodes.filter((n) => n.id !== node.value!.id)
+})
+
+const roleOptions = Object.entries(ARGUMENT_ROLE_META).map(([value, meta]) => ({
+  value: value as ArgumentNodeRole,
+  label: meta.label,
+}))
+
+const relationOptions = Object.entries(ARGUMENT_RELATION_META).map(([value, meta]) => ({
+  value: value as ArgumentRelationType,
+  label: meta.label,
+}))
+
+// 新增关系连线表单状态
+const showAddLink = ref(false)
+const newLinkTarget = ref<string | undefined>(undefined)
+const newLinkRelation = ref<ArgumentRelationType>('support')
+const newLinkLabel = ref('')
+
+watch(
+  () => props.selectedId,
+  () => {
+    showAddLink.value = false
+    newLinkTarget.value = undefined
+    newLinkLabel.value = ''
+  },
+)
+
+function patchNode(patch: Partial<AtomicArgumentNode>) {
+  if (!node.value) return
+  emit('update-node', { ...node.value, ...patch })
+}
+
+function addEvidence(status: 'verified' | 'pending' = 'verified') {
+  if (!node.value || node.value.locked) return
+  const next: ArgumentEvidence = {
+    id: genArgumentId('ev'),
+    content: '',
+    source: '',
+    status,
+  }
+  patchNode({ evidences: [...node.value.evidences, next] })
+}
+
+function updateEvidence(evId: string, patch: Partial<ArgumentEvidence>) {
+  if (!node.value || node.value.locked) return
+  patchNode({
+    evidences: node.value.evidences.map((e) => (e.id === evId ? { ...e, ...patch } : e)),
+  })
+}
+
+function removeEvidence(evId: string) {
+  if (!node.value || node.value.locked) return
+  patchNode({
+    evidences: node.value.evidences.filter((e) => e.id !== evId),
+  })
+}
+
+function submitAddLink() {
+  if (!node.value || !newLinkTarget.value) return
+  if (wouldCreateCycle(props.dag.links, node.value.id, newLinkTarget.value)) {
+    toast.push('warning', '无法添加连线', '该连线会形成闭环，请保持无环图结构')
+    return
+  }
+  const exists = props.dag.links.some(
+    (l) =>
+      l.source === node.value!.id &&
+      l.target === newLinkTarget.value &&
+      l.relation === newLinkRelation.value,
+  )
+  if (exists) {
+    toast.push('info', '已存在相同的关系连线')
+    return
+  }
+  emit('add-link', {
+    source: node.value.id,
+    target: newLinkTarget.value,
+    relation: newLinkRelation.value,
+    ...(newLinkLabel.value.trim() ? { label: newLinkLabel.value.trim() } : {}),
+  })
+  showAddLink.value = false
+  newLinkTarget.value = undefined
+  newLinkLabel.value = ''
+}
+</script>
+
+<template>
+  <div
+    class="flex h-full min-h-[240px] flex-col overflow-hidden rounded-lg bg-ui-950/70"
+    @mousedown.stop
+    @wheel.stop
+  >
+    <!-- 未选中状态 -->
+    <div
+      v-if="!node"
+      class="flex flex-1 flex-col items-center justify-center gap-1.5 px-4 text-center text-[11px] text-ui-500"
+    >
+      <div>点击左侧 DAG 节点查看原子论点</div>
+      <div class="text-[10px] text-ui-600">包含核心主张、阐述、数据支撑与语义连线</div>
+    </div>
+
+    <!-- 已选中：原子节点详情与编辑 -->
+    <template v-else>
+      <!-- 顶部操作栏 -->
+      <div class="flex shrink-0 items-center justify-between gap-1.5 bg-ui-900/60 px-2.5 py-1.5">
+        <a-select
+          :value="node.role"
+          size="small"
+          class="w-[96px]"
+          :disabled="node.locked"
+          :options="roleOptions"
+          @update:value="(v: ArgumentNodeRole) => patchNode({ role: v })"
+        />
+
+        <div class="flex items-center gap-1">
+          <a-tooltip title="添加子论点">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center gap-0.5 text-[10.5px]"
+              @click.stop="emit('add-child', node.id)"
+            >
+              <GitBranchPlus :size="12" />
+              <span>子节点</span>
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip :title="node.locked ? '解锁节点' : '锁定节点（防止 AI 修改）'">
+            <a-button
+              type="text"
+              size="small"
+              class="flex items-center justify-center"
+              :class="node.locked ? 'text-warn' : 'text-ui-400'"
+              @click.stop="patchNode({ locked: !node.locked })"
+            >
+              <Lock v-if="node.locked" :size="12" />
+              <Unlock v-else :size="12" />
+            </a-button>
+          </a-tooltip>
+
+          <a-tooltip title="删除论点">
+            <a-button
+              type="text"
+              danger
+              size="small"
+              class="flex items-center justify-center"
+              :disabled="node.locked"
+              @click.stop="emit('delete-node', node.id)"
+            >
+              <Trash2 :size="12" />
+            </a-button>
+          </a-tooltip>
+        </div>
+      </div>
+
+      <!-- 主体滚动内容区 -->
+      <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
+        <!-- 原子论点主张 -->
+        <div class="flex flex-col gap-1">
+          <span class="text-[10px] font-medium text-ui-400">原子论点</span>
+          <a-input
+            :value="node.title"
+            size="small"
+            :disabled="node.locked"
+            placeholder="一句话明确主张（不可再分）"
+            @update:value="(v: string) => patchNode({ title: v })"
+          />
+        </div>
+
+        <!-- 论点阐述 -->
+        <div class="flex flex-col gap-1">
+          <span class="text-[10px] font-medium text-ui-400">论点阐述</span>
+          <a-textarea
+            :value="node.elaboration"
+            :auto-size="{ minRows: 3, maxRows: 7 }"
+            size="small"
+            :disabled="node.locked"
+            placeholder="展开核心机制与逻辑推演…"
+            @update:value="(v: string) => patchNode({ elaboration: v })"
+          />
+        </div>
+
+        <!-- 数据与事实支撑 -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-medium text-ui-400">
+              数据支撑 ({{ node.evidences.length }})
+            </span>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                class="inline-flex items-center justify-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-400 transition hover:bg-emerald-500/25 disabled:opacity-40"
+                :disabled="node.locked"
+                @click.stop="addEvidence('verified')"
+              >
+                <Plus :size="10" />
+                <span>数据</span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex items-center justify-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-400 transition hover:bg-amber-500/25 disabled:opacity-40"
+                :disabled="node.locked"
+                @click.stop="addEvidence('pending')"
+              >
+                <Clock :size="10" />
+                <span>待补充</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="node.evidences.length === 0"
+            class="rounded-md bg-ui-900/50 px-2.5 py-2 text-[10.5px] text-ui-500"
+          >
+            暂无数据支撑，建议补充一手数据或标记「待补充」
+          </div>
+
+          <div v-else class="flex flex-col gap-1.5">
+            <div
+              v-for="ev in node.evidences"
+              :key="ev.id"
+              class="flex flex-col gap-1 rounded-md bg-ui-900/65 p-2"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] transition"
+                  :class="
+                    ev.status === 'pending'
+                      ? 'bg-amber-500/20 text-amber-400'
+                      : 'bg-emerald-500/20 text-emerald-400'
+                  "
+                  :disabled="node.locked"
+                  @click.stop="
+                    updateEvidence(ev.id, {
+                      status: ev.status === 'pending' ? 'verified' : 'pending',
+                    })
+                  "
+                >
+                  <Clock v-if="ev.status === 'pending'" :size="10" />
+                  <CheckCircle2 v-else :size="10" />
+                  <span>{{ ev.status === 'pending' ? '待补充数据' : '已核实' }}</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded text-ui-500 transition hover:bg-danger/15 hover:text-danger disabled:opacity-35"
+                  :disabled="node.locked"
+                  @click.stop="removeEvidence(ev.id)"
+                >
+                  <Trash2 :size="11" />
+                </button>
+              </div>
+
+              <a-textarea
+                :value="ev.content"
+                :auto-size="{ minRows: 1, maxRows: 4 }"
+                size="small"
+                :disabled="node.locked"
+                :placeholder="ev.status === 'pending' ? '需要补充哪类数据或案例…' : '具体数据、指标或事实摘录…'"
+                @update:value="(v: string) => updateEvidence(ev.id, { content: v })"
+              />
+              <a-input
+                :value="ev.source ?? ''"
+                size="small"
+                :disabled="node.locked"
+                placeholder="信源出处（如财报/论文/实测链接）"
+                @update:value="(v: string) => updateEvidence(ev.id, { source: v })"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- 关系连线（跨分支与父子） -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[10px] font-medium text-ui-400">
+              关系连线 ({{ incomingLinks.length + outgoingLinks.length }})
+            </span>
+            <button
+              type="button"
+              class="inline-flex items-center justify-center gap-0.5 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-40"
+              :disabled="candidateTargets.length === 0"
+              @click.stop="showAddLink = !showAddLink"
+            >
+              <Link2 :size="10" />
+              <span>新增连线</span>
+            </button>
+          </div>
+
+          <!-- 新增连线表单 -->
+          <div v-if="showAddLink" class="flex flex-col gap-1.5 rounded-md bg-ui-900/80 p-2">
+            <div class="flex items-center gap-1.5">
+              <a-select
+                v-model:value="newLinkRelation"
+                size="small"
+                class="w-[92px] shrink-0"
+                :options="relationOptions"
+              />
+              <a-select
+                v-model:value="newLinkTarget"
+                size="small"
+                class="min-w-0 flex-1"
+                placeholder="选择目标论点"
+                show-search
+                :filter-option="
+                  (input: string, opt: any) =>
+                    String(opt?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                "
+                :options="candidateTargets.map((n) => ({ value: n.id, label: n.title }))"
+              />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <a-input
+                v-model:value="newLinkLabel"
+                size="small"
+                placeholder="可选：自定义连线语义说明"
+                @press-enter="submitAddLink"
+              />
+              <a-button size="small" type="primary" :disabled="!newLinkTarget" @click="submitAddLink">
+                确定
+              </a-button>
+            </div>
+          </div>
+
+          <!-- 入边与出边列表 -->
+          <div
+            v-if="incomingLinks.length > 0 || outgoingLinks.length > 0"
+            class="flex flex-col gap-1"
+          >
+            <div
+              v-for="l in outgoingLinks"
+              :key="l.id"
+              class="flex items-center gap-1.5 rounded-md bg-ui-900/55 px-2 py-1 text-[10.5px]"
+            >
+              <span
+                class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                :style="{
+                  color: ARGUMENT_RELATION_META[l.relation]?.color,
+                  backgroundColor: 'rgba(255,255,255,0.05)',
+                }"
+              >
+                {{ l.label || ARGUMENT_RELATION_META[l.relation]?.label }}
+              </span>
+              <ArrowRight :size="10" class="shrink-0 text-ui-500" />
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate text-left text-ui-200 transition hover:text-accent-hi"
+                @click.stop="emit('select', l.target)"
+              >
+                {{ nodeMap.get(l.target)?.title ?? l.target }}
+              </button>
+              <button
+                type="button"
+                class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 hover:text-danger"
+                @click.stop="emit('delete-link', l.id)"
+              >
+                <Trash2 :size="10" />
+              </button>
+            </div>
+
+            <div
+              v-for="l in incomingLinks"
+              :key="l.id"
+              class="flex items-center gap-1.5 rounded-md bg-ui-900/40 px-2 py-1 text-[10.5px]"
+            >
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate text-left text-ui-300 transition hover:text-accent-hi"
+                @click.stop="emit('select', l.source)"
+              >
+                {{ nodeMap.get(l.source)?.title ?? l.source }}
+              </button>
+              <ArrowRight :size="10" class="shrink-0 text-ui-500" />
+              <span
+                class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                :style="{
+                  color: ARGUMENT_RELATION_META[l.relation]?.color,
+                  backgroundColor: 'rgba(255,255,255,0.05)',
+                }"
+              >
+                {{ l.label || ARGUMENT_RELATION_META[l.relation]?.label }}
+              </span>
+              <button
+                type="button"
+                class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 hover:text-danger"
+                @click.stop="emit('delete-link', l.id)"
+              >
+                <Trash2 :size="10" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 叙事编排提示 -->
+        <div class="flex flex-col gap-1">
+          <span class="text-[10px] font-medium text-ui-400">叙事角色 / 过渡提示</span>
+          <div class="grid grid-cols-2 gap-1.5">
+            <a-input
+              :value="node.narrativeRole ?? ''"
+              size="small"
+              :disabled="node.locked"
+              placeholder="如：开头钩子 / 冲突引入"
+              @update:value="(v: string) => patchNode({ narrativeRole: v })"
+            />
+            <a-input
+              :value="node.transitionHint ?? ''"
+              size="small"
+              :disabled="node.locked"
+              placeholder="衔接上下文的过渡思路"
+              @update:value="(v: string) => patchNode({ transitionHint: v })"
+            />
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

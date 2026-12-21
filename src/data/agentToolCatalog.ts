@@ -249,12 +249,27 @@ export function buildManagedToolTreeForAgent(
     agent.data.kind === 'chat-agent' ||
     agent.data.kind === 'goal-agent' ||
     agent.data.kind === 'prompt-tuner' ||
+    agent.data.kind === 'argument-dag' ||
     agent.data.kind === 'storyboard' ||
     agent.data.kind === 'canvas-storyboard'
   ) {
     builtinTools.unshift({ name: 'ask_user_options', label: '向用户发选项卡片' })
   }
   pushCat('builtin', '内置协作', builtinTools)
+
+  // 1d. 论点树（DAG）专属工具
+  if (agent.data.kind === 'argument-dag') {
+    pushCat('argument-dag', '论点树与成文', [
+      { name: 'get_argument_dag', label: '读取论点图谱' },
+      { name: 'upsert_argument_node', label: '新增/更新原子论点' },
+      { name: 'delete_argument_node', label: '删除原子论点' },
+      { name: 'upsert_argument_link', label: '新增/更新语义连线' },
+      { name: 'delete_argument_link', label: '删除语义连线' },
+      { name: 'replace_argument_dag', label: '批量写入完整图谱' },
+      { name: 'set_narrative_order', label: '编排叙事顺序' },
+      { name: 'set_argument_article', label: '写入最终成文' },
+    ])
+  }
 
   // 1c. 提示词调优专属工具
   if (agent.data.kind === 'prompt-tuner') {

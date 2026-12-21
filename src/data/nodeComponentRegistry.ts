@@ -61,6 +61,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'chat-agent': lazyNode(() => import('@/nodes/ai/SmartAgentNode.vue')),
   'goal-agent': lazyNode(() => import('@/nodes/ai/GoalAgentNode.vue')),
   'prompt-tuner': lazyNode(() => import('@/nodes/ai/PromptTunerNode.vue')),
+  'argument-dag': lazyNode(() => import('@/nodes/ai/ArgumentDagNode.vue')),
   'agent-memory': lazyNode(() => import('@/nodes/ai/MemoryNode.vue')),
   'python-scripts': lazyNode(() => import('@/nodes/integration/PythonScriptsNode.vue')),
   'git-repo': lazyNode(() => import('@/nodes/integration/GitRepoNode.vue')),

@@ -71,6 +71,7 @@ export type BuiltinNodeKind =
   | 'chat-agent'
   | 'goal-agent'
   | 'prompt-tuner'
+  | 'argument-dag'
   | 'agent-memory'
   | 'system-prompt'
   | 'tool-manager'
