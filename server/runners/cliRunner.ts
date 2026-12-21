@@ -1689,20 +1689,116 @@ export async function runCliPrompt(options: {
 
       // 1) Session / Conversation / Thread ID capture
       const sessionObj = ev.session && typeof ev.session === 'object' ? (ev.session as Record<string, unknown>) : null
+      const stepUpdateObj =
+        ev.step_update && typeof ev.step_update === 'object'
+          ? (ev.step_update as Record<string, unknown>)
+          : null
+      const resultObj =
+        ev.result && typeof ev.result === 'object' ? (ev.result as Record<string, unknown>) : null
       const sidCandidate =
         ev.thread_id ??
         ev.conversation_id ??
         ev.conversationId ??
         ev.session_id ??
         ev.sessionId ??
-        sessionObj?.id
+        sessionObj?.id ??
+        stepUpdateObj?.conversation_id ??
+        resultObj?.conversation_id
       if (typeof sidCandidate === 'string' && sidCandidate.trim()) {
         notifySessionId(sidCandidate)
       }
 
+      const evEvent = String(ev.event ?? '').toLowerCase()
       const evType = String(ev.type ?? '').toLowerCase()
       const item = (ev.item && typeof ev.item === 'object' ? ev.item : null) as Record<string, unknown> | null
       const itemType = String(item?.type ?? '').toLowerCase()
+
+      // 1b) Antigravity CLI (`agy --output-format stream-json`) NDJSON events
+      if (cli.tool === 'agy' && evEvent) {
+        if (evEvent === 'init') {
+          return
+        }
+        if (evEvent === 'step_update' && stepUpdateObj) {
+          const stepType = String(stepUpdateObj.step_type ?? '').toLowerCase()
+          const state = String(stepUpdateObj.state ?? '').toLowerCase()
+          const stepIdx = stepUpdateObj.step_index
+          const isDone = state === 'done' || state === 'completed' || state === 'failed' || state === 'error'
+          const isError = state === 'failed' || state === 'error' || Boolean(stepUpdateObj.error)
+
+          if (stepType === 'user_input') {
+            return
+          }
+
+          if (stepType === 'agent_response') {
+            const thinkingDelta =
+              typeof stepUpdateObj.thinking_delta === 'string' ? stepUpdateObj.thinking_delta : ''
+            const thinkingText =
+              typeof stepUpdateObj.thinking === 'string' ? stepUpdateObj.thinking.trim() : ''
+            if (thinkingDelta) {
+              pushCliThinking(thinkingDelta, traceReasoningLines, traceTimeline)
+              emitTrace()
+            } else if (thinkingText) {
+              pushCliThinking(thinkingText, traceReasoningLines, traceTimeline)
+              emitTrace()
+            }
+            const textDelta =
+              typeof stepUpdateObj.text_delta === 'string' ? stepUpdateObj.text_delta : ''
+            if (textDelta) {
+              const msgId = `agy-step-${stepIdx ?? '0'}`
+              const prev = assistantMsgById.get(msgId) ?? ''
+              assistantMsgById.set(msgId, prev + textDelta)
+              rebuildAssistantFromMap()
+            }
+            if (isDone) {
+              finalizeRunningTimelineThinking(traceTimeline)
+              emitTrace()
+            }
+            return
+          }
+
+          if (stepType === 'tool') {
+            const toolInfo =
+              stepUpdateObj.tool_info && typeof stepUpdateObj.tool_info === 'object'
+                ? (stepUpdateObj.tool_info as Record<string, unknown>)
+                : null
+            const tcId = `agy-step-${stepIdx ?? traceToolCalls.length + 1}`
+            const toolName = String(stepUpdateObj.tool_name ?? toolInfo?.name ?? 'cli_tool')
+            const rawArgs = toolInfo?.parameters ?? toolInfo?.args ?? toolInfo?.input
+            const argsText =
+              rawArgs === undefined || rawArgs === null
+                ? ''
+                : typeof rawArgs === 'string'
+                  ? rawArgs
+                  : JSON.stringify(rawArgs)
+            const rawOut =
+              toolInfo?.result ?? toolInfo?.output ?? stepUpdateObj.result ?? stepUpdateObj.output
+            const outText =
+              rawOut === undefined || rawOut === null
+                ? ''
+                : typeof rawOut === 'string'
+                  ? rawOut
+                  : JSON.stringify(rawOut)
+            const toolErr = isError || Boolean(toolInfo?.error)
+            upsertStructuredTool(tcId, toolName, argsText, outText, isDone, toolErr)
+            return
+          }
+
+          return
+        }
+
+        if (evEvent === 'result' && resultObj) {
+          const resText = typeof resultObj.response === 'string' ? resultObj.response : ''
+          if (resText.trim() && !streamedAssistantText.trim()) {
+            streamedAssistantText = resText
+            emitStreamText(streamedAssistantText, true)
+          }
+          finalizeRunningTimelineThinking(traceTimeline)
+          emitTrace()
+          return
+        }
+
+        return
+      }
 
       // 2) Codex exec --json events
       if (item && (evType.startsWith('item.') || itemType)) {
