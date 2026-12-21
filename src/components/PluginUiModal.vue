@@ -20,7 +20,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'save-outputs', outputs: Record<string, string>, previewUrl?: string): void
+  (
+    e: 'save-outputs',
+    outputs: Record<string, string>,
+    previewUrl?: string,
+    widgets?: Record<string, WidgetValue>,
+  ): void
 }>()
 
 const settings = useSettingsStore()
@@ -46,6 +51,7 @@ function postInitToIframe() {
       pluginId: props.pluginId,
       nodeId: props.nodeId,
       nodeKey: props.nodeKey,
+      theme: settings.uiTheme === 'light' ? 'light' : 'dark',
       inputs: { ...props.inputs },
       widgets: { ...props.widgets },
       outputs: { ...props.outputs },
@@ -93,7 +99,18 @@ async function handleWindowMessage(event: MessageEvent) {
       nextOutputs.schema =
         typeof data.schema === 'string' ? data.schema : JSON.stringify(data.schema, null, 2)
     }
-    emit('save-outputs', nextOutputs)
+    let nextWidgets: Record<string, WidgetValue> | undefined
+    if (data.widgets && typeof data.widgets === 'object') {
+      nextWidgets = {}
+      for (const [k, v] of Object.entries(data.widgets as Record<string, unknown>)) {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          nextWidgets[k] = v
+        } else if (v !== undefined && v !== null) {
+          nextWidgets[k] = JSON.stringify(v)
+        }
+      }
+    }
+    emit('save-outputs', nextOutputs, undefined, nextWidgets)
     if (!data.silent) {
       toast.push('success', '已保存到画布节点', props.title)
     }

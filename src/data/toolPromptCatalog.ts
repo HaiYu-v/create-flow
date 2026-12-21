@@ -565,18 +565,6 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '调用 douyin-open-cli 查询抖音开放平台作品列表、文案、收藏作品等数据。',
     },
   ],
-  'material-list': [
-    {
-      name: 'browse_materials',
-      label: '浏览素材库',
-      description: '按关键词、类型或目录浏览素材库中的可用素材，返回素材列表与基础信息。',
-    },
-    {
-      name: 'select_materials',
-      label: '挑选并输出素材',
-      description: '选定一个或多个素材并输出到「素材列表」节点中供下游使用。',
-    },
-  ],
   'video-read': [
     {
       name: 'read_video_overview',

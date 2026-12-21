@@ -102,13 +102,6 @@ export class ReactAgentRunner {
     visualConfig: string
     content: string
   }> = []
-  protected readonly materialListTools: Array<{
-    nodeId: string
-    name: string
-    locked: boolean
-    selectedAssets: string
-    usageNote?: string
-  }> = []
   protected readonly taskListTools: Array<{
     nodeId: string
     name: string
@@ -555,14 +548,6 @@ export class ReactAgentRunner {
           chunkOverlap: typeof t.chunkOverlap === 'number' && t.chunkOverlap >= 0 ? Math.round(t.chunkOverlap) : 80,
           embedConfig: t.embedConfig,
         })
-      } else if (t.toolKind === 'material-list') {
-        this.materialListTools.push({
-          nodeId: t.nodeId,
-          name: t.name,
-          locked: t.locked === true,
-          selectedAssets: String(t.selectedAssets ?? '[]'),
-          usageNote: t.usageNote?.trim() || undefined,
-        })
       } else if (t.toolKind === 'task-list') {
         const isLocked = t.locked === true || t.readOnly === true
         const excludeInputFields = Array.isArray(t.taskExcludeInputFields)
@@ -846,7 +831,6 @@ export class ReactAgentRunner {
       cliClientTools: this.cliClientTools,
       webSearchTools: this.webSearchTools,
       jsonPreviewTools: this.jsonPreviewTools,
-      materialListTools: this.materialListTools,
       taskListTools: this.taskListTools,
       textTreeTools: this.textTreeTools,
       textInputTools: this.textInputTools,
@@ -1500,22 +1484,6 @@ export class ReactAgentRunner {
     for (const j of this.jsonPreviewTools) {
       lines.push(this.describeJsonPreviewTool(j))
     }
-    for (const ml of this.materialListTools) {
-      let curCount = 0
-      try {
-        const parsed = JSON.parse(ml.selectedAssets) as unknown
-        if (Array.isArray(parsed)) curCount = parsed.length
-      } catch {
-        curCount = 0
-      }
-      const details = [
-        `### 素材列表 · ${ml.name}`,
-        `- 当前已选 **${curCount}** 个素材（${ml.locked ? '已锁定 · 仅可浏览' : '可浏览并自动选中展示'}）。`,
-        ml.usageNote ? `- **使用备注**：${ml.usageNote}` : '',
-        `- **调用**：\`browse_materials({ listName: "${ml.name}", keyword?, kind?, tag?, orientation?, limit? })\`${ml.locked ? '' : ` / \`select_materials({ listName: "${ml.name}", assetIds, mode? })\``}`,
-      ].filter(Boolean)
-      lines.push(details.join('\n'))
-    }
     for (const tl of this.taskListTools) {
       const curItems = listTasks({ tableName: tl.tableName })
       const pendingCount = curItems.filter((i) => i.state === 'pending').length
@@ -2086,7 +2054,6 @@ export class ReactAgentRunner {
       { label: '语音转字幕', tools: ['transcribe_subtitles'] },
       { label: 'Jev 质检', tools: ['jev_judge'] },
       { label: '抖音开放 CLI', tools: ['douyin_cli'] },
-      { label: '素材列表', tools: ['browse_materials', 'select_materials'] },
       {
         label: 'JSON 预览',
         tools: [

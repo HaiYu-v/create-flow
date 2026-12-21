@@ -184,6 +184,7 @@ export function validateManifest(raw: unknown): PluginManifest {
             route: typeof uiRaw.route === 'string' ? uiRaw.route : undefined,
             height: typeof uiRaw.height === 'number' ? uiRaw.height : undefined,
             width: typeof uiRaw.width === 'number' ? uiRaw.width : undefined,
+            nativeViewport: uiRaw.nativeViewport === true ? true : undefined,
           }
         : undefined,
     })

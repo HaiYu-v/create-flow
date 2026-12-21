@@ -42,9 +42,6 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return 'TEXT'
   }
-  if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
-    return 'MEDIA'
-  }
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
     return 'MEDIA'
   }
@@ -63,9 +60,6 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
 export function outputPortId(node: FlowNode, handleId: string | null | undefined): string {
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return handleId!
-  }
-  if (node.data.kind === 'material-list' && handleId?.startsWith('mat-out-')) {
-    return handleId
   }
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
     return handleId

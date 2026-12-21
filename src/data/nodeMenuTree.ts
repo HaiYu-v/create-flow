@@ -4,7 +4,6 @@ import {
   Brain,
   Clapperboard,
   Eye,
-  FolderKanban,
   Puzzle,
   Search,
   Send,
@@ -76,7 +75,6 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
   ]
   const apiKinds: NodeKind[] = ['api-request', 'api-filter', 'wechat-ilink']
   const previewKinds: NodeKind[] = ['preview', 'json-preview']
-  const materialKinds: NodeKind[] = ['material-list', 'material-extract', 'material-save']
   const specialKinds = new Set<NodeKind>([
     'storyboard',
     'canvas-storyboard',
@@ -97,7 +95,6 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     ...agentKinds,
     ...apiKinds,
     ...previewKinds,
-    ...materialKinds,
     ...specialKinds,
     ...publishKinds,
     ...searchKinds,
@@ -190,12 +187,6 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
       icon: def.icon,
       kind: def.kind,
     })),
-    {
-      id: 'material-management',
-      label: '素材管理',
-      icon: FolderKanban,
-      children: toLeafItems(materialKinds),
-    },
     ...pluginTreeItem,
     {
       id: 'special-components',

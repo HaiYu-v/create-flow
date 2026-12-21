@@ -202,9 +202,6 @@ export function useReactNode(
     if (kind === 'jev-judge') return 'bg-emerald-500/15 text-emerald-300'
     if (kind === 'text-to-image' || kind === 'sfx-skill') return 'bg-fuchsia-500/15 text-fuchsia-300'
     if (kind === 'text-to-audio') return 'bg-amber-500/15 text-amber-300'
-    if (kind === 'material-list' || kind === 'material-extract' || kind === 'material-save') {
-      return 'bg-orange-500/15 text-orange-300'
-    }
     if (kind === 'text-input') return 'bg-sky-500/15 text-sky-300'
     if (kind === 'image-input') return 'bg-fuchsia-500/15 text-fuchsia-300'
     if (kind === 'prompt-template') return 'bg-amber-500/15 text-amber-300'

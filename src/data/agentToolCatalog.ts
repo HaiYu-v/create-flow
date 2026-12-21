@@ -93,13 +93,6 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     label: '抖音开放 CLI',
     tools: [{ name: 'douyin_cli', label: '调用抖音开放接口' }],
   },
-  'material-list': {
-    label: '素材列表',
-    tools: [
-      { name: 'browse_materials', label: '浏览素材库' },
-      { name: 'select_materials', label: '挑选并输出素材' },
-    ],
-  },
   'video-read': {
     label: '视频理解',
     tools: [

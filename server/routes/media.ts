@@ -2,7 +2,6 @@ import { createReadStream, existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadMaterialWorkbenchSnapshot } from '../storage/materialWorkbench'
 import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
   cacheMediaBuffer,
@@ -84,13 +83,6 @@ function resolveLocalFilePath(raw: string): string | null {
 
 export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, url, pathname, db } = ctx
-
-  // --- Material Workbench (Local Asset Library) ---
-  if (req.method === 'GET' && pathname === '/api/materials/workbench') {
-    const snap = loadMaterialWorkbenchSnapshot()
-    sendJson(res, snap.ok ? 200 : 404, snap)
-    return true
-  }
 
   // --- Run Temp Artifacts ---
   if (req.method === 'POST' && pathname === '/api/artifacts/cleanup') {

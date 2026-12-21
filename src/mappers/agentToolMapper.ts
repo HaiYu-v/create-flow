@@ -6,7 +6,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'material-list' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -61,7 +61,6 @@ export interface AgentToolEntry {
     defaultCount?: number
   }
   visualConfig?: string
-  selectedAssets?: string
   taskTableName?: string
   treeJson?: string
   upstreamVariables?: string[]
@@ -558,20 +557,6 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           canManageJson: !toolReadOnly && toolCanManageJsonMap[src.id] === true,
           visualConfig: rawVisualConfig,
           content: curJsonContent,
-          forwardedInputs: {},
-        })
-        continue
-      }
-
-      if (src.data.kind === 'material-list') {
-        entries.push({
-          toolKind: 'material-list',
-          nodeId: src.id,
-          name,
-          nodeKind: src.data.kind,
-          ...(usageNote ? { usageNote } : {}),
-          locked: src.data.locked === true,
-          selectedAssets: String(src.data.widgets?.selectedAssets ?? '[]'),
           forwardedInputs: {},
         })
         continue

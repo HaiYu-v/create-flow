@@ -164,21 +164,6 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       }
     }
   }
-  if (node.data.kind === 'material-list') {
-    try {
-      const raw = String(node.data.widgets?.selectedAssets ?? '[]')
-      const parsed = JSON.parse(raw) as Array<{ id?: number; link?: string }>
-      if (Array.isArray(parsed)) {
-        for (const a of parsed) {
-          if (a?.id !== undefined && a.link && !out[`mat-out-${a.id}`]) {
-            out[`mat-out-${a.id}`] = String(a.link).trim()
-          }
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
   if (node.data.kind === 'text-input' || node.data.kind === 'image-input') {
     const items = parseMultiInputItems(node.data.widgets?.items)
     if (items.length >= 2) {

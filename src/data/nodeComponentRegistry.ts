@@ -10,7 +10,6 @@ function lazyNode(loader: AsyncComponentLoader<Component>) {
 
 const BaseNode = lazyNode(() => import('@/nodes/core/BaseNode.vue'))
 const PluginNode = lazyNode(() => import('@/nodes/core/PluginNode.vue'))
-const MaterialAiNode = lazyNode(() => import('@/nodes/media/MaterialAiNode.vue'))
 const PublishNode = lazyNode(() => import('@/nodes/publish/PublishNode.vue'))
 const SearchWorkNode = lazyNode(() => import('@/nodes/publish/SearchWorkNode.vue'))
 const WorkPreviewNode = lazyNode(() => import('@/nodes/publish/WorkPreviewNode.vue'))
@@ -41,9 +40,6 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'subtitle-asr': lazyNode(() => import('@/nodes/media/SubtitleAsrNode.vue')),
   'system-prompt': lazyNode(() => import('@/nodes/ai/SystemPromptNode.vue')),
   'tool-manager': lazyNode(() => import('@/nodes/ai/ToolManagerNode.vue')),
-  'material-list': lazyNode(() => import('@/nodes/media/MaterialListNode.vue')),
-  'material-extract': MaterialAiNode,
-  'material-save': MaterialAiNode,
   'task-list': lazyNode(() => import('@/nodes/ai/TaskListNode.vue')),
   'text-tree': lazyNode(() => import('@/nodes/ai/TextTreeNode.vue')),
   'wechat-ilink': lazyNode(() => import('@/nodes/integration/WechatIlinkNode.vue')),

@@ -10,6 +10,8 @@ export interface PluginNodeUiView {
   route?: string
   height?: number
   width?: number
+  /** 为 true 时按 1:1 原生视口渲染 iframe（不做 1440px 虚拟缩放），适合常规表单/列表类插件组件 */
+  nativeViewport?: boolean
 }
 
 export interface PluginNodeManifest {

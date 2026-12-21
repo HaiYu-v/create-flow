@@ -128,7 +128,17 @@ function onWidgetUpdate(key: string, val: WidgetValue) {
   graph.updateWidget(props.id, key, val)
 }
 
-function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string) {
+function handleSaveOutputs(
+  outputs: Record<string, string>,
+  previewUrl?: string,
+  widgets?: Record<string, WidgetValue>,
+) {
+  if (widgets) {
+    for (const [k, v] of Object.entries(widgets)) {
+      if (k === '__pluginOutputs') continue
+      graph.updateWidget(props.id, k, v)
+    }
+  }
   graph.updateWidget(props.id, '__pluginOutputs', JSON.stringify(outputs))
   const node = graph.nodes.find((n) => n.id === props.id)
   if (node) {
@@ -136,6 +146,8 @@ function handleSaveOutputs(outputs: Record<string, string>, previewUrl?: string)
     if (previewUrl) node.data.preview = previewUrl
     if (outputs.schema && !node.data.previewText) {
       node.data.previewText = outputs.schema.slice(0, 240)
+    } else if (outputs.TEXT && !node.data.previewText) {
+      node.data.previewText = outputs.TEXT.slice(0, 240)
     }
   }
 }
@@ -149,6 +161,7 @@ function postInitToInlineIframe() {
       pluginId: def.value.pluginId || '',
       nodeId: props.id,
       nodeKey: def.value.pluginNodeKey || '',
+      theme: settings.uiTheme === 'light' ? 'light' : 'dark',
       inputs: { ...upstreamInputs.value },
       widgets: { ...props.data.widgets },
       outputs: { ...currentOutputs.value },
@@ -167,13 +180,24 @@ function reloadInlineIframe() {
   inlineReloadSeq.value += 1
 }
 
-// 上游输入变化时自动同步到内联工作台
+// 上游输入或主题变化时自动同步到内联工作台
 watch(
   () => JSON.stringify(upstreamInputs.value),
   () => {
     if (def.value?.pluginUiView?.mode === 'inline' && !inlineLoading.value) {
       postInitToInlineIframe()
     }
+  },
+)
+
+watch(
+  () => settings.uiTheme,
+  (theme) => {
+    if (def.value?.pluginUiView?.mode !== 'inline' || inlineLoading.value) return
+    inlineIframeRef.value?.contentWindow?.postMessage(
+      { type: 'cf:theme', theme: theme === 'light' ? 'light' : 'dark' },
+      '*',
+    )
   },
 )
 
@@ -202,7 +226,18 @@ async function handleInlineMessage(event: MessageEvent) {
       nextOutputs.schema =
         typeof msg.schema === 'string' ? msg.schema : JSON.stringify(msg.schema, null, 2)
     }
-    handleSaveOutputs(nextOutputs)
+    let nextWidgets: Record<string, WidgetValue> | undefined
+    if (msg.widgets && typeof msg.widgets === 'object') {
+      nextWidgets = {}
+      for (const [k, v] of Object.entries(msg.widgets as Record<string, unknown>)) {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          nextWidgets[k] = v
+        } else if (v !== undefined && v !== null) {
+          nextWidgets[k] = JSON.stringify(v)
+        }
+      }
+    }
+    handleSaveOutputs(nextOutputs, undefined, nextWidgets)
     if (!msg.silent) {
       toast.push('success', '已保存到画布节点', props.data.title)
     }
@@ -236,9 +271,12 @@ async function handleInlineMessage(event: MessageEvent) {
 const inlineBoxSize = ref({ w: 0, h: 0 })
 let inlineResizeObserver: ResizeObserver | null = null
 
-/** 画布小窗口内按至少 1440px 虚拟高清视口渲染插件工作台，避免画布放大节点时 3D/网页卡发虚 */
+/** 画布小窗口内默认按至少 1440px 虚拟高清视口渲染插件工作台（如 3D 画布）；常规表单/列表组件声明 nativeViewport 时按 1:1 渲染 */
 const VIRTUAL_INLINE_MIN_W = 1440
 const inlineIframeStyle = computed(() => {
+  if (def.value?.pluginUiView?.nativeViewport) {
+    return { width: '100%', height: '100%' }
+  }
   const { w, h } = inlineBoxSize.value
   if (isNativeFullscreen.value || w <= 0 || h <= 0 || w >= VIRTUAL_INLINE_MIN_W) {
     return { width: '100%', height: '100%' }
