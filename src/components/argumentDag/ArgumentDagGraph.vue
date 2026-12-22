@@ -131,18 +131,19 @@ function wrapTextLines(
 }
 
 /**
- * 严格按层排布（一层一行，无重叠）：
- * 1. 先沿 parent 连线与有向语义连线做最长路径分层，保证下游节点严格位于上游节点下方
- * 2. 事实/论据节点若仅通过 outgoing support 连向论点，则自动排在该论点下方，绝不跑到上层
- * 3. 同层所有节点严格在同一水平行（td）或同一垂直列（lr），按上层邻居重心排序并居中均匀展开
+ * 严格按层排布（一层一行，父节点居中对齐子树，无重叠）：
+ * 1. 先沿 parent 与有向语义连线做最长路径拓扑分层，得到严格单调的层号（绝不下层窜到上层）
+ * 2. 为每个节点选定上一层的主父节点构建排版骨架树，自底向上累加子树宽度，保证父节点居中在子节点正上方
+ * 3. 同层所有节点严格位于同一水平行（td）/ 垂直列（lr），最后对每层做保序防重叠微调
  */
 function computeTreeLayout(
   nodes: AtomicArgumentNode[],
   links: ArgumentDagLink[],
   direction: 'td' | 'lr',
-): Map<string, { x: number; y: number }> {
+): { pos: Map<string, { x: number; y: number }>; layerMap: Map<string, number> } {
   const pos = new Map<string, { x: number; y: number }>()
-  if (nodes.length === 0) return pos
+  const layerMap = new Map<string, number>()
+  if (nodes.length === 0) return { pos, layerMap }
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]))
   const validLinks = links.filter(
@@ -159,7 +160,6 @@ function computeTreeLayout(
     }
   }
 
-  // 对没有 parent 入边的节点，利用其他连线确定其应在谁下方
   for (const n of nodes) {
     if (hasParentIn.has(n.id) || n.role === 'root') continue
     const incoming = validLinks.filter((l) => l.target === n.id)
@@ -169,7 +169,6 @@ function computeTreeLayout(
       }
       continue
     }
-    // 若是事实/论据节点且只有指向论点的 support/causal/rebut 出边，则应排在被支撑论点下方
     const outgoing = validLinks.filter((l) => l.source === n.id)
     if (outgoing.length > 0 && (n.kind === 'fact' || n.role === 'evidence')) {
       for (const l of outgoing) {
@@ -178,12 +177,11 @@ function computeTreeLayout(
     }
   }
 
-  // 2. 最长路径松弛计算每个节点的层号（depth），上限为 nodes.length - 1 防环路
+  // 2. 最长路径松弛计算层号
   const depthMap = new Map<string, number>()
   for (const n of nodes) depthMap.set(n.id, 0)
 
-  const maxPasses = nodes.length
-  for (let pass = 0; pass < maxPasses; pass += 1) {
+  for (let pass = 0; pass < nodes.length; pass += 1) {
     let changed = false
     for (const e of hierarchyEdges) {
       const fromD = depthMap.get(e.from) ?? 0
@@ -196,7 +194,6 @@ function computeTreeLayout(
     if (!changed) break
   }
 
-  // 若存在核心根节点(role=root)，让无连线的孤立非根节点至少在第 1 层，不与根节点抢第 0 层
   const hasRootRole = nodes.some((n) => n.role === 'root')
   if (hasRootRole) {
     for (const n of nodes) {
@@ -206,7 +203,6 @@ function computeTreeLayout(
     }
   }
 
-  // 结论节点若没有作为其他节点的 parent，统一放在最底层
   const hasParentOut = new Set(validLinks.filter((l) => l.relation === 'parent').map((l) => l.source))
   let maxNonConclusionDepth = 0
   for (const n of nodes) {
@@ -224,78 +220,107 @@ function computeTreeLayout(
     }
   }
 
-  // 3. 按层号分组并压缩空层，保证严格「一层一行」
-  const rawLayers = new Map<number, AtomicArgumentNode[]>()
+  // 压缩空层，得到连续的层号 0, 1, 2, ...
+  const uniqueDepths = Array.from(new Set(nodes.map((n) => depthMap.get(n.id) ?? 0))).sort(
+    (a, b) => a - b,
+  )
+  const compressIdx = new Map(uniqueDepths.map((d, i) => [d, i]))
   for (const n of nodes) {
-    const d = depthMap.get(n.id) ?? 0
-    const bucket = rawLayers.get(d) ?? []
-    bucket.push(n)
-    rawLayers.set(d, bucket)
-  }
-  const sortedDepths = Array.from(rawLayers.keys()).sort((a, b) => a - b)
-
-  // 建立双向邻接表用于同层重心排序，减少连线交叉
-  const neighborsMap = new Map<string, string[]>()
-  for (const n of nodes) neighborsMap.set(n.id, [])
-  for (const l of validLinks) {
-    neighborsMap.get(l.source)!.push(l.target)
-    neighborsMap.get(l.target)!.push(l.source)
+    layerMap.set(n.id, compressIdx.get(depthMap.get(n.id) ?? 0) ?? 0)
   }
 
-  const slotGap = direction === 'td' ? 200 : 96
-  const levelGap = direction === 'td' ? 132 : 230
-  const assignedPrimary = new Map<string, number>()
+  // 3. 为每个节点选定唯一的主父节点（严格来自更上层，优先 parent 边与紧邻上一层）
+  const treeParent = new Map<string, string>()
+  const treeChildren = new Map<string, string[]>()
+  for (const n of nodes) treeChildren.set(n.id, [])
 
-  sortedDepths.forEach((rawD, layerIdx) => {
-    const row = rawLayers.get(rawD) ?? []
-    if (row.length === 0) return
+  for (const n of nodes) {
+    const myLayer = layerMap.get(n.id) ?? 0
+    if (myLayer === 0) continue
 
-    if (layerIdx === 0) {
-      const totalW = (row.length - 1) * slotGap
-      row.forEach((n, idx) => {
-        const primary = idx * slotGap - totalW / 2
-        assignedPrimary.set(n.id, primary)
-        pos.set(n.id, direction === 'td' ? { x: primary, y: 0 } : { x: 0, y: primary })
-      })
-      return
-    }
-
-    // 1. 计算每个节点期望对齐的父/上层邻居中心坐标
-    const desiredList = row.map((n, origIdx) => {
-      const placed = (neighborsMap.get(n.id) ?? [])
-        .map((nb) => assignedPrimary.get(nb))
-        .filter((v): v is number => v !== undefined)
-      const hasParent = placed.length > 0
-      const target = hasParent
-        ? placed.reduce((s, v) => s + v, 0) / placed.length
-        : origIdx * slotGap
-      return { node: n, target, hasParent, origIdx }
-    })
-
-    // 按期望位置从左到右排序
-    desiredList.sort((a, b) => a.target - b.target || a.origIdx - b.origIdx)
-
-    // 2. 对共享同一期望位置的同父兄弟，先围绕父节点对称扇形展开作为初始位置
-    const idealPos: number[] = new Array(desiredList.length)
-    let i = 0
-    while (i < desiredList.length) {
-      let j = i + 1
-      while (
-        j < desiredList.length &&
-        Math.abs(desiredList[j].target - desiredList[i].target) < 1e-3
-      ) {
-        j += 1
+    const candidates: Array<{ id: string; score: number }> = []
+    for (const l of validLinks) {
+      if (l.target === n.id) {
+        const pLayer = layerMap.get(l.source) ?? 0
+        if (pLayer < myLayer) {
+          const isParentRel = l.relation === 'parent' ? 100 : 50
+          const distPenalty = (myLayer - pLayer) * 10
+          candidates.push({ id: l.source, score: isParentRel - distPenalty })
+        }
+      } else if (l.source === n.id) {
+        const pLayer = layerMap.get(l.target) ?? 0
+        if (pLayer < myLayer) {
+          const distPenalty = (myLayer - pLayer) * 10
+          candidates.push({ id: l.target, score: 30 - distPenalty })
+        }
       }
-      const count = j - i
-      const center = desiredList[i].target
-      for (let k = 0; k < count; k += 1) {
-        idealPos[i + k] = center + (k - (count - 1) / 2) * slotGap
-      }
-      i = j
     }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score)
+      const best = candidates[0].id
+      treeParent.set(n.id, best)
+      treeChildren.get(best)!.push(n.id)
+    }
+  }
 
-    // 3. 保序簇合并（Isotonic Cluster Averaging）：
-    //    保证相邻节点间距 >= slotGap，同时让每组子节点尽量正对各自父节点，不再整体强行拉到 x=0
+  // 4. 自底向上计算子树槽宽，再自顶向下把每个父节点精准居中在子节点正上方
+  const slotGap = direction === 'td' ? 205 : 96
+  const levelGap = direction === 'td' ? 136 : 230
+
+  const spanMap = new Map<string, number>()
+  const visitedMeasure = new Set<string>()
+  function measureSpan(id: string): number {
+    if (visitedMeasure.has(id)) return 1
+    visitedMeasure.add(id)
+    const kids = (treeChildren.get(id) ?? []).filter((k) => !visitedMeasure.has(k))
+    treeChildren.set(id, kids)
+    if (kids.length === 0) {
+      spanMap.set(id, 1)
+      return 1
+    }
+    let total = 0
+    for (const k of kids) total += measureSpan(k)
+    const span = Math.max(1, total)
+    spanMap.set(id, span)
+    return span
+  }
+
+  const treeRoots = nodes.filter((n) => !treeParent.has(n.id))
+  let totalRootSpan = 0
+  for (const r of treeRoots) totalRootSpan += measureSpan(r.id)
+
+  const initialPrimary = new Map<string, number>()
+  function assignPrimary(id: string, startSlot: number) {
+    const span = spanMap.get(id) ?? 1
+    const centerSlot = startSlot + span / 2 - totalRootSpan / 2
+    initialPrimary.set(id, centerSlot * slotGap)
+    let cursor = startSlot
+    for (const k of treeChildren.get(id) ?? []) {
+      const kSpan = spanMap.get(k) ?? 1
+      assignPrimary(k, cursor)
+      cursor += kSpan
+    }
+  }
+
+  let rootCursor = 0
+  for (const r of treeRoots) {
+    const rSpan = spanMap.get(r.id) ?? 1
+    assignPrimary(r.id, rootCursor)
+    rootCursor += rSpan
+  }
+
+  // 5. 按层严格「一层一行」输出坐标，并在同层做保序防重叠兜底
+  const layerBuckets = new Map<number, AtomicArgumentNode[]>()
+  for (const n of nodes) {
+    const lIdx = layerMap.get(n.id) ?? 0
+    const arr = layerBuckets.get(lIdx) ?? []
+    arr.push(n)
+    layerBuckets.set(lIdx, arr)
+  }
+
+  for (const [layerIdx, row] of layerBuckets.entries()) {
+    row.sort((a, b) => (initialPrimary.get(a.id) ?? 0) - (initialPrimary.get(b.id) ?? 0))
+
     interface Cluster {
       start: number
       count: number
@@ -307,8 +332,9 @@ function computeTreeLayout(
       c.sumIdeal / c.count + ((c.count - 1) * slotGap) / 2
 
     const clusters: Cluster[] = []
-    for (let idx = 0; idx < desiredList.length; idx += 1) {
-      clusters.push({ start: idx, count: 1, sumIdeal: idealPos[idx] })
+    for (let idx = 0; idx < row.length; idx += 1) {
+      const ideal = initialPrimary.get(row[idx].id) ?? 0
+      clusters.push({ start: idx, count: 1, sumIdeal: ideal })
       while (clusters.length >= 2) {
         const prev = clusters[clusters.length - 2]
         const curr = clusters[clusters.length - 1]
@@ -326,19 +352,14 @@ function computeTreeLayout(
     for (const c of clusters) {
       const left = clusterLeft(c)
       for (let k = 0; k < c.count; k += 1) {
-        const item = desiredList[c.start + k]
+        const node = row[c.start + k]
         const primary = left + k * slotGap
-        assignedPrimary.set(item.node.id, primary)
-        if (direction === 'td') {
-          pos.set(item.node.id, { x: primary, y: secondary })
-        } else {
-          pos.set(item.node.id, { x: secondary, y: primary })
-        }
+        pos.set(node.id, direction === 'td' ? { x: primary, y: secondary } : { x: secondary, y: primary })
       }
     }
-  })
+  }
 
-  return pos
+  return { pos, layerMap }
 }
 
 function syncGraphData(autoFit = false) {
@@ -346,9 +367,11 @@ function syncGraphData(autoFit = false) {
 
   const mode = layoutMode.value
   const useDeterministicTree = mode === 'td' || mode === 'lr'
-  const treePos = useDeterministicTree
+  const layoutResult = useDeterministicTree
     ? computeTreeLayout(props.dag.nodes, props.dag.links, mode)
     : null
+  const treePos = layoutResult?.pos ?? null
+  const layerMap = layoutResult?.layerMap ?? null
 
   const prevNodes = new Map<string, FGNode>()
   for (const n of graphInstance.graphData().nodes) {
@@ -378,26 +401,61 @@ function syncGraphData(autoFit = false) {
   })
 
   const nodeIds = new Set(fgNodes.map((n) => n.id))
-  // 为跨分支连线分配略有错开的弧度，减少曲线与标签堆叠
-  let crossIdx = 0
-  const fgLinks: FGLink[] = props.dag.links
-    .filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target))
-    .map((l) => {
-      let curvature = 0
-      if (l.relation !== 'parent') {
-        const sign = crossIdx % 2 === 0 ? 1 : -1
-        const mag = 0.18 + (crossIdx % 3) * 0.08
-        curvature = sign * mag
-        crossIdx += 1
+  const validRawLinks = props.dag.links.filter(
+    (l) => nodeIds.has(l.source) && nodeIds.has(l.target),
+  )
+
+  // 统计同一对节点之间的平行边数量，用于仅对平行边/同层边/跨多层边加弧度
+  const pairTotals = new Map<string, number>()
+  const pairSeen = new Map<string, number>()
+  const pairKeyOf = (a: string, b: string) => (a < b ? `${a}::${b}` : `${b}::${a}`)
+  for (const l of validRawLinks) {
+    const key = pairKeyOf(l.source, l.target)
+    pairTotals.set(key, (pairTotals.get(key) ?? 0) + 1)
+  }
+
+  let jumpIdx = 0
+  const fgLinks: FGLink[] = validRawLinks.map((l) => {
+    const key = pairKeyOf(l.source, l.target)
+    const total = pairTotals.get(key) ?? 1
+    const seen = pairSeen.get(key) ?? 0
+    pairSeen.set(key, seen + 1)
+
+    let curvature = 0
+    if (total > 1) {
+      // 同一对节点有多条连线时对称微弯分开
+      const dir = l.source < l.target ? 1 : -1
+      curvature = dir * (seen - (total - 1) / 2) * 0.22
+    } else if (l.relation !== 'parent') {
+      const srcL = layerMap?.get(l.source)
+      const tgtL = layerMap?.get(l.target)
+      if (srcL !== undefined && tgtL !== undefined) {
+        const diff = Math.abs(srcL - tgtL)
+        if (diff === 0) {
+          // 同层连线向上/向下拱起，避开同层中间节点
+          const sign = jumpIdx % 2 === 0 ? 1 : -1
+          curvature = sign * 0.22
+          jumpIdx += 1
+        } else if (diff >= 2) {
+          // 跨多层连线适度弯曲，绕开中间层
+          const sign = jumpIdx % 2 === 0 ? 1 : -1
+          curvature = sign * 0.18
+          jumpIdx += 1
+        } else {
+          // 相邻两层直连：走直线，绝不乱弯去撞旁边节点
+          curvature = 0
+        }
       }
-      return {
-        id: l.id,
-        source: l.source,
-        target: l.target,
-        raw: l,
-        __curvature: curvature,
-      }
-    })
+    }
+
+    return {
+      id: l.id,
+      source: l.source,
+      target: l.target,
+      raw: l,
+      __curvature: curvature,
+    }
+  })
 
   graphInstance
     .dagMode((mode === 'radialout' ? 'radialout' : null) as unknown as 'td')
@@ -491,13 +549,41 @@ function initGraph() {
       if (!rawText) return
       const text = isRelated ? truncateText(rawText, 10) : truncateText(rawText, 5)
 
-      let mx = (src.x + tgt.x) / 2
-      let my = (src.y + tgt.y) / 2
       const cp = link.__controlPoints
-      if (Array.isArray(cp) && cp.length >= 2) {
-        mx = 0.25 * src.x + 0.5 * cp[0] + 0.25 * tgt.x
-        my = 0.25 * src.y + 0.5 * cp[1] + 0.25 * tgt.y
+      const evalPoint = (t: number) => {
+        if (Array.isArray(cp) && cp.length >= 2) {
+          const mt = 1 - t
+          return {
+            x: mt * mt * src.x! + 2 * mt * t * cp[0] + t * t * tgt.x!,
+            y: mt * mt * src.y! + 2 * mt * t * cp[1] + t * t * tgt.y!,
+          }
+        }
+        return {
+          x: src.x! + (tgt.x! - src.x!) * t,
+          y: src.y! + (tgt.y! - src.y!) * t,
+        }
       }
+
+      // 优先取中点；若靠近任意节点则沿连线微调位置避开节点圆点与标题
+      const allNodes = graphInstance?.graphData().nodes ?? []
+      let bestPt = evalPoint(0.5)
+      let bestClearance = -1
+      for (const t of [0.5, 0.4, 0.6, 0.32, 0.68]) {
+        const pt = evalPoint(t)
+        let minDist = Infinity
+        for (const n of allNodes) {
+          if (typeof n.x !== 'number' || typeof n.y !== 'number') continue
+          const d = Math.hypot(pt.x - n.x, pt.y - (n.y + 10))
+          if (d < minDist) minDist = d
+        }
+        if (minDist > bestClearance) {
+          bestClearance = minDist
+          bestPt = pt
+        }
+        if (minDist >= 48) break
+      }
+      const mx = bestPt.x
+      const my = bestPt.y
 
       const fontSize = Math.max(7.5, Math.min(10, 9 / Math.sqrt(Math.max(0.55, globalScale))))
       ctx.font = `500 ${fontSize}px system-ui, -apple-system, sans-serif`
