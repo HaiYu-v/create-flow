@@ -449,10 +449,13 @@ async function clearNarrativeOrder() {
 function startEditArticle(ev?: MouseEvent) {
   const raw = dag.value.article ?? ''
   const offset = resolveDblClickOffset(ev, raw)
+  const container = ev?.currentTarget as HTMLElement | null
+  const preferredRelY =
+    ev && container ? ev.clientY - container.getBoundingClientRect().top : undefined
   articleDraft.value = raw
   editingArticle.value = true
   nextTick(() => {
-    focusTextareaAtOffset(articleInputRef.value, offset)
+    focusTextareaAtOffset(articleInputRef.value, offset, preferredRelY)
   })
 }
 
