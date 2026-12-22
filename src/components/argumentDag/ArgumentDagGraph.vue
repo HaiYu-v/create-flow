@@ -527,19 +527,28 @@ function initGraph() {
       return isCross ? 1.35 : 1
     })
     .linkColor((l) => {
-      const light = isLightTheme()
       const focusId = hoveredId || props.selectedId
-      const srcId = String(typeof l.source === 'object' ? l.source?.id : l.source)
-      const tgtId = String(typeof l.target === 'object' ? l.target?.id : l.target)
+      const src = typeof l.source === 'object' ? (l.source as FGNode) : undefined
+      const tgt = typeof l.target === 'object' ? (l.target as FGNode) : undefined
+      const srcId = String(src?.id ?? l.source)
+      const tgtId = String(tgt?.id ?? l.target)
       const isRelated = !focusId || srcId === focusId || tgtId === focusId
 
-      if (l.raw.relation === 'parent') {
-        if (light) return isRelated ? 'rgba(100, 116, 139, 0.42)' : 'rgba(100, 116, 139, 0.16)'
-        return isRelated ? 'rgba(148, 163, 184, 0.38)' : 'rgba(148, 163, 184, 0.14)'
+      // 取下层子节点（若同层则取 target），使连线颜色与子节点角色色保持一致
+      let childNode: FGNode | undefined = tgt
+      if (src && tgt && typeof src.y === 'number' && typeof tgt.y === 'number') {
+        if (layoutMode.value === 'lr' && typeof src.x === 'number' && typeof tgt.x === 'number') {
+          childNode = src.x > tgt.x ? src : tgt
+        } else {
+          childNode = src.y > tgt.y ? src : tgt
+        }
       }
-      const base = ARGUMENT_RELATION_META[l.raw.relation]?.color ?? '#34d399'
-      if (!isRelated) return `${base}44`
-      return base
+      const childRole =
+        childNode?.raw?.role ?? props.dag.nodes.find((n) => n.id === tgtId)?.role ?? 'claim'
+      const base = ARGUMENT_ROLE_META[childRole]?.color ?? '#38bdf8'
+      if (!isRelated) return `${base}36`
+      if (focusId) return base
+      return `${base}b8`
     })
     .linkLineDash((l) => (l.__isTreeEdge || l.raw.relation === 'parent' ? [] : [5, 4]))
     .linkCanvasObjectMode(() => 'after')
@@ -612,7 +621,15 @@ function initGraph() {
       const padY = 2
       const boxW = tw + padX * 2
       const boxH = fontSize + padY * 2
-      const color = meta?.color ?? '#34d399'
+      const childNode =
+        layoutMode.value === 'lr'
+          ? src.x > tgt.x
+            ? src
+            : tgt
+          : src.y > tgt.y
+            ? src
+            : tgt
+      const color = ARGUMENT_ROLE_META[childNode.raw.role]?.color ?? '#38bdf8'
       const light = isLightTheme()
 
       drawRoundedRect(ctx, mx - boxW / 2, my - boxH / 2, boxW, boxH, 4)
