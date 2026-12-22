@@ -12,6 +12,7 @@ import {
   Trash2,
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import ArgumentDagGitPanel from '@/components/argumentDag/ArgumentDagGitPanel.vue'
 import ArgumentDagWorkspace from '@/components/argumentDag/ArgumentDagWorkspace.vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
@@ -42,7 +43,7 @@ const graph = useGraphStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
 
-const view = ref<'graph' | 'article'>('graph')
+const view = ref<'graph' | 'article' | 'git'>('graph')
 const selectedNodeId = ref<string | null>(null)
 const expandModalOpen = ref(false)
 const editingArticle = ref(false)
@@ -326,6 +327,7 @@ async function copyArticle() {
                 label: stats.articleChars > 0 ? `成文 (${stats.articleChars}字)` : '叙事与成文',
                 value: 'article',
               },
+              { label: '版本', value: 'git' },
             ]"
           />
           <a-input
@@ -361,7 +363,7 @@ async function copyArticle() {
 
         <!-- 视图 2：叙事层顺序（左） + 表达层成文（右） -->
         <div
-          v-else
+          v-else-if="view === 'article'"
           ref="articleSplitRef"
           class="flex min-h-0 flex-1 flex-row overflow-hidden"
           @wheel.stop
@@ -509,6 +511,14 @@ async function copyArticle() {
             </div>
           </div>
         </div>
+
+        <!-- 视图 3：Git 版本管理 -->
+        <ArgumentDagGitPanel
+          v-else
+          :node-id="id"
+          :dag="dag"
+          @restored="persistDag"
+        />
       </div>
 
       <!-- 放大弹窗：宽屏编辑左侧 DAG Tree + 右侧原子节点 -->

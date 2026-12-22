@@ -11,10 +11,13 @@ import {
 } from '../runners/douyinCliRunner'
 import {
   gitClearRepo,
+  gitCommitArgumentDag,
   gitCommitCanvas,
   gitDiffRepo,
   gitLogRepo,
+  gitRestoreArgumentDag,
   gitRestoreCanvas,
+  type ArgumentDagGitPayload,
   type CanvasGitPayload,
 } from '../runners/gitRunner'
 import {
@@ -227,6 +230,48 @@ export async function handleIntegrationRoutes(ctx: RouteContext): Promise<boolea
         commitHash?: string
       }
       const out = await gitRestoreCanvas({
+        repoDir: body?.repoDir,
+        fallbackName: body?.fallbackName,
+        commitHash: body?.commitHash ?? '',
+      })
+      sendJson(res, 200, out)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/git/commit-argument-dag') {
+    try {
+      const body = (await readJsonBody(req).catch(() => ({}))) as {
+        repoDir?: string
+        branch?: string
+        fallbackName?: string
+        message?: string
+        payload?: ArgumentDagGitPayload
+      }
+      const out = await gitCommitArgumentDag({
+        repoDir: body?.repoDir,
+        branch: body?.branch,
+        fallbackName: body?.fallbackName,
+        message: body?.message ?? '',
+        payload: body?.payload ?? { topic: '', nodes: [], links: [], narrativeOrder: [], article: '' },
+      })
+      sendJson(res, 200, out)
+    } catch (err) {
+      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) })
+    }
+    return true
+  }
+
+  if (req.method === 'POST' && pathname === '/api/git/restore-argument-dag') {
+    try {
+      const body = (await readJsonBody(req).catch(() => ({}))) as {
+        repoDir?: string
+        fallbackName?: string
+        commitHash?: string
+      }
+      const out = await gitRestoreArgumentDag({
         repoDir: body?.repoDir,
         fallbackName: body?.fallbackName,
         commitHash: body?.commitHash ?? '',

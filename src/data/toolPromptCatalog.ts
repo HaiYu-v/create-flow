@@ -325,6 +325,26 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       label: '写入最终成文',
       description: '严格按叙事顺序与原子节点已核实数据写入最终 Markdown 文章。',
     },
+    {
+      name: 'git_commit_argument_dag',
+      label: 'Git 提交版本',
+      description: '将当前论点树快照（含节点 Markdown 与成文）提交为一个 Git 版本。',
+    },
+    {
+      name: 'git_log_argument_dag',
+      label: 'Git 查看版本历史',
+      description: '查看论点树的 Git 提交历史（版本号、时间、提交说明）。',
+    },
+    {
+      name: 'git_diff_argument_dag',
+      label: 'Git 查看版本改动',
+      description: '查看指定 Git 提交的改动详情或工作区差异。',
+    },
+    {
+      name: 'git_restore_argument_dag',
+      label: 'Git 回滚版本',
+      description: '将论点树回滚恢复到指定的 Git 提交版本并实时同步画布。',
+    },
   ],
   'prompt-tuner': [
     {

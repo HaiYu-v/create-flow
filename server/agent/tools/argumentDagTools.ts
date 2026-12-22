@@ -1,5 +1,11 @@
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
+import {
+  gitCommitArgumentDag,
+  gitDiffRepo,
+  gitLogRepo,
+  gitRestoreArgumentDag,
+} from '../../runners/gitRunner'
 import type { AgentToolHost } from '../types'
 import type {
   ArgumentDagData,
@@ -466,6 +472,111 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       saveWorkingDag(target, workingDag)
       host.pushLog(`[论点树] 已写入成文（${workingDag.article.length} 字）`)
       return { ok: true, length: workingDag.article.length }
+    },
+  })
+
+  // --- Git 版本管理工具 ---
+  const repoFallbackFor = (target: AgentToolHost['argumentDagTools'][number]) =>
+    `argument-dag-${target.nodeId}`
+
+  tools.git_commit_argument_dag = tool({
+    description:
+      '将当前论点树快照（含 dag.json、每个节点的 Markdown 文件与成文 article.md）提交为一个 Git 版本。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      message: z.string().describe('本次提交的版本说明（简洁中文，概括改动内容）'),
+    }),
+    execute: async ({ dagName, message }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      const workingDag = readWorkingDag(target)
+      try {
+        const res = await gitCommitArgumentDag({
+          fallbackName: repoFallbackFor(target),
+          message,
+          payload: workingDag as unknown as {
+            topic?: string
+            nodes: Array<Record<string, unknown>>
+            links: Array<Record<string, unknown>>
+            narrativeOrder?: string[]
+            article?: string
+          },
+        })
+        if (res.committed) {
+          host.pushLog(`[论点树 Git] 已提交 ${res.shortHash}：${res.message}`)
+        }
+        return { ok: true, ...res }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  tools.git_log_argument_dag = tool({
+    description: '查看论点树的 Git 版本提交历史（版本号、时间、提交说明）。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      limit: z.number().int().min(1).max(100).default(20).describe('最多返回条数'),
+    }),
+    execute: async ({ dagName, limit }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      try {
+        const res = await gitLogRepo({
+          fallbackName: repoFallbackFor(target),
+          limit,
+        })
+        return { ok: true, dagName: target.name, ...res }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  tools.git_diff_argument_dag = tool({
+    description: '查看指定 Git 提交的改动详情（commitHash），不传则查看工作区差异。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      commitHash: z.string().optional().describe('可选：要查看的提交 hash'),
+    }),
+    execute: async ({ dagName, commitHash }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      try {
+        const res = await gitDiffRepo({
+          fallbackName: repoFallbackFor(target),
+          commitHash,
+        })
+        return { ok: true, dagName: target.name, ...res }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  tools.git_restore_argument_dag = tool({
+    description: '将论点树回滚恢复到指定的 Git 提交版本，并实时同步回画布。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      commitHash: z.string().describe('要回滚到的 Git 提交 hash（可先用 git_log_argument_dag 查询）'),
+    }),
+    execute: async ({ dagName, commitHash }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可回滚` }
+      try {
+        const res = await gitRestoreArgumentDag({
+          fallbackName: repoFallbackFor(target),
+          commitHash,
+        })
+        const restored = parseArgumentDag(res.payload)
+        saveWorkingDag(target, restored)
+        const stats = getArgumentDagStats(restored)
+        host.pushLog(`[论点树 Git] 已回滚至 ${commitHash.slice(0, 7)}（${stats.nodeCount} 节点）`)
+        return { ok: true, commitHash: res.commitHash, stats }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     },
   })
 }

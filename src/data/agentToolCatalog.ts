@@ -58,6 +58,10 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
       { name: 'replace_argument_dag', label: '批量写入完整图谱' },
       { name: 'set_narrative_order', label: '编排叙事顺序' },
       { name: 'set_argument_article', label: '写入最终成文' },
+      { name: 'git_commit_argument_dag', label: 'Git 提交版本' },
+      { name: 'git_log_argument_dag', label: 'Git 查看版本历史' },
+      { name: 'git_diff_argument_dag', label: 'Git 查看版本改动' },
+      { name: 'git_restore_argument_dag', label: 'Git 回滚版本' },
     ],
   },
   'python-scripts': {

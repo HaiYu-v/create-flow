@@ -346,13 +346,162 @@ export async function gitRestoreCanvas(opts: {
   }
 }
 
+export interface ArgumentDagGitPayload {
+  topic?: string
+  nodes: Array<Record<string, unknown>>
+  links: Array<Record<string, unknown>>
+  narrativeOrder?: string[]
+  article?: string
+}
+
+function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayload): void {
+  const nodesDir = join(repoDir, 'nodes')
+  mkdirSync(nodesDir, { recursive: true })
+
+  const keepFiles = new Set<string>()
+  const nodes = Array.isArray(payload.nodes) ? payload.nodes : []
+  nodes.forEach((node, idx) => {
+    const id = String(node.id ?? `arg-${idx + 1}`)
+    const fname = `${sanitizeSegment(id, `arg-${idx + 1}`)}.md`
+    keepFiles.add(fname)
+
+    const title = String(node.title ?? '')
+    const role = String(node.role ?? 'claim')
+    const kind = String(node.kind ?? (role === 'evidence' ? 'fact' : 'argument'))
+    const elaboration = String(node.elaboration ?? '')
+    const evidences = Array.isArray(node.evidences)
+      ? (node.evidences as Array<Record<string, unknown>>)
+      : []
+
+    const mdLines = [
+      `# ${title || id}`,
+      '',
+      `- id: ${id}`,
+      `- kind: ${kind}`,
+      `- role: ${role}`,
+      `- locked: ${node.locked === true}`,
+      `- isLeaf: ${node.isLeaf === true}`,
+      '',
+      elaboration.trim(),
+    ]
+    if (kind === 'fact' && evidences.length > 0) {
+      mdLines.push('', '## 数据验实')
+      for (const ev of evidences) {
+        const st = ev.status === 'pending' ? '待补充' : '已验实'
+        const src = ev.source ? ` | 来源: ${String(ev.source)}` : ''
+        const url = ev.url ? ` | 网址: ${String(ev.url)}` : ''
+        mdLines.push(`- [${st}] ${String(ev.content ?? '')}${src}${url}`)
+      }
+    }
+    writeFileSync(join(nodesDir, fname), mdLines.join('\n').trim() + '\n', 'utf8')
+  })
+
+  for (const fname of readdirSync(nodesDir)) {
+    if (!keepFiles.has(fname)) {
+      rmSync(join(nodesDir, fname), { force: true })
+    }
+  }
+
+  writeFileSync(join(repoDir, 'dag.json'), JSON.stringify(payload, null, 2) + '\n', 'utf8')
+  writeFileSync(join(repoDir, 'article.md'), String(payload.article ?? ''), 'utf8')
+}
+
+export async function gitCommitArgumentDag(opts: {
+  repoDir?: string
+  branch?: string
+  fallbackName?: string
+  message: string
+  payload: ArgumentDagGitPayload
+}): Promise<{
+  committed: boolean
+  repoDir: string
+  branch: string
+  hash?: string
+  shortHash?: string
+  message: string
+  summary?: string
+}> {
+  const { repoDir, branch } = await ensureGitRepo(
+    opts.repoDir,
+    opts.branch,
+    opts.fallbackName || 'argument-dag',
+  )
+  syncArgumentDagFilesToRepo(repoDir, opts.payload)
+  await runGit(repoDir, ['add', '-A'])
+
+  const status = await runGit(repoDir, ['status', '--porcelain'])
+  if (!status) {
+    return {
+      committed: false,
+      repoDir,
+      branch,
+      message: '工作区无改动，无需重复提交',
+    }
+  }
+
+  const nodeCount = Array.isArray(opts.payload.nodes) ? opts.payload.nodes.length : 0
+  const commitMsg = opts.message.trim() || `更新论点树 (${nodeCount} 节点)`
+  await runGit(repoDir, ['commit', '-m', commitMsg])
+  const hash = await runGit(repoDir, ['rev-parse', 'HEAD'])
+  const shortHash = hash.slice(0, 7)
+  const summary = await runGit(repoDir, ['show', '--stat', '--format=', 'HEAD']).catch(() => '')
+
+  return {
+    committed: true,
+    repoDir,
+    branch,
+    hash,
+    shortHash,
+    message: commitMsg,
+    summary,
+  }
+}
+
+export async function gitRestoreArgumentDag(opts: {
+  repoDir?: string
+  fallbackName?: string
+  commitHash: string
+}): Promise<{
+  repoDir: string
+  commitHash: string
+  payload: ArgumentDagGitPayload
+}> {
+  const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName || 'argument-dag')
+  if (!existsSync(join(repoDir, '.git'))) {
+    throw new Error('Git 仓库尚未初始化，请先提交至少一个版本')
+  }
+  const hash = opts.commitHash.trim()
+  if (!hash) throw new Error('请指定要回滚的提交版本号（commitHash）')
+
+  const nodesDir = join(repoDir, 'nodes')
+  if (existsSync(nodesDir)) {
+    rmSync(nodesDir, { recursive: true, force: true })
+  }
+  await runGit(repoDir, ['checkout', hash, '--', 'dag.json']).catch(() => {
+    throw new Error(`提交 ${hash} 中缺少 dag.json`)
+  })
+  await runGit(repoDir, ['checkout', hash, '--', 'article.md']).catch(() => {})
+  await runGit(repoDir, ['checkout', hash, '--', 'nodes']).catch(() => {})
+
+  const dagPath = join(repoDir, 'dag.json')
+  if (!existsSync(dagPath)) {
+    throw new Error(`提交 ${hash} 中缺少 dag.json`)
+  }
+  const payload = JSON.parse(readFileSync(dagPath, 'utf8')) as ArgumentDagGitPayload
+  return {
+    repoDir,
+    commitHash: hash,
+    payload,
+  }
+}
+
 export async function gitClearRepo(opts: {
   repoDir?: string
   branch?: string
   fallbackName?: string
 }): Promise<{ ok: boolean; repoDir: string; branch: string }> {
   const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
-  for (const target of ['.git', 'shots', 'manifest.json']) {
+  for (const target of ['.git', 'shots', 'manifest.json', 'nodes', 'dag.json', 'article.md']) {
     const p = join(repoDir, target)
     if (existsSync(p)) {
       rmSync(p, { recursive: true, force: true })
