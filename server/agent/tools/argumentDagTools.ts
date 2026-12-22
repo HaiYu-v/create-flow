@@ -98,7 +98,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       transitionHint: z.string().optional().describe('叙事层衔接上下文的过渡提示'),
       parentId: z.string().optional().describe('可选：父节点 ID，自动建立 parentId -> 本节点 的连线（叶点不可作为父节点）'),
       isLeaf: z.boolean().optional().describe('是否设为叶点（true 后不能再往下细分添加子节点）'),
-      relation: RELATION_ENUM.optional().describe('与 parentId 的语义关系，默认 parent'),
+      relation: RELATION_ENUM.optional().describe('与 parentId 的关系：父子拆解请用 parent（实线），其他跨分支语义关系用 support/causal/progressive/contrast/rebut（虚线），默认 parent'),
       linkLabel: z.string().optional().describe('可选：与 parentId 连线的自定义说明'),
     }),
     execute: async (args) => {

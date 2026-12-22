@@ -25,6 +25,7 @@ interface FGLink extends LinkObject<FGNode> {
   id: string
   raw: ArgumentDagLink
   __curvature?: number
+  __isTreeEdge?: boolean
   __controlPoints?: number[]
 }
 
@@ -140,10 +141,15 @@ function computeTreeLayout(
   nodes: AtomicArgumentNode[],
   links: ArgumentDagLink[],
   direction: 'td' | 'lr',
-): { pos: Map<string, { x: number; y: number }>; layerMap: Map<string, number> } {
+): {
+  pos: Map<string, { x: number; y: number }>
+  layerMap: Map<string, number>
+  treeLinkIds: Set<string>
+} {
   const pos = new Map<string, { x: number; y: number }>()
   const layerMap = new Map<string, number>()
-  if (nodes.length === 0) return { pos, layerMap }
+  const treeLinkIds = new Set<string>()
+  if (nodes.length === 0) return { pos, layerMap, treeLinkIds }
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]))
   const validLinks = links.filter(
@@ -238,28 +244,29 @@ function computeTreeLayout(
     const myLayer = layerMap.get(n.id) ?? 0
     if (myLayer === 0) continue
 
-    const candidates: Array<{ id: string; score: number }> = []
+    const candidates: Array<{ id: string; linkId: string; score: number }> = []
     for (const l of validLinks) {
       if (l.target === n.id) {
         const pLayer = layerMap.get(l.source) ?? 0
         if (pLayer < myLayer) {
           const isParentRel = l.relation === 'parent' ? 100 : 50
           const distPenalty = (myLayer - pLayer) * 10
-          candidates.push({ id: l.source, score: isParentRel - distPenalty })
+          candidates.push({ id: l.source, linkId: l.id, score: isParentRel - distPenalty })
         }
       } else if (l.source === n.id) {
         const pLayer = layerMap.get(l.target) ?? 0
         if (pLayer < myLayer) {
           const distPenalty = (myLayer - pLayer) * 10
-          candidates.push({ id: l.target, score: 30 - distPenalty })
+          candidates.push({ id: l.target, linkId: l.id, score: 30 - distPenalty })
         }
       }
     }
     if (candidates.length > 0) {
       candidates.sort((a, b) => b.score - a.score)
-      const best = candidates[0].id
-      treeParent.set(n.id, best)
-      treeChildren.get(best)!.push(n.id)
+      const best = candidates[0]
+      treeParent.set(n.id, best.id)
+      treeLinkIds.add(best.linkId)
+      treeChildren.get(best.id)!.push(n.id)
     }
   }
 
@@ -359,7 +366,7 @@ function computeTreeLayout(
     }
   }
 
-  return { pos, layerMap }
+  return { pos, layerMap, treeLinkIds }
 }
 
 function syncGraphData(autoFit = false) {
@@ -372,6 +379,7 @@ function syncGraphData(autoFit = false) {
     : null
   const treePos = layoutResult?.pos ?? null
   const layerMap = layoutResult?.layerMap ?? null
+  const treeLinkIds = layoutResult?.treeLinkIds ?? null
 
   const prevNodes = new Map<string, FGNode>()
   for (const n of graphInstance.graphData().nodes) {
@@ -465,6 +473,7 @@ function syncGraphData(autoFit = false) {
       target: l.target,
       raw: l,
       __curvature: curvature,
+      __isTreeEdge: l.relation === 'parent' || Boolean(treeLinkIds?.has(l.id)),
     }
   })
 
@@ -532,7 +541,7 @@ function initGraph() {
       if (!isRelated) return `${base}44`
       return base
     })
-    .linkLineDash((l) => (l.raw.relation === 'parent' ? [] : [5, 4]))
+    .linkLineDash((l) => (l.__isTreeEdge || l.raw.relation === 'parent' ? [] : [5, 4]))
     .linkCanvasObjectMode(() => 'after')
     .linkCanvasObject((link, ctx, globalScale) => {
       if (link.raw.relation === 'parent' && !link.raw.label?.trim()) return
