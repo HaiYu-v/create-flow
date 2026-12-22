@@ -171,7 +171,7 @@ function computeTreeLayout(
     }
     // 若是事实/论据节点且只有指向论点的 support/causal/rebut 出边，则应排在被支撑论点下方
     const outgoing = validLinks.filter((l) => l.source === n.id)
-    if (outgoing.length > 0 && (n.kind === 'fact' || n.role === 'evidence' || n.role === 'counter')) {
+    if (outgoing.length > 0 && (n.kind === 'fact' || n.role === 'evidence')) {
       for (const l of outgoing) {
         hierarchyEdges.push({ from: l.target, to: n.id })
       }

@@ -10,7 +10,7 @@ import {
   type AtomicArgumentNode,
 } from '@/types/argumentDag'
 
-const VALID_ROLES = new Set<ArgumentNodeRole>(['root', 'claim', 'evidence', 'counter', 'conclusion'])
+const VALID_ROLES = new Set<ArgumentNodeRole>(['root', 'claim', 'evidence', 'conclusion'])
 const VALID_RELATIONS = new Set<ArgumentRelationType>([
   'parent',
   'support',

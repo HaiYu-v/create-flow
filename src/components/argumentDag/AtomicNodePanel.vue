@@ -68,7 +68,6 @@ const candidateTargets = computed(() => {
 const roleTabs: Array<{ value: ArgumentNodeRole; label: string; color: string }> = [
   { value: 'claim', label: '分论', color: ARGUMENT_ROLE_META.claim.color },
   { value: 'evidence', label: '事实', color: ARGUMENT_ROLE_META.evidence.color },
-  { value: 'counter', label: '反驳', color: ARGUMENT_ROLE_META.counter.color },
   { value: 'conclusion', label: '结论', color: ARGUMENT_ROLE_META.conclusion.color },
 ]
 

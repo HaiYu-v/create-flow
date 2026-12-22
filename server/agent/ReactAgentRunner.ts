@@ -1553,7 +1553,7 @@ export class ReactAgentRunner {
       }
       const details = [
         `### 论点树 · ${ad.name}`,
-        `- 主题「${topic || '未设定'}」，当前 **${nodeCount}** 个原子节点（${ad.locked ? '已锁定 · 仅可读取' : '可读写 DAG 论点图谱；节点分「分论/反驳/结论」(无需数据) 与「事实」(需数据支持)；保护已锁定节点与叶点'}）。`,
+        `- 主题「${topic || '未设定'}」，当前 **${nodeCount}** 个原子节点（${ad.locked ? '已锁定 · 仅可读取' : '可读写 DAG 论点图谱；节点分「分论/结论」(无需数据) 与「事实」(需数据验实)；保护已锁定节点与叶点'}）。`,
         ad.usageNote ? `- **使用备注**：${ad.usageNote}` : '',
         `- **调用**：\`get_argument_dag({ dagName: "${ad.name}" })\`${ad.locked ? '' : ' / `upsert_argument_node` / `delete_argument_node` / `upsert_argument_link` / `delete_argument_link` / `replace_argument_dag` / `set_narrative_order` / `set_argument_article`'}`,
       ].filter(Boolean)

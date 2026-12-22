@@ -19,7 +19,7 @@ import {
 } from '../../../src/utils/argumentDag'
 
 const KIND_ENUM = z.enum(['argument', 'fact'])
-const ROLE_ENUM = z.enum(['root', 'claim', 'evidence', 'counter', 'conclusion'])
+const ROLE_ENUM = z.enum(['root', 'claim', 'evidence', 'conclusion'])
 const RELATION_ENUM = z.enum(['parent', 'support', 'causal', 'progressive', 'contrast', 'rebut'])
 const EVIDENCE_SCHEMA = z.object({
   id: z.string().optional(),
@@ -57,7 +57,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
 
   tools.get_argument_dag = tool({
     description:
-      '读取已连入「论点树」节点的完整状态：主题、所有原子节点（分论/事实/反驳/结论、Markdown 论述、数据支撑、锁定与叶点状态）、父子与跨分支语义连线、叙事顺序以及当前文章字数。',
+      '读取已连入「论点树」节点的完整状态：主题、所有原子节点（分论/事实/结论、Markdown 论述、数据验实、锁定与叶点状态）、父子与跨分支语义连线、叙事顺序以及当前文章字数。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
     }),
@@ -82,13 +82,13 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
 
   tools.upsert_argument_node = tool({
     description:
-      '新增或更新一个原子节点（标题、类型、Markdown 论述、数据支撑、叙事角色与过渡提示）。节点分为论点（claim/counter/conclusion，无需数据）与事实（evidence，需数据支持）；已锁定节点不可修改；已设为叶点的节点不可再往下细分添加 parent 子节点。',
+      '新增或更新一个原子节点（标题、类型、Markdown 论述、数据验实、叙事角色与过渡提示）。节点分为论点（claim/conclusion，无需数据）与事实（evidence，需数据验实）；已锁定节点不可修改；已设为叶点的节点不可再往下细分添加 parent 子节点。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       id: z.string().optional().describe('节点 ID；不传则新建原子节点'),
       kind: KIND_ENUM.optional().describe('argument=论点（无需数据支持），fact=事实（需要数据支持）。不传时 role=evidence 自动归为 fact'),
       title: z.string().describe('一句话核心主张或客观事实'),
-      role: ROLE_ENUM.default('claim').describe('节点角色：root/claim/evidence/counter/conclusion'),
+      role: ROLE_ENUM.default('claim').describe('节点角色：root/claim/evidence/conclusion'),
       elaboration: z.string().default('').describe('论点阐述或事实说明（Markdown 格式）'),
       evidences: z
         .array(EVIDENCE_SCHEMA)

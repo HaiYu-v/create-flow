@@ -1,6 +1,6 @@
 export type ArgumentNodeKind = 'argument' | 'fact'
 
-export type ArgumentNodeRole = 'root' | 'claim' | 'evidence' | 'counter' | 'conclusion'
+export type ArgumentNodeRole = 'root' | 'claim' | 'evidence' | 'conclusion'
 
 export type ArgumentRelationType =
   | 'parent'
@@ -86,7 +86,6 @@ export const ARGUMENT_ROLE_META: Record<
   root: { label: '核心论点', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.22)' },
   claim: { label: '分论点', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.2)' },
   evidence: { label: '事实/数据', color: '#34d399', bg: 'rgba(52, 211, 153, 0.2)' },
-  counter: { label: '反驳/质疑', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.2)' },
   conclusion: { label: '结论/收束', color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.2)' },
 }
 
