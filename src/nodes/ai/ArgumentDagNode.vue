@@ -282,6 +282,21 @@ function updateArticle(article: string) {
   })
 }
 
+async function clearArticle() {
+  if (!dag.value.article.trim()) return
+  const ok = await confirm.ask({
+    title: '清空成文？',
+    message: '将清空当前生成的文章正文，不影响论点图谱与叙事顺序。',
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  mutateDag((draft) => {
+    draft.article = ''
+  })
+  toast.push('info', '已清空成文')
+}
+
 async function copyArticle() {
   const text = dag.value.article.trim() || exportArgumentDagMarkdown(dag.value)
   if (!text) return
@@ -490,6 +505,17 @@ async function copyArticle() {
                   <Copy v-else :size="10.5" />
                   <span>{{ copiedArticle ? '已复制' : '复制' }}</span>
                 </button>
+                <a-tooltip title="清空成文">
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-400 transition hover:bg-danger/15 hover:text-danger disabled:pointer-events-none disabled:opacity-35"
+                    :disabled="!dag.article.trim()"
+                    @click.stop="clearArticle"
+                  >
+                    <Trash2 :size="10.5" />
+                    <span>清空</span>
+                  </button>
+                </a-tooltip>
               </div>
             </div>
 

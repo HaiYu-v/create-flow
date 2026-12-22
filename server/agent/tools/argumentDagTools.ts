@@ -579,14 +579,14 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
 
   tools.edit_argument_article = tool({
     description:
-      '对论点树的「成文」Markdown 正文进行局部修改：支持精确片段替换(replace)、末尾追加(append)、开头插入(prepend)或全量覆盖(overwrite)，适合分段润色与校对，无需整篇重写。',
+      '对论点树的「成文」Markdown 正文进行局部修改或清空：支持精确片段替换(replace)、末尾追加(append)、开头插入(prepend)、全量覆盖(overwrite)或清空(clear)，适合分段润色与校对。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       mode: z
-        .enum(['replace', 'append', 'prepend', 'overwrite'])
-        .describe('修改模式：replace=替换指定片段，append=末尾追加，prepend=开头插入，overwrite=全量覆盖'),
+        .enum(['replace', 'append', 'prepend', 'overwrite', 'clear'])
+        .describe('修改模式：replace=替换指定片段，append=末尾追加，prepend=开头插入，overwrite=全量覆盖，clear=清空成文'),
       oldText: z.string().optional().describe('mode=replace 时必填：要被替换的原文本片段（需精确匹配）'),
-      content: z.string().describe('替换后的新文本、要追加/插入的内容或全量正文'),
+      content: z.string().optional().describe('替换后的新文本、要追加/插入的内容或全量正文（mode=clear 时可省略）'),
       replaceAll: z.boolean().default(false).describe('mode=replace 时是否替换全部匹配项，默认仅替换首处'),
     }),
     execute: async ({ dagName, mode, oldText, content, replaceAll }) => {
@@ -598,7 +598,10 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       let nextArticle = current
       let replacedCount = 0
 
-      if (mode === 'replace') {
+      if (mode === 'clear') {
+        nextArticle = ''
+      } else if (mode === 'replace') {
+        const replacement = content ?? ''
         if (!oldText) return { ok: false, error: 'mode=replace 时必须提供 oldText' }
         if (!current.includes(oldText)) {
           return { ok: false, error: '未在当前成文中找到要替换的 oldText 片段，请先调用 get_argument_article 确认原文' }
@@ -606,22 +609,28 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         if (replaceAll) {
           const parts = current.split(oldText)
           replacedCount = parts.length - 1
-          nextArticle = parts.join(content)
+          nextArticle = parts.join(replacement)
         } else {
           replacedCount = 1
-          nextArticle = current.replace(oldText, content)
+          nextArticle = current.replace(oldText, replacement)
         }
       } else if (mode === 'append') {
-        nextArticle = current ? `${current.trimEnd()}\n\n${content.trimStart()}` : content.trim()
+        const text = content ?? ''
+        nextArticle = current ? `${current.trimEnd()}\n\n${text.trimStart()}` : text.trim()
       } else if (mode === 'prepend') {
-        nextArticle = current ? `${content.trimEnd()}\n\n${current.trimStart()}` : content.trim()
+        const text = content ?? ''
+        nextArticle = current ? `${text.trimEnd()}\n\n${current.trimStart()}` : text.trim()
       } else {
-        nextArticle = content.trim()
+        nextArticle = (content ?? '').trim()
       }
 
       workingDag.article = nextArticle
       saveWorkingDag(target, workingDag)
-      host.pushLog(`[论点树] 已修改成文（${mode}，当前 ${workingDag.article.length} 字）`)
+      host.pushLog(
+        mode === 'clear'
+          ? '[论点树] 已清空成文'
+          : `[论点树] 已修改成文（${mode}，当前 ${workingDag.article.length} 字）`,
+      )
       return {
         ok: true,
         mode,
