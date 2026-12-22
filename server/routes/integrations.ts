@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { isBrowserId, isSiteId } from '../../src/data/siteSessions'
-import { pickSystemDirectory } from '../runners/directoryPicker'
+import { pickSystemDirectory, pickSystemSaveFile } from '../runners/directoryPicker'
+import { exportHtmlToPdf } from '../runners/pdfExporter'
 import {
   douyinLoginBegin,
   douyinLoginComplete,
@@ -322,6 +323,60 @@ export async function handleIntegrationRoutes(ctx: RouteContext): Promise<boolea
         title: typeof body?.title === 'string' ? body.title : undefined,
       })
       sendJson(res, 200, result)
+    } catch (err) {
+      sendJson(res, 500, {
+        ok: false,
+        cancelled: false,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+    return true
+  }
+
+  // --- Export Rendered Markdown HTML to PDF ---
+  if (req.method === 'POST' && pathname === '/api/export/markdown-pdf') {
+    const body = (await readJsonBody(req)) as
+      | {
+          html?: string
+          defaultFileName?: string
+          initialDir?: string
+          outputPath?: string
+          title?: string
+        }
+      | undefined
+    const html = typeof body?.html === 'string' ? body.html : ''
+    if (!html.trim()) {
+      sendJson(res, 400, { ok: false, error: '没有可导出的正文内容' })
+      return true
+    }
+    try {
+      let targetPath = typeof body?.outputPath === 'string' ? body.outputPath.trim() : ''
+      if (!targetPath) {
+        const picked = await pickSystemSaveFile({
+          initialDir: typeof body?.initialDir === 'string' ? body.initialDir : undefined,
+          defaultFileName:
+            typeof body?.defaultFileName === 'string' && body.defaultFileName.trim()
+              ? body.defaultFileName.trim()
+              : 'article.pdf',
+          title: typeof body?.title === 'string' ? body.title : '导出 PDF',
+          filter: 'PDF 文件 (*.pdf)|*.pdf|所有文件 (*.*)|*.*',
+          defaultExt: 'pdf',
+        })
+        if (!picked.ok) {
+          sendJson(res, 500, { ok: false, cancelled: false, error: picked.error || '打开保存对话框失败' })
+          return true
+        }
+        if (picked.cancelled || !picked.path) {
+          sendJson(res, 200, { ok: true, cancelled: true })
+          return true
+        }
+        targetPath = picked.path
+      }
+      if (!/\.pdf$/i.test(targetPath)) {
+        targetPath = `${targetPath}.pdf`
+      }
+      const exported = await exportHtmlToPdf({ html, outputPath: targetPath })
+      sendJson(res, 200, { ok: true, cancelled: false, ...exported })
     } catch (err) {
       sendJson(res, 500, {
         ok: false,

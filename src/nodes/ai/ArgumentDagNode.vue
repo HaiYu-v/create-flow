@@ -7,8 +7,10 @@ import {
   Copy,
   Edit3,
   Eye,
+  FileDown,
   Link2,
   ListOrdered,
+  Loader2,
   Maximize2,
   Plus,
   SquareDashed,
@@ -21,7 +23,9 @@ import ArgumentDagWorkspace from '@/components/argumentDag/ArgumentDagWorkspace.
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { exportMarkdownArticleToPdf } from '@/utils/exportMarkdownPdf'
 import {
   ARGUMENT_RELATION_META,
   ARGUMENT_ROLE_META,
@@ -49,8 +53,11 @@ const props = defineProps<{
 }>()
 
 const graph = useGraphStore()
+const settings = useSettingsStore()
 const toast = useToastStore()
 const confirm = useConfirmStore()
+
+const exportingPdf = ref(false)
 
 const view = ref<'graph' | 'article' | 'git'>('graph')
 const selectedNodeId = ref<string | null>(null)
@@ -470,6 +477,30 @@ async function copyArticle() {
     /* ignore */
   }
 }
+
+async function exportArticlePdf() {
+  const markdown = dag.value.article.trim()
+  if (!markdown || exportingPdf.value) return
+  exportingPdf.value = true
+  try {
+    const res = await exportMarkdownArticleToPdf({
+      serverUrl: settings.normalizedUrl,
+      markdown,
+      title: dag.value.topic.trim() || '成文',
+      initialDir: settings.resolvedSaveFileDir || settings.defaultSaveFileDir || undefined,
+    })
+    if (!res.ok) {
+      throw new Error(res.error || '导出 PDF 失败')
+    }
+    if (!res.cancelled && res.path) {
+      toast.push('success', '已导出 PDF', res.path)
+    }
+  } catch (err) {
+    toast.push('error', '导出 PDF 失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    exportingPdf.value = false
+  }
+}
 </script>
 
 <template>
@@ -852,6 +883,18 @@ async function copyArticle() {
                   <Copy v-else :size="10.5" />
                   <span>{{ copiedArticle ? '已复制' : '复制' }}</span>
                 </button>
+                <a-tooltip title="渲染并导出 PDF">
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
+                    :disabled="!dag.article.trim() || exportingPdf"
+                    @click.stop="exportArticlePdf"
+                  >
+                    <Loader2 v-if="exportingPdf" :size="10.5" class="animate-spin" />
+                    <FileDown v-else :size="10.5" />
+                    <span>{{ exportingPdf ? '导出中' : '导出PDF' }}</span>
+                  </button>
+                </a-tooltip>
                 <a-tooltip title="清空成文">
                   <button
                     type="button"

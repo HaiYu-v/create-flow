@@ -225,3 +225,93 @@ export async function pickSystemDirectory(opts: {
   }
   return { ok: true, cancelled: true }
 }
+
+/**
+ * Opens the native OS "Save File" dialog and returns the chosen file path.
+ * Works seamlessly in both Tauri desktop and browser dev mode via the local sidecar.
+ */
+export async function pickSystemSaveFile(opts: {
+  initialDir?: string
+  defaultFileName?: string
+  title?: string
+  filter?: string
+  defaultExt?: string
+} = {}): Promise<PickDirectoryResult> {
+  const initialDir = await resolveExistingDir(opts.initialDir)
+  const title = (opts.title || '保存文件').trim()
+  const defaultFileName = (opts.defaultFileName || 'document.pdf').trim()
+  const filter = (opts.filter || 'PDF 文件 (*.pdf)|*.pdf|所有文件 (*.*)|*.*').trim()
+  const defaultExt = (opts.defaultExt || 'pdf').replace(/^\.+/, '').trim()
+
+  if (process.platform === 'win32') {
+    const script = [
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$dlg = New-Object System.Windows.Forms.SaveFileDialog',
+      `$dlg.Title = ${psSingleQuote(title)}`,
+      `$dlg.Filter = ${psSingleQuote(filter)}`,
+      `$dlg.DefaultExt = ${psSingleQuote(defaultExt)}`,
+      '$dlg.AddExtension = $true',
+      '$dlg.OverwritePrompt = $true',
+      `$dlg.FileName = ${psSingleQuote(defaultFileName)}`,
+      initialDir ? `$dlg.InitialDirectory = ${psSingleQuote(initialDir)}` : '',
+      '$res = $dlg.ShowDialog()',
+      'if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.FileName) { [Console]::Out.Write($dlg.FileName) }',
+    ]
+      .filter(Boolean)
+      .join('\n')
+
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    const res = await runCommandStdout('powershell', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-STA',
+      '-EncodedCommand',
+      encoded,
+    ])
+    const picked = res.stdout.trim()
+    if (picked) {
+      return { ok: true, cancelled: false, path: picked }
+    }
+    if (res.code !== 0 && res.stderr.trim()) {
+      return { ok: false, cancelled: false, error: res.stderr.trim() }
+    }
+    return { ok: true, cancelled: true }
+  }
+
+  if (process.platform === 'darwin') {
+    const promptPart = `with prompt "${title.replace(/"/g, '\\"')}"`
+    const namePart = ` default name "${defaultFileName.replace(/"/g, '\\"')}"`
+    const locPart = initialDir ? ` default location POSIX file "${initialDir.replace(/"/g, '\\"')}"` : ''
+    const res = await runCommandStdout('osascript', [
+      '-e',
+      `POSIX path of (choose file name ${promptPart}${namePart}${locPart})`,
+    ])
+    const picked = res.stdout.trim()
+    if (picked) return { ok: true, cancelled: false, path: picked }
+    return { ok: true, cancelled: true }
+  }
+
+  // Linux: try zenity then kdialog
+  const defaultPath = initialDir ? join(initialDir, defaultFileName) : defaultFileName
+  const zenity = await runCommandStdout('zenity', [
+    '--file-selection',
+    '--save',
+    '--confirm-overwrite',
+    `--title=${title}`,
+    `--filename=${defaultPath}`,
+  ])
+  if (zenity.stdout.trim()) {
+    return { ok: true, cancelled: false, path: zenity.stdout.trim() }
+  }
+  const kdialog = await runCommandStdout('kdialog', [
+    '--getsavefilename',
+    defaultPath,
+    '--title',
+    title,
+  ])
+  if (kdialog.stdout.trim()) {
+    return { ok: true, cancelled: false, path: kdialog.stdout.trim() }
+  }
+  return { ok: true, cancelled: true }
+}
