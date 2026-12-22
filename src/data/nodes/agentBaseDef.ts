@@ -30,6 +30,7 @@ export const AGENT_BASE_WIDGETS: WidgetDef[] = [
   { key: 'toolCanCreateTask', label: '创建任务权限', kind: 'text', default: '{}' },
   { key: 'toolTaskExcludeInputFields', label: '任务输入排除字段', kind: 'text', default: '{}' },
   { key: 'toolCanManageJson', label: '管理JSON预览权限', kind: 'text', default: '{}' },
+  { key: 'toolCanEditDag', label: '编辑论点树权限', kind: 'text', default: '{}' },
 ]
 
 export interface AgentNodeDefSpec extends Omit<NodeDefinition, 'isAgentBased'> {

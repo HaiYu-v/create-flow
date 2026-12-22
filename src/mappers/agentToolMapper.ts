@@ -23,6 +23,8 @@ export interface AgentToolEntry {
   taskExcludeInputFields?: string[]
   /** JSON 预览工具是否允许管理（修改/删除/清空/覆写；默认 false，仅允许预览和新增） */
   canManageJson?: boolean
+  /** 论点树工具是否允许编辑（默认 false，仅提供只读工具） */
+  canEditDag?: boolean
   writePrompt?: string
   items?: string
   content?: string
@@ -215,6 +217,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
       } catch {
         toolCanManageJsonMap = {}
+      }
+    }
+
+    let toolCanEditDagMap: Record<string, boolean> = {}
+    const rawToolCanEditDag = agentNode.data.widgets?.toolCanEditDag
+    if (typeof rawToolCanEditDag === 'string' && rawToolCanEditDag.trim()) {
+      try {
+        const parsed = JSON.parse(rawToolCanEditDag) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) toolCanEditDagMap[k] = true
+          }
+        }
+      } catch {
+        toolCanEditDagMap = {}
       }
     }
 
@@ -598,16 +615,15 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
 
       if (src.data.kind === 'argument-dag') {
-        const isReadOnly =
-          src.data.locked === true || toolReadOnly || src.data.widgets?.allowEdit !== true
+        const canEdit = src.data.locked !== true && toolCanEditDagMap[src.id] === true
         entries.push({
           toolKind: 'argument-dag',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          locked: isReadOnly,
-          ...(isReadOnly ? { readOnly: true } : {}),
+          locked: !canEdit,
+          canEditDag: canEdit,
           dagJson: String(src.data.widgets?.dagJson ?? '{}'),
           forwardedInputs: {},
         })

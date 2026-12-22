@@ -57,6 +57,8 @@ const {
   setTaskExcludeInputFields,
   canManageJson,
   setCanManageJson,
+  canEditDag,
+  setCanEditDag,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -157,6 +159,8 @@ async function copyExecutionLog() {
         :set-task-exclude-input-fields="setTaskExcludeInputFields"
         :can-manage-json="canManageJson"
         :set-can-manage-json="setCanManageJson"
+        :can-edit-dag="canEditDag"
+        :set-can-edit-dag="setCanEditDag"
         :empty-text="emptyToolsText"
       >
         <template #header-extra>

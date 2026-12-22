@@ -387,6 +387,8 @@ export interface AgentToolRecord {
   taskExcludeInputFields?: string[]
   /** JSON 预览工具是否开启「管理」权限（默认 false，未开启时仅允许预览和新增记录） */
   canManageJson?: boolean
+  /** 论点树工具是否开启「编辑」权限（默认 false，未开启时仅提供只读工具） */
+  canEditDag?: boolean
   writePrompt?: string
   items?: string
   content?: string

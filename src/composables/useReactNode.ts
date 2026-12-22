@@ -358,6 +358,38 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolCanManageJson', JSON.stringify(next))
   }
 
+  const toolCanEditDagMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets.toolCanEditDag
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function canEditDag(toolNodeId: string): boolean {
+    return toolCanEditDagMap.value[toolNodeId] === true
+  }
+
+  function setCanEditDag(toolNodeId: string, allow: boolean) {
+    const next = { ...toolCanEditDagMap.value }
+    if (allow) {
+      next[toolNodeId] = true
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolCanEditDag', JSON.stringify(next))
+  }
+
   const toolTaskExcludeInputFieldsMap = computed<Record<string, string>>(() => {
     const raw = getData().widgets.toolTaskExcludeInputFields
     if (typeof raw !== 'string' || !raw.trim()) return {}
@@ -408,6 +440,8 @@ export function useReactNode(
     setCanCreateTask,
     canManageJson,
     setCanManageJson,
+    canEditDag,
+    setCanEditDag,
     getTaskExcludeInputFields,
     setTaskExcludeInputFields,
   }

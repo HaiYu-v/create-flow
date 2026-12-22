@@ -98,13 +98,8 @@ onBeforeUnmount(() => {
 })
 
 const dag = computed<ArgumentDagData>(() => parseArgumentDag(props.data.widgets?.dagJson))
-const allowAgentEdit = computed(() => props.data.widgets?.allowEdit === true)
 const stats = computed(() => getArgumentDagStats(dag.value))
 const nodeMap = computed(() => new Map(dag.value.nodes.map((n) => [n.id, n])))
-
-function toggleAgentEdit() {
-  graph.updateWidget(props.id, 'allowEdit', !allowAgentEdit.value)
-}
 
 // 当节点列表变化且当前选中节点不存在时，自动选中第一个节点或清空
 watch(
@@ -479,31 +474,8 @@ async function copyArticle() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部扩展按钮：只读/可编辑切换 + 放大展开宽屏图谱 -->
+    <!-- 头部扩展按钮：放大展开宽屏图谱 -->
     <template #header-actions>
-      <a-tooltip
-        :title="
-          allowAgentEdit
-            ? '当前允许智能体编辑（点击切回只读）'
-            : '当前仅提供只读工具（点击开启智能体编辑）'
-        "
-      >
-        <button
-          type="button"
-          class="nodrag nopan inline-flex h-[22px] items-center justify-center gap-1 rounded-md px-1.5 text-[10px] transition"
-          :class="
-            allowAgentEdit
-              ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
-              : 'bg-[var(--overlay-soft)] text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
-          "
-          @mousedown.stop
-          @click.stop="toggleAgentEdit"
-        >
-          <Edit3 v-if="allowAgentEdit" :size="10.5" />
-          <Eye v-else :size="10.5" />
-          <span>{{ allowAgentEdit ? '可编辑' : '只读' }}</span>
-        </button>
-      </a-tooltip>
       <a-tooltip title="放大图谱工作台">
         <button
           type="button"

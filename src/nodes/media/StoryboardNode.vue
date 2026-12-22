@@ -110,6 +110,8 @@ const {
   setTaskExcludeInputFields,
   canManageJson,
   setCanManageJson,
+  canEditDag,
+  setCanEditDag,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -1004,6 +1006,8 @@ async function generateShotAudio(index: number) {
         :set-task-exclude-input-fields="setTaskExcludeInputFields"
         :can-manage-json="canManageJson"
         :set-can-manage-json="setCanManageJson"
+        :can-edit-dag="canEditDag"
+        :set-can-edit-dag="setCanEditDag"
         empty-text="暂未连入工具（将「生图」「生成语音」「记忆」等顶部工具口连入本节点顶部「工具」）"
       />
     </template>

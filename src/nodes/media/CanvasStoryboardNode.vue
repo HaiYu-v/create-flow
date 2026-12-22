@@ -66,6 +66,8 @@ const {
   setTaskExcludeInputFields,
   canManageJson,
   setCanManageJson,
+  canEditDag,
+  setCanEditDag,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -699,6 +701,8 @@ function resolveMediaHref(raw: string): string {
         :set-task-exclude-input-fields="setTaskExcludeInputFields"
         :can-manage-json="canManageJson"
         :set-can-manage-json="setCanManageJson"
+        :can-edit-dag="canEditDag"
+        :set-can-edit-dag="setCanEditDag"
         empty-text="暂未连入工具"
       />
     </template>

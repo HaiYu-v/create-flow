@@ -246,12 +246,6 @@ export const AI_NODE_DEFS = {
     ],
     widgets: [
       {
-        key: 'allowEdit',
-        label: '允许智能体编辑',
-        kind: 'toggle',
-        default: false,
-      },
-      {
         key: 'dagJson',
         label: '论点图谱数据',
         kind: 'textarea',

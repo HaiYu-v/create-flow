@@ -581,7 +581,7 @@ export class ReactAgentRunner {
         this.argumentDagTools.push({
           nodeId: t.nodeId,
           name: t.name,
-          locked: t.locked === true || t.readOnly === true,
+          locked: t.locked === true || t.canEditDag !== true,
           dagJson: String(t.dagJson ?? '{}'),
           usageNote: t.usageNote?.trim() || undefined,
         })
@@ -1553,7 +1553,7 @@ export class ReactAgentRunner {
       }
       const details = [
         `### 论点树 · ${ad.name}`,
-        `- 主题「${topic || '未设定'}」，当前 **${nodeCount}** 个原子节点（${ad.locked ? '只读 · 仅提供只读工具，如需编辑请在论点树节点开启「允许智能体编辑」' : '可读写 DAG 论点图谱；节点分「分论/结论」(无需数据) 与「事实」(需数据验实)；保护已锁定节点与叶点'}）。`,
+        `- 主题「${topic || '未设定'}」，当前 **${nodeCount}** 个原子节点（${ad.locked ? '只读 · 仅提供只读工具，如需编辑请在已连接工具中开启「编辑」' : '可读写 DAG 论点图谱；节点分「分论/结论」(无需数据) 与「事实」(需数据验实)；保护已锁定节点与叶点'}）。`,
         ad.usageNote ? `- **使用备注**：${ad.usageNote}` : '',
         `- **调用**：\`get_argument_dag({ dagName: "${ad.name}" })\` / \`get_argument_article\` / \`git_log_argument_dag\` / \`git_diff_argument_dag\`${ad.locked ? '' : ' / `upsert_argument_node` / `delete_argument_node` / `upsert_argument_link` / `delete_argument_link` / `replace_argument_dag` / `set_narrative_order` / `update_narrative_order` / `set_argument_article` / `edit_argument_article` / `git_commit_argument_dag` / `git_restore_argument_dag`'}`,
       ].filter(Boolean)

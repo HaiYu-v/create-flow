@@ -123,6 +123,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
   const toolReadOnlyMap = parseJsonObject<Record<string, boolean>>(selfWidgets.toolReadOnly)
   const toolCanCreateTaskMap = parseJsonObject<Record<string, boolean>>(selfWidgets.toolCanCreateTask)
   const toolCanManageJsonMap = parseJsonObject<Record<string, boolean>>(selfWidgets.toolCanManageJson)
+  const toolCanEditDagMap = parseJsonObject<Record<string, boolean>>(selfWidgets.toolCanEditDag)
   const rawTaskExcludeMap = parseJsonObject<Record<string, string>>(selfWidgets.toolTaskExcludeInputFields)
 
   const memoryStates = new Map<string, MemoryStateEntry>()
@@ -287,7 +288,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
       argumentDagTools.push({
         nodeId: src.id,
         name,
-        locked: w.locked === true || isReadOnly || w.allowEdit !== true,
+        locked: w.locked === true || toolCanEditDagMap[src.id] !== true,
         dagJson: String(w.dagJson ?? '{}'),
         usageNote,
       })

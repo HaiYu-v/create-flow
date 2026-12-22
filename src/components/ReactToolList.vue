@@ -37,6 +37,8 @@ const props = withDefaults(
     setTaskExcludeInputFields?: (toolNodeId: string, fields: string) => void
     canManageJson?: (toolNodeId: string) => boolean
     setCanManageJson?: (toolNodeId: string, allow: boolean) => void
+    canEditDag?: (toolNodeId: string) => boolean
+    setCanEditDag?: (toolNodeId: string, allow: boolean) => void
     emptyText?: string
   }>(),
   {
@@ -128,7 +130,6 @@ function supportsReadOnlyToggle(kind: NodeKind): boolean {
     kind === 'json-preview' ||
     kind === 'task-list' ||
     kind === 'agent-memory' ||
-    kind === 'argument-dag' ||
     kind === 'text-input' ||
     kind === 'image-input' ||
     kind === 'prompt-template' ||
@@ -246,6 +247,25 @@ function onNoteUpdate(toolId: string, value: string) {
                 >
                   <SlidersHorizontal :size="10" />
                   <span>管理</span>
+                </button>
+                <button
+                  v-if="t.kind === 'argument-dag' && setCanEditDag && !t.locked"
+                  type="button"
+                  class="flex h-5 items-center justify-center gap-0.5 rounded-md px-1.5 text-[9.5px] transition"
+                  :class="
+                    canEditDag?.(t.id)
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-[var(--overlay-soft)] text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    canEditDag?.(t.id)
+                      ? '已开启「编辑」权限（可增删改节点、连线、叙事与成文；点击关闭后仅提供只读工具）'
+                      : '默认仅提供只读工具（点击开启编辑权限）'
+                  "
+                  @click.stop="setCanEditDag(t.id, !canEditDag?.(t.id))"
+                >
+                  <SlidersHorizontal :size="10" />
+                  <span>编辑</span>
                 </button>
                 <!-- 任务列表：禁止获取的任务输入字段浮窗 -->
                 <a-popover
