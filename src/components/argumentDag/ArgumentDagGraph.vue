@@ -248,32 +248,94 @@ function computeTreeLayout(
 
   sortedDepths.forEach((rawD, layerIdx) => {
     const row = rawLayers.get(rawD) ?? []
+    if (row.length === 0) return
 
-    // 按上层已排版邻居的平均位置排序，使子节点正对父节点
-    if (layerIdx > 0) {
-      row.sort((a, b) => {
-        const avg = (id: string) => {
-          const placed = (neighborsMap.get(id) ?? [])
-            .map((nb) => assignedPrimary.get(nb))
-            .filter((v): v is number => v !== undefined)
-          if (placed.length === 0) return Number.MAX_SAFE_INTEGER
-          return placed.reduce((s, v) => s + v, 0) / placed.length
-        }
-        return avg(a.id) - avg(b.id)
+    if (layerIdx === 0) {
+      const totalW = (row.length - 1) * slotGap
+      row.forEach((n, idx) => {
+        const primary = idx * slotGap - totalW / 2
+        assignedPrimary.set(n.id, primary)
+        pos.set(n.id, direction === 'td' ? { x: primary, y: 0 } : { x: 0, y: primary })
       })
+      return
     }
 
-    const totalW = (row.length - 1) * slotGap
-    row.forEach((n, idx) => {
-      const primary = idx * slotGap - totalW / 2
-      const secondary = layerIdx * levelGap
-      assignedPrimary.set(n.id, primary)
-      if (direction === 'td') {
-        pos.set(n.id, { x: primary, y: secondary })
-      } else {
-        pos.set(n.id, { x: secondary, y: primary })
-      }
+    // 1. 计算每个节点期望对齐的父/上层邻居中心坐标
+    const desiredList = row.map((n, origIdx) => {
+      const placed = (neighborsMap.get(n.id) ?? [])
+        .map((nb) => assignedPrimary.get(nb))
+        .filter((v): v is number => v !== undefined)
+      const hasParent = placed.length > 0
+      const target = hasParent
+        ? placed.reduce((s, v) => s + v, 0) / placed.length
+        : origIdx * slotGap
+      return { node: n, target, hasParent, origIdx }
     })
+
+    // 按期望位置从左到右排序
+    desiredList.sort((a, b) => a.target - b.target || a.origIdx - b.origIdx)
+
+    // 2. 对共享同一期望位置的同父兄弟，先围绕父节点对称扇形展开作为初始位置
+    const idealPos: number[] = new Array(desiredList.length)
+    let i = 0
+    while (i < desiredList.length) {
+      let j = i + 1
+      while (
+        j < desiredList.length &&
+        Math.abs(desiredList[j].target - desiredList[i].target) < 1e-3
+      ) {
+        j += 1
+      }
+      const count = j - i
+      const center = desiredList[i].target
+      for (let k = 0; k < count; k += 1) {
+        idealPos[i + k] = center + (k - (count - 1) / 2) * slotGap
+      }
+      i = j
+    }
+
+    // 3. 保序簇合并（Isotonic Cluster Averaging）：
+    //    保证相邻节点间距 >= slotGap，同时让每组子节点尽量正对各自父节点，不再整体强行拉到 x=0
+    interface Cluster {
+      start: number
+      count: number
+      sumIdeal: number
+    }
+    const clusterLeft = (c: Cluster) =>
+      c.sumIdeal / c.count - ((c.count - 1) * slotGap) / 2
+    const clusterRight = (c: Cluster) =>
+      c.sumIdeal / c.count + ((c.count - 1) * slotGap) / 2
+
+    const clusters: Cluster[] = []
+    for (let idx = 0; idx < desiredList.length; idx += 1) {
+      clusters.push({ start: idx, count: 1, sumIdeal: idealPos[idx] })
+      while (clusters.length >= 2) {
+        const prev = clusters[clusters.length - 2]
+        const curr = clusters[clusters.length - 1]
+        if (clusterRight(prev) + slotGap > clusterLeft(curr) + 1e-3) {
+          prev.count += curr.count
+          prev.sumIdeal += curr.sumIdeal
+          clusters.pop()
+        } else {
+          break
+        }
+      }
+    }
+
+    const secondary = layerIdx * levelGap
+    for (const c of clusters) {
+      const left = clusterLeft(c)
+      for (let k = 0; k < c.count; k += 1) {
+        const item = desiredList[c.start + k]
+        const primary = left + k * slotGap
+        assignedPrimary.set(item.node.id, primary)
+        if (direction === 'td') {
+          pos.set(item.node.id, { x: primary, y: secondary })
+        } else {
+          pos.set(item.node.id, { x: secondary, y: primary })
+        }
+      }
+    }
   })
 
   return pos
