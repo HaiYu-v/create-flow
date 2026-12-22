@@ -110,18 +110,29 @@ function normalizeLink(raw: unknown, idx: number, nodeIds: Set<string>): Argumen
 }
 
 export const NARRATIVE_LINK_PREFIX = 'link:'
+export const NARRATIVE_BLANK_PREFIX = 'blank:'
 
 export function toNarrativeLinkRef(linkId: string): string {
   return `${NARRATIVE_LINK_PREFIX}${linkId}`
+}
+
+export function toNarrativeBlankRef(note = ''): string {
+  return `${NARRATIVE_BLANK_PREFIX}${note}`
 }
 
 export function parseNarrativeRef(
   raw: string,
   nodeIds?: Set<string>,
   linkIds?: Set<string>,
-): { type: 'node' | 'link'; id: string } | null {
+): { type: 'node' | 'link' | 'blank'; id: string; note?: string } | null {
   const ref = raw.trim()
   if (!ref) return null
+  if (ref === 'blank' || ref.startsWith(NARRATIVE_BLANK_PREFIX)) {
+    const note = ref.startsWith(NARRATIVE_BLANK_PREFIX)
+      ? ref.slice(NARRATIVE_BLANK_PREFIX.length)
+      : ''
+    return { type: 'blank', id: 'blank', note }
+  }
   if (ref.startsWith(NARRATIVE_LINK_PREFIX)) {
     const id = ref.slice(NARRATIVE_LINK_PREFIX.length).trim()
     if (!id) return null
@@ -141,6 +152,7 @@ export function normalizeNarrativeRef(
 ): string | null {
   const parsed = parseNarrativeRef(raw, nodeIds, linkIds)
   if (!parsed) return null
+  if (parsed.type === 'blank') return toNarrativeBlankRef(parsed.note ?? '')
   return parsed.type === 'link' ? toNarrativeLinkRef(parsed.id) : parsed.id
 }
 
@@ -289,6 +301,10 @@ export function exportArgumentDagMarkdown(dag: ArgumentDagData): string {
   for (const rawRef of order) {
     const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
     if (!parsed) continue
+    if (parsed.type === 'blank') {
+      lines.push(parsed.note?.trim() ? `## [空白] ${parsed.note.trim()}` : '---', '')
+      continue
+    }
     if (parsed.type === 'link') {
       const l = linkMap.get(parsed.id)
       if (!l) continue

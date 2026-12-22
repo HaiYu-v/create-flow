@@ -421,6 +421,11 @@ function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayl
   } else {
     narrativeOrder.forEach((rawRef, idx) => {
       const ref = String(rawRef)
+      if (ref === 'blank' || ref.startsWith('blank:')) {
+        const note = ref.startsWith('blank:') ? ref.slice(6).trim() : ''
+        narrativeLines.push(`${idx + 1}. [空白]${note ? ` ${note}` : ''}`)
+        return
+      }
       const isLinkRef = ref.startsWith('link:')
       const linkId = isLinkRef ? ref.slice(5) : ref
       const link = isLinkRef || !nodeMap.has(ref) ? linkMap.get(linkId) : undefined

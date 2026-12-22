@@ -23,6 +23,7 @@ import {
   normalizeNarrativeRef,
   parseArgumentDag,
   parseNarrativeRef,
+  toNarrativeBlankRef,
   toNarrativeLinkRef,
   topoSortArgumentDag,
   wouldCreateCycle,
@@ -451,6 +452,14 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         .map((rawRef, idx) => {
           const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
           if (!parsed) return null
+          if (parsed.type === 'blank') {
+            return {
+              index: idx,
+              type: 'blank' as const,
+              ref: rawRef,
+              note: parsed.note ?? '',
+            }
+          }
           if (parsed.type === 'link') {
             const l = linkMap.get(parsed.id)
             if (!l) return null
@@ -502,7 +511,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       order: z
         .array(z.string())
-        .describe('按阅读先后排列的叙事项列表（节点 ID 或关系 link:<linkId>，允许重复）'),
+        .describe('按阅读先后排列的叙事项列表（节点 ID、关系 link:<linkId> 或空白 blank:<可选说明>，允许重复）'),
       annotations: z
         .array(
           z.object({
@@ -550,9 +559,11 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         .enum(['set', 'insert', 'move', 'remove', 'topo'])
         .describe('操作类型：set=全量设置，insert=插入节点或关系（可重复），move=移动项到指定索引，remove=移除指定索引或匹配项，topo=按 DAG 拓扑序重排'),
       order: z.array(z.string()).optional().describe('action=set 时的完整列表（节点 ID 或 link:<linkId>，允许重复）'),
-      itemId: z.string().optional().describe('要操作的节点 ID 或关系 ID（支持 link:<linkId> 或原始 ID）'),
+      itemId: z.string().optional().describe('要操作的节点 ID、关系 ID（link:<linkId>）或空白（blank:<可选说明>）'),
       nodeId: z.string().optional().describe('兼容参数：要操作的节点 ID'),
       linkId: z.string().optional().describe('要操作的关系连线 ID'),
+      blank: z.boolean().optional().describe('为 true 时插入空白叙事项'),
+      note: z.string().optional().describe('blank=true 时的可选空白说明'),
       fromIndex: z.number().int().min(0).optional().describe('action=move 时要移动的源索引（0-based，重复项时优先使用）'),
       index: z.number().int().min(0).optional().describe('action=insert/move 时的目标位置，或 action=remove 时要移除的精确索引（0-based）'),
       annotations: z
@@ -566,7 +577,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         .optional()
         .describe('可选：同步更新节点的叙事角色与过渡提示'),
     }),
-    execute: async ({ dagName, action, order, itemId, nodeId, linkId, fromIndex, index, annotations }) => {
+    execute: async ({ dagName, action, order, itemId, nodeId, linkId, blank, note, fromIndex, index, annotations }) => {
       const target = resolveDagTarget(dagName)
       if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
       if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
@@ -578,6 +589,9 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         .filter((ref): ref is string => Boolean(ref))
 
       const resolveRef = (): string | null => {
+        if (blank) {
+          return toNarrativeBlankRef(note ?? '')
+        }
         if (linkId?.trim()) {
           return normalizeNarrativeRef(toNarrativeLinkRef(linkId.trim()), validIds, validLinkIds)
         }

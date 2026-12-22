@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Edit3,
   Eye,
@@ -11,6 +13,7 @@ import {
   ListOrdered,
   Maximize2,
   Plus,
+  SquareDashed,
   Trash2,
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
@@ -34,6 +37,7 @@ import {
   getArgumentDagStats,
   parseArgumentDag,
   parseNarrativeRef,
+  toNarrativeBlankRef,
   toNarrativeLinkRef,
   topoSortArgumentDag,
 } from '@/utils/argumentDag'
@@ -263,9 +267,100 @@ async function clearDag() {
   toast.push('info', hasLocked ? '已清空未锁定论点' : '已清空论点图谱')
 }
 
-// 叙事层顺序管理（支持节点与关系，允许重复添加）
-const narrativeAddTab = ref<'node' | 'link'>('node')
+// 叙事层顺序管理（支持节点、关系与空白，允许重复添加）
 const linkMap = computed(() => new Map(dag.value.links.map((l) => [l.id, l])))
+const expandedPickerIds = ref<Set<string>>(new Set())
+
+function togglePickerExpand(nodeId: string) {
+  const next = new Set(expandedPickerIds.value)
+  if (next.has(nodeId)) next.delete(nodeId)
+  else next.add(nodeId)
+  expandedPickerIds.value = next
+}
+
+interface PickerTreeRow {
+  kind: 'node' | 'link'
+  key: string
+  depth: number
+  node?: AtomicArgumentNode
+  link?: ArgumentDagLink
+  targetTitle?: string
+  relLabel?: string
+  relColor?: string
+  hasExpandable?: boolean
+  expanded?: boolean
+}
+
+const narrativePickerTree = computed<PickerTreeRow[]>(() => {
+  const nodes = dag.value.nodes
+  const links = dag.value.links
+  const nMap = nodeMap.value
+  const childrenByParent = new Map<string, string[]>()
+  const hasParent = new Set<string>()
+  const outgoingByNode = new Map<string, ArgumentDagLink[]>()
+
+  for (const l of links) {
+    if (!nMap.has(l.source) || !nMap.has(l.target)) continue
+    const out = outgoingByNode.get(l.source) ?? []
+    out.push(l)
+    outgoingByNode.set(l.source, out)
+    if (l.relation === 'parent') {
+      const ch = childrenByParent.get(l.source) ?? []
+      if (!ch.includes(l.target)) ch.push(l.target)
+      childrenByParent.set(l.source, ch)
+      hasParent.add(l.target)
+    }
+  }
+
+  const roots = nodes.filter((n) => !hasParent.has(n.id))
+  const rows: PickerTreeRow[] = []
+  const visited = new Set<string>()
+
+  const walk = (nodeId: string, depth: number) => {
+    if (visited.has(nodeId)) return
+    const node = nMap.get(nodeId)
+    if (!node) return
+    visited.add(nodeId)
+
+    const outLinks = outgoingByNode.get(nodeId) ?? []
+    const childIds = (childrenByParent.get(nodeId) ?? []).filter((cid) => !visited.has(cid))
+    const hasExpandable = outLinks.length > 0 || childIds.length > 0
+    const expanded = expandedPickerIds.value.has(nodeId)
+
+    rows.push({
+      kind: 'node',
+      key: `n:${nodeId}`,
+      depth,
+      node,
+      hasExpandable,
+      expanded,
+    })
+
+    if (expanded) {
+      for (const l of outLinks) {
+        const meta = ARGUMENT_RELATION_META[l.relation]
+        rows.push({
+          kind: 'link',
+          key: `l:${l.id}`,
+          depth: depth + 1,
+          link: l,
+          targetTitle: nMap.get(l.target)?.title || l.target,
+          relLabel: l.label?.trim() || meta?.label || l.relation,
+          relColor: meta?.color || '#94a3b8',
+        })
+      }
+      for (const cid of childIds) {
+        walk(cid, depth + 1)
+      }
+    }
+  }
+
+  for (const r of roots) walk(r.id, 0)
+  for (const n of nodes) {
+    if (!visited.has(n.id)) walk(n.id, 0)
+  }
+  return rows
+})
 
 type NarrativeEntry =
   | { kind: 'node'; ref: string; index: number; node: AtomicArgumentNode }
@@ -279,6 +374,7 @@ type NarrativeEntry =
       relLabel: string
       relColor: string
     }
+  | { kind: 'blank'; ref: string; index: number; note: string }
 
 const narrativeEntries = computed<NarrativeEntry[]>(() => {
   const nIds = new Set(nodeMap.value.keys())
@@ -287,6 +383,10 @@ const narrativeEntries = computed<NarrativeEntry[]>(() => {
   dag.value.narrativeOrder.forEach((rawRef, index) => {
     const parsed = parseNarrativeRef(rawRef, nIds, lIds)
     if (!parsed) return
+    if (parsed.type === 'blank') {
+      list.push({ kind: 'blank', ref: rawRef, index, note: parsed.note ?? '' })
+      return
+    }
     if (parsed.type === 'node') {
       const node = nodeMap.value.get(parsed.id)
       if (!node) return
@@ -319,6 +419,19 @@ function addNarrativeNode(nodeId: string) {
 function addNarrativeLink(linkId: string) {
   mutateDag((draft) => {
     draft.narrativeOrder.push(toNarrativeLinkRef(linkId))
+  })
+}
+
+function addNarrativeBlank() {
+  mutateDag((draft) => {
+    draft.narrativeOrder.push(toNarrativeBlankRef(''))
+  })
+}
+
+function updateNarrativeBlankNote(index: number, note: string) {
+  mutateDag((draft) => {
+    if (index < 0 || index >= draft.narrativeOrder.length) return
+    draft.narrativeOrder[index] = toNarrativeBlankRef(note)
   })
 }
 
@@ -464,73 +577,86 @@ async function copyArticle() {
                 叙事顺序 ({{ narrativeEntries.length }})
               </span>
               <div class="flex items-center gap-1">
-                <!-- 添加节点或关系到叙事顺序（可重复添加） -->
+                <!-- 添加节点、关系或空白到叙事顺序（树形展开关系，可重复添加） -->
                 <a-popover trigger="click" placement="bottomRight">
                   <template #content>
-                    <div class="flex w-[260px] flex-col gap-1.5" @mousedown.stop @wheel.stop>
-                      <a-segmented
-                        v-model:value="narrativeAddTab"
-                        size="small"
-                        block
-                        :options="[
-                          { label: `节点 (${dag.nodes.length})`, value: 'node' },
-                          { label: `关系 (${dag.links.length})`, value: 'link' },
-                        ]"
-                      />
-                      <div
-                        v-if="narrativeAddTab === 'node'"
-                        class="flex max-h-[220px] flex-col gap-1 overflow-y-auto"
+                    <div class="flex w-[290px] flex-col gap-1.5" @mousedown.stop @wheel.stop>
+                      <button
+                        type="button"
+                        class="flex items-center justify-center gap-1.5 rounded-md bg-[var(--overlay-soft)] px-2 py-1 text-[11px] text-ui-200 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
+                        @click.stop="addNarrativeBlank"
                       >
+                        <SquareDashed :size="12" />
+                        <span>添加空白</span>
+                      </button>
+
+                      <div class="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto">
                         <div
-                          v-if="dag.nodes.length === 0"
+                          v-if="narrativePickerTree.length === 0"
                           class="py-3 text-center text-[11px] text-ui-500"
                         >
                           暂无节点
                         </div>
-                        <button
-                          v-for="n in dag.nodes"
-                          :key="n.id"
-                          type="button"
-                          class="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-soft)]"
-                          @click.stop="addNarrativeNode(n.id)"
-                        >
-                          <span
-                            class="inline-block size-1.5 shrink-0 rounded-full"
-                            :style="{ backgroundColor: ARGUMENT_ROLE_META[n.role]?.color }"
-                          />
-                          <span class="min-w-0 flex-1 truncate">{{ n.title }}</span>
-                          <Plus :size="11" class="shrink-0 text-ui-400" />
-                        </button>
-                      </div>
-                      <div v-else class="flex max-h-[220px] flex-col gap-1 overflow-y-auto">
-                        <div
-                          v-if="dag.links.length === 0"
-                          class="py-3 text-center text-[11px] text-ui-500"
-                        >
-                          暂无关系连线
-                        </div>
-                        <button
-                          v-for="l in dag.links"
-                          :key="l.id"
-                          type="button"
-                          class="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-soft)]"
-                          @click.stop="addNarrativeLink(l.id)"
-                        >
-                          <span
-                            class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
-                            :style="{
-                              color: ARGUMENT_RELATION_META[l.relation]?.color,
-                              backgroundColor: `${ARGUMENT_RELATION_META[l.relation]?.color || '#64748b'}22`,
-                            }"
+                        <template v-for="row in narrativePickerTree" :key="row.key">
+                          <!-- 树节点：点击展开/收起下属关系与子节点，右侧按钮添加该节点 -->
+                          <div
+                            v-if="row.kind === 'node' && row.node"
+                            class="flex items-center gap-1 rounded-md py-1 pr-1 text-[11px] text-ui-200 transition hover:bg-[var(--overlay-soft)]"
+                            :style="{ paddingLeft: `${row.depth * 14 + 4}px` }"
                           >
-                            {{ l.label || ARGUMENT_RELATION_META[l.relation]?.label }}
-                          </span>
-                          <span class="min-w-0 flex-1 truncate">
-                            {{ nodeMap.get(l.source)?.title || l.source }} →
-                            {{ nodeMap.get(l.target)?.title || l.target }}
-                          </span>
-                          <Plus :size="11" class="shrink-0 text-ui-400" />
-                        </button>
+                            <button
+                              type="button"
+                              class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                              @click.stop="row.hasExpandable && togglePickerExpand(row.node.id)"
+                            >
+                              <span class="flex size-3.5 shrink-0 items-center justify-center text-ui-400">
+                                <template v-if="row.hasExpandable">
+                                  <ChevronDown v-if="row.expanded" :size="11" />
+                                  <ChevronRight v-else :size="11" />
+                                </template>
+                              </span>
+                              <span
+                                class="inline-block size-1.5 shrink-0 rounded-full"
+                                :style="{ backgroundColor: ARGUMENT_ROLE_META[row.node.role]?.color }"
+                              />
+                              <span class="min-w-0 flex-1 truncate" :title="row.node.title">
+                                {{ row.node.title }}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              class="flex size-5 shrink-0 items-center justify-center rounded text-ui-400 transition hover:bg-accent/20 hover:text-accent-hi"
+                              title="添加该节点"
+                              @click.stop="addNarrativeNode(row.node.id)"
+                            >
+                              <Plus :size="11" />
+                            </button>
+                          </div>
+
+                          <!-- 展开后的关系项：点击直接添加该关系 -->
+                          <button
+                            v-else-if="row.kind === 'link' && row.link"
+                            type="button"
+                            class="flex items-center gap-1.5 rounded-md py-1 pr-1.5 text-left text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-soft)] hover:text-ui-100"
+                            :style="{ paddingLeft: `${row.depth * 14 + 10}px` }"
+                            @click.stop="addNarrativeLink(row.link.id)"
+                          >
+                            <Link2 :size="10.5" class="shrink-0" :style="{ color: row.relColor }" />
+                            <span
+                              class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                              :style="{
+                                color: row.relColor,
+                                backgroundColor: `${row.relColor}22`,
+                              }"
+                            >
+                              {{ row.relLabel }}
+                            </span>
+                            <span class="min-w-0 flex-1 truncate" :title="row.targetTitle">
+                              → {{ row.targetTitle }}
+                            </span>
+                            <Plus :size="11" class="shrink-0 text-ui-400" />
+                          </button>
+                        </template>
                       </div>
                     </div>
                   </template>
@@ -591,6 +717,23 @@ async function copyArticle() {
                   >
                     {{ entry.node.narrativeRole }}
                   </span>
+                </template>
+                <!-- 空白型叙事项 -->
+                <template v-else-if="entry.kind === 'blank'">
+                  <SquareDashed :size="11" class="shrink-0 text-ui-400" />
+                  <input
+                    type="text"
+                    :value="entry.note"
+                    placeholder="空白"
+                    class="min-w-0 flex-1 bg-transparent text-[10.5px] text-ui-300 outline-none placeholder:text-ui-500"
+                    @mousedown.stop
+                    @input="
+                      updateNarrativeBlankNote(
+                        entry.index,
+                        ($event.target as HTMLInputElement).value,
+                      )
+                    "
+                  />
                 </template>
                 <!-- 关系型叙事项 -->
                 <template v-else>
