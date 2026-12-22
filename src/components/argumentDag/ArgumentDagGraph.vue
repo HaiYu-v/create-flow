@@ -61,9 +61,9 @@ function isLightTheme(): boolean {
 }
 
 function nodeDotRadius(role: ArgumentNodeRole): number {
-  if (role === 'root') return 10
-  if (role === 'claim' || role === 'conclusion') return 6.5
-  return 5
+  if (role === 'root') return 15
+  if (role === 'claim' || role === 'conclusion') return 10.5
+  return 8.5
 }
 
 function drawRoundedRect(
@@ -263,9 +263,9 @@ function computeTreeLayout(
     }
   }
 
-  // 4. 自底向上计算子树槽宽，再自顶向下把每个父节点精准居中在子节点正上方
-  const slotGap = direction === 'td' ? 205 : 96
-  const levelGap = direction === 'td' ? 136 : 230
+  // 4. 自底向上计算子树槽宽，再自顶向下把每个父节点精准居中在子节点正上方（紧凑间距）
+  const slotGap = direction === 'td' ? 148 : 78
+  const levelGap = direction === 'td' ? 108 : 180
 
   const spanMap = new Map<string, number>()
   const visitedMeasure = new Set<string>()
@@ -425,26 +425,37 @@ function syncGraphData(autoFit = false) {
     if (total > 1) {
       // 同一对节点有多条连线时对称微弯分开
       const dir = l.source < l.target ? 1 : -1
-      curvature = dir * (seen - (total - 1) / 2) * 0.22
-    } else if (l.relation !== 'parent') {
+      curvature = dir * (seen - (total - 1) / 2) * 0.24
+    } else {
       const srcL = layerMap?.get(l.source)
       const tgtL = layerMap?.get(l.target)
+      const srcP = treePos?.get(l.source)
+      const tgtP = treePos?.get(l.target)
       if (srcL !== undefined && tgtL !== undefined) {
         const diff = Math.abs(srcL - tgtL)
         if (diff === 0) {
           // 同层连线向上/向下拱起，避开同层中间节点
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.22
+          curvature = sign * 0.24
           jumpIdx += 1
         } else if (diff >= 2) {
           // 跨多层连线适度弯曲，绕开中间层
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.18
+          curvature = sign * 0.2
           jumpIdx += 1
         } else {
-          // 相邻两层直连：走直线，绝不乱弯去撞旁边节点
-          curvature = 0
+          // 相邻两层连线：按左右分支方向向外侧轻柔弯曲，紧凑且不向内撞节点
+          const dx = (tgtP?.x ?? 0) - (srcP?.x ?? 0)
+          const goingDown = (tgtP?.y ?? 0) >= (srcP?.y ?? 0)
+          if (Math.abs(dx) < 8) {
+            curvature = l.relation === 'parent' ? 0 : 0.1
+          } else {
+            const outwardSign = (dx > 0 ? -1 : 1) * (goingDown ? 1 : -1)
+            curvature = outwardSign * (l.relation === 'parent' ? 0.1 : 0.14)
+          }
         }
+      } else {
+        curvature = l.relation === 'parent' ? 0.08 : 0.16
       }
     }
 
@@ -687,29 +698,29 @@ function initGraph() {
         raw.kind === 'fact' ? raw.evidences.filter((e) => e.status === 'pending').length : 0
       if (pendingCount > 0) {
         ctx.beginPath()
-        ctx.arc(x + r * 0.85, y - r * 0.85, 2.5, 0, Math.PI * 2)
+        ctx.arc(x + r * 0.82, y - r * 0.82, 3.2, 0, Math.PI * 2)
         ctx.fillStyle = '#f59e0b'
         ctx.fill()
       }
 
-      // 锁定节点：左下角琥珀色小锁点
+      // 锁定节点：左上角琥珀色小锁点
       if (raw.locked) {
         ctx.beginPath()
-        ctx.arc(x - r * 0.85, y - r * 0.85, 2.6, 0, Math.PI * 2)
+        ctx.arc(x - r * 0.82, y - r * 0.82, 3.2, 0, Math.PI * 2)
         ctx.fillStyle = '#f59e0b'
         ctx.fill()
-        ctx.lineWidth = 0.8
+        ctx.lineWidth = 1
         ctx.strokeStyle = '#0b1120'
         ctx.stroke()
       }
 
-      // 叶点：底部居中翡翠小圆环标记（不可再细分）
+      // 叶点：右下角翡翠小圆点标记（不可再细分）
       if (raw.isLeaf) {
         ctx.beginPath()
-        ctx.arc(x + r * 0.85, y + r * 0.85, 2.3, 0, Math.PI * 2)
+        ctx.arc(x + r * 0.82, y + r * 0.82, 3, 0, Math.PI * 2)
         ctx.fillStyle = '#10b981'
         ctx.fill()
-        ctx.lineWidth = 0.8
+        ctx.lineWidth = 1
         ctx.strokeStyle = '#0b1120'
         ctx.stroke()
       }
@@ -720,8 +731,8 @@ function initGraph() {
       const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
       ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
 
-      // 最多支持 2 行，超出按像素宽度截断并显示省略号
-      const maxLabelW = isRoot ? 240 : isSelected || isHovered ? 190 : 162
+      // 最多支持 2 行，超出按像素宽度截断并显示省略号（适配紧凑间距）
+      const maxLabelW = isRoot ? 200 : isSelected || isHovered ? 168 : 128
       const lines = wrapTextLines(ctx, raw.title || '未命名论点', maxLabelW, 2)
       const lineHeight = fontSize * 1.32
       const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
