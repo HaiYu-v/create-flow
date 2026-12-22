@@ -131,10 +131,10 @@ function wrapTextLines(
 }
 
 /**
- * 为树形(td)与横向(lr)计算无重叠的确定性层级树坐标：
- * 1. 优先沿 parent 连线构建主骨架树（跨分支虚线不破坏树层级，避免拉成细长麻花）
- * 2. 没有 parent 入边的节点按角色分层：root 在顶层，claim 在第 1 层，conclusion 在最底层
- * 3. 按子树宽度自底向上分配水平槽位，保证同层节点间距 >= 185px，文字绝不挤在一起
+ * 严格按层排布（一层一行，无重叠）：
+ * 1. 先沿 parent 连线与有向语义连线做最长路径分层，保证下游节点严格位于上游节点下方
+ * 2. 事实/论据节点若仅通过 outgoing support 连向论点，则自动排在该论点下方，绝不跑到上层
+ * 3. 同层所有节点严格在同一水平行（td）或同一垂直列（lr），按上层邻居重心排序并居中均匀展开
  */
 function computeTreeLayout(
   nodes: AtomicArgumentNode[],
@@ -145,266 +145,136 @@ function computeTreeLayout(
   if (nodes.length === 0) return pos
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]))
-  const childrenMap = new Map<string, string[]>()
-  const parentOf = new Map<string, string>()
-  for (const n of nodes) childrenMap.set(n.id, [])
-
-  // 先用 parent 关系建树
-  for (const l of links) {
-    if (l.relation !== 'parent') continue
-    if (!nodeMap.has(l.source) || !nodeMap.has(l.target)) continue
-    if (parentOf.has(l.target) || l.source === l.target) continue
-    parentOf.set(l.target, l.source)
-    childrenMap.get(l.source)!.push(l.target)
-  }
-
-  // 若整个图几乎没有 parent 连线，则用所有连线做一次无环主树兜底
-  if (parentOf.size === 0 && links.length > 0) {
-    for (const l of links) {
-      if (!nodeMap.has(l.source) || !nodeMap.has(l.target)) continue
-      if (parentOf.has(l.target) || l.source === l.target) continue
-      // 防止成环
-      let cur: string | undefined = l.source
-      let cycle = false
-      while (cur) {
-        if (cur === l.target) {
-          cycle = true
-          break
-        }
-        cur = parentOf.get(cur)
-      }
-      if (!cycle) {
-        parentOf.set(l.target, l.source)
-        childrenMap.get(l.source)!.push(l.target)
-      }
-    }
-  }
-
-  // 找出主树的根节点，并把无父节点的 conclusion 节点单独排到最底层
-  const conclusionsBottom: AtomicArgumentNode[] = []
-  const roots: AtomicArgumentNode[] = []
-  for (const n of nodes) {
-    if (!parentOf.has(n.id)) {
-      if (n.role === 'conclusion' && nodes.some((x) => x.role !== 'conclusion')) {
-        conclusionsBottom.push(n)
-      } else {
-        roots.push(n)
-      }
-    }
-  }
-
-  // root 角色优先排在中间/前面，其次 claim，再其次其他
-  const roleWeight: Record<ArgumentNodeRole, number> = {
-    root: 0,
-    claim: 1,
-    evidence: 2,
-    counter: 3,
-    conclusion: 4,
-  }
-  roots.sort((a, b) => roleWeight[a.role] - roleWeight[b.role])
-
-  // 若存在唯一 root 节点，且存在其他游离（无 parent）的非 root 节点，把它们按深度 1 挂在虚拟根下或紧邻排开
-  const primaryRoot = roots.find((r) => r.role === 'root')
-  if (primaryRoot && roots.length > 1) {
-    const others = roots.filter((r) => r.id !== primaryRoot.id)
-    for (const o of others) {
-      // 如果它有指向/来自 primaryRoot 的关系或没有父节点，挂为布局子节点（仅用于排版，不改真实连线）
-      if (childrenMap.get(primaryRoot.id)!.length < 8) {
-        childrenMap.get(primaryRoot.id)!.push(o.id)
-        parentOf.set(o.id, primaryRoot.id)
-      }
-    }
-  }
-
-  const finalRoots = nodes.filter(
-    (n) => !parentOf.has(n.id) && !conclusionsBottom.some((c) => c.id === n.id),
+  const validLinks = links.filter(
+    (l) => nodeMap.has(l.source) && nodeMap.has(l.target) && l.source !== l.target,
   )
-  finalRoots.sort((a, b) => roleWeight[a.role] - roleWeight[b.role])
 
-  // 计算每个节点的真实层级深度与子树（防止重复访问）
-  const visited = new Set<string>()
+  // 1. 收集用于分层的有向层级边（上层 -> 下层）
+  const hasParentIn = new Set<string>()
+  const hierarchyEdges: Array<{ from: string; to: string }> = []
+  for (const l of validLinks) {
+    if (l.relation === 'parent') {
+      hasParentIn.add(l.target)
+      hierarchyEdges.push({ from: l.source, to: l.target })
+    }
+  }
+
+  // 对没有 parent 入边的节点，利用其他连线确定其应在谁下方
+  for (const n of nodes) {
+    if (hasParentIn.has(n.id) || n.role === 'root') continue
+    const incoming = validLinks.filter((l) => l.target === n.id)
+    if (incoming.length > 0) {
+      for (const l of incoming) {
+        hierarchyEdges.push({ from: l.source, to: n.id })
+      }
+      continue
+    }
+    // 若是事实/论据节点且只有指向论点的 support/causal/rebut 出边，则应排在被支撑论点下方
+    const outgoing = validLinks.filter((l) => l.source === n.id)
+    if (outgoing.length > 0 && (n.kind === 'fact' || n.role === 'evidence' || n.role === 'counter')) {
+      for (const l of outgoing) {
+        hierarchyEdges.push({ from: l.target, to: n.id })
+      }
+    }
+  }
+
+  // 2. 最长路径松弛计算每个节点的层号（depth），上限为 nodes.length - 1 防环路
   const depthMap = new Map<string, number>()
+  for (const n of nodes) depthMap.set(n.id, 0)
 
-  function buildHierarchy(id: string, depth: number) {
-    if (visited.has(id)) return
-    visited.add(id)
-    depthMap.set(id, depth)
-    const kids = (childrenMap.get(id) ?? []).filter((k) => !visited.has(k))
-    childrenMap.set(id, kids)
-    for (const k of kids) {
-      buildHierarchy(k, depth + 1)
+  const maxPasses = nodes.length
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    let changed = false
+    for (const e of hierarchyEdges) {
+      const fromD = depthMap.get(e.from) ?? 0
+      const toD = depthMap.get(e.to) ?? 0
+      if (fromD + 1 > toD && fromD + 1 < nodes.length) {
+        depthMap.set(e.to, fromD + 1)
+        changed = true
+      }
+    }
+    if (!changed) break
+  }
+
+  // 若存在核心根节点(role=root)，让无连线的孤立非根节点至少在第 1 层，不与根节点抢第 0 层
+  const hasRootRole = nodes.some((n) => n.role === 'root')
+  if (hasRootRole) {
+    for (const n of nodes) {
+      if (n.role !== 'root' && (depthMap.get(n.id) ?? 0) === 0) {
+        depthMap.set(n.id, 1)
+      }
     }
   }
 
-  for (const r of finalRoots) {
-    buildHierarchy(r.id, 0)
+  // 结论节点若没有作为其他节点的 parent，统一放在最底层
+  const hasParentOut = new Set(validLinks.filter((l) => l.relation === 'parent').map((l) => l.source))
+  let maxNonConclusionDepth = 0
+  for (const n of nodes) {
+    if (n.role !== 'conclusion') {
+      const d = depthMap.get(n.id) ?? 0
+      if (d > maxNonConclusionDepth) maxNonConclusionDepth = d
+    }
+  }
+  for (const n of nodes) {
+    if (n.role === 'conclusion' && !hasParentOut.has(n.id) && nodes.some((x) => x.role !== 'conclusion')) {
+      const cur = depthMap.get(n.id) ?? 0
+      if (cur <= maxNonConclusionDepth) {
+        depthMap.set(n.id, maxNonConclusionDepth + 1)
+      }
+    }
   }
 
-  // 记录每个节点子树所需像素尺寸
-  const subWMap = new Map<string, number>()
-  const subHMap = new Map<string, number>()
+  // 3. 按层号分组并压缩空层，保证严格「一层一行」
+  const rawLayers = new Map<number, AtomicArgumentNode[]>()
+  for (const n of nodes) {
+    const d = depthMap.get(n.id) ?? 0
+    const bucket = rawLayers.get(d) ?? []
+    bucket.push(n)
+    rawLayers.set(d, bucket)
+  }
+  const sortedDepths = Array.from(rawLayers.keys()).sort((a, b) => a - b)
 
-  if (direction === 'td') {
-    const NODE_COL_W = 195
-    const COL_GAP = 24
-    const LEVEL_GAP = 132
-    const RIGHT_INDENT = 165
-    const RIGHT_ROW_GAP = 76
+  // 建立双向邻接表用于同层重心排序，减少连线交叉
+  const neighborsMap = new Map<string, string[]>()
+  for (const n of nodes) neighborsMap.set(n.id, [])
+  for (const l of validLinks) {
+    neighborsMap.get(l.source)!.push(l.target)
+    neighborsMap.get(l.target)!.push(l.source)
+  }
 
-    // 自底向上测量：第 1~3 层(depth 0,1,2)水平铺开；第 4 层(depth>=3)开始子节点往右偏移并纵向堆叠
-    function measureTd(id: string): { w: number; h: number } {
-      const depth = depthMap.get(id) ?? 0
-      const kids = childrenMap.get(id) ?? []
-      if (kids.length === 0) {
-        subWMap.set(id, NODE_COL_W)
-        subHMap.set(id, RIGHT_ROW_GAP)
-        return { w: NODE_COL_W, h: RIGHT_ROW_GAP }
-      }
+  const slotGap = direction === 'td' ? 200 : 96
+  const levelGap = direction === 'td' ? 132 : 230
+  const assignedPrimary = new Map<string, number>()
 
-      if (depth >= 2) {
-        // 子节点位于第 4 层及更深层：整体往右缩进并纵向排列
-        let maxChildW = 0
-        let totalKidsH = 0
-        for (const k of kids) {
-          const m = measureTd(k)
-          if (m.w > maxChildW) maxChildW = m.w
-          totalKidsH += m.h
+  sortedDepths.forEach((rawD, layerIdx) => {
+    const row = rawLayers.get(rawD) ?? []
+
+    // 按上层已排版邻居的平均位置排序，使子节点正对父节点
+    if (layerIdx > 0) {
+      row.sort((a, b) => {
+        const avg = (id: string) => {
+          const placed = (neighborsMap.get(id) ?? [])
+            .map((nb) => assignedPrimary.get(nb))
+            .filter((v): v is number => v !== undefined)
+          if (placed.length === 0) return Number.MAX_SAFE_INTEGER
+          return placed.reduce((s, v) => s + v, 0) / placed.length
         }
-        const w = Math.max(NODE_COL_W, RIGHT_INDENT + maxChildW)
-        const h = RIGHT_ROW_GAP + totalKidsH
-        subWMap.set(id, w)
-        subHMap.set(id, h)
-        return { w, h }
-      }
-
-      // 第 1~2 层节点的子节点（即第 2~3 层）：水平并排展开
-      let totalKidsW = 0
-      let maxChildH = 0
-      kids.forEach((k, idx) => {
-        const m = measureTd(k)
-        totalKidsW += m.w + (idx > 0 ? COL_GAP : 0)
-        if (m.h > maxChildH) maxChildH = m.h
+        return avg(a.id) - avg(b.id)
       })
-      const w = Math.max(NODE_COL_W, totalKidsW)
-      const h = LEVEL_GAP + maxChildH
-      subWMap.set(id, w)
-      subHMap.set(id, h)
-      return { w, h }
     }
 
-    function assignTd(id: string, leftX: number, topY: number) {
-      const depth = depthMap.get(id) ?? 0
-      const kids = childrenMap.get(id) ?? []
-      const ownW = subWMap.get(id) ?? NODE_COL_W
-
-      if (depth >= 2) {
-        // 本节点靠左侧基线，第 4 层起的子节点往右缩进并逐行向下展开
-        const nodeX = leftX + NODE_COL_W / 2
-        pos.set(id, { x: nodeX, y: topY })
-        let curY = topY + RIGHT_ROW_GAP
-        for (const k of kids) {
-          assignTd(k, leftX + RIGHT_INDENT, curY)
-          curY += subHMap.get(k) ?? RIGHT_ROW_GAP
-        }
-        return
+    const totalW = (row.length - 1) * slotGap
+    row.forEach((n, idx) => {
+      const primary = idx * slotGap - totalW / 2
+      const secondary = layerIdx * levelGap
+      assignedPrimary.set(n.id, primary)
+      if (direction === 'td') {
+        pos.set(n.id, { x: primary, y: secondary })
+      } else {
+        pos.set(n.id, { x: secondary, y: primary })
       }
-
-      // 第 1~3 层：父节点居中，子节点水平排布
-      const nodeX = leftX + ownW / 2
-      pos.set(id, { x: nodeX, y: topY })
-      if (kids.length === 0) return
-      let totalKidsW = 0
-      kids.forEach((k, idx) => {
-        totalKidsW += (subWMap.get(k) ?? NODE_COL_W) + (idx > 0 ? COL_GAP : 0)
-      })
-      let curX = nodeX - totalKidsW / 2
-      for (const k of kids) {
-        const kw = subWMap.get(k) ?? NODE_COL_W
-        assignTd(k, curX, topY + LEVEL_GAP)
-        curX += kw + COL_GAP
-      }
-    }
-
-    let totalRootW = 0
-    finalRoots.forEach((r, idx) => {
-      const m = measureTd(r.id)
-      totalRootW += m.w + (idx > 0 ? COL_GAP * 2 : 0)
     })
-    let curRootX = -totalRootW / 2
-    for (const r of finalRoots) {
-      const rw = subWMap.get(r.id) ?? NODE_COL_W
-      assignTd(r.id, curRootX, 0)
-      curRootX += rw + COL_GAP * 2
-    }
-
-    // 把最底层的 conclusion 节点居中排在所有节点最下方
-    if (conclusionsBottom.length > 0) {
-      let maxY = 0
-      for (const p of pos.values()) {
-        if (p.y > maxY) maxY = p.y
-      }
-      const bottomY = maxY + LEVEL_GAP
-      conclusionsBottom.forEach((c, idx) => {
-        const offset = (idx - (conclusionsBottom.length - 1) / 2) * NODE_COL_W
-        pos.set(c.id, { x: offset, y: bottomY })
-      })
-    }
-    return pos
-  }
-
-  // 横向(lr)布局保持等宽槽位树排布
-  const spanMap = new Map<string, number>()
-  function measureLr(id: string): number {
-    const kids = childrenMap.get(id) ?? []
-    if (kids.length === 0) {
-      spanMap.set(id, 1)
-      return 1
-    }
-    let total = 0
-    for (const k of kids) total += measureLr(k)
-    const span = Math.max(1, total)
-    spanMap.set(id, span)
-    return span
-  }
-
-  let totalRootSpan = 0
-  for (const r of finalRoots) totalRootSpan += measureLr(r.id)
-
-  const slotGap = 92
-  const levelGap = 225
-
-  function assignLr(id: string, startSlot: number) {
-    const span = spanMap.get(id) ?? 1
-    const depth = depthMap.get(id) ?? 0
-    const centerSlot = startSlot + span / 2 - totalRootSpan / 2
-    pos.set(id, { x: depth * levelGap, y: centerSlot * slotGap })
-
-    let cursor = startSlot
-    for (const k of childrenMap.get(id) ?? []) {
-      const kSpan = spanMap.get(k) ?? 1
-      assignLr(k, cursor)
-      cursor += kSpan
-    }
-  }
-
-  let rootCursor = 0
-  for (const r of finalRoots) {
-    const rSpan = spanMap.get(r.id) ?? 1
-    assignLr(r.id, rootCursor)
-    rootCursor += rSpan
-  }
-
-  if (conclusionsBottom.length > 0) {
-    let maxDepth = 0
-    for (const d of depthMap.values()) {
-      if (d > maxDepth) maxDepth = d
-    }
-    const bottomDepth = maxDepth + 1
-    conclusionsBottom.forEach((c, idx) => {
-      const offset = (idx - (conclusionsBottom.length - 1) / 2) * slotGap
-      pos.set(c.id, { x: bottomDepth * levelGap, y: offset })
-    })
-  }
+  })
 
   return pos
 }
