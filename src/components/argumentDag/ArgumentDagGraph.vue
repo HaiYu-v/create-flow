@@ -264,8 +264,8 @@ function computeTreeLayout(
   }
 
   // 4. 自底向上计算子树槽宽，再自顶向下把每个父节点精准居中在子节点正上方（紧凑间距）
-  const slotGap = direction === 'td' ? 148 : 78
-  const levelGap = direction === 'td' ? 108 : 180
+  const slotGap = direction === 'td' ? 114 : 64
+  const levelGap = direction === 'td' ? 94 : 148
 
   const spanMap = new Map<string, number>()
   const visitedMeasure = new Set<string>()
@@ -423,9 +423,9 @@ function syncGraphData(autoFit = false) {
 
     let curvature = 0
     if (total > 1) {
-      // 同一对节点有多条连线时对称微弯分开
+      // 同一对节点有多条连线时对称弯曲分开
       const dir = l.source < l.target ? 1 : -1
-      curvature = dir * (seen - (total - 1) / 2) * 0.24
+      curvature = dir * (seen - (total - 1) / 2) * 0.34
     } else {
       const srcL = layerMap?.get(l.source)
       const tgtL = layerMap?.get(l.target)
@@ -434,28 +434,28 @@ function syncGraphData(autoFit = false) {
       if (srcL !== undefined && tgtL !== undefined) {
         const diff = Math.abs(srcL - tgtL)
         if (diff === 0) {
-          // 同层连线向上/向下拱起，避开同层中间节点
+          // 同层连线明显拱起，避开同层中间节点
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.24
+          curvature = sign * 0.36
           jumpIdx += 1
         } else if (diff >= 2) {
-          // 跨多层连线适度弯曲，绕开中间层
+          // 跨多层连线明显弯曲，绕开中间层
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.2
+          curvature = sign * 0.32
           jumpIdx += 1
         } else {
-          // 相邻两层连线：按左右分支方向向外侧轻柔弯曲，紧凑且不向内撞节点
+          // 相邻两层连线：按左右分支方向向外侧明显弯曲，紧凑且富有弧度感
           const dx = (tgtP?.x ?? 0) - (srcP?.x ?? 0)
           const goingDown = (tgtP?.y ?? 0) >= (srcP?.y ?? 0)
           if (Math.abs(dx) < 8) {
-            curvature = l.relation === 'parent' ? 0 : 0.1
+            curvature = l.relation === 'parent' ? 0.14 : 0.2
           } else {
             const outwardSign = (dx > 0 ? -1 : 1) * (goingDown ? 1 : -1)
-            curvature = outwardSign * (l.relation === 'parent' ? 0.1 : 0.14)
+            curvature = outwardSign * (l.relation === 'parent' ? 0.22 : 0.28)
           }
         }
       } else {
-        curvature = l.relation === 'parent' ? 0.08 : 0.16
+        curvature = l.relation === 'parent' ? 0.2 : 0.28
       }
     }
 
@@ -731,8 +731,8 @@ function initGraph() {
       const fontSize = Math.max(8, Math.min(baseFont + 1.5, baseFont / Math.sqrt(Math.max(0.65, globalScale))))
       ctx.font = `${isRoot || isSelected ? '600' : '400'} ${fontSize}px system-ui, -apple-system, sans-serif`
 
-      // 最多支持 2 行，超出按像素宽度截断并显示省略号（适配紧凑间距）
-      const maxLabelW = isRoot ? 200 : isSelected || isHovered ? 168 : 128
+      // 最多支持 2 行，超出按像素宽度截断并显示省略号（收窄文字宽度以适配更紧凑的节点间距）
+      const maxLabelW = isRoot ? 148 : isSelected || isHovered ? 124 : 96
       const lines = wrapTextLines(ctx, raw.title || '未命名论点', maxLabelW, 2)
       const lineHeight = fontSize * 1.32
       const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
