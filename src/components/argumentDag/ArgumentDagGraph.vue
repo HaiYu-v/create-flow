@@ -44,7 +44,7 @@ const emit = defineEmits<{
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
-const layoutMode = ref<DagLayoutMode>('td')
+const layoutMode = ref<DagLayoutMode>('lr')
 let graphInstance: ForceGraph<FGNode, FGLink> | null = null
 let resizeObserver: ResizeObserver | null = null
 let fitTimer: ReturnType<typeof setTimeout> | null = null
