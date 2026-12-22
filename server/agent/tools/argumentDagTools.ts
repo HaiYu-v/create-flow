@@ -415,6 +415,44 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     },
   })
 
+  tools.get_argument_article = tool({
+    description:
+      '读取论点树的「叙事顺序」详细清单（含节点标题、角色、叙事角色与过渡提示）以及完整的「成文」Markdown 正文，便于局部修改或校对。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+    }),
+    execute: async ({ dagName }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      const dag = readWorkingDag(target)
+      const nodeMap = new Map(dag.nodes.map((n) => [n.id, n]))
+      const narrative = dag.narrativeOrder
+        .filter((id) => nodeMap.has(id))
+        .map((id, idx) => {
+          const n = nodeMap.get(id)!
+          return {
+            index: idx,
+            id: n.id,
+            title: n.title,
+            role: n.role,
+            kind: n.kind,
+            narrativeRole: n.narrativeRole ?? '',
+            transitionHint: n.transitionHint ?? '',
+          }
+        })
+      return {
+        ok: true,
+        dagName: target.name,
+        locked: target.locked,
+        topic: dag.topic,
+        narrativeOrder: dag.narrativeOrder,
+        narrative,
+        article: dag.article,
+        articleLength: dag.article.length,
+      }
+    },
+  })
+
   tools.set_narrative_order = tool({
     description:
       '编排「叙事层」线性阅读顺序：将 DAG 节点按最适合读者阅读的节奏拉平排序，可同时更新节点的叙事角色和过渡提示。',
@@ -456,9 +494,73 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     },
   })
 
+  tools.update_narrative_order = tool({
+    description:
+      '增量修改「叙事顺序」：支持整表覆盖(set)、插入节点(insert)、移动节点位置(move)、移出节点(remove)或按拓扑自动重排(topo)，并可附带更新节点的叙事角色与过渡提示。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      action: z
+        .enum(['set', 'insert', 'move', 'remove', 'topo'])
+        .describe('操作类型：set=全量设置，insert=插入节点，move=移动节点到指定索引，remove=从叙事顺序移除，topo=按 DAG 拓扑序重排'),
+      order: z.array(z.string()).optional().describe('action=set 时的完整节点 ID 列表'),
+      nodeId: z.string().optional().describe('action=insert/move/remove 时要操作的节点 ID'),
+      index: z.number().int().min(0).optional().describe('action=insert/move 时的目标位置（0-based 索引，省略则放到末尾）'),
+      annotations: z
+        .array(
+          z.object({
+            nodeId: z.string(),
+            narrativeRole: z.string().optional(),
+            transitionHint: z.string().optional(),
+          }),
+        )
+        .optional()
+        .describe('可选：同步更新节点的叙事角色与过渡提示'),
+    }),
+    execute: async ({ dagName, action, order, nodeId, index, annotations }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
+      const validIds = new Set(workingDag.nodes.map((n) => n.id))
+      let nextOrder = workingDag.narrativeOrder.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+
+      if (action === 'set') {
+        if (!Array.isArray(order)) return { ok: false, error: 'action=set 时必须提供 order 节点 ID 列表' }
+        nextOrder = order.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+      } else if (action === 'topo') {
+        nextOrder = topoSortArgumentDag(workingDag)
+      } else if (action === 'insert' || action === 'move') {
+        const id = nodeId?.trim() ?? ''
+        if (!id || !validIds.has(id)) return { ok: false, error: `未找到节点「${id || '空'}」` }
+        nextOrder = nextOrder.filter((x) => x !== id)
+        const targetIdx = index === undefined ? nextOrder.length : Math.max(0, Math.min(index, nextOrder.length))
+        nextOrder.splice(targetIdx, 0, id)
+      } else if (action === 'remove') {
+        const id = nodeId?.trim() ?? ''
+        if (!id) return { ok: false, error: 'action=remove 时必须提供 nodeId' }
+        nextOrder = nextOrder.filter((x) => x !== id)
+      }
+
+      workingDag.narrativeOrder = nextOrder
+      if (annotations) {
+        const annMap = new Map(annotations.map((a) => [a.nodeId, a]))
+        for (const n of workingDag.nodes) {
+          if (n.locked) continue
+          const ann = annMap.get(n.id)
+          if (!ann) continue
+          if (ann.narrativeRole !== undefined) n.narrativeRole = ann.narrativeRole.trim() || undefined
+          if (ann.transitionHint !== undefined) n.transitionHint = ann.transitionHint.trim() || undefined
+        }
+      }
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 已修改叙事顺序（${action}，共 ${nextOrder.length} 节）`)
+      return { ok: true, action, narrativeOrder: nextOrder }
+    },
+  })
+
   tools.set_argument_article = tool({
     description:
-      '将「表达层」最终生成的 Markdown 文章写入论点树节点。严格遵循信源隔离原则：只使用事实节点已核实的数据，缺数据的位置保留 [待补充数据] 占位。',
+      '将「表达层」最终生成的 Markdown 文章全量写入论点树节点。严格遵循信源隔离原则：只使用事实节点已核实的数据，缺数据的位置保留 [待补充数据] 占位。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       article: z.string().describe('完整的 Markdown 文章正文'),
@@ -475,13 +577,67 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     },
   })
 
+  tools.edit_argument_article = tool({
+    description:
+      '对论点树的「成文」Markdown 正文进行局部修改：支持精确片段替换(replace)、末尾追加(append)、开头插入(prepend)或全量覆盖(overwrite)，适合分段润色与校对，无需整篇重写。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      mode: z
+        .enum(['replace', 'append', 'prepend', 'overwrite'])
+        .describe('修改模式：replace=替换指定片段，append=末尾追加，prepend=开头插入，overwrite=全量覆盖'),
+      oldText: z.string().optional().describe('mode=replace 时必填：要被替换的原文本片段（需精确匹配）'),
+      content: z.string().describe('替换后的新文本、要追加/插入的内容或全量正文'),
+      replaceAll: z.boolean().default(false).describe('mode=replace 时是否替换全部匹配项，默认仅替换首处'),
+    }),
+    execute: async ({ dagName, mode, oldText, content, replaceAll }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
+      const workingDag = readWorkingDag(target)
+      const current = workingDag.article ?? ''
+      let nextArticle = current
+      let replacedCount = 0
+
+      if (mode === 'replace') {
+        if (!oldText) return { ok: false, error: 'mode=replace 时必须提供 oldText' }
+        if (!current.includes(oldText)) {
+          return { ok: false, error: '未在当前成文中找到要替换的 oldText 片段，请先调用 get_argument_article 确认原文' }
+        }
+        if (replaceAll) {
+          const parts = current.split(oldText)
+          replacedCount = parts.length - 1
+          nextArticle = parts.join(content)
+        } else {
+          replacedCount = 1
+          nextArticle = current.replace(oldText, content)
+        }
+      } else if (mode === 'append') {
+        nextArticle = current ? `${current.trimEnd()}\n\n${content.trimStart()}` : content.trim()
+      } else if (mode === 'prepend') {
+        nextArticle = current ? `${content.trimEnd()}\n\n${current.trimStart()}` : content.trim()
+      } else {
+        nextArticle = content.trim()
+      }
+
+      workingDag.article = nextArticle
+      saveWorkingDag(target, workingDag)
+      host.pushLog(`[论点树] 已修改成文（${mode}，当前 ${workingDag.article.length} 字）`)
+      return {
+        ok: true,
+        mode,
+        ...(mode === 'replace' ? { replacedCount } : {}),
+        length: workingDag.article.length,
+      }
+    },
+  })
+
   // --- Git 版本管理工具 ---
   const repoFallbackFor = (target: AgentToolHost['argumentDagTools'][number]) =>
     `argument-dag-${target.nodeId}`
 
   tools.git_commit_argument_dag = tool({
     description:
-      '将当前论点树快照（含 dag.json、每个节点的 Markdown 文件与成文 article.md）提交为一个 Git 版本。',
+      '将当前论点树快照（含 dag.json、每个节点的 Markdown 文件、叙事顺序 narrative.md 与成文 article.md）提交为一个 Git 版本。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       message: z.string().describe('本次提交的版本说明（简洁中文，概括改动内容）'),

@@ -291,6 +291,11 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '读取当前论点树的主题、原子论点、语义连线、叙事顺序与文章字数。',
     },
     {
+      name: 'get_argument_article',
+      label: '读取叙事顺序与成文',
+      description: '读取完整的叙事顺序明细与 Markdown 成文正文，便于局部修改或校对。',
+    },
+    {
       name: 'upsert_argument_node',
       label: '新增/更新原子论点',
       description: '新增或更新一个原子论点节点（含主张、阐述、数据支撑、叙事角色及可选父节点连线）。',
@@ -321,14 +326,24 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '将 DAG 节点按读者阅读节奏拉平排序并标注叙事角色与过渡提示。',
     },
     {
+      name: 'update_narrative_order',
+      label: '增量修改叙事顺序',
+      description: '增量插入、移动、移除或按拓扑重排叙事顺序，支持同步更新叙事标注。',
+    },
+    {
       name: 'set_argument_article',
       label: '写入最终成文',
-      description: '严格按叙事顺序与原子节点已核实数据写入最终 Markdown 文章。',
+      description: '严格按叙事顺序与原子节点已核实数据全量写入最终 Markdown 文章。',
+    },
+    {
+      name: 'edit_argument_article',
+      label: '局部修改成文',
+      description: '对成文正文执行精确片段替换、末尾追加、开头插入或全量覆盖。',
     },
     {
       name: 'git_commit_argument_dag',
       label: 'Git 提交版本',
-      description: '将当前论点树快照（含节点 Markdown 与成文）提交为一个 Git 版本。',
+      description: '将当前论点树快照（含节点 Markdown、叙事顺序 narrative.md 与成文 article.md）提交为一个 Git 版本。',
     },
     {
       name: 'git_log_argument_dag',

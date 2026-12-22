@@ -360,8 +360,10 @@ function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayl
 
   const keepFiles = new Set<string>()
   const nodes = Array.isArray(payload.nodes) ? payload.nodes : []
+  const nodeMap = new Map<string, Record<string, unknown>>()
   nodes.forEach((node, idx) => {
     const id = String(node.id ?? `arg-${idx + 1}`)
+    nodeMap.set(id, node)
     const fname = `${sanitizeSegment(id, `arg-${idx + 1}`)}.md`
     keepFiles.add(fname)
 
@@ -401,6 +403,26 @@ function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayl
       rmSync(join(nodesDir, fname), { force: true })
     }
   }
+
+  const narrativeOrder = Array.isArray(payload.narrativeOrder) ? payload.narrativeOrder : []
+  const narrativeLines: string[] = [
+    `# 叙事顺序${payload.topic ? `：${String(payload.topic)}` : ''}`,
+    '',
+  ]
+  if (narrativeOrder.length === 0) {
+    narrativeLines.push('（暂未编排叙事顺序）')
+  } else {
+    narrativeOrder.forEach((rawId, idx) => {
+      const id = String(rawId)
+      const node = nodeMap.get(id)
+      const title = node ? String(node.title ?? id) : id
+      const role = node ? String(node.role ?? 'claim') : 'unknown'
+      const nRole = node?.narrativeRole ? ` | 叙事角色: ${String(node.narrativeRole)}` : ''
+      const hint = node?.transitionHint ? ` | 过渡: ${String(node.transitionHint)}` : ''
+      narrativeLines.push(`${idx + 1}. [${id}] ${title} (${role})${nRole}${hint}`)
+    })
+  }
+  writeFileSync(join(repoDir, 'narrative.md'), narrativeLines.join('\n').trim() + '\n', 'utf8')
 
   writeFileSync(join(repoDir, 'dag.json'), JSON.stringify(payload, null, 2) + '\n', 'utf8')
   writeFileSync(join(repoDir, 'article.md'), String(payload.article ?? ''), 'utf8')
@@ -481,6 +503,7 @@ export async function gitRestoreArgumentDag(opts: {
     throw new Error(`提交 ${hash} 中缺少 dag.json`)
   })
   await runGit(repoDir, ['checkout', hash, '--', 'article.md']).catch(() => {})
+  await runGit(repoDir, ['checkout', hash, '--', 'narrative.md']).catch(() => {})
   await runGit(repoDir, ['checkout', hash, '--', 'nodes']).catch(() => {})
 
   const dagPath = join(repoDir, 'dag.json')
@@ -488,6 +511,10 @@ export async function gitRestoreArgumentDag(opts: {
     throw new Error(`提交 ${hash} 中缺少 dag.json`)
   }
   const payload = JSON.parse(readFileSync(dagPath, 'utf8')) as ArgumentDagGitPayload
+  const articlePath = join(repoDir, 'article.md')
+  if ((payload.article === undefined || payload.article === null) && existsSync(articlePath)) {
+    payload.article = readFileSync(articlePath, 'utf8')
+  }
   return {
     repoDir,
     commitHash: hash,
@@ -501,7 +528,7 @@ export async function gitClearRepo(opts: {
   fallbackName?: string
 }): Promise<{ ok: boolean; repoDir: string; branch: string }> {
   const repoDir = resolveGitRepoDir(opts.repoDir, opts.fallbackName)
-  for (const target of ['.git', 'shots', 'manifest.json', 'nodes', 'dag.json', 'article.md']) {
+  for (const target of ['.git', 'shots', 'manifest.json', 'nodes', 'dag.json', 'narrative.md', 'article.md']) {
     const p = join(repoDir, target)
     if (existsSync(p)) {
       rmSync(p, { recursive: true, force: true })
