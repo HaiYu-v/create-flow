@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -25,6 +25,7 @@ import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import { exportMarkdownArticleToPdf } from '@/utils/exportMarkdownPdf'
 import {
   ARGUMENT_RELATION_META,
@@ -63,6 +64,8 @@ const view = ref<'graph' | 'article' | 'git'>('graph')
 const selectedNodeId = ref<string | null>(null)
 const expandModalOpen = ref(false)
 const editingArticle = ref(false)
+const articleDraft = ref('')
+const articleInputRef = ref<unknown>(null)
 const copiedArticle = ref(false)
 
 // 叙事与成文左右分栏拖拽调宽
@@ -441,6 +444,32 @@ async function clearNarrativeOrder() {
     draft.narrativeOrder = []
   })
   toast.push('info', '已清空叙事顺序')
+}
+
+function startEditArticle(ev?: MouseEvent) {
+  const raw = dag.value.article ?? ''
+  const offset = resolveDblClickOffset(ev, raw)
+  articleDraft.value = raw
+  editingArticle.value = true
+  nextTick(() => {
+    focusTextareaAtOffset(articleInputRef.value, offset)
+  })
+}
+
+function commitArticle() {
+  if (!editingArticle.value) return
+  editingArticle.value = false
+  if (articleDraft.value !== dag.value.article) {
+    updateArticle(articleDraft.value)
+  }
+}
+
+function toggleEditArticle() {
+  if (editingArticle.value) {
+    commitArticle()
+  } else {
+    startEditArticle()
+  }
 }
 
 function updateArticle(article: string) {
@@ -860,15 +889,15 @@ async function exportArticlePdf() {
             />
           </div>
 
-          <!-- 表达层：成文预览与编辑 -->
+          <!-- 表达层：正文预览与编辑 -->
           <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
             <div class="flex shrink-0 items-center justify-between gap-1">
-              <span class="text-[10.5px] font-medium text-ui-300">最终成文</span>
+              <span class="text-[10.5px] font-medium text-ui-300">正文</span>
               <div class="flex items-center gap-1">
                 <button
                   type="button"
                   class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  @click.stop="editingArticle = !editingArticle"
+                  @click.stop="toggleEditArticle"
                 >
                   <Eye v-if="editingArticle" :size="10.5" />
                   <Edit3 v-else :size="10.5" />
@@ -911,14 +940,17 @@ async function exportArticlePdf() {
 
             <a-textarea
               v-if="editingArticle"
-              :value="dag.article"
+              ref="articleInputRef"
+              v-model:value="articleDraft"
               class="min-h-0 flex-1 font-mono text-[11px]"
               placeholder="通过智能体调用论点树工具生成文章，或在此直接编辑…"
-              @update:value="updateArticle"
+              @blur="commitArticle"
             />
             <div
               v-else
-              class="min-h-0 flex-1 select-text overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
+              class="min-h-0 flex-1 cursor-text select-text overflow-y-auto rounded-md bg-ui-900/45 px-2.5 py-2 text-[11px] leading-relaxed text-ui-200"
+              title="双击进入编辑"
+              @dblclick="startEditArticle"
             >
               <MarkdownRenderer v-if="dag.article.trim()" :source="dag.article" />
               <div v-else class="py-6 text-center text-[10.5px] text-ui-500">
