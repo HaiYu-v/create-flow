@@ -221,55 +221,168 @@ function computeTreeLayout(
   )
   finalRoots.sort((a, b) => roleWeight[a.role] - roleWeight[b.role])
 
-  // 计算每个节点的子树槽宽（叶子 = 1）
+  // 计算每个节点的真实层级深度与子树（防止重复访问）
   const visited = new Set<string>()
   const depthMap = new Map<string, number>()
-  const spanMap = new Map<string, number>()
 
-  function measure(id: string, depth: number): number {
-    if (visited.has(id)) return 1
+  function buildHierarchy(id: string, depth: number) {
+    if (visited.has(id)) return
     visited.add(id)
     depthMap.set(id, depth)
     const kids = (childrenMap.get(id) ?? []).filter((k) => !visited.has(k))
     childrenMap.set(id, kids)
+    for (const k of kids) {
+      buildHierarchy(k, depth + 1)
+    }
+  }
+
+  for (const r of finalRoots) {
+    buildHierarchy(r.id, 0)
+  }
+
+  // 记录每个节点子树所需像素尺寸
+  const subWMap = new Map<string, number>()
+  const subHMap = new Map<string, number>()
+
+  if (direction === 'td') {
+    const NODE_COL_W = 195
+    const COL_GAP = 24
+    const LEVEL_GAP = 132
+    const RIGHT_INDENT = 165
+    const RIGHT_ROW_GAP = 76
+
+    // 自底向上测量：第 1~3 层(depth 0,1,2)水平铺开；第 4 层(depth>=3)开始子节点往右偏移并纵向堆叠
+    function measureTd(id: string): { w: number; h: number } {
+      const depth = depthMap.get(id) ?? 0
+      const kids = childrenMap.get(id) ?? []
+      if (kids.length === 0) {
+        subWMap.set(id, NODE_COL_W)
+        subHMap.set(id, RIGHT_ROW_GAP)
+        return { w: NODE_COL_W, h: RIGHT_ROW_GAP }
+      }
+
+      if (depth >= 2) {
+        // 子节点位于第 4 层及更深层：整体往右缩进并纵向排列
+        let maxChildW = 0
+        let totalKidsH = 0
+        for (const k of kids) {
+          const m = measureTd(k)
+          if (m.w > maxChildW) maxChildW = m.w
+          totalKidsH += m.h
+        }
+        const w = Math.max(NODE_COL_W, RIGHT_INDENT + maxChildW)
+        const h = RIGHT_ROW_GAP + totalKidsH
+        subWMap.set(id, w)
+        subHMap.set(id, h)
+        return { w, h }
+      }
+
+      // 第 1~2 层节点的子节点（即第 2~3 层）：水平并排展开
+      let totalKidsW = 0
+      let maxChildH = 0
+      kids.forEach((k, idx) => {
+        const m = measureTd(k)
+        totalKidsW += m.w + (idx > 0 ? COL_GAP : 0)
+        if (m.h > maxChildH) maxChildH = m.h
+      })
+      const w = Math.max(NODE_COL_W, totalKidsW)
+      const h = LEVEL_GAP + maxChildH
+      subWMap.set(id, w)
+      subHMap.set(id, h)
+      return { w, h }
+    }
+
+    function assignTd(id: string, leftX: number, topY: number) {
+      const depth = depthMap.get(id) ?? 0
+      const kids = childrenMap.get(id) ?? []
+      const ownW = subWMap.get(id) ?? NODE_COL_W
+
+      if (depth >= 2) {
+        // 本节点靠左侧基线，第 4 层起的子节点往右缩进并逐行向下展开
+        const nodeX = leftX + NODE_COL_W / 2
+        pos.set(id, { x: nodeX, y: topY })
+        let curY = topY + RIGHT_ROW_GAP
+        for (const k of kids) {
+          assignTd(k, leftX + RIGHT_INDENT, curY)
+          curY += subHMap.get(k) ?? RIGHT_ROW_GAP
+        }
+        return
+      }
+
+      // 第 1~3 层：父节点居中，子节点水平排布
+      const nodeX = leftX + ownW / 2
+      pos.set(id, { x: nodeX, y: topY })
+      if (kids.length === 0) return
+      let totalKidsW = 0
+      kids.forEach((k, idx) => {
+        totalKidsW += (subWMap.get(k) ?? NODE_COL_W) + (idx > 0 ? COL_GAP : 0)
+      })
+      let curX = nodeX - totalKidsW / 2
+      for (const k of kids) {
+        const kw = subWMap.get(k) ?? NODE_COL_W
+        assignTd(k, curX, topY + LEVEL_GAP)
+        curX += kw + COL_GAP
+      }
+    }
+
+    let totalRootW = 0
+    finalRoots.forEach((r, idx) => {
+      const m = measureTd(r.id)
+      totalRootW += m.w + (idx > 0 ? COL_GAP * 2 : 0)
+    })
+    let curRootX = -totalRootW / 2
+    for (const r of finalRoots) {
+      const rw = subWMap.get(r.id) ?? NODE_COL_W
+      assignTd(r.id, curRootX, 0)
+      curRootX += rw + COL_GAP * 2
+    }
+
+    // 把最底层的 conclusion 节点居中排在所有节点最下方
+    if (conclusionsBottom.length > 0) {
+      let maxY = 0
+      for (const p of pos.values()) {
+        if (p.y > maxY) maxY = p.y
+      }
+      const bottomY = maxY + LEVEL_GAP
+      conclusionsBottom.forEach((c, idx) => {
+        const offset = (idx - (conclusionsBottom.length - 1) / 2) * NODE_COL_W
+        pos.set(c.id, { x: offset, y: bottomY })
+      })
+    }
+    return pos
+  }
+
+  // 横向(lr)布局保持等宽槽位树排布
+  const spanMap = new Map<string, number>()
+  function measureLr(id: string): number {
+    const kids = childrenMap.get(id) ?? []
     if (kids.length === 0) {
       spanMap.set(id, 1)
       return 1
     }
     let total = 0
-    for (const k of kids) {
-      total += measure(k, depth + 1)
-    }
+    for (const k of kids) total += measureLr(k)
     const span = Math.max(1, total)
     spanMap.set(id, span)
     return span
   }
 
   let totalRootSpan = 0
-  for (const r of finalRoots) {
-    totalRootSpan += measure(r.id, 0)
-  }
+  for (const r of finalRoots) totalRootSpan += measureLr(r.id)
 
-  const slotGap = direction === 'td' ? 195 : 92
-  const levelGap = direction === 'td' ? 132 : 225
+  const slotGap = 92
+  const levelGap = 225
 
-  function assign(id: string, startSlot: number) {
+  function assignLr(id: string, startSlot: number) {
     const span = spanMap.get(id) ?? 1
     const depth = depthMap.get(id) ?? 0
     const centerSlot = startSlot + span / 2 - totalRootSpan / 2
-    const primary = centerSlot * slotGap
-    const secondary = depth * levelGap
-
-    if (direction === 'td') {
-      pos.set(id, { x: primary, y: secondary })
-    } else {
-      pos.set(id, { x: secondary, y: primary })
-    }
+    pos.set(id, { x: depth * levelGap, y: centerSlot * slotGap })
 
     let cursor = startSlot
     for (const k of childrenMap.get(id) ?? []) {
       const kSpan = spanMap.get(k) ?? 1
-      assign(k, cursor)
+      assignLr(k, cursor)
       cursor += kSpan
     }
   }
@@ -277,11 +390,10 @@ function computeTreeLayout(
   let rootCursor = 0
   for (const r of finalRoots) {
     const rSpan = spanMap.get(r.id) ?? 1
-    assign(r.id, rootCursor)
+    assignLr(r.id, rootCursor)
     rootCursor += rSpan
   }
 
-  // 把最底层的 conclusion 节点居中排在 maxDepth + 1
   if (conclusionsBottom.length > 0) {
     let maxDepth = 0
     for (const d of depthMap.values()) {
@@ -290,11 +402,7 @@ function computeTreeLayout(
     const bottomDepth = maxDepth + 1
     conclusionsBottom.forEach((c, idx) => {
       const offset = (idx - (conclusionsBottom.length - 1) / 2) * slotGap
-      if (direction === 'td') {
-        pos.set(c.id, { x: offset, y: bottomDepth * levelGap })
-      } else {
-        pos.set(c.id, { x: bottomDepth * levelGap, y: offset })
-      }
+      pos.set(c.id, { x: bottomDepth * levelGap, y: offset })
     })
   }
 
