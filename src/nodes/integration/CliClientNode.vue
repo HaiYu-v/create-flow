@@ -22,9 +22,11 @@ import {
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import ReactToolList from '@/components/ReactToolList.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
+import { useReactNode } from '@/composables/useReactNode'
 import {
   detectLocalClis,
   fetchCliModels,
@@ -103,6 +105,27 @@ const models = useModelStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
+
+const {
+  connectedTools,
+  toolBadgeClass,
+  getToolNote,
+  setToolNote,
+  isToolReadOnly,
+  setToolReadOnly,
+  canCreateTask,
+  setCanCreateTask,
+  getTaskExcludeInputFields,
+  setTaskExcludeInputFields,
+  canManageJson,
+  setCanManageJson,
+  canEditDag,
+  setCanEditDag,
+} = useReactNode(
+  () => props.id,
+  () => props.data,
+  { autoSelectModel: false },
+)
 
 const configOpen = ref(false)
 const cwdPopoverOpen = ref(false)
@@ -1144,6 +1167,26 @@ onBeforeUnmount(() => {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 头部右上角：与智能体一致的工具配置浮窗 -->
+    <template #header-actions>
+      <ReactToolList
+        :tools="connectedTools"
+        :tool-badge-class="toolBadgeClass"
+        :get-tool-note="getToolNote"
+        :set-tool-note="setToolNote"
+        :is-tool-read-only="isToolReadOnly"
+        :set-tool-read-only="setToolReadOnly"
+        :can-create-task="canCreateTask"
+        :set-can-create-task="setCanCreateTask"
+        :get-task-exclude-input-fields="getTaskExcludeInputFields"
+        :set-task-exclude-input-fields="setTaskExcludeInputFields"
+        :can-manage-json="canManageJson"
+        :set-can-manage-json="setCanManageJson"
+        :can-edit-dag="canEditDag"
+        :set-can-edit-dag="setCanEditDag"
+      />
+    </template>
+
     <template #widgets>
       <div class="nodrag nopan mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
         <!-- 顶部：本机 CLI 工具快切 + 会话切换 + 操作按钮 -->

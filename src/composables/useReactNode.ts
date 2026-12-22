@@ -17,6 +17,7 @@ export interface UseReactNodeOptions {
   toolHandles?: string[]
   defaultMaxSteps?: number
   preferOnlineModel?: boolean
+  autoSelectModel?: boolean
 }
 
 /**
@@ -47,6 +48,7 @@ export function useReactNode(
   })
   const defaultMaxSteps = options.defaultMaxSteps ?? 200
   const preferOnlineModel = options.preferOnlineModel ?? true
+  const autoSelectModel = options.autoSelectModel ?? true
 
   const textModelGroups = computed(() => models.groupedModelsFor('text', { excludeCli: true }))
 
@@ -63,6 +65,7 @@ export function useReactNode(
   watch(
     textModelGroups,
     (groups) => {
+      if (!autoSelectModel) return
       if (!model.value) {
         const apiGroup = preferOnlineModel
           ? groups.find((g) => g.id !== 'local-cli' && !g.id.startsWith('cli-group:') && g.models.length > 0)
