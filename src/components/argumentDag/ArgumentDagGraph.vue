@@ -271,8 +271,8 @@ function computeTreeLayout(
   }
 
   // 4. 自底向上计算子树槽宽，再自顶向下把每个父节点精准居中在子节点正上方（紧凑间距）
-  const slotGap = direction === 'td' ? 114 : 64
-  const levelGap = direction === 'td' ? 94 : 148
+  const slotGap = direction === 'td' ? 104 : 60
+  const levelGap = direction === 'td' ? 84 : 136
 
   const spanMap = new Map<string, number>()
   const visitedMeasure = new Set<string>()
@@ -431,9 +431,9 @@ function syncGraphData(autoFit = false) {
 
     let curvature = 0
     if (total > 1) {
-      // 同一对节点有多条连线时对称弯曲分开
+      // 同一对节点有多条连线时紧凑对称微弯分开（不鼓大包）
       const dir = l.source < l.target ? 1 : -1
-      curvature = dir * (seen - (total - 1) / 2) * 0.34
+      curvature = dir * (seen - (total - 1) / 2) * 0.16
     } else {
       const srcL = layerMap?.get(l.source)
       const tgtL = layerMap?.get(l.target)
@@ -442,28 +442,28 @@ function syncGraphData(autoFit = false) {
       if (srcL !== undefined && tgtL !== undefined) {
         const diff = Math.abs(srcL - tgtL)
         if (diff === 0) {
-          // 同层连线明显拱起，避开同层中间节点
+          // 同层连线紧凑拱起，避开同层中间节点
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.36
+          curvature = sign * 0.22
           jumpIdx += 1
         } else if (diff >= 2) {
-          // 跨多层连线明显弯曲，绕开中间层
+          // 跨多层连线紧凑弯曲，绕开中间层
           const sign = jumpIdx % 2 === 0 ? 1 : -1
-          curvature = sign * 0.32
+          curvature = sign * 0.2
           jumpIdx += 1
         } else {
-          // 相邻两层连线：按左右分支方向向外侧明显弯曲，紧凑且富有弧度感
+          // 相邻两层连线：紧凑弧线，不向外过度鼓出
           const dx = (tgtP?.x ?? 0) - (srcP?.x ?? 0)
           const goingDown = (tgtP?.y ?? 0) >= (srcP?.y ?? 0)
           if (Math.abs(dx) < 8) {
-            curvature = l.relation === 'parent' ? 0.14 : 0.2
+            curvature = l.relation === 'parent' ? 0.08 : 0.12
           } else {
             const outwardSign = (dx > 0 ? -1 : 1) * (goingDown ? 1 : -1)
-            curvature = outwardSign * (l.relation === 'parent' ? 0.22 : 0.28)
+            curvature = outwardSign * (l.relation === 'parent' ? 0.14 : 0.18)
           }
         }
       } else {
-        curvature = l.relation === 'parent' ? 0.2 : 0.28
+        curvature = l.relation === 'parent' ? 0.14 : 0.18
       }
     }
 
