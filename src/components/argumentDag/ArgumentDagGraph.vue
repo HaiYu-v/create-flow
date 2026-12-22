@@ -33,10 +33,12 @@ const props = defineProps<{
   dag: ArgumentDagData
   selectedId: string | null
   compact?: boolean
+  pickerMode?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'select', nodeId: string | null): void
+  (e: 'dblclick-node', nodeId: string): void
   (e: 'add-root'): void
   (e: 'clear'): void
 }>()
@@ -880,17 +882,27 @@ function initGraph() {
     hoveredId = null
     pointerDownPos = null
   }
+  const onDblClick = (e: MouseEvent) => {
+    const hit = findNodeAtPointer(e.clientX, e.clientY)
+    if (hit) {
+      e.preventDefault()
+      e.stopPropagation()
+      emit('dblclick-node', hit.id)
+    }
+  }
 
   if (canvasEl) {
     canvasEl.addEventListener('pointermove', onPointerMove)
     canvasEl.addEventListener('pointerdown', onPointerDown)
     canvasEl.addEventListener('pointerup', onPointerUp)
     canvasEl.addEventListener('pointerleave', onPointerLeave)
+    canvasEl.addEventListener('dblclick', onDblClick)
     cleanupPointerListeners = () => {
       canvasEl.removeEventListener('pointermove', onPointerMove)
       canvasEl.removeEventListener('pointerdown', onPointerDown)
       canvasEl.removeEventListener('pointerup', onPointerUp)
       canvasEl.removeEventListener('pointerleave', onPointerLeave)
+      canvasEl.removeEventListener('dblclick', onDblClick)
     }
   }
 
@@ -956,7 +968,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="pointer-events-auto flex items-center gap-1">
-        <a-tooltip title="清空图谱">
+        <a-tooltip v-if="!pickerMode" title="清空图谱">
           <button
             type="button"
             class="flex size-[24px] items-center justify-center rounded-md bg-ui-900/80 text-ui-300 backdrop-blur-sm transition hover:bg-danger/20 hover:text-danger disabled:opacity-35"
@@ -976,6 +988,7 @@ onBeforeUnmount(() => {
           </button>
         </a-tooltip>
         <button
+          v-if="!pickerMode"
           type="button"
           class="inline-flex h-[24px] items-center justify-center gap-1 rounded-md bg-accent/25 px-2 text-[10px] text-accent-hi backdrop-blur-sm transition hover:bg-accent/40"
           @click.stop="emit('add-root')"
