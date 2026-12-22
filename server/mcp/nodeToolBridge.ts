@@ -287,7 +287,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
       argumentDagTools.push({
         nodeId: src.id,
         name,
-        locked: w.locked === true || isReadOnly,
+        locked: w.locked === true || isReadOnly || w.allowEdit !== true,
         dagJson: String(w.dagJson ?? '{}'),
         usageNote,
       })

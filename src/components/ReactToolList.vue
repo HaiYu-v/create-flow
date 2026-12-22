@@ -128,6 +128,7 @@ function supportsReadOnlyToggle(kind: NodeKind): boolean {
     kind === 'json-preview' ||
     kind === 'task-list' ||
     kind === 'agent-memory' ||
+    kind === 'argument-dag' ||
     kind === 'text-input' ||
     kind === 'image-input' ||
     kind === 'prompt-template' ||

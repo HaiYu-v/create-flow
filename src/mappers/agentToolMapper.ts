@@ -598,14 +598,16 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       }
 
       if (src.data.kind === 'argument-dag') {
+        const isReadOnly =
+          src.data.locked === true || toolReadOnly || src.data.widgets?.allowEdit !== true
         entries.push({
           toolKind: 'argument-dag',
           nodeId: src.id,
           name,
           nodeKind: src.data.kind,
           ...(usageNote ? { usageNote } : {}),
-          locked: src.data.locked === true || toolReadOnly,
-          ...(toolReadOnly ? { readOnly: true } : {}),
+          locked: isReadOnly,
+          ...(isReadOnly ? { readOnly: true } : {}),
           dagJson: String(src.data.widgets?.dagJson ?? '{}'),
           forwardedInputs: {},
         })

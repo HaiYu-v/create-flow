@@ -50,6 +50,8 @@ const EVIDENCE_SCHEMA = z.object({
 export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<string, Tool>) {
   if (host.argumentDagTools.length === 0) return
 
+  const canWriteAny = host.argumentDagTools.some((t) => !t.locked)
+
   const resolveDagTarget = (dagName?: string) =>
     (dagName ? host.argumentDagTools.find((t) => t.name === dagName) : undefined) ??
     host.argumentDagTools[0]
@@ -90,6 +92,125 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       }
     },
   })
+
+  tools.get_argument_article = tool({
+    description:
+      '读取论点树的「叙事顺序」详细清单（含节点标题、角色、叙事角色与过渡提示）以及完整的「成文」Markdown 正文，便于局部修改或校对。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+    }),
+    execute: async ({ dagName }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      const dag = readWorkingDag(target)
+      const nodeMap = new Map(dag.nodes.map((n) => [n.id, n]))
+      const linkMap = new Map(dag.links.map((l) => [l.id, l]))
+      const nodeIds = new Set(nodeMap.keys())
+      const linkIds = new Set(linkMap.keys())
+      const narrative = dag.narrativeOrder
+        .map((rawRef, idx) => {
+          const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
+          if (!parsed) return null
+          if (parsed.type === 'blank') {
+            return {
+              index: idx,
+              type: 'blank' as const,
+              ref: rawRef,
+              note: parsed.note ?? '',
+            }
+          }
+          if (parsed.type === 'link') {
+            const l = linkMap.get(parsed.id)
+            if (!l) return null
+            return {
+              index: idx,
+              type: 'link' as const,
+              ref: rawRef,
+              id: l.id,
+              relation: l.relation,
+              label: l.label?.trim() || ARGUMENT_RELATION_META[l.relation]?.label || l.relation,
+              source: l.source,
+              sourceTitle: nodeMap.get(l.source)?.title ?? l.source,
+              target: l.target,
+              targetTitle: nodeMap.get(l.target)?.title ?? l.target,
+            }
+          }
+          const n = nodeMap.get(parsed.id)
+          if (!n) return null
+          return {
+            index: idx,
+            type: 'node' as const,
+            ref: rawRef,
+            id: n.id,
+            title: n.title,
+            role: n.role,
+            kind: n.kind,
+            narrativeRole: n.narrativeRole ?? '',
+            transitionHint: n.transitionHint ?? '',
+          }
+        })
+        .filter(Boolean)
+      return {
+        ok: true,
+        dagName: target.name,
+        locked: target.locked,
+        topic: dag.topic,
+        narrativeOrder: dag.narrativeOrder,
+        narrative,
+        article: dag.article,
+        articleLength: dag.article.length,
+      }
+    },
+  })
+
+  // --- Git 版本只读查询工具（始终提供） ---
+  const repoFallbackFor = (target: AgentToolHost['argumentDagTools'][number]) =>
+    `argument-dag-${target.nodeId}`
+
+  tools.git_log_argument_dag = tool({
+    description: '查看论点树的 Git 版本提交历史（版本号、时间、提交说明）。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      limit: z.number().int().min(1).max(100).default(20).describe('最多返回条数'),
+    }),
+    execute: async ({ dagName, limit }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      try {
+        const res = await gitLogRepo({
+          fallbackName: repoFallbackFor(target),
+          limit,
+        })
+        return { ok: true, dagName: target.name, ...res }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  tools.git_diff_argument_dag = tool({
+    description: '查看指定 Git 提交的改动详情（commitHash），不传则查看工作区差异。',
+    inputSchema: z.object({
+      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
+      commitHash: z.string().optional().describe('可选：要查看的提交 hash'),
+    }),
+    execute: async ({ dagName, commitHash }) => {
+      const target = resolveDagTarget(dagName)
+      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      try {
+        const res = await gitDiffRepo({
+          fallbackName: repoFallbackFor(target),
+          commitHash,
+        })
+        return { ok: true, dagName: target.name, ...res }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  })
+
+  // 默认只读：仅当至少连接了 1 个已开启编辑的论点树时，才注册写入与回滚工具
+  if (!canWriteAny) return
 
   tools.upsert_argument_node = tool({
     description:
@@ -434,76 +555,6 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     },
   })
 
-  tools.get_argument_article = tool({
-    description:
-      '读取论点树的「叙事顺序」详细清单（含节点标题、角色、叙事角色与过渡提示）以及完整的「成文」Markdown 正文，便于局部修改或校对。',
-    inputSchema: z.object({
-      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
-    }),
-    execute: async ({ dagName }) => {
-      const target = resolveDagTarget(dagName)
-      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
-      const dag = readWorkingDag(target)
-      const nodeMap = new Map(dag.nodes.map((n) => [n.id, n]))
-      const linkMap = new Map(dag.links.map((l) => [l.id, l]))
-      const nodeIds = new Set(nodeMap.keys())
-      const linkIds = new Set(linkMap.keys())
-      const narrative = dag.narrativeOrder
-        .map((rawRef, idx) => {
-          const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
-          if (!parsed) return null
-          if (parsed.type === 'blank') {
-            return {
-              index: idx,
-              type: 'blank' as const,
-              ref: rawRef,
-              note: parsed.note ?? '',
-            }
-          }
-          if (parsed.type === 'link') {
-            const l = linkMap.get(parsed.id)
-            if (!l) return null
-            return {
-              index: idx,
-              type: 'link' as const,
-              ref: rawRef,
-              id: l.id,
-              relation: l.relation,
-              label: l.label?.trim() || ARGUMENT_RELATION_META[l.relation]?.label || l.relation,
-              source: l.source,
-              sourceTitle: nodeMap.get(l.source)?.title ?? l.source,
-              target: l.target,
-              targetTitle: nodeMap.get(l.target)?.title ?? l.target,
-            }
-          }
-          const n = nodeMap.get(parsed.id)
-          if (!n) return null
-          return {
-            index: idx,
-            type: 'node' as const,
-            ref: rawRef,
-            id: n.id,
-            title: n.title,
-            role: n.role,
-            kind: n.kind,
-            narrativeRole: n.narrativeRole ?? '',
-            transitionHint: n.transitionHint ?? '',
-          }
-        })
-        .filter(Boolean)
-      return {
-        ok: true,
-        dagName: target.name,
-        locked: target.locked,
-        topic: dag.topic,
-        narrativeOrder: dag.narrativeOrder,
-        narrative,
-        article: dag.article,
-        articleLength: dag.article.length,
-      }
-    },
-  })
-
   tools.set_narrative_order = tool({
     description:
       '编排「叙事层」线性阅读顺序：支持放入原子节点 ID 或关系连线 ID（link:<linkId> 或直接传 <linkId>），允许同一节点或关系重复出现，并可同时更新节点的叙事角色和过渡提示。',
@@ -737,10 +788,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     },
   })
 
-  // --- Git 版本管理工具 ---
-  const repoFallbackFor = (target: AgentToolHost['argumentDagTools'][number]) =>
-    `argument-dag-${target.nodeId}`
-
+  // --- Git 版本写入工具（仅可编辑时注册） ---
   tools.git_commit_argument_dag = tool({
     description:
       '将当前论点树快照（含 dag.json、每个节点的 Markdown 文件、叙事顺序 narrative.md 与成文 article.md）提交为一个 Git 版本。',
@@ -751,6 +799,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
     execute: async ({ dagName, message }) => {
       const target = resolveDagTarget(dagName)
       if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
+      if (target.locked) return { ok: false, error: `论点树「${target.name}」为只读状态，不可提交` }
       const workingDag = readWorkingDag(target)
       try {
         const res = await gitCommitArgumentDag({
@@ -768,48 +817,6 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
           host.pushLog(`[论点树 Git] 已提交 ${res.shortHash}：${res.message}`)
         }
         return { ok: true, ...res }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    },
-  })
-
-  tools.git_log_argument_dag = tool({
-    description: '查看论点树的 Git 版本提交历史（版本号、时间、提交说明）。',
-    inputSchema: z.object({
-      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
-      limit: z.number().int().min(1).max(100).default(20).describe('最多返回条数'),
-    }),
-    execute: async ({ dagName, limit }) => {
-      const target = resolveDagTarget(dagName)
-      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
-      try {
-        const res = await gitLogRepo({
-          fallbackName: repoFallbackFor(target),
-          limit,
-        })
-        return { ok: true, dagName: target.name, ...res }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    },
-  })
-
-  tools.git_diff_argument_dag = tool({
-    description: '查看指定 Git 提交的改动详情（commitHash），不传则查看工作区差异。',
-    inputSchema: z.object({
-      dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
-      commitHash: z.string().optional().describe('可选：要查看的提交 hash'),
-    }),
-    execute: async ({ dagName, commitHash }) => {
-      const target = resolveDagTarget(dagName)
-      if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
-      try {
-        const res = await gitDiffRepo({
-          fallbackName: repoFallbackFor(target),
-          commitHash,
-        })
-        return { ok: true, dagName: target.name, ...res }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
