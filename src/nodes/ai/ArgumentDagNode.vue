@@ -295,10 +295,11 @@ const pickerNodeLinks = computed(() => {
     })
 })
 
-function openNarrativePicker() {
-  pickerSelectedNodeId.value = selectedNodeId.value || dag.value.nodes[0]?.id || null
-  pickerSelectedLinkId.value = null
-  narrativePickerOpen.value = true
+function onNarrativePickerOpenChange(open: boolean) {
+  if (open) {
+    pickerSelectedNodeId.value = selectedNodeId.value || dag.value.nodes[0]?.id || null
+    pickerSelectedLinkId.value = null
+  }
 }
 
 function onPickerSelectNode(nodeId: string | null) {
@@ -420,6 +421,21 @@ function removeFromNarrative(index: number) {
   })
 }
 
+async function clearNarrativeOrder() {
+  if (dag.value.narrativeOrder.length === 0) return
+  const ok = await confirm.ask({
+    title: '清空叙事顺序？',
+    message: '将清空当前编排的叙事顺序，不影响论点图谱与成文。',
+    confirmLabel: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  mutateDag((draft) => {
+    draft.narrativeOrder = []
+  })
+  toast.push('info', '已清空叙事顺序')
+}
+
 function updateArticle(article: string) {
   mutateDag((draft) => {
     draft.article = article
@@ -537,15 +553,138 @@ async function copyArticle() {
                 叙事顺序 ({{ narrativeEntries.length }})
               </span>
               <div class="flex items-center gap-1">
-                <!-- 打开迷你图谱选择弹窗：添加节点、关系或空白 -->
-                <button
-                  type="button"
-                  class="inline-flex items-center justify-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi transition hover:bg-accent/25"
-                  @click.stop="openNarrativePicker"
+                <!-- 浮窗：迷你图谱选择节点、关系或空白 -->
+                <a-popover
+                  v-model:open="narrativePickerOpen"
+                  trigger="click"
+                  placement="rightTop"
+                  :destroy-tooltip-on-hide="true"
+                  @open-change="onNarrativePickerOpenChange"
                 >
-                  <Plus :size="11" />
-                  <span>添加</span>
-                </button>
+                  <template #content>
+                    <div
+                      class="flex h-[340px] w-[580px] gap-2"
+                      @mousedown.stop
+                      @wheel.stop
+                    >
+                      <!-- 左侧：迷你图谱（单击选中，双击直接添加节点） -->
+                      <div class="min-w-0 flex-1 overflow-hidden rounded-lg">
+                        <ArgumentDagGraph
+                          v-if="narrativePickerOpen"
+                          :dag="dag"
+                          :selected-id="pickerSelectedNodeId"
+                          compact
+                          picker-mode
+                          @select="onPickerSelectNode"
+                          @dblclick-node="addNarrativeNode"
+                        />
+                      </div>
+
+                      <!-- 右侧：选中节点及其关系列表 -->
+                      <div class="flex w-[220px] shrink-0 flex-col gap-1.5 rounded-lg bg-ui-950/70 p-2">
+                        <template v-if="pickerSelectedNode">
+                          <!-- 选中节点（单击选中节点本身，双击直接添加） -->
+                          <div class="flex flex-col gap-1">
+                            <span class="text-[10px] font-medium text-ui-400">当前节点</span>
+                            <button
+                              type="button"
+                              class="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] transition"
+                              :class="
+                                pickerSelectedLinkId === null
+                                  ? 'bg-accent/20 text-accent-hi ring-1 ring-accent/50'
+                                  : 'bg-ui-900/70 text-ui-200 hover:bg-[var(--overlay-soft)]'
+                              "
+                              @click.stop="pickerSelectedLinkId = null"
+                              @dblclick.stop="addNarrativeNode(pickerSelectedNode.id)"
+                            >
+                              <span
+                                class="inline-block size-1.5 shrink-0 rounded-full"
+                                :style="{
+                                  backgroundColor: ARGUMENT_ROLE_META[pickerSelectedNode.role]?.color,
+                                }"
+                              />
+                              <span class="min-w-0 flex-1 line-clamp-2">{{ pickerSelectedNode.title }}</span>
+                            </button>
+                          </div>
+
+                          <!-- 关联关系列表（单击选中，双击直接添加） -->
+                          <div class="flex min-h-0 flex-1 flex-col gap-1">
+                            <span class="text-[10px] font-medium text-ui-400">
+                              关联关系 ({{ pickerNodeLinks.length }})
+                            </span>
+                            <div
+                              v-if="pickerNodeLinks.length === 0"
+                              class="py-3 text-center text-[10.5px] text-ui-500"
+                            >
+                              暂无关系连线
+                            </div>
+                            <div v-else class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+                              <button
+                                v-for="item in pickerNodeLinks"
+                                :key="item.link.id"
+                                type="button"
+                                class="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[10.5px] transition"
+                                :class="
+                                  pickerSelectedLinkId === item.link.id
+                                    ? 'bg-accent/20 text-accent-hi ring-1 ring-accent/50'
+                                    : 'bg-ui-900/60 text-ui-300 hover:bg-[var(--overlay-soft)]'
+                                "
+                                @click.stop="pickerSelectedLinkId = item.link.id"
+                                @dblclick.stop="addNarrativeLink(item.link.id)"
+                              >
+                                <Link2 :size="10.5" class="shrink-0" :style="{ color: item.relColor }" />
+                                <span
+                                  class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                                  :style="{
+                                    color: item.relColor,
+                                    backgroundColor: `${item.relColor}22`,
+                                  }"
+                                >
+                                  {{ item.relLabel }}
+                                </span>
+                                <span class="min-w-0 flex-1 truncate" :title="item.peerTitle">
+                                  {{ item.isOutgoing ? '→' : '←' }} {{ item.peerTitle }}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        </template>
+
+                        <div
+                          v-else
+                          class="flex flex-1 items-center justify-center text-center text-[10.5px] text-ui-500"
+                        >
+                          单击左侧节点查看关系
+                        </div>
+
+                        <!-- 底部操作：添加空白 / 确认添加 -->
+                        <div class="flex shrink-0 items-center gap-1 pt-1">
+                          <a-button size="small" class="flex-1" @click="addNarrativeBlank">
+                            <template #icon><SquareDashed :size="11" class="mr-1 inline" /></template>
+                            空白
+                          </a-button>
+                          <a-button
+                            type="primary"
+                            size="small"
+                            class="flex-1"
+                            :disabled="!pickerSelectedNodeId && !pickerSelectedLinkId"
+                            @click="confirmNarrativePickerAdd"
+                          >
+                            确认添加
+                          </a-button>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi transition hover:bg-accent/25"
+                    @mousedown.stop
+                  >
+                    <Plus :size="11" />
+                    <span>添加</span>
+                  </button>
+                </a-popover>
                 <button
                   type="button"
                   class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
@@ -554,6 +693,17 @@ async function copyArticle() {
                   <ListOrdered :size="11" />
                   <span>按拓扑填充</span>
                 </button>
+                <a-tooltip title="清空叙事顺序">
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-400 transition hover:bg-danger/15 hover:text-danger disabled:pointer-events-none disabled:opacity-35"
+                    :disabled="narrativeEntries.length === 0"
+                    @click.stop="clearNarrativeOrder"
+                  >
+                    <Trash2 :size="10.5" />
+                    <span>清空</span>
+                  </button>
+                </a-tooltip>
               </div>
             </div>
 
@@ -743,120 +893,6 @@ async function copyArticle() {
           @restored="persistDag"
         />
       </div>
-
-      <!-- 迷你图谱选择弹窗：单击选节点显示关系，双击或确认添加到叙事顺序 -->
-      <a-modal
-        v-model:open="narrativePickerOpen"
-        title="添加到叙事顺序"
-        width="780px"
-        :footer="null"
-        centered
-        destroy-on-close
-      >
-        <div class="flex h-[440px] gap-2.5">
-          <!-- 左侧：迷你图谱（单击选中，双击直接添加节点） -->
-          <div class="min-w-0 flex-1 overflow-hidden rounded-lg">
-            <ArgumentDagGraph
-              :dag="dag"
-              :selected-id="pickerSelectedNodeId"
-              compact
-              picker-mode
-              @select="onPickerSelectNode"
-              @dblclick-node="addNarrativeNode"
-            />
-          </div>
-
-          <!-- 右侧：选中节点及其关系列表 -->
-          <div class="flex w-[260px] shrink-0 flex-col gap-2 rounded-lg bg-ui-950/70 p-2.5">
-            <template v-if="pickerSelectedNode">
-              <!-- 选中节点（单击选中节点本身，双击直接添加） -->
-              <div class="flex flex-col gap-1">
-                <span class="text-[10.5px] font-medium text-ui-400">当前节点</span>
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11.5px] transition"
-                  :class="
-                    pickerSelectedLinkId === null
-                      ? 'bg-accent/20 text-accent-hi ring-1 ring-accent/50'
-                      : 'bg-ui-900/70 text-ui-200 hover:bg-[var(--overlay-soft)]'
-                  "
-                  @click.stop="pickerSelectedLinkId = null"
-                  @dblclick.stop="addNarrativeNode(pickerSelectedNode.id)"
-                >
-                  <span
-                    class="inline-block size-2 shrink-0 rounded-full"
-                    :style="{ backgroundColor: ARGUMENT_ROLE_META[pickerSelectedNode.role]?.color }"
-                  />
-                  <span class="min-w-0 flex-1 line-clamp-2">{{ pickerSelectedNode.title }}</span>
-                </button>
-              </div>
-
-              <!-- 关联关系列表（单击选中，双击直接添加） -->
-              <div class="flex min-h-0 flex-1 flex-col gap-1">
-                <span class="text-[10.5px] font-medium text-ui-400">
-                  关联关系 ({{ pickerNodeLinks.length }})
-                </span>
-                <div
-                  v-if="pickerNodeLinks.length === 0"
-                  class="py-4 text-center text-[11px] text-ui-500"
-                >
-                  该节点暂无关系连线
-                </div>
-                <div v-else class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-                  <button
-                    v-for="item in pickerNodeLinks"
-                    :key="item.link.id"
-                    type="button"
-                    class="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11px] transition"
-                    :class="
-                      pickerSelectedLinkId === item.link.id
-                        ? 'bg-accent/20 text-accent-hi ring-1 ring-accent/50'
-                        : 'bg-ui-900/60 text-ui-300 hover:bg-[var(--overlay-soft)]'
-                    "
-                    @click.stop="pickerSelectedLinkId = item.link.id"
-                    @dblclick.stop="addNarrativeLink(item.link.id)"
-                  >
-                    <Link2 :size="11" class="shrink-0" :style="{ color: item.relColor }" />
-                    <span
-                      class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
-                      :style="{ color: item.relColor, backgroundColor: `${item.relColor}22` }"
-                    >
-                      {{ item.relLabel }}
-                    </span>
-                    <span class="min-w-0 flex-1 truncate" :title="item.peerTitle">
-                      {{ item.isOutgoing ? '→' : '←' }} {{ item.peerTitle }}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </template>
-
-            <div
-              v-else
-              class="flex flex-1 items-center justify-center text-center text-[11px] text-ui-500"
-            >
-              单击左侧图谱节点查看关系
-            </div>
-
-            <!-- 底部操作：添加空白 / 确认添加 -->
-            <div class="flex shrink-0 items-center gap-1.5 pt-1">
-              <a-button size="small" class="flex-1" @click="addNarrativeBlank">
-                <template #icon><SquareDashed :size="12" class="mr-1 inline" /></template>
-                添加空白
-              </a-button>
-              <a-button
-                type="primary"
-                size="small"
-                class="flex-1"
-                :disabled="!pickerSelectedNodeId && !pickerSelectedLinkId"
-                @click="confirmNarrativePickerAdd"
-              >
-                确认添加
-              </a-button>
-            </div>
-          </div>
-        </div>
-      </a-modal>
 
       <!-- 放大弹窗：宽屏编辑左侧 DAG Tree + 右侧原子节点 -->
       <a-modal
