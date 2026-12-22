@@ -109,6 +109,41 @@ function normalizeLink(raw: unknown, idx: number, nodeIds: Set<string>): Argumen
   }
 }
 
+export const NARRATIVE_LINK_PREFIX = 'link:'
+
+export function toNarrativeLinkRef(linkId: string): string {
+  return `${NARRATIVE_LINK_PREFIX}${linkId}`
+}
+
+export function parseNarrativeRef(
+  raw: string,
+  nodeIds?: Set<string>,
+  linkIds?: Set<string>,
+): { type: 'node' | 'link'; id: string } | null {
+  const ref = raw.trim()
+  if (!ref) return null
+  if (ref.startsWith(NARRATIVE_LINK_PREFIX)) {
+    const id = ref.slice(NARRATIVE_LINK_PREFIX.length).trim()
+    if (!id) return null
+    if (linkIds && !linkIds.has(id)) return null
+    return { type: 'link', id }
+  }
+  if (nodeIds && nodeIds.has(ref)) return { type: 'node', id: ref }
+  if (linkIds && linkIds.has(ref)) return { type: 'link', id: ref }
+  if (!nodeIds && !linkIds) return { type: 'node', id: ref }
+  return null
+}
+
+export function normalizeNarrativeRef(
+  raw: string,
+  nodeIds: Set<string>,
+  linkIds: Set<string>,
+): string | null {
+  const parsed = parseNarrativeRef(raw, nodeIds, linkIds)
+  if (!parsed) return null
+  return parsed.type === 'link' ? toNarrativeLinkRef(parsed.id) : parsed.id
+}
+
 export function parseArgumentDag(raw: unknown): ArgumentDagData {
   if (!raw) return createEmptyArgumentDag()
   let obj: unknown = raw
@@ -130,9 +165,10 @@ export function parseArgumentDag(raw: unknown): ArgumentDagData {
   const links = (Array.isArray(r.links) ? r.links : [])
     .map((l, i) => normalizeLink(l, i, nodeIds))
     .filter((l): l is ArgumentDagLink => Boolean(l))
+  const linkIds = new Set(links.map((l) => l.id))
   const narrativeOrder = (Array.isArray(r.narrativeOrder) ? r.narrativeOrder : [])
-    .map((id) => String(id))
-    .filter((id, idx, arr) => nodeIds.has(id) && arr.indexOf(id) === idx)
+    .map((id) => normalizeNarrativeRef(String(id ?? ''), nodeIds, linkIds))
+    .filter((ref): ref is string => Boolean(ref))
   return {
     topic: String(r.topic ?? ''),
     nodes,
@@ -247,8 +283,25 @@ export function exportArgumentDagMarkdown(dag: ArgumentDagData): string {
   }
   const order = dag.narrativeOrder.length > 0 ? dag.narrativeOrder : topoSortArgumentDag(dag)
   const nodeMap = new Map(dag.nodes.map((n) => [n.id, n]))
-  for (const id of order) {
-    const n = nodeMap.get(id)
+  const linkMap = new Map(dag.links.map((l) => [l.id, l]))
+  const nodeIds = new Set(nodeMap.keys())
+  const linkIds = new Set(linkMap.keys())
+  for (const rawRef of order) {
+    const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
+    if (!parsed) continue
+    if (parsed.type === 'link') {
+      const l = linkMap.get(parsed.id)
+      if (!l) continue
+      const src = nodeMap.get(l.source)
+      const tgt = nodeMap.get(l.target)
+      const relLabel = l.label?.trim() || ARGUMENT_RELATION_META[l.relation]?.label || l.relation
+      lines.push(
+        `## [关系·${relLabel}] ${src?.title ?? l.source} → ${tgt?.title ?? l.target}`,
+        '',
+      )
+      continue
+    }
+    const n = nodeMap.get(parsed.id)
     if (!n) continue
     const roleLabel = ARGUMENT_ROLE_META[n.role]?.label ?? n.role
     lines.push(`## [${roleLabel}] ${n.title}`)

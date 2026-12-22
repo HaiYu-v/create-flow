@@ -323,12 +323,12 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
     {
       name: 'set_narrative_order',
       label: '编排叙事顺序',
-      description: '将 DAG 节点按读者阅读节奏拉平排序并标注叙事角色与过渡提示。',
+      description: '将 DAG 节点与关系连线按读者阅读节奏排序（允许重复），并可标注叙事角色与过渡提示。',
     },
     {
       name: 'update_narrative_order',
       label: '增量修改叙事顺序',
-      description: '增量插入、移动、移除或按拓扑重排叙事顺序，支持同步更新叙事标注。',
+      description: '增量插入、移动、移除节点或关系连线（允许重复）或按拓扑重排叙事顺序。',
     },
     {
       name: 'set_argument_article',

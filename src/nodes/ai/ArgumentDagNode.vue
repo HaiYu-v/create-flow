@@ -7,8 +7,10 @@ import {
   Copy,
   Edit3,
   Eye,
+  Link2,
   ListOrdered,
   Maximize2,
+  Plus,
   Trash2,
 } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
@@ -19,8 +21,10 @@ import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useToastStore } from '@/stores/useToastStore'
 import {
+  ARGUMENT_RELATION_META,
   ARGUMENT_ROLE_META,
   type ArgumentDagData,
+  type ArgumentDagLink,
   type ArgumentRelationType,
   type AtomicArgumentNode,
 } from '@/types/argumentDag'
@@ -29,6 +33,8 @@ import {
   genArgumentId,
   getArgumentDagStats,
   parseArgumentDag,
+  parseNarrativeRef,
+  toNarrativeLinkRef,
   topoSortArgumentDag,
 } from '@/utils/argumentDag'
 import type { GraphNodeData } from '@/types/graph'
@@ -191,8 +197,15 @@ async function deleteNode(nodeId: string) {
   if (!ok) return
   mutateDag((draft) => {
     draft.nodes = draft.nodes.filter((n) => n.id !== nodeId)
+    const removedLinkRefs = new Set(
+      draft.links
+        .filter((l) => l.source === nodeId || l.target === nodeId)
+        .map((l) => toNarrativeLinkRef(l.id)),
+    )
     draft.links = draft.links.filter((l) => l.source !== nodeId && l.target !== nodeId)
-    draft.narrativeOrder = draft.narrativeOrder.filter((id) => id !== nodeId)
+    draft.narrativeOrder = draft.narrativeOrder.filter(
+      (ref) => ref !== nodeId && !removedLinkRefs.has(ref),
+    )
   })
   if (selectedNodeId.value === nodeId) {
     selectedNodeId.value = dag.value.nodes[0]?.id ?? null
@@ -219,6 +232,8 @@ function addLink(payload: {
 function deleteLink(linkId: string) {
   mutateDag((draft) => {
     draft.links = draft.links.filter((l) => l.id !== linkId)
+    const linkRef = toNarrativeLinkRef(linkId)
+    draft.narrativeOrder = draft.narrativeOrder.filter((ref) => ref !== linkRef && ref !== linkId)
   })
 }
 
@@ -239,18 +254,73 @@ async function clearDag() {
     const keptIds = new Set(kept.map((n) => n.id))
     draft.nodes = kept
     draft.links = draft.links.filter((l) => keptIds.has(l.source) && keptIds.has(l.target))
-    draft.narrativeOrder = draft.narrativeOrder.filter((id) => keptIds.has(id))
+    const keptLinkIds = new Set(draft.links.map((l) => l.id))
+    draft.narrativeOrder = draft.narrativeOrder.filter((ref) =>
+      Boolean(parseNarrativeRef(ref, keptIds, keptLinkIds)),
+    )
   })
   selectedNodeId.value = dag.value.nodes[0]?.id ?? null
   toast.push('info', hasLocked ? '已清空未锁定论点' : '已清空论点图谱')
 }
 
-// 叙事层顺序管理
-const narrativeItems = computed(() =>
-  dag.value.narrativeOrder
-    .map((id) => nodeMap.value.get(id))
-    .filter((n): n is AtomicArgumentNode => Boolean(n)),
-)
+// 叙事层顺序管理（支持节点与关系，允许重复添加）
+const narrativeAddTab = ref<'node' | 'link'>('node')
+const linkMap = computed(() => new Map(dag.value.links.map((l) => [l.id, l])))
+
+type NarrativeEntry =
+  | { kind: 'node'; ref: string; index: number; node: AtomicArgumentNode }
+  | {
+      kind: 'link'
+      ref: string
+      index: number
+      link: ArgumentDagLink
+      sourceTitle: string
+      targetTitle: string
+      relLabel: string
+      relColor: string
+    }
+
+const narrativeEntries = computed<NarrativeEntry[]>(() => {
+  const nIds = new Set(nodeMap.value.keys())
+  const lIds = new Set(linkMap.value.keys())
+  const list: NarrativeEntry[] = []
+  dag.value.narrativeOrder.forEach((rawRef, index) => {
+    const parsed = parseNarrativeRef(rawRef, nIds, lIds)
+    if (!parsed) return
+    if (parsed.type === 'node') {
+      const node = nodeMap.value.get(parsed.id)
+      if (!node) return
+      list.push({ kind: 'node', ref: rawRef, index, node })
+    } else {
+      const link = linkMap.value.get(parsed.id)
+      if (!link) return
+      const meta = ARGUMENT_RELATION_META[link.relation]
+      list.push({
+        kind: 'link',
+        ref: rawRef,
+        index,
+        link,
+        sourceTitle: nodeMap.value.get(link.source)?.title || link.source,
+        targetTitle: nodeMap.value.get(link.target)?.title || link.target,
+        relLabel: link.label?.trim() || meta?.label || link.relation,
+        relColor: meta?.color || '#94a3b8',
+      })
+    }
+  })
+  return list
+})
+
+function addNarrativeNode(nodeId: string) {
+  mutateDag((draft) => {
+    draft.narrativeOrder.push(nodeId)
+  })
+}
+
+function addNarrativeLink(linkId: string) {
+  mutateDag((draft) => {
+    draft.narrativeOrder.push(toNarrativeLinkRef(linkId))
+  })
+}
 
 function fillNarrativeByTopo() {
   mutateDag((draft) => {
@@ -270,9 +340,10 @@ function moveNarrative(index: number, delta: -1 | 1) {
   })
 }
 
-function removeFromNarrative(nodeId: string) {
+function removeFromNarrative(index: number) {
   mutateDag((draft) => {
-    draft.narrativeOrder = draft.narrativeOrder.filter((id) => id !== nodeId)
+    if (index < 0 || index >= draft.narrativeOrder.length) return
+    draft.narrativeOrder.splice(index, 1)
   })
 }
 
@@ -390,73 +461,179 @@ async function copyArticle() {
           >
             <div class="flex items-center justify-between gap-1">
               <span class="text-[10.5px] font-medium text-ui-300">
-                叙事顺序 ({{ narrativeItems.length }})
+                叙事顺序 ({{ narrativeEntries.length }})
               </span>
-              <button
-                type="button"
-                class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click.stop="fillNarrativeByTopo"
-              >
-                <ListOrdered :size="11" />
-                <span>按拓扑填充</span>
-              </button>
+              <div class="flex items-center gap-1">
+                <!-- 添加节点或关系到叙事顺序（可重复添加） -->
+                <a-popover trigger="click" placement="bottomRight">
+                  <template #content>
+                    <div class="flex w-[260px] flex-col gap-1.5" @mousedown.stop @wheel.stop>
+                      <a-segmented
+                        v-model:value="narrativeAddTab"
+                        size="small"
+                        block
+                        :options="[
+                          { label: `节点 (${dag.nodes.length})`, value: 'node' },
+                          { label: `关系 (${dag.links.length})`, value: 'link' },
+                        ]"
+                      />
+                      <div
+                        v-if="narrativeAddTab === 'node'"
+                        class="flex max-h-[220px] flex-col gap-1 overflow-y-auto"
+                      >
+                        <div
+                          v-if="dag.nodes.length === 0"
+                          class="py-3 text-center text-[11px] text-ui-500"
+                        >
+                          暂无节点
+                        </div>
+                        <button
+                          v-for="n in dag.nodes"
+                          :key="n.id"
+                          type="button"
+                          class="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-soft)]"
+                          @click.stop="addNarrativeNode(n.id)"
+                        >
+                          <span
+                            class="inline-block size-1.5 shrink-0 rounded-full"
+                            :style="{ backgroundColor: ARGUMENT_ROLE_META[n.role]?.color }"
+                          />
+                          <span class="min-w-0 flex-1 truncate">{{ n.title }}</span>
+                          <Plus :size="11" class="shrink-0 text-ui-400" />
+                        </button>
+                      </div>
+                      <div v-else class="flex max-h-[220px] flex-col gap-1 overflow-y-auto">
+                        <div
+                          v-if="dag.links.length === 0"
+                          class="py-3 text-center text-[11px] text-ui-500"
+                        >
+                          暂无关系连线
+                        </div>
+                        <button
+                          v-for="l in dag.links"
+                          :key="l.id"
+                          type="button"
+                          class="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-ui-200 transition hover:bg-[var(--overlay-soft)]"
+                          @click.stop="addNarrativeLink(l.id)"
+                        >
+                          <span
+                            class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                            :style="{
+                              color: ARGUMENT_RELATION_META[l.relation]?.color,
+                              backgroundColor: `${ARGUMENT_RELATION_META[l.relation]?.color || '#64748b'}22`,
+                            }"
+                          >
+                            {{ l.label || ARGUMENT_RELATION_META[l.relation]?.label }}
+                          </span>
+                          <span class="min-w-0 flex-1 truncate">
+                            {{ nodeMap.get(l.source)?.title || l.source }} →
+                            {{ nodeMap.get(l.target)?.title || l.target }}
+                          </span>
+                          <Plus :size="11" class="shrink-0 text-ui-400" />
+                        </button>
+                      </div>
+                    </div>
+                  </template>
+                  <button
+                    type="button"
+                    class="inline-flex items-center justify-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi transition hover:bg-accent/25"
+                    @click.stop
+                  >
+                    <Plus :size="11" />
+                    <span>添加</span>
+                  </button>
+                </a-popover>
+                <button
+                  type="button"
+                  class="inline-flex items-center justify-center gap-1 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                  @click.stop="fillNarrativeByTopo"
+                >
+                  <ListOrdered :size="11" />
+                  <span>按拓扑填充</span>
+                </button>
+              </div>
             </div>
 
             <div
-              v-if="narrativeItems.length === 0"
+              v-if="narrativeEntries.length === 0"
               class="py-3 text-center text-[10.5px] text-ui-500"
             >
-              暂无叙事编排，可通过已连入的智能体编排或点击「按拓扑填充」
+              暂无叙事编排，可点击「添加」加入节点或关系，或点击「按拓扑填充」
             </div>
 
             <div v-else class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
               <div
-                v-for="(item, idx) in narrativeItems"
-                :key="item.id"
+                v-for="(entry, idx) in narrativeEntries"
+                :key="`${entry.ref}-${idx}`"
                 class="flex items-center gap-1.5 rounded-md bg-ui-900/60 px-2 py-1 text-[10.5px]"
               >
                 <span class="mono w-4 shrink-0 text-[10px] text-ui-500">{{ idx + 1 }}.</span>
-                <span
-                  class="inline-block size-1.5 shrink-0 rounded-full"
-                  :style="{ backgroundColor: ARGUMENT_ROLE_META[item.role]?.color }"
-                />
-                <button
-                  type="button"
-                  class="min-w-0 flex-1 truncate text-left text-ui-200 hover:text-accent-hi"
-                  @click.stop="
-                    selectedNodeId = item.id;
-                    view = 'graph'
-                  "
-                >
-                  {{ item.title }}
-                </button>
-                <span
-                  v-if="item.narrativeRole"
-                  class="shrink-0 rounded bg-accent/15 px-1 py-0.2 text-[9.5px] text-accent-hi"
-                >
-                  {{ item.narrativeRole }}
-                </span>
+                <!-- 节点型叙事项 -->
+                <template v-if="entry.kind === 'node'">
+                  <span
+                    class="inline-block size-1.5 shrink-0 rounded-full"
+                    :style="{ backgroundColor: ARGUMENT_ROLE_META[entry.node.role]?.color }"
+                  />
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 truncate text-left text-ui-200 hover:text-accent-hi"
+                    :title="entry.node.title"
+                    @click.stop="
+                      selectedNodeId = entry.node.id;
+                      view = 'graph'
+                    "
+                  >
+                    {{ entry.node.title }}
+                  </button>
+                  <span
+                    v-if="entry.node.narrativeRole"
+                    class="shrink-0 rounded bg-accent/15 px-1 py-0.2 text-[9.5px] text-accent-hi"
+                  >
+                    {{ entry.node.narrativeRole }}
+                  </span>
+                </template>
+                <!-- 关系型叙事项 -->
+                <template v-else>
+                  <Link2 :size="11" class="shrink-0" :style="{ color: entry.relColor }" />
+                  <span
+                    class="shrink-0 rounded px-1 py-0.2 text-[9.5px]"
+                    :style="{ color: entry.relColor, backgroundColor: `${entry.relColor}22` }"
+                  >
+                    {{ entry.relLabel }}
+                  </span>
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 truncate text-left text-ui-300 hover:text-accent-hi"
+                    :title="`${entry.sourceTitle} → ${entry.targetTitle}`"
+                    @click.stop="
+                      selectedNodeId = entry.link.source;
+                      view = 'graph'
+                    "
+                  >
+                    {{ entry.sourceTitle }} → {{ entry.targetTitle }}
+                  </button>
+                </template>
                 <div class="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
                     class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
                     :disabled="idx === 0"
-                    @click.stop="moveNarrative(idx, -1)"
+                    @click.stop="moveNarrative(entry.index, -1)"
                   >
                     <ArrowUp :size="10" />
                   </button>
                   <button
                     type="button"
                     class="flex size-5 items-center justify-center rounded text-ui-400 hover:bg-[var(--overlay-soft)] hover:text-ui-100 disabled:opacity-30"
-                    :disabled="idx === narrativeItems.length - 1"
-                    @click.stop="moveNarrative(idx, 1)"
+                    :disabled="idx === narrativeEntries.length - 1"
+                    @click.stop="moveNarrative(entry.index, 1)"
                   >
                     <ArrowDown :size="10" />
                   </button>
                   <button
                     type="button"
                     class="flex size-5 items-center justify-center rounded text-ui-500 hover:text-danger"
-                    @click.stop="removeFromNarrative(item.id)"
+                    @click.stop="removeFromNarrative(entry.index)"
                   >
                     <Trash2 :size="10" />
                   </button>

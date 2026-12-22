@@ -404,6 +404,13 @@ function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayl
     }
   }
 
+  const links = Array.isArray(payload.links) ? payload.links : []
+  const linkMap = new Map<string, Record<string, unknown>>()
+  links.forEach((l) => {
+    const id = String(l.id ?? '')
+    if (id) linkMap.set(id, l)
+  })
+
   const narrativeOrder = Array.isArray(payload.narrativeOrder) ? payload.narrativeOrder : []
   const narrativeLines: string[] = [
     `# 叙事顺序${payload.topic ? `：${String(payload.topic)}` : ''}`,
@@ -412,14 +419,26 @@ function syncArgumentDagFilesToRepo(repoDir: string, payload: ArgumentDagGitPayl
   if (narrativeOrder.length === 0) {
     narrativeLines.push('（暂未编排叙事顺序）')
   } else {
-    narrativeOrder.forEach((rawId, idx) => {
-      const id = String(rawId)
-      const node = nodeMap.get(id)
-      const title = node ? String(node.title ?? id) : id
+    narrativeOrder.forEach((rawRef, idx) => {
+      const ref = String(rawRef)
+      const isLinkRef = ref.startsWith('link:')
+      const linkId = isLinkRef ? ref.slice(5) : ref
+      const link = isLinkRef || !nodeMap.has(ref) ? linkMap.get(linkId) : undefined
+      if (link) {
+        const srcId = String(link.source ?? '')
+        const tgtId = String(link.target ?? '')
+        const srcTitle = String(nodeMap.get(srcId)?.title ?? srcId)
+        const tgtTitle = String(nodeMap.get(tgtId)?.title ?? tgtId)
+        const rel = String(link.label || link.relation || 'relation')
+        narrativeLines.push(`${idx + 1}. [关系·link:${linkId}] ${srcTitle} —(${rel})→ ${tgtTitle}`)
+        return
+      }
+      const node = nodeMap.get(ref)
+      const title = node ? String(node.title ?? ref) : ref
       const role = node ? String(node.role ?? 'claim') : 'unknown'
       const nRole = node?.narrativeRole ? ` | 叙事角色: ${String(node.narrativeRole)}` : ''
       const hint = node?.transitionHint ? ` | 过渡: ${String(node.transitionHint)}` : ''
-      narrativeLines.push(`${idx + 1}. [${id}] ${title} (${role})${nRole}${hint}`)
+      narrativeLines.push(`${idx + 1}. [${ref}] ${title} (${role})${nRole}${hint}`)
     })
   }
   writeFileSync(join(repoDir, 'narrative.md'), narrativeLines.join('\n').trim() + '\n', 'utf8')

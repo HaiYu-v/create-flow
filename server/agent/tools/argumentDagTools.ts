@@ -7,19 +7,23 @@ import {
   gitRestoreArgumentDag,
 } from '../../runners/gitRunner'
 import type { AgentToolHost } from '../types'
-import type {
-  ArgumentDagData,
-  ArgumentDagLink,
-  ArgumentEvidence,
-  ArgumentNodeKind,
-  ArgumentNodeRole,
-  ArgumentRelationType,
-  AtomicArgumentNode,
+import {
+  ARGUMENT_RELATION_META,
+  type ArgumentDagData,
+  type ArgumentDagLink,
+  type ArgumentEvidence,
+  type ArgumentNodeKind,
+  type ArgumentNodeRole,
+  type ArgumentRelationType,
+  type AtomicArgumentNode,
 } from '../../../src/types/argumentDag'
 import {
   genArgumentId,
   getArgumentDagStats,
+  normalizeNarrativeRef,
   parseArgumentDag,
+  parseNarrativeRef,
+  toNarrativeLinkRef,
   topoSortArgumentDag,
   wouldCreateCycle,
 } from '../../../src/utils/argumentDag'
@@ -234,8 +238,15 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       if (!node) return { ok: false, error: `未找到节点 ${nodeId}` }
       if (node.locked) return { ok: false, error: `节点「${node.title}」已锁定，不可删除` }
       workingDag.nodes = workingDag.nodes.filter((n) => n.id !== nodeId)
+      const removedLinkRefs = new Set(
+        workingDag.links
+          .filter((l) => l.source === nodeId || l.target === nodeId)
+          .map((l) => toNarrativeLinkRef(l.id)),
+      )
       workingDag.links = workingDag.links.filter((l) => l.source !== nodeId && l.target !== nodeId)
-      workingDag.narrativeOrder = workingDag.narrativeOrder.filter((id) => id !== nodeId)
+      workingDag.narrativeOrder = workingDag.narrativeOrder.filter(
+        (ref) => ref !== nodeId && !removedLinkRefs.has(ref),
+      )
       saveWorkingDag(target, workingDag)
       host.pushLog(`[论点树] 删除节点「${node.title}」`)
       return { ok: true, deletedId: nodeId, stats: getArgumentDagStats(workingDag) }
@@ -309,6 +320,10 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       if (workingDag.links.length === before) {
         return { ok: false, error: `未找到连线 ${linkId}` }
       }
+      const linkRef = toNarrativeLinkRef(linkId)
+      workingDag.narrativeOrder = workingDag.narrativeOrder.filter(
+        (ref) => ref !== linkRef && ref !== linkId,
+      )
       saveWorkingDag(target, workingDag)
       return { ok: true, deletedId: linkId }
     },
@@ -404,9 +419,12 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         narrativeOrder: [],
         article: workingDag.article,
       }
+      const validLinkIds = new Set(cleanLinks.map((l) => l.id))
       nextDag.narrativeOrder =
         args.narrativeOrder && args.narrativeOrder.length > 0
-          ? args.narrativeOrder.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+          ? args.narrativeOrder
+              .map((ref) => normalizeNarrativeRef(ref, validIds, validLinkIds))
+              .filter((ref): ref is string => Boolean(ref))
           : topoSortArgumentDag(nextDag)
       saveWorkingDag(target, nextDag)
       const stats = getArgumentDagStats(nextDag)
@@ -426,12 +444,35 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
       const dag = readWorkingDag(target)
       const nodeMap = new Map(dag.nodes.map((n) => [n.id, n]))
+      const linkMap = new Map(dag.links.map((l) => [l.id, l]))
+      const nodeIds = new Set(nodeMap.keys())
+      const linkIds = new Set(linkMap.keys())
       const narrative = dag.narrativeOrder
-        .filter((id) => nodeMap.has(id))
-        .map((id, idx) => {
-          const n = nodeMap.get(id)!
+        .map((rawRef, idx) => {
+          const parsed = parseNarrativeRef(rawRef, nodeIds, linkIds)
+          if (!parsed) return null
+          if (parsed.type === 'link') {
+            const l = linkMap.get(parsed.id)
+            if (!l) return null
+            return {
+              index: idx,
+              type: 'link' as const,
+              ref: rawRef,
+              id: l.id,
+              relation: l.relation,
+              label: l.label?.trim() || ARGUMENT_RELATION_META[l.relation]?.label || l.relation,
+              source: l.source,
+              sourceTitle: nodeMap.get(l.source)?.title ?? l.source,
+              target: l.target,
+              targetTitle: nodeMap.get(l.target)?.title ?? l.target,
+            }
+          }
+          const n = nodeMap.get(parsed.id)
+          if (!n) return null
           return {
             index: idx,
+            type: 'node' as const,
+            ref: rawRef,
             id: n.id,
             title: n.title,
             role: n.role,
@@ -440,6 +481,7 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
             transitionHint: n.transitionHint ?? '',
           }
         })
+        .filter(Boolean)
       return {
         ok: true,
         dagName: target.name,
@@ -455,10 +497,12 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
 
   tools.set_narrative_order = tool({
     description:
-      '编排「叙事层」线性阅读顺序：将 DAG 节点按最适合读者阅读的节奏拉平排序，可同时更新节点的叙事角色和过渡提示。',
+      '编排「叙事层」线性阅读顺序：支持放入原子节点 ID 或关系连线 ID（link:<linkId> 或直接传 <linkId>），允许同一节点或关系重复出现，并可同时更新节点的叙事角色和过渡提示。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
-      order: z.array(z.string()).describe('按阅读先后排列的原子节点 ID 列表'),
+      order: z
+        .array(z.string())
+        .describe('按阅读先后排列的叙事项列表（节点 ID 或关系 link:<linkId>，允许重复）'),
       annotations: z
         .array(
           z.object({
@@ -476,7 +520,10 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
       if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
       const workingDag = readWorkingDag(target)
       const validIds = new Set(workingDag.nodes.map((n) => n.id))
-      const cleanOrder = order.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+      const validLinkIds = new Set(workingDag.links.map((l) => l.id))
+      const cleanOrder = order
+        .map((ref) => normalizeNarrativeRef(ref, validIds, validLinkIds))
+        .filter((ref): ref is string => Boolean(ref))
       workingDag.narrativeOrder = cleanOrder
       if (annotations) {
         const annMap = new Map(annotations.map((a) => [a.nodeId, a]))
@@ -496,15 +543,18 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
 
   tools.update_narrative_order = tool({
     description:
-      '增量修改「叙事顺序」：支持整表覆盖(set)、插入节点(insert)、移动节点位置(move)、移出节点(remove)或按拓扑自动重排(topo)，并可附带更新节点的叙事角色与过渡提示。',
+      '增量修改「叙事顺序」：节点和关系连线（link:<linkId> 或直接传 linkId）均可作为叙事项且允许重复添加。支持整表覆盖(set)、插入(insert)、移动(move)、移除(remove)或按拓扑重排(topo)。',
     inputSchema: z.object({
       dagName: z.string().optional().describe('论点树节点名称；仅连接 1 个时可省略'),
       action: z
         .enum(['set', 'insert', 'move', 'remove', 'topo'])
-        .describe('操作类型：set=全量设置，insert=插入节点，move=移动节点到指定索引，remove=从叙事顺序移除，topo=按 DAG 拓扑序重排'),
-      order: z.array(z.string()).optional().describe('action=set 时的完整节点 ID 列表'),
-      nodeId: z.string().optional().describe('action=insert/move/remove 时要操作的节点 ID'),
-      index: z.number().int().min(0).optional().describe('action=insert/move 时的目标位置（0-based 索引，省略则放到末尾）'),
+        .describe('操作类型：set=全量设置，insert=插入节点或关系（可重复），move=移动项到指定索引，remove=移除指定索引或匹配项，topo=按 DAG 拓扑序重排'),
+      order: z.array(z.string()).optional().describe('action=set 时的完整列表（节点 ID 或 link:<linkId>，允许重复）'),
+      itemId: z.string().optional().describe('要操作的节点 ID 或关系 ID（支持 link:<linkId> 或原始 ID）'),
+      nodeId: z.string().optional().describe('兼容参数：要操作的节点 ID'),
+      linkId: z.string().optional().describe('要操作的关系连线 ID'),
+      fromIndex: z.number().int().min(0).optional().describe('action=move 时要移动的源索引（0-based，重复项时优先使用）'),
+      index: z.number().int().min(0).optional().describe('action=insert/move 时的目标位置，或 action=remove 时要移除的精确索引（0-based）'),
       annotations: z
         .array(
           z.object({
@@ -516,29 +566,62 @@ export function registerArgumentDagHostTools(host: AgentToolHost, tools: Record<
         .optional()
         .describe('可选：同步更新节点的叙事角色与过渡提示'),
     }),
-    execute: async ({ dagName, action, order, nodeId, index, annotations }) => {
+    execute: async ({ dagName, action, order, itemId, nodeId, linkId, fromIndex, index, annotations }) => {
       const target = resolveDagTarget(dagName)
       if (!target) return { ok: false, error: '未找到已连入的论点树节点' }
       if (target.locked) return { ok: false, error: `论点树「${target.name}」已锁定或设为只读，不可修改` }
       const workingDag = readWorkingDag(target)
       const validIds = new Set(workingDag.nodes.map((n) => n.id))
-      let nextOrder = workingDag.narrativeOrder.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+      const validLinkIds = new Set(workingDag.links.map((l) => l.id))
+      let nextOrder = workingDag.narrativeOrder
+        .map((ref) => normalizeNarrativeRef(ref, validIds, validLinkIds))
+        .filter((ref): ref is string => Boolean(ref))
+
+      const resolveRef = (): string | null => {
+        if (linkId?.trim()) {
+          return normalizeNarrativeRef(toNarrativeLinkRef(linkId.trim()), validIds, validLinkIds)
+        }
+        const raw = (itemId ?? nodeId ?? '').trim()
+        if (!raw) return null
+        return normalizeNarrativeRef(raw, validIds, validLinkIds)
+      }
 
       if (action === 'set') {
-        if (!Array.isArray(order)) return { ok: false, error: 'action=set 时必须提供 order 节点 ID 列表' }
-        nextOrder = order.filter((id, idx, arr) => validIds.has(id) && arr.indexOf(id) === idx)
+        if (!Array.isArray(order)) return { ok: false, error: 'action=set 时必须提供 order 列表' }
+        nextOrder = order
+          .map((ref) => normalizeNarrativeRef(ref, validIds, validLinkIds))
+          .filter((ref): ref is string => Boolean(ref))
       } else if (action === 'topo') {
         nextOrder = topoSortArgumentDag(workingDag)
-      } else if (action === 'insert' || action === 'move') {
-        const id = nodeId?.trim() ?? ''
-        if (!id || !validIds.has(id)) return { ok: false, error: `未找到节点「${id || '空'}」` }
-        nextOrder = nextOrder.filter((x) => x !== id)
+      } else if (action === 'insert') {
+        const ref = resolveRef()
+        if (!ref) return { ok: false, error: '未找到对应的节点或关系连线' }
         const targetIdx = index === undefined ? nextOrder.length : Math.max(0, Math.min(index, nextOrder.length))
-        nextOrder.splice(targetIdx, 0, id)
+        nextOrder.splice(targetIdx, 0, ref)
+      } else if (action === 'move') {
+        let srcIdx = fromIndex
+        if (srcIdx === undefined) {
+          const ref = resolveRef()
+          if (!ref) return { ok: false, error: 'action=move 时请提供 fromIndex 或 itemId/nodeId/linkId' }
+          srcIdx = nextOrder.indexOf(ref)
+        }
+        if (srcIdx < 0 || srcIdx >= nextOrder.length) {
+          return { ok: false, error: '叙事顺序中未找到要移动的项' }
+        }
+        const [moved] = nextOrder.splice(srcIdx, 1)
+        const targetIdx = index === undefined ? nextOrder.length : Math.max(0, Math.min(index, nextOrder.length))
+        nextOrder.splice(targetIdx, 0, moved)
       } else if (action === 'remove') {
-        const id = nodeId?.trim() ?? ''
-        if (!id) return { ok: false, error: 'action=remove 时必须提供 nodeId' }
-        nextOrder = nextOrder.filter((x) => x !== id)
+        if (index !== undefined) {
+          if (index < 0 || index >= nextOrder.length) {
+            return { ok: false, error: `索引 ${index} 超出叙事顺序范围` }
+          }
+          nextOrder.splice(index, 1)
+        } else {
+          const ref = resolveRef()
+          if (!ref) return { ok: false, error: 'action=remove 时请提供 index 或 itemId/nodeId/linkId' }
+          nextOrder = nextOrder.filter((x) => x !== ref)
+        }
       }
 
       workingDag.narrativeOrder = nextOrder
