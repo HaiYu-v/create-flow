@@ -1,4 +1,5 @@
 import { NODE_DEFS } from '@/data/nodeDefs'
+import { parseMessageTemplatesMap, type AgentMessageTemplateConfig } from '@/types/formTool'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode, NodeKind } from '@/types/graph'
 import type { PlanLink, PlanStep } from '@/types/plan'
@@ -12,6 +13,8 @@ export interface AgentToolEntry {
   nodeKind: NodeKind
   /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
   agentRelation?: 'peer' | 'child' | 'parent'
+  /** 智能体通信消息模板配置（开启后 AI 填写表单，按模板拼接发送） */
+  messageTemplate?: AgentMessageTemplateConfig
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -255,6 +258,10 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         toolTaskExcludeInputFieldsMap = {}
       }
     }
+
+    const toolMessageTemplatesMap = parseMessageTemplatesMap(
+      agentNode.data.widgets?.toolMessageTemplates,
+    )
 
     const entries: AgentToolEntry[] = []
     const seenToolNodeIds = new Set<string>()
@@ -973,12 +980,17 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
               clipWithAudio: src.data.widgets?.clipWithAudio !== false,
             }
           : {}
+      const msgTpl =
+        agentRelation === 'peer' || agentRelation === 'child'
+          ? toolMessageTemplatesMap[src.id]
+          : undefined
       entries.push({
         toolKind: resolvedToolKind,
         nodeId: src.id,
         name,
         nodeKind: src.data.kind,
         ...(agentRelation ? { agentRelation } : {}),
+        ...(msgTpl && msgTpl.enabled ? { messageTemplate: msgTpl } : {}),
         ...(usageNote ? { usageNote } : {}),
         ...mediaCaptureExtra,
         description: agentRelation || srcDef?.isAgentBased

@@ -216,6 +216,7 @@ const TOOL_DISPLAY_MAP: Record<string, ToolDisplayMeta> = (() => {
     run_tool_background: { category: '协作', label: '后台运行', tone: ACCENT_TOOL_TONE },
     check_background_tools: { category: '协作', label: '查后台任务', tone: ACCENT_TOOL_TONE },
     generate_image: { category: '生图', label: '生成图片', tone: DEFAULT_TOOL_TONE },
+    submit_output_form: { category: '输出', label: '提交输出表单', tone: ACCENT_TOOL_TONE },
     send_message_to_agent: { category: '智能体', label: '发送消息', tone: ACCENT_TOOL_TONE },
     delegate_to_child_agent: { category: '子智能体', label: '委派任务', tone: ACCENT_TOOL_TONE },
     call_tool: { category: '节点工具', label: '调用节点', tone: DEFAULT_TOOL_TONE },

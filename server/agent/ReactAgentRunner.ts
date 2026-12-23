@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../src/types/plan'
 import {
+  getValidFormFields,
+  parseOutputFormConfig,
+  type AgentMessageTemplateConfig,
+} from '../../src/types/formTool'
+import {
   buildPiSystemPrompt,
   getDefaultSubtaskConcurrency,
   getGlobalSystemPrompt,
@@ -247,6 +252,7 @@ export class ReactAgentRunner {
     name: string
     nodeKind: string
     agentRelation?: 'peer' | 'child' | 'parent'
+    messageTemplate?: AgentMessageTemplateConfig
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -716,6 +722,7 @@ export class ReactAgentRunner {
           name: t.name,
           nodeKind: t.nodeKind,
           ...(t.agentRelation ? { agentRelation: t.agentRelation } : {}),
+          ...(t.messageTemplate?.enabled ? { messageTemplate: t.messageTemplate } : {}),
           description: t.description,
           usageNote: t.usageNote?.trim() || undefined,
           inputPorts: t.inputPorts,
@@ -1852,13 +1859,33 @@ export class ReactAgentRunner {
         }
       }
       if (nt.agentRelation === 'peer') {
-        details.push(
-          `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`,
-        )
+        if (nt.messageTemplate?.enabled) {
+          const tplFields = getValidFormFields(nt.messageTemplate.fields)
+          const fieldHint = tplFields
+            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
+            .join('、')
+          details.push(
+            `- **互联通信（表单模板）**：\`send_agent_message({ agentName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
+          )
+        } else {
+          details.push(
+            `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`,
+          )
+        }
       } else if (nt.agentRelation === 'child') {
-        details.push(
-          `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（相当于向该子智能体发送任务消息并立即返回；它完成后会自动把结果发回你的对话并排队依次处理）`,
-        )
+        if (nt.messageTemplate?.enabled) {
+          const tplFields = getValidFormFields(nt.messageTemplate.fields)
+          const fieldHint = tplFields
+            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
+            .join('、')
+          details.push(
+            `- **委派子任务（表单模板）**：\`call_node_tool({ toolName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
+          )
+        } else {
+          details.push(
+            `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（相当于向该子智能体发送任务消息并立即返回；它完成后会自动把结果发回你的对话并排队依次处理）`,
+          )
+        }
       } else {
         details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
       }
@@ -1931,10 +1958,19 @@ export class ReactAgentRunner {
     const agentName = String(this.ctx.step.title ?? '').trim()
     const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
     const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
+    const outForm = parseOutputFormConfig(this.ctx.step.params?.outputFormConfig)
+    const outFields = outForm.enabled ? getValidFormFields(outForm.fields) : []
+    const outFormBlock =
+      outFields.length > 0
+        ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\` 提交以下表单字段到输出口：\n${outFields
+            .map((f) => `- \`${f.key}\`（${f.required ? '必填' : '可选'}）：${f.description || '无描述'}`)
+            .join('\n')}`
+        : ''
     const parts = [
       agentName ? `# 智能体名称\n\n${agentName}` : '',
       agentDesc ? `# 身份和职责\n\n${demoteH1(agentDesc)}` : '',
       builtinMem ? `# 内置记忆\n\n${demoteH1(builtinMem)}` : '',
+      outFormBlock,
     ].filter(Boolean)
     return parts.join('\n\n')
   }

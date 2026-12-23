@@ -3,6 +3,13 @@ import { NODE_DEFS } from '@/data/nodeDefs'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import type { GraphNodeData, NodeKind, PortType } from '@/types/graph'
+import {
+  createEmptyMessageTemplateConfig,
+  parseMessageTemplatesMap,
+  parseOutputFormConfig,
+  type AgentMessageTemplateConfig,
+  type AgentOutputFormConfig,
+} from '@/types/formTool'
 
 export interface ConnectedReactTool {
   id: string
@@ -425,6 +432,32 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolTaskExcludeInputFields', JSON.stringify(next))
   }
 
+  const outputFormConfig = computed<AgentOutputFormConfig>(() =>
+    parseOutputFormConfig(getData().widgets?.outputFormConfig),
+  )
+
+  function setOutputFormConfig(cfg: AgentOutputFormConfig) {
+    graph.updateWidget(getId(), 'outputFormConfig', JSON.stringify(cfg))
+  }
+
+  const messageTemplatesMap = computed<Record<string, AgentMessageTemplateConfig>>(() =>
+    parseMessageTemplatesMap(getData().widgets?.toolMessageTemplates),
+  )
+
+  function getMessageTemplate(toolNodeId: string): AgentMessageTemplateConfig {
+    return messageTemplatesMap.value[toolNodeId] ?? createEmptyMessageTemplateConfig()
+  }
+
+  function setMessageTemplate(toolNodeId: string, cfg: AgentMessageTemplateConfig) {
+    const next = { ...messageTemplatesMap.value }
+    if (!cfg.enabled && !cfg.template.trim() && cfg.fields.length === 0) {
+      delete next[toolNodeId]
+    } else {
+      next[toolNodeId] = cfg
+    }
+    graph.updateWidget(getId(), 'toolMessageTemplates', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -447,5 +480,9 @@ export function useReactNode(
     setCanEditDag,
     getTaskExcludeInputFields,
     setTaskExcludeInputFields,
+    outputFormConfig,
+    setOutputFormConfig,
+    getMessageTemplate,
+    setMessageTemplate,
   }
 }

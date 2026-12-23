@@ -1,5 +1,6 @@
 import type { CliConfig } from '../../src/types/model'
 import type { PlanStep } from '../../src/types/plan'
+import type { AgentMessageTemplateConfig } from '../../src/types/formTool'
 import type { PiModelBundle } from './piRuntime'
 import type { EmbedConfig } from '../storage/vectorStore'
 
@@ -375,6 +376,8 @@ export interface AgentToolRecord {
   nodeKind: string
   /** 智能体拓扑关系：peer=工具口互联（相互发消息），child=通过「父节点」口挂入的子智能体 */
   agentRelation?: 'peer' | 'child' | 'parent'
+  /** 智能体通信消息模板配置（开启后 AI 填写表单，按模板拼接发送） */
+  messageTemplate?: AgentMessageTemplateConfig
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -819,6 +822,7 @@ export interface AgentToolHost {
     name: string
     nodeKind: string
     agentRelation?: 'peer' | 'child' | 'parent'
+    messageTemplate?: AgentMessageTemplateConfig
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>

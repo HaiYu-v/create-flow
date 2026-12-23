@@ -13,6 +13,7 @@ import {
   ListPlus,
   Lock,
   MessageSquare,
+  MessageSquareText,
   ScrollText,
   SlidersHorizontal,
   Terminal,
@@ -20,7 +21,13 @@ import {
   Webhook,
   Wrench,
 } from '@lucide/vue'
+import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
 import type { ConnectedReactTool } from '@/composables/useReactNode'
+import {
+  extractTemplateKeys,
+  type AgentMessageTemplateConfig,
+  type FormFieldDef,
+} from '@/types/formTool'
 import type { NodeKind } from '@/types/graph'
 
 const props = withDefaults(
@@ -39,6 +46,8 @@ const props = withDefaults(
     setCanManageJson?: (toolNodeId: string, allow: boolean) => void
     canEditDag?: (toolNodeId: string) => boolean
     setCanEditDag?: (toolNodeId: string, allow: boolean) => void
+    getMessageTemplate?: (toolNodeId: string) => AgentMessageTemplateConfig
+    setMessageTemplate?: (toolNodeId: string, cfg: AgentMessageTemplateConfig) => void
     emptyText?: string
   }>(),
   {
@@ -48,6 +57,7 @@ const props = withDefaults(
 
 const open = ref(false)
 const excludePopoverToolId = ref<string | null>(null)
+const templatePopoverToolId = ref<string | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
 
@@ -58,6 +68,7 @@ function onOutsidePointerDown(ev: PointerEvent) {
   if (triggerRef.value?.contains(target)) return
   if (contentRef.value?.contains(target)) return
   if (target.closest('.task-exclude-popover')) return
+  if (target.closest('.msg-template-popover')) return
   // 兼容弹窗标题区（在 .ant-popover 内但不在 #content 内）
   const popoverEl = contentRef.value?.closest('.ant-popover')
   if (popoverEl?.contains(target)) return
@@ -66,6 +77,10 @@ function onOutsidePointerDown(ev: PointerEvent) {
 
 function onEscapeKey(ev: KeyboardEvent) {
   if (ev.key === 'Escape' && open.value) {
+    if (templatePopoverToolId.value) {
+      templatePopoverToolId.value = null
+      return
+    }
     if (excludePopoverToolId.value) {
       excludePopoverToolId.value = null
       return
@@ -80,6 +95,7 @@ watch(open, (isOpen) => {
     window.addEventListener('keydown', onEscapeKey, true)
   } else {
     excludePopoverToolId.value = null
+    templatePopoverToolId.value = null
     window.removeEventListener('pointerdown', onOutsidePointerDown, true)
     window.removeEventListener('keydown', onEscapeKey, true)
   }
@@ -139,6 +155,36 @@ function supportsReadOnlyToggle(kind: NodeKind): boolean {
 
 function onNoteUpdate(toolId: string, value: string) {
   props.setToolNote(toolId, value)
+}
+
+function getTpl(toolId: string): AgentMessageTemplateConfig {
+  return (
+    props.getMessageTemplate?.(toolId) ?? {
+      enabled: false,
+      template: '',
+      fields: [],
+    }
+  )
+}
+
+function patchTpl(toolId: string, patch: Partial<AgentMessageTemplateConfig>) {
+  props.setMessageTemplate?.(toolId, { ...getTpl(toolId), ...patch })
+}
+
+function syncTemplateVars(toolId: string) {
+  const cur = getTpl(toolId)
+  const keys = extractTemplateKeys(cur.template)
+  if (keys.length === 0) return
+  const existing = new Set(cur.fields.map((f) => f.key.trim()))
+  const added: FormFieldDef[] = []
+  for (const k of keys) {
+    if (!existing.has(k)) {
+      added.push({ key: k, description: '', required: true })
+    }
+  }
+  if (added.length > 0) {
+    patchTpl(toolId, { fields: [...cur.fields, ...added] })
+  }
 }
 </script>
 
@@ -210,6 +256,80 @@ function onNoteUpdate(toolId: string, value: string) {
                 </span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
+                <!-- 智能体通信工具：消息模板与表单配置浮窗 -->
+                <a-popover
+                  v-if="(t.relation === 'peer' || t.relation === 'child') && setMessageTemplate"
+                  :open="templatePopoverToolId === t.id"
+                  trigger="click"
+                  placement="bottomRight"
+                  overlay-class-name="msg-template-popover"
+                  @update:open="(v: boolean) => (templatePopoverToolId = v ? t.id : null)"
+                >
+                  <template #title>
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <div class="flex items-center gap-1.5">
+                        <MessageSquareText :size="12" class="text-sky-400" />
+                        <span>发消息模板</span>
+                      </div>
+                      <label class="flex cursor-pointer items-center gap-1 text-[10px] font-normal text-ui-300" @mousedown.stop>
+                        <span>开启</span>
+                        <a-switch
+                          size="small"
+                          :checked="getTpl(t.id).enabled"
+                          @update:checked="(v: boolean) => patchTpl(t.id, { enabled: v })"
+                        />
+                      </label>
+                    </div>
+                  </template>
+                  <template #content>
+                    <div class="nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
+                      <div class="flex flex-col gap-1">
+                        <div class="flex items-center justify-between text-[10px] text-ui-400">
+                          <span>模板（支持 &#123;&#123;字段名&#125;&#125;）</span>
+                          <button
+                            v-if="extractTemplateKeys(getTpl(t.id).template).length > 0"
+                            type="button"
+                            class="text-[10px] text-sky-400 transition hover:text-sky-300"
+                            @click.stop="syncTemplateVars(t.id)"
+                          >
+                            提取变量
+                          </button>
+                        </div>
+                        <a-textarea
+                          size="small"
+                          :rows="3"
+                          :value="getTpl(t.id).template"
+                          :placeholder="'如：任务：{{task}}\n说明：{{detail}}'"
+                          spellcheck="false"
+                          @update:value="(v: string) => patchTpl(t.id, { template: v })"
+                        />
+                      </div>
+                      <!-- AI 填表单字段配置 -->
+                      <FormFieldEditor
+                        :model-value="getTpl(t.id).fields"
+                        empty-text="暂无表单字段"
+                        @update:model-value="(v: FormFieldDef[]) => patchTpl(t.id, { fields: v })"
+                      />
+                    </div>
+                  </template>
+                  <button
+                    type="button"
+                    class="flex size-5 items-center justify-center rounded-md transition"
+                    :class="
+                      getTpl(t.id).enabled
+                        ? 'bg-sky-500/20 text-sky-300 hover:bg-sky-500/30'
+                        : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                    "
+                    :title="
+                      getTpl(t.id).enabled
+                        ? '已开启发消息模板（AI 填表单后按模板拼接发送）'
+                        : '配置发消息模板'
+                    "
+                    @click.stop
+                  >
+                    <MessageSquareText :size="11.5" />
+                  </button>
+                </a-popover>
                 <button
                   v-if="t.kind === 'task-list' && setCanCreateTask && !t.locked"
                   type="button"

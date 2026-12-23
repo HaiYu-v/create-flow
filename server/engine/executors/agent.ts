@@ -423,6 +423,7 @@ async function execChatAgent(ctx: ExecutorContext): Promise<AutoExecuteResult> {
     '__componentIntro',
     'agentDescription',
     'builtinMemory',
+    'outputFormConfig',
   ] as const) {
     const val = step.params?.[key]
     if (val !== undefined && val !== '') subAgentParams[key] = val

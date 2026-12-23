@@ -1,5 +1,11 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
+import {
+  getValidFormFields,
+  parseOutputFormConfig,
+  renderMessageTemplate,
+  validateRequiredFormFields,
+} from '../../../src/types/formTool'
 import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
 import { parseCardListData } from '../../../src/utils/cardListSchema'
 import { extractSchemaCards, parseDirectorTimeline } from '../../../src/utils/directorTimeline'
@@ -682,17 +688,80 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     return out
   }
 
+  // 4b. Output form tool (`submit_output_form`) — pushes structured JSON to the node's output port
+  const outputFormCfg = parseOutputFormConfig(host.ctx.step.params?.outputFormConfig)
+  const validOutputFields = outputFormCfg.enabled ? getValidFormFields(outputFormCfg.fields) : []
+  if (validOutputFields.length > 0) {
+    const shape: Record<string, z.ZodTypeAny> = {}
+    for (const f of validOutputFields) {
+      const desc = f.description || f.key
+      shape[f.key] = f.required ? z.string().describe(desc) : z.string().optional().describe(desc)
+    }
+    tools.submit_output_form = tool({
+      description: '填写输出表单并提交为结构化 JSON，实时输出到本组件的输出口及下游节点。',
+      inputSchema: z.object(shape),
+      execute: async (rawValues) => {
+        const values = (rawValues ?? {}) as Record<string, unknown>
+        const missing = validateRequiredFormFields(validOutputFields, values)
+        if (missing.length > 0) {
+          return {
+            ok: false,
+            error: `输出表单缺少必填字段：${missing.join('、')}`,
+          }
+        }
+        const cleaned: Record<string, string> = {}
+        for (const f of validOutputFields) {
+          const v = values[f.key]
+          if (v !== undefined && v !== null) cleaned[f.key] = String(v)
+        }
+        const json = JSON.stringify(cleaned, null, 2)
+        const selfNodeId = host.ctx.step.id || 'default'
+        if (selfNodeId && selfNodeId !== 'default') {
+          host.emitWidgetSync(
+            selfNodeId,
+            '__NODE_OUTPUTS__',
+            JSON.stringify({
+              outputs: { OUT: json, TEXT: json, JSON: json },
+              inactivePorts: [],
+            }),
+          )
+        }
+        host.pushLog(`[输出表单] 已提交 ${Object.keys(cleaned).length} 个字段到输出口`)
+        return {
+          ok: true,
+          outputs: cleaned,
+          message: '已提交输出表单并输出到输出口',
+        }
+      },
+    })
+  }
+
   // 4a. Peer-to-peer messaging tool for agents connected via `tools` ↔ `tools`
   const peerAgentTools = host.nodeTools.filter((t) => t.agentRelation === 'peer')
   if (peerAgentTools.length > 0) {
+    const peerTplHints = peerAgentTools
+      .filter((t) => t.messageTemplate?.enabled)
+      .map((t) => {
+        const fs = getValidFormFields(t.messageTemplate?.fields ?? [])
+        const desc = fs
+          .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `: ${f.description}` : ''})`)
+          .join('、')
+        return `「${t.name}」使用表单模板，请填写 formData：{ ${desc || '按模板变量填写'} }`
+      })
     tools.send_agent_message = tool({
-      description:
+      description: [
         '向通过顶部「工具」口互联的平级智能体发送消息（双方可相互发送消息协同完成任务）。对聊天型智能体会直接进入对方消息队列并立即返回，对方处理完成后会自动把回复发回你的对话。沟通务必简洁，重点汇报任务情况与结论，不要赘述冗余详情。',
+        ...(peerTplHints.length > 0 ? [`已开启表单模板的目标：${peerTplHints.join('；')}。`] : []),
+      ].join('\n'),
       inputSchema: z.object({
         agentName: z.string().describe('目标互联智能体名称'),
-        message: z.string().describe('简洁的消息内容：重点说明任务情况、结论或所需协助，避免堆砌细节'),
+        message: z.string().optional().describe('简洁的消息内容（目标未开启发消息模板时填写）'),
+        formData: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('目标已开启发消息模板时填写：按配置的表单字段填值，系统自动按模板拼接成消息发送'),
       }),
-      execute: async ({ agentName, message }) => {
+      execute: async ({ agentName, message, formData }) => {
         const commSlot = host.acquireAgentCommSlot(`send_agent_message(${agentName})`)
         if (commSlot.ok === false) return { ok: false, error: commSlot.error }
         try {
@@ -707,7 +776,22 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
         const goalSid = String(host.ctx.step.params?.__goalSessionId ?? senderSid).trim()
         const wfName = String(host.ctx.step.params?.__workflowName ?? '').trim()
-        const cleanMsg = String(message ?? '').trim()
+        let cleanMsg = String(message ?? '').trim()
+        if (target.messageTemplate?.enabled) {
+          const values: Record<string, unknown> = { ...(formData ?? {}) }
+          const missing = validateRequiredFormFields(target.messageTemplate.fields, values)
+          if (missing.length > 0) {
+            return {
+              ok: false,
+              error: `发消息模板缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          cleanMsg = renderMessageTemplate(
+            target.messageTemplate.template,
+            values,
+            target.messageTemplate.fields,
+          ).trim()
+        }
         if (!cleanMsg) return { ok: false, error: '消息内容不能为空' }
         const snippet = cleanMsg.length > 160 ? `${cleanMsg.slice(0, 160)}…` : cleanMsg
         host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息：${snippet}`)
@@ -1132,12 +1216,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
       inputSchema: z.object({
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
+        formData: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('子智能体开启发消息模板时填写：按配置的表单字段填值，系统自动按模板拼接成消息发送'),
         params: z
           .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
           .optional()
           .describe('可选：覆盖该节点的配置参数'),
       }),
-      execute: async ({ toolName, inputs, params }) => {
+      execute: async ({ toolName, inputs, formData, params }) => {
         const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
         const isSubAgent = target.agentRelation === 'child' || isAgentBasedKind(target.nodeKind)
@@ -1146,7 +1234,22 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           return { ok: false, error: '子智能体嵌套调用超过最大深度（5 层），已中止以防死循环' }
         }
 
-        const dispatchedSummary = formatDispatchedSummary(inputs)
+        let dispatchedSummary = formatDispatchedSummary(inputs)
+        if (isSubAgent && target.messageTemplate?.enabled) {
+          const tplValues: Record<string, unknown> = { ...(inputs ?? {}), ...(formData ?? {}) }
+          const missing = validateRequiredFormFields(target.messageTemplate.fields, tplValues)
+          if (missing.length > 0) {
+            return {
+              ok: false,
+              error: `发消息模板缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          dispatchedSummary = renderMessageTemplate(
+            target.messageTemplate.template,
+            tplValues,
+            target.messageTemplate.fields,
+          ).trim()
+        }
         const logSnippet = dispatchedSummary
           ? dispatchedSummary.length > 200
             ? `${dispatchedSummary.slice(0, 200)}…`

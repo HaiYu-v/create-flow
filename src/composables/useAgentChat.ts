@@ -1125,12 +1125,14 @@ export function useAgentChat(props: UseAgentChatProps) {
             const compIntro = selfNode ? (NODE_DEFS[selfNode.data.kind]?.description ?? '').trim() : ''
             const agentDesc = String(selfNode?.data.widgets?.agentDescription ?? '').trim()
             const builtinMem = String(selfNode?.data.widgets?.builtinMemory ?? '').trim()
+            const rawOutForm = String(selfNode?.data.widgets?.outputFormConfig ?? '').trim()
             return {
               ...(opts.subAgentParams ?? {}),
               __workflowName: graph.workflowName || '默认工作流',
               ...(compIntro ? { __componentIntro: compIntro } : {}),
               ...(agentDesc ? { agentDescription: agentDesc } : {}),
               ...(builtinMem ? { builtinMemory: builtinMem } : {}),
+              ...(rawOutForm ? { outputFormConfig: rawOutForm } : {}),
             }
           })(),
           boundTools,
