@@ -12,6 +12,7 @@ import {
   Minimize2,
   Paperclip,
   Pencil,
+  Play,
   Plus,
   RotateCw,
   Send,
@@ -111,7 +112,14 @@ const {
   sending,
   compacting,
   queuedMessages,
+  queuePaused,
+  editingQueuedId,
+  editingQueuedText,
   removeQueuedMessage,
+  startEditQueuedMessage,
+  cancelEditQueuedMessage,
+  saveEditQueuedMessage,
+  resumeMessageQueue,
   liveStepRows,
   liveToolCalls,
   liveReasoning,
@@ -516,34 +524,90 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
       </div>
     </div>
 
-    <!-- 待发送消息队列条（上一条发完后按顺序自动发送） -->
+    <!-- 待发送消息队列条（支持编辑、删除与暂停后继续发送） -->
     <div
       v-if="queuedMessages.length > 0"
       class="nodrag nopan flex shrink-0 flex-col gap-1 rounded-lg bg-ui-950/75 px-2 py-1 text-[9.5px]"
       @mousedown.stop
       @wheel.stop
     >
-      <div class="flex items-center justify-between text-[9px] text-ui-400">
-        <span>待发送队列（{{ queuedMessages.length }}）· 上一条完成后自动发送</span>
+      <div class="flex items-center justify-between gap-1.5 text-[9px] text-ui-400">
+        <span>
+          待发送队列（{{ queuedMessages.length }}）· {{ queuePaused && !sending ? '已暂停' : '上一条完成后自动发送' }}
+        </span>
+        <button
+          v-if="queuePaused && !sending && !compacting"
+          type="button"
+          class="inline-flex items-center justify-center gap-0.5 rounded bg-accent/20 px-1.5 py-0.5 text-[9px] font-medium text-accent-hi transition hover:bg-accent/30"
+          title="继续发送队列中的消息"
+          @click.stop="resumeMessageQueue"
+        >
+          <Play :size="8.5" />
+          <span>继续发送</span>
+        </button>
       </div>
-      <div class="flex max-h-[56px] flex-col gap-0.5 overflow-y-auto">
+      <div class="flex max-h-[120px] flex-col gap-1 overflow-y-auto">
         <div
           v-for="(q, idx) in queuedMessages"
           :key="q.id"
-          class="flex items-center gap-1.5 rounded bg-ui-900/75 px-1.5 py-0.5 text-ui-200"
+          class="rounded bg-ui-900/75 px-1.5 py-1 text-ui-200"
         >
-          <span class="mono shrink-0 text-[8.5px] text-ui-500">#{{ idx + 1 }}</span>
-          <span class="min-w-0 flex-1 truncate">
-            {{ q.content || `（${q.attachments?.length ?? 0} 个附件）` }}
-          </span>
-          <button
-            type="button"
-            class="flex size-3.5 shrink-0 items-center justify-center rounded text-ui-500 hover:bg-danger/20 hover:text-danger"
-            title="移除该排队消息"
-            @click.stop="removeQueuedMessage(q.id)"
-          >
-            <X :size="9" />
-          </button>
+          <!-- 队列消息内联编辑态 -->
+          <div v-if="editingQueuedId === q.id" class="flex flex-col gap-1">
+            <textarea
+              v-model="editingQueuedText"
+              rows="2"
+              class="field h-auto w-full resize-none px-1.5 py-1 text-[10px] leading-snug"
+              placeholder="编辑排队消息…"
+              @keydown.enter.exact.prevent="saveEditQueuedMessage(q.id)"
+              @keydown.esc.prevent="cancelEditQueuedMessage"
+            />
+            <div class="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                class="rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[9px] text-ui-300 transition hover:bg-[var(--overlay-hover)]"
+                @click.stop="cancelEditQueuedMessage"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="rounded bg-accent px-1.5 py-0.5 text-[9px] text-white transition hover:opacity-90 disabled:opacity-40"
+                :disabled="!editingQueuedText.trim() && !(q.attachments && q.attachments.length > 0)"
+                @click.stop="saveEditQueuedMessage(q.id)"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+
+          <!-- 队列消息展示态 -->
+          <div v-else class="flex items-center gap-1.5">
+            <span class="mono shrink-0 text-[8.5px] text-ui-500">#{{ idx + 1 }}</span>
+            <span
+              class="min-w-0 flex-1 cursor-text truncate"
+              title="双击可编辑"
+              @dblclick.stop="startEditQueuedMessage(q)"
+            >
+              {{ q.content || `（${q.attachments?.length ?? 0} 个附件）` }}
+            </span>
+            <button
+              type="button"
+              class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-accent-hi"
+              title="编辑该排队消息"
+              @click.stop="startEditQueuedMessage(q)"
+            >
+              <Pencil :size="9" />
+            </button>
+            <button
+              type="button"
+              class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-danger/20 hover:text-danger"
+              title="删除该排队消息"
+              @click.stop="removeQueuedMessage(q.id)"
+            >
+              <Trash2 :size="9" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -611,7 +675,7 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
             v-if="sending || data.state === 'running'"
             type="button"
             class="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-danger/90 text-white transition hover:bg-danger"
-            title="停止生成并清空队列"
+            title="停止生成"
             @click.stop="stopGeneration"
           >
             <Square :size="10.5" />

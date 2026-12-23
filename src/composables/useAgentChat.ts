@@ -826,6 +826,10 @@ export function useAgentChat(props: UseAgentChatProps) {
 
   /** 统一串行消息队列（同时覆盖用户手动发消息与智能体间互发消息，等上一条发完才到下一条） */
   const queuedMessages = ref<QueuedChatMessage[]>([])
+  /** 用户主动停止后暂停队列自动发送，保留排队消息供编辑/删除或手动继续 */
+  const queuePaused = ref(false)
+  const editingQueuedId = ref<string | null>(null)
+  const editingQueuedText = ref('')
 
   function ensureAndSwitchSession(sessionId?: string, createIfMissing?: boolean) {
     const reqSid = (sessionId ?? '').trim()
@@ -848,7 +852,8 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   function drainMessageQueue() {
-    if (sending.value || compacting.value || queuedMessages.value.length === 0) return
+    if (sending.value || compacting.value || queuePaused.value || queuedMessages.value.length === 0) return
+    if (editingQueuedId.value && queuedMessages.value[0]?.id === editingQueuedId.value) return
     const [next, ...rest] = queuedMessages.value
     queuedMessages.value = rest
     if (!next || (!next.content.trim() && !(next.attachments && next.attachments.length > 0))) {
@@ -876,10 +881,59 @@ export function useAgentChat(props: UseAgentChatProps) {
 
   function removeQueuedMessage(id: string) {
     queuedMessages.value = queuedMessages.value.filter((item) => item.id !== id)
+    if (editingQueuedId.value === id) {
+      editingQueuedId.value = null
+      editingQueuedText.value = ''
+    }
+    if (queuedMessages.value.length === 0) {
+      queuePaused.value = false
+    } else if (!sending.value && !compacting.value && !queuePaused.value) {
+      drainMessageQueue()
+    }
+  }
+
+  function startEditQueuedMessage(item: QueuedChatMessage) {
+    editingQueuedId.value = item.id
+    editingQueuedText.value = item.content
+  }
+
+  function cancelEditQueuedMessage() {
+    editingQueuedId.value = null
+    editingQueuedText.value = ''
+    if (!sending.value && !compacting.value && !queuePaused.value && queuedMessages.value.length > 0) {
+      drainMessageQueue()
+    }
+  }
+
+  function saveEditQueuedMessage(id: string) {
+    const target = queuedMessages.value.find((item) => item.id === id)
+    if (!target) {
+      cancelEditQueuedMessage()
+      return
+    }
+    const nextText = editingQueuedText.value.trim()
+    if (!nextText && !(target.attachments && target.attachments.length > 0)) return
+    queuedMessages.value = queuedMessages.value.map((item) =>
+      item.id === id ? { ...item, content: nextText } : item,
+    )
+    editingQueuedId.value = null
+    editingQueuedText.value = ''
+    if (!sending.value && !compacting.value && !queuePaused.value && queuedMessages.value.length > 0) {
+      drainMessageQueue()
+    }
+  }
+
+  function resumeMessageQueue() {
+    editingQueuedId.value = null
+    editingQueuedText.value = ''
+    queuePaused.value = false
+    drainMessageQueue()
   }
 
   function stopGeneration() {
-    queuedMessages.value = []
+    if (queuedMessages.value.length > 0) {
+      queuePaused.value = true
+    }
     if (activeAbortController) {
       activeAbortController.abort()
       activeAbortController = null
@@ -1281,6 +1335,9 @@ export function useAgentChat(props: UseAgentChatProps) {
         controller.signal.aborted ||
         (err instanceof DOMException && err.name === 'AbortError')
       if (isAbort) {
+        if (queuedMessages.value.length > 0) {
+          queuePaused.value = true
+        }
         const partialSteps = liveLog.value
           .split('\n')
           .map((l) => l.trim())
@@ -1363,7 +1420,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       liveToolCalls.value = []
       liveReasoning.value = ''
       liveTraceTimeline.value = []
-      if (queuedMessages.value.length > 0) {
+      if (!controller.signal.aborted && !queuePaused.value && queuedMessages.value.length > 0) {
         setTimeout(drainMessageQueue, 0)
       }
     }
@@ -1628,7 +1685,14 @@ export function useAgentChat(props: UseAgentChatProps) {
     sending,
     compacting,
     queuedMessages,
+    queuePaused,
+    editingQueuedId,
+    editingQueuedText,
     removeQueuedMessage,
+    startEditQueuedMessage,
+    cancelEditQueuedMessage,
+    saveEditQueuedMessage,
+    resumeMessageQueue,
     liveLog,
     liveStepRows,
     liveToolCalls,
