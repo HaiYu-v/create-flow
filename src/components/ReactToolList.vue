@@ -315,11 +315,18 @@ function syncTemplateVars(toolId: string) {
                 >
                   子智能体
                 </span>
+                <span
+                  v-else-if="t.relation === 'parent'"
+                  class="shrink-0 rounded bg-amber-500/15 px-1 py-[1px] text-[8.5px] text-amber-300"
+                  title="父智能体：本节点作为子智能体，完成后向其汇报/回复"
+                >
+                  父节点
+                </span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
-                <!-- 智能体通信工具：消息模板与表单配置浮窗 -->
+                <!-- 智能体通信工具：消息模板 / 回复表单配置浮窗 -->
                 <a-popover
-                  v-if="(t.relation === 'peer' || t.relation === 'child') && setMessageTemplate"
+                  v-if="(t.relation === 'peer' || t.relation === 'child' || t.relation === 'parent') && setMessageTemplate"
                   :open="templatePopoverToolId === t.id"
                   trigger="click"
                   placement="bottomRight"
@@ -330,7 +337,7 @@ function syncTemplateVars(toolId: string) {
                     <div class="flex items-center justify-between gap-2 text-[11px]">
                       <div class="flex items-center gap-1.5">
                         <MessageSquareText :size="12" class="text-sky-400" />
-                        <span>发消息模板</span>
+                        <span>{{ t.relation === 'parent' ? '回复表单' : '发消息模板' }}</span>
                       </div>
                       <label class="flex cursor-pointer items-center gap-1 text-[10px] font-normal text-ui-300" @mousedown.stop>
                         <span>开启</span>
@@ -360,7 +367,11 @@ function syncTemplateVars(toolId: string) {
                           size="small"
                           :rows="3"
                           :value="getTpl(t.id).template"
-                          :placeholder="'如：任务：{{task}}\n说明：{{detail}}'"
+                          :placeholder="
+                            t.relation === 'parent'
+                              ? '如：结果：{{result}}\n说明：{{detail}}'
+                              : '如：任务：{{task}}\n说明：{{detail}}'
+                          "
                           spellcheck="false"
                           @update:value="(v: string) => patchTpl(t.id, { template: v })"
                         />
@@ -383,8 +394,12 @@ function syncTemplateVars(toolId: string) {
                     "
                     :title="
                       getTpl(t.id).enabled
-                        ? '已开启发消息模板（AI 填表单后按模板拼接发送）'
-                        : '配置发消息模板'
+                        ? t.relation === 'parent'
+                          ? '已开启回复表单（AI 填表单后按模板回复父节点）'
+                          : '已开启发消息模板（AI 填表单后按模板拼接发送）'
+                        : t.relation === 'parent'
+                          ? '配置回复表单'
+                          : '配置发消息模板'
                     "
                     @click.stop
                   >

@@ -1886,6 +1886,16 @@ export class ReactAgentRunner {
             `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（相当于向该子智能体发送任务消息并立即返回；它完成后会自动把结果发回你的对话并排队依次处理）`,
           )
         }
+      } else if (nt.agentRelation === 'parent') {
+        if (nt.messageTemplate?.enabled) {
+          const tplFields = getValidFormFields(nt.messageTemplate.fields)
+          const fieldHint = tplFields
+            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
+            .join('、')
+          details.push(
+            `- **向父节点汇报（回复表单）**：\`report_to_parent({ parentName: "${nt.name}", formData: { ... }, ok? })\`（已开启回复表单，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
+          )
+        }
       } else {
         details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
       }

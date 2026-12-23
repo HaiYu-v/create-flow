@@ -1014,6 +1014,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
       const parentNode = byId.get(pe.target)
       if (!parentNode || seenToolNodeIds.has(parentNode.id)) continue
       seenToolNodeIds.add(parentNode.id)
+      const parentTpl = toolMessageTemplatesMap[parentNode.id]
       entries.push({
         toolKind: 'node',
         nodeId: parentNode.id,
@@ -1021,6 +1022,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeKind: parentNode.data.kind,
         description: String(parentNode.data.widgets?.agentDescription ?? '').trim(),
         agentRelation: 'parent',
+        ...(parentTpl && parentTpl.enabled ? { messageTemplate: parentTpl } : {}),
         forwardedInputs: {},
         step: {
           id: parentNode.id,

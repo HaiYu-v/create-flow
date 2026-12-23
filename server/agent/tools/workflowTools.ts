@@ -921,12 +921,20 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
 
   // 4a-2. Child -> Parent proactive reporting tool (`report_to_parent`)
-  const parentTargets: Array<{ nodeId: string; name: string }> = []
+  const parentTargets: Array<{
+    nodeId: string
+    name: string
+    messageTemplate?: (typeof host.nodeTools)[number]['messageTemplate']
+  }> = []
   const seenParentIds = new Set<string>()
   for (const nt of host.nodeTools) {
     if (nt.agentRelation === 'parent' && nt.nodeId && !seenParentIds.has(nt.nodeId)) {
       seenParentIds.add(nt.nodeId)
-      parentTargets.push({ nodeId: nt.nodeId, name: nt.name })
+      parentTargets.push({
+        nodeId: nt.nodeId,
+        name: nt.name,
+        ...(nt.messageTemplate?.enabled ? { messageTemplate: nt.messageTemplate } : {}),
+      })
     }
   }
   const paramParentId = String(host.ctx.step.params?.__parentNodeId ?? '').trim()
@@ -936,24 +944,57 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     parentTargets.push({ nodeId: paramParentId, name: paramParentName })
   }
   if (parentTargets.length > 0) {
+    const parentTplHints = parentTargets
+      .filter((p) => p.messageTemplate?.enabled)
+      .map((p) => {
+        const fs = getValidFormFields(p.messageTemplate?.fields ?? [])
+        const desc = fs
+          .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `: ${f.description}` : ''})`)
+          .join('、')
+        return `向「${p.name}」汇报使用回复表单，请填写 formData：{ ${desc || '按模板变量填写'} }`
+      })
     tools.report_to_parent = tool({
-      description:
+      description: [
         '向父智能体汇报最终任务结果（仅在父节点委派的任务已有明确结果——如产出交付完成，或确认失败/阻塞时调用；严禁汇报“进行中 / 阶段进度 / 已收到”等过程消息）。调用后消息会先缓存，待本轮执行彻底结束后统一发送给父智能体。汇报务必简洁，重点说明任务情况与结论（或阻塞原因），不要告知冗长详情。',
+        ...(parentTplHints.length > 0 ? [`已开启回复表单的目标：${parentTplHints.join('；')}。`] : []),
+      ].join('\n'),
       inputSchema: z.object({
         parentName: z.string().optional().describe('目标父智能体名称（仅连接 1 个父智能体时可省略）'),
-        message: z.string().describe('简洁汇报任务最终情况、结论或失败原因（不要填过程进度与冗长详情）'),
+        message: z
+          .string()
+          .optional()
+          .describe('简洁汇报任务最终情况、结论或失败原因（目标未开启回复表单时填写）'),
+        formData: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe('目标已开启回复表单时填写：按配置的表单字段填值，系统自动按模板拼接后汇报'),
         ok: z.boolean().optional().describe('任务是否正常产出结果（默认 true；遇失败/阻塞传 false）'),
       }),
-      execute: async ({ parentName, message, ok }) => {
+      execute: async ({ parentName, message, formData, ok }) => {
         const commSlot = host.acquireAgentCommSlot(`report_to_parent(${parentName || '父智能体'})`)
         if (commSlot.ok === false) return { ok: false, error: commSlot.error }
         try {
-        const cleanMsg = (message ?? '').trim()
-        if (!cleanMsg) return { ok: false, error: '汇报内容不能为空' }
         const target =
           (parentName ? parentTargets.find((p) => p.name === parentName) : undefined) ??
           parentTargets[0]
         if (!target) return { ok: false, error: `未找到父智能体「${parentName || ''}」` }
+        let cleanMsg = (message ?? '').trim()
+        if (target.messageTemplate?.enabled) {
+          const values: Record<string, unknown> = { ...(formData ?? {}) }
+          const missing = validateRequiredFormFields(target.messageTemplate.fields, values)
+          if (missing.length > 0) {
+            return {
+              ok: false,
+              error: `回复表单缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          cleanMsg = renderMessageTemplate(
+            target.messageTemplate.template,
+            values,
+            target.messageTemplate.fields,
+          ).trim()
+        }
+        if (!cleanMsg) return { ok: false, error: '汇报内容不能为空' }
         const childName = host.ctx.step.title || host.ctx.step.id || '子智能体'
         const parentSessionId = String(host.ctx.step.params?.__parentSessionId ?? '').trim() || undefined
         const goalSessionId = String(host.ctx.step.params?.__goalSessionId ?? '').trim() || undefined
