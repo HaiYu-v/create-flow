@@ -16,8 +16,7 @@ import {
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import InlineMarkdownCell from '@/components/InlineMarkdownCell.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
-import { useReactNode } from '@/composables/useReactNode'
+import AgentHeaderActions from '@/components/AgentHeaderActions.vue'
 import {
   collectCachedOutputs,
   renderPromptTemplateLive,
@@ -51,27 +50,6 @@ const models = useModelStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
-
-const {
-  connectedTools,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-  canEditDag,
-  setCanEditDag,
-} = useReactNode(
-  () => props.id,
-  () => props.data,
-  { toolHandles: ['tools'], preferOnlineModel: true },
-)
 
 // 检测是否已连入「Git 版本管理」工具节点
 const connectedGitNode = computed(() => {
@@ -322,11 +300,6 @@ const aspectRatio = computed<CanvasAspectRatio>({
 })
 
 const canvasDimensions = computed(() => CANVAS_ASPECT_DIMENSIONS[aspectRatio.value])
-
-const parallelTools = computed({
-  get: () => props.data.widgets.parallelTools === true,
-  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
-})
 
 const subtitleLeadMs = computed({
   get: () => {
@@ -707,23 +680,11 @@ function resolveMediaHref(raw: string): string {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：已连入工具列表（与视频-图片分镜一致） -->
+    <!-- 头部右上角：通用智能体操作区（并发/输出表单/已连接工具） -->
     <template #header-actions>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        :is-tool-read-only="isToolReadOnly"
-        :set-tool-read-only="setToolReadOnly"
-        :can-create-task="canCreateTask"
-        :set-can-create-task="setCanCreateTask"
-        :get-task-exclude-input-fields="getTaskExcludeInputFields"
-        :set-task-exclude-input-fields="setTaskExcludeInputFields"
-        :can-manage-json="canManageJson"
-        :set-can-manage-json="setCanManageJson"
-        :can-edit-dag="canEditDag"
-        :set-can-edit-dag="setCanEditDag"
+      <AgentHeaderActions
+        :id="id"
+        :data="data"
         empty-text="暂未连入工具"
       />
     </template>
@@ -734,16 +695,6 @@ function resolveMediaHref(raw: string): string {
         <div class="grid shrink-0 grid-cols-[204px_minmax(0,1fr)] gap-2">
           <!-- 左侧：分镜设置项 -->
           <div class="nodrag nopan flex flex-col gap-2 rounded-lg bg-[var(--overlay-faint)] p-2" @mousedown.stop>
-            <!-- 并发开关 -->
-            <div class="flex items-center justify-between text-[9.5px] text-ui-400">
-              <span>并发执行</span>
-              <a-switch
-                v-model:checked="parallelTools"
-                size="small"
-                title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
-              />
-            </div>
-
             <!-- 视频比例 -->
             <div class="flex flex-col gap-1 text-[9.5px] text-ui-400">
               <span>视频比例</span>

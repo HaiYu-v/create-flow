@@ -1,16 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Bot, Check, ClipboardList, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip, Zap } from '@lucide/vue'
+import { Bot, Check, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
-import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
+import AgentHeaderActions from '@/components/AgentHeaderActions.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import ModelEffortPicker from '@/components/common/ModelEffortPicker.vue'
-import { NODE_DEFS } from '@/data/nodeDefs'
 import { nodeTraceStore } from '@/composables/useLivePatchEvents'
 import { useReactNode } from '@/composables/useReactNode'
-import { useGraphStore } from '@/stores/useGraphStore'
-import type { FormFieldDef } from '@/types/formTool'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = withDefaults(
@@ -49,24 +45,6 @@ const {
   connectedTools,
   connectedInputs,
   statusLabel,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-  canEditDag,
-  setCanEditDag,
-  outputFormConfig,
-  setOutputFormConfig,
-  getMessageTemplate,
-  setMessageTemplate,
-  setToolOrder,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -75,27 +53,10 @@ const {
     preferOnlineModel: true,
   },
 )
-const graph = useGraphStore()
-const parallelTools = computed({
-  get: () => props.data.widgets?.parallelTools === true,
-  set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
-})
 
 const executionLog = computed(() => props.data.previewText ?? '')
 const copiedLog = ref(false)
 let copyLogTimer: ReturnType<typeof setTimeout> | null = null
-
-const outputFormOpen = ref(false)
-const hasSideOutputs = computed(() =>
-  (NODE_DEFS[props.data.kind]?.outputs ?? []).some((p) => p.placement !== 'top'),
-)
-const activeOutputFieldCount = computed(() =>
-  outputFormConfig.value.fields.filter((f) => f.key.trim()).length,
-)
-
-function updateOutputFormFields(fields: FormFieldDef[]) {
-  setOutputFormConfig({ fields })
-}
 
 const reactTrace = computed(() => nodeTraceStore[props.id])
 const reactRunning = computed(() => props.data.state === 'running')
@@ -154,106 +115,20 @@ async function copyExecutionLog() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：扩展操作 + 并发图标 + 输出表单图标 + 已连接工具浮窗 -->
+    <!-- 头部右上角：扩展操作 + 通用智能体操作区（并发/输出表单/已连接工具） -->
     <template #header-actions>
       <slot name="header-actions-extra" />
-      <!-- 并发执行切换图标 -->
-      <button
-        v-if="showParallelToggle"
-        type="button"
-        class="nodrag nopan flex size-5 shrink-0 items-center justify-center rounded-md transition"
-        :class="
-          parallelTools
-            ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-            : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-        "
-        :title="
-          parallelTools
-            ? '并发已开启（允许同轮并发调用工具与子任务，点击切换为串行）'
-            : '并发已关闭（当前严格串行执行，点击开启并发）'
-        "
-        :aria-label="parallelTools ? '关闭并发执行' : '开启并发执行'"
-        :aria-pressed="parallelTools"
-        @mousedown.stop
-        @click.stop="parallelTools = !parallelTools"
-      >
-        <Zap :size="11" class="shrink-0" />
-      </button>
-      <a-popover
-        v-if="hasSideOutputs"
-        v-model:open="outputFormOpen"
-        trigger="click"
-        placement="bottomRight"
-      >
-        <template #title>
-          <div class="flex items-center justify-between gap-2 text-[11.5px]">
-            <div class="flex items-center gap-1.5">
-              <ClipboardList :size="12" class="text-sky-400" />
-              <span>输出表单</span>
-            </div>
-            <span class="mono text-[9.5px] text-ui-400">{{ activeOutputFieldCount }} 项</span>
-          </div>
-        </template>
-        <template #content>
-          <div class="nodrag nopan w-[268px]" @mousedown.stop @wheel.stop>
-            <!-- 输出表单字段配置 -->
-            <FormFieldEditor
-              :model-value="outputFormConfig.fields"
-              empty-text="暂无输出字段，点击添加"
-              @update:model-value="updateOutputFormFields"
-            />
-          </div>
-        </template>
-        <!-- 节点右上角：输出表单配置图标按钮 -->
-        <button
-          type="button"
-          class="nodrag nopan flex h-5 items-center justify-center gap-0.5 rounded-md px-1 transition"
-          :class="
-            outputFormOpen || activeOutputFieldCount > 0
-              ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-              : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-          "
-          :title="
-            activeOutputFieldCount > 0
-              ? `输出表单（${activeOutputFieldCount} 个字段）`
-              : '配置输出表单'
-          "
-          aria-label="配置输出表单"
-          @mousedown.stop
-        >
-          <ClipboardList :size="11" class="shrink-0" />
-          <span
-            v-if="activeOutputFieldCount > 0"
-            class="mono shrink-0 text-[9px] font-semibold leading-none"
-          >
-            {{ activeOutputFieldCount }}
-          </span>
-        </button>
-      </a-popover>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        :is-tool-read-only="isToolReadOnly"
-        :set-tool-read-only="setToolReadOnly"
-        :can-create-task="canCreateTask"
-        :set-can-create-task="setCanCreateTask"
-        :get-task-exclude-input-fields="getTaskExcludeInputFields"
-        :set-task-exclude-input-fields="setTaskExcludeInputFields"
-        :can-manage-json="canManageJson"
-        :set-can-manage-json="setCanManageJson"
-        :can-edit-dag="canEditDag"
-        :set-can-edit-dag="setCanEditDag"
-        :get-message-template="getMessageTemplate"
-        :set-message-template="setMessageTemplate"
-        :set-tool-order="setToolOrder"
-        :empty-text="emptyToolsText"
+      <AgentHeaderActions
+        :id="id"
+        :data="data"
+        :show-parallel-toggle="showParallelToggle"
+        :tool-handles="toolHandles"
+        :empty-tools-text="emptyToolsText"
       >
         <template #header-extra>
           <slot name="header-extra" />
         </template>
-      </ReactToolList>
+      </AgentHeaderActions>
     </template>
 
     <!-- 右侧自定义分支端口透传（仅当子组件提供时覆盖 BaseNode 默认输出端口） -->

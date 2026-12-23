@@ -22,7 +22,7 @@ import {
   X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
+import AgentHeaderActions from '@/components/AgentHeaderActions.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
@@ -30,7 +30,6 @@ import {
   collectCachedOutputs,
   renderPromptTemplateLive,
 } from '@/mappers/workflowMapper'
-import { useReactNode } from '@/composables/useReactNode'
 import {
   detectLocalClis,
   fetchCliModels,
@@ -109,27 +108,6 @@ const models = useModelStore()
 const projects = useProjectStore()
 const settings = useSettingsStore()
 const toast = useToastStore()
-
-const {
-  connectedTools,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-  canEditDag,
-  setCanEditDag,
-} = useReactNode(
-  () => props.id,
-  () => props.data,
-  { autoSelectModel: false },
-)
 
 const configOpen = ref(false)
 const cwdPopoverOpen = ref(false)
@@ -1214,24 +1192,9 @@ onBeforeUnmount(() => {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：与智能体一致的工具配置浮窗 -->
+    <!-- 头部右上角：通用智能体操作区（并发/输出表单/已连接工具） -->
     <template #header-actions>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        :is-tool-read-only="isToolReadOnly"
-        :set-tool-read-only="setToolReadOnly"
-        :can-create-task="canCreateTask"
-        :set-can-create-task="setCanCreateTask"
-        :get-task-exclude-input-fields="getTaskExcludeInputFields"
-        :set-task-exclude-input-fields="setTaskExcludeInputFields"
-        :can-manage-json="canManageJson"
-        :set-can-manage-json="setCanManageJson"
-        :can-edit-dag="canEditDag"
-        :set-can-edit-dag="setCanEditDag"
-      />
+      <AgentHeaderActions :id="id" :data="data" />
     </template>
 
     <template #widgets>

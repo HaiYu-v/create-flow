@@ -19,7 +19,7 @@ import {
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import InlineMarkdownCell from '@/components/InlineMarkdownCell.vue'
-import ReactToolList from '@/components/ReactToolList.vue'
+import AgentHeaderActions from '@/components/AgentHeaderActions.vue'
 import StoryboardSubtitleModal, {
   DEFAULT_SUBTITLE_STYLE,
   type StoryboardSubtitleStyle,
@@ -98,20 +98,6 @@ const toast = useToastStore()
 const { updateNodeInternals } = useVueFlow()
 const {
   maxSteps,
-  connectedTools,
-  toolBadgeClass,
-  getToolNote,
-  setToolNote,
-  isToolReadOnly,
-  setToolReadOnly,
-  canCreateTask,
-  setCanCreateTask,
-  getTaskExcludeInputFields,
-  setTaskExcludeInputFields,
-  canManageJson,
-  setCanManageJson,
-  canEditDag,
-  setCanEditDag,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -992,22 +978,11 @@ async function generateShotAudio(index: number) {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
+    <!-- 头部右上角：通用智能体操作区（并发/输出表单/已连接工具） -->
     <template #header-actions>
-      <ReactToolList
-        :tools="connectedTools"
-        :tool-badge-class="toolBadgeClass"
-        :get-tool-note="getToolNote"
-        :set-tool-note="setToolNote"
-        :is-tool-read-only="isToolReadOnly"
-        :set-tool-read-only="setToolReadOnly"
-        :can-create-task="canCreateTask"
-        :set-can-create-task="setCanCreateTask"
-        :get-task-exclude-input-fields="getTaskExcludeInputFields"
-        :set-task-exclude-input-fields="setTaskExcludeInputFields"
-        :can-manage-json="canManageJson"
-        :set-can-manage-json="setCanManageJson"
-        :can-edit-dag="canEditDag"
-        :set-can-edit-dag="setCanEditDag"
+      <AgentHeaderActions
+        :id="id"
+        :data="data"
         empty-text="暂未连入工具（将「生图」「生成语音」「记忆」等顶部工具口连入本节点顶部「工具」）"
       />
     </template>
