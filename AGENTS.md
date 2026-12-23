@@ -7,7 +7,7 @@
 - 请求：Axios
 - 图表：ECharts
 - markdown: md-editor-v3
-- UI：Ant Design Vue 
+- UI, 组件库：Ant Design Vue 
 - 拖拽: sortablejs
 
 ## 我的要求:
@@ -16,10 +16,8 @@
 - <template> 要给关键组件添加注释, 如`<!-- 左侧：目录树 -->`
 - 尽可能使用ant官方组件
 - 主题,配色相关的全局样式, 都写入style.css
-- 已经对接后端的, 就不需要mock了
 - 有的id,code我会用long, 前端请用str对应, 避免被截断
 - 界面不要有多余的累赘描述
-- 所有的素材, 不管是生图, 还是ego抓取的素材, 都统一放到素材目录下(在设置里配置的那个目录)
 
 ## 项目目录结构
 ```
