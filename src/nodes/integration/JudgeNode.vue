@@ -7,40 +7,15 @@ import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import QualityJudgePanel, {
   type JudgeBranchPort,
 } from '@/components/common/QualityJudgePanel.vue'
-import { useGraphStore } from '@/stores/useGraphStore'
-import { useModelStore } from '@/stores/useModelStore'
 import type { GraphNodeData } from '@/types/graph'
 
-const props = defineProps<{
+defineProps<{
   id: string
   data: GraphNodeData
   selected?: boolean
 }>()
 
-const graph = useGraphStore()
-const models = useModelStore()
 const panelRef = ref<InstanceType<typeof QualityJudgePanel> | null>(null)
-
-const selectedModel = computed<string>({
-  get: () => String(props.data.widgets?.model ?? '').trim(),
-  set: (v) => graph.updateWidget(props.id, 'model', v ?? ''),
-})
-
-const modelOptions = computed(() => {
-  const opts: Array<{ label: string; value: string }> = [
-    { label: '自动（默认模型）', value: '' },
-  ]
-  for (const p of models.providers) {
-    for (const m of p.models) {
-      if (m.outImage) continue
-      opts.push({
-        label: `${m.name || m.id} (${p.name})`,
-        value: m.id,
-      })
-    }
-  }
-  return opts
-})
 
 const branchPorts = computed<JudgeBranchPort[]>(() => panelRef.value?.branchPorts ?? [])
 
@@ -141,26 +116,8 @@ function isBranchHit(branchKey: string): boolean {
         ref="panelRef"
         :id="id"
         :data="data"
-        :model="selectedModel"
         compact
-      >
-        <template #top>
-          <!-- 紧凑模型选择行（供 AI 评分项与生成 Python 脚本使用） -->
-          <div class="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2 py-1">
-            <span class="shrink-0 text-[10.5px] text-ui-400">AI 模型</span>
-            <a-select
-              v-model:value="selectedModel"
-              size="small"
-              class="min-w-0 flex-1"
-              :options="modelOptions"
-              show-search
-              option-filter-prop="label"
-              placeholder="自动（默认模型）"
-              @mousedown.stop
-            />
-          </div>
-        </template>
-      </QualityJudgePanel>
+      />
     </template>
   </BaseNode>
 </template>
