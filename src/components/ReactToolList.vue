@@ -409,10 +409,11 @@ function syncTemplateVars(toolId: string) {
                   <template #content>
                     <div class="msg-template-body nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
                       <div class="flex flex-col gap-1">
-                        <div class="flex items-center justify-between text-[10px] text-ui-400">
-                          <span>模板（支持 &#123;&#123;字段名&#125;&#125;）</span>
+                        <div
+                          v-if="extractTemplateKeys(getTpl(t.id).template).length > 0"
+                          class="flex items-center justify-end text-[10px]"
+                        >
                           <button
-                            v-if="extractTemplateKeys(getTpl(t.id).template).length > 0"
                             type="button"
                             class="text-[10px] text-sky-400 transition hover:text-sky-300"
                             @click.stop="syncTemplateVars(t.id)"
