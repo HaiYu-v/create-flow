@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { AlertCircle, ArrowDown, Bot, Check, ChevronDown, ChevronRight, Copy } from '@lucide/vue'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import AgentTraceTimeline from '@/components/AgentTraceTimeline.vue'
@@ -35,6 +35,8 @@ const props = withDefaults(
     flat?: boolean
     showScrollButton?: boolean
     editingId?: string | null
+    /** 默认首屏仅渲染最近 N 条消息，避免百条长对话在画布多节点中同时挂载海量 DOM */
+    initialVisibleCount?: number
   }>(),
   {
     running: false,
@@ -47,6 +49,7 @@ const props = withDefaults(
     flat: false,
     showScrollButton: true,
     editingId: null,
+    initialVisibleCount: 24,
   },
 )
 
@@ -58,6 +61,34 @@ const listRef = ref<HTMLElement | null>(null)
 const copiedId = ref<string | null>(null)
 const isNearBottom = ref(true)
 const expandedFallbackSteps = ref<Record<string, boolean>>({})
+const visibleLimit = ref(props.initialVisibleCount)
+
+const hiddenCount = computed(() =>
+  Math.max(0, props.messages.length - Math.max(1, visibleLimit.value)),
+)
+
+const visibleMessages = computed(() =>
+  hiddenCount.value > 0 ? props.messages.slice(hiddenCount.value) : props.messages,
+)
+
+async function showOlderMessages(step = 30) {
+  const el = listRef.value
+  const prevHeight = el?.scrollHeight ?? 0
+  const prevTop = el?.scrollTop ?? 0
+  visibleLimit.value = Math.min(props.messages.length, visibleLimit.value + step)
+  await nextTick()
+  if (el) {
+    el.scrollTop = prevTop + Math.max(0, el.scrollHeight - prevHeight)
+  }
+}
+
+watch(
+  () => props.messages[0]?.id,
+  () => {
+    // 切换会话或清空会话时重置回首屏窗口大小
+    visibleLimit.value = props.initialVisibleCount
+  },
+)
 
 function onScroll() {
   const el = listRef.value
@@ -124,6 +155,17 @@ defineExpose({
       <!-- 顶部扩展插槽（如智能体会话摘要） -->
       <slot name="top" />
 
+      <!-- 历史消息按需展开按钮（保护画布多节点首屏 DOM 规模） -->
+      <div v-if="hiddenCount > 0" class="flex shrink-0 justify-center py-0.5">
+        <button
+          type="button"
+          class="rounded-full bg-ui-900/90 px-2.5 py-0.5 text-[10px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          @click.stop="showOlderMessages(30)"
+        >
+          加载更早的 {{ hiddenCount }} 条消息
+        </button>
+      </div>
+
       <!-- 空状态 -->
       <div
         v-if="messages.length === 0 && !running"
@@ -138,7 +180,7 @@ defineExpose({
 
       <!-- 历史消息列表 -->
       <div
-        v-for="(item, idx) in messages"
+        v-for="(item, localIdx) in visibleMessages"
         :key="item.id"
         class="group/msg flex shrink-0 flex-col gap-1"
         :class="item.role === 'user' ? 'items-end' : 'items-start'"
@@ -149,7 +191,7 @@ defineExpose({
             v-if="editingId && editingId === item.id"
             name="message-editor"
             :item="item"
-            :index="idx"
+            :index="hiddenCount + localIdx"
           />
 
           <div
@@ -168,7 +210,7 @@ defineExpose({
             <slot name="bubble-bottom" :item="item" />
           </div>
 
-          <slot name="message-after" :item="item" :index="idx" />
+          <slot name="message-after" :item="item" :index="hiddenCount + localIdx" />
         </template>
 
         <!-- 错误消息：复刻 chat-demo AssistantMessage .notice（图标 + 红色内联文案，无厚重红框） -->
@@ -242,7 +284,7 @@ defineExpose({
           </div>
 
           <!-- 3. 底部轻量工具栏（Cli端/ReAct 默认带来源标签 + 悬浮复制；智能体走 #message-after 插槽） -->
-          <slot name="message-after" :item="item" :index="idx">
+          <slot name="message-after" :item="item" :index="hiddenCount + localIdx">
             <div
               v-if="item.badge || item.content.trim()"
               class="flex items-center gap-2 pt-0.5 text-[9.5px] text-ui-500 opacity-0 transition group-hover/msg:opacity-100"

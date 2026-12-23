@@ -1,5 +1,5 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, markRaw, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { Connection } from '@vue-flow/core'
 import {
@@ -56,7 +56,7 @@ export interface ConnectResult {
 export const useGraphStore = defineStore('graph', () => {
   const nodes: Ref<FlowNode[]> = ref([])
   const edges: Ref<FlowEdge[]> = ref([])
-  const clipboard = ref<GraphClipboard | null>(null)
+  const clipboard = shallowRef<GraphClipboard | null>(null)
   const hasClipboard = computed(() => Boolean(clipboard.value && clipboard.value.nodes.length > 0))
   const clipboardCount = computed(() => clipboard.value?.nodes.length ?? 0)
   const workflowName = ref('untitled-workflow')
@@ -66,9 +66,10 @@ export const useGraphStore = defineStore('graph', () => {
   const focusRequest = ref<{ id: string; token: number } | null>(null)
   const frameRequest = ref(0)
 
-  const HISTORY_LIMIT = 50
-  const past = ref<SerializedWorkflow[]>([])
-  const future = ref<SerializedWorkflow[]>([])
+  const HISTORY_LIMIT = 5
+  const NON_UNDOABLE_WIDGET_KEYS = new Set(['sessionsJson', 'activeSessionId'])
+  const past = shallowRef<SerializedWorkflow[]>([])
+  const future = shallowRef<SerializedWorkflow[]>([])
   let lastCoalesceKey = ''
   let lastCoalesceAt = 0
 
@@ -76,7 +77,8 @@ export const useGraphStore = defineStore('graph', () => {
   const canRedo = computed(() => future.value.length > 0)
 
   function cloneSnapshot(): SerializedWorkflow {
-    return JSON.parse(JSON.stringify(toJSON())) as SerializedWorkflow
+    // toJSON() 已对所有节点/边/对象/数组做浅层结构重建，不可变大字符串（如 sessionsJson / outputs）由 V8 共享指针零拷贝复用
+    return markRaw(toJSON())
   }
 
   /** Capture current graph state before a mutation. Optional coalesceKey groups rapid typing. */
@@ -94,7 +96,24 @@ export const useGraphStore = defineStore('graph', () => {
     future.value = []
   }
 
-  function applySnapshot(workflow: SerializedWorkflow) {
+  function applySnapshot(workflow: SerializedWorkflow, preserveLiveSessions = false) {
+    const liveSessionWidgets = preserveLiveSessions
+      ? new Map(
+          nodes.value
+            .filter(
+              (n) =>
+                n.data.widgets?.sessionsJson !== undefined ||
+                n.data.widgets?.activeSessionId !== undefined,
+            )
+            .map((n) => [
+              n.id,
+              {
+                sessionsJson: n.data.widgets.sessionsJson,
+                activeSessionId: n.data.widgets.activeSessionId,
+              },
+            ]),
+        )
+      : null
     for (const node of workflow.nodes) {
       if (node.type.startsWith('plugin:') && !NODE_DEFS[node.type]) {
         ensurePluginPlaceholderDef(node.type)
@@ -151,7 +170,15 @@ export const useGraphStore = defineStore('graph', () => {
           ...(isJsonPreview
             ? { previewText: normalizedPreviewText, outputs: normalizedOutputs }
             : {}),
-          widgets: withModelDefaults(node.type as NodeKind, { ...node.data.widgets }),
+          widgets: (() => {
+            const base = withModelDefaults(node.type as NodeKind, { ...node.data.widgets })
+            const live = liveSessionWidgets?.get(node.id)
+            if (live) {
+              if (live.sessionsJson !== undefined) base.sessionsJson = live.sessionsJson
+              if (live.activeSessionId !== undefined) base.activeSessionId = live.activeSessionId
+            }
+            return base
+          })(),
           state:
             !isGroup && node.data.outputs?.__HUMAN_REVIEW__ && !node.data.outputs?.RESULT
               ? 'waiting'
@@ -287,7 +314,7 @@ export const useGraphStore = defineStore('graph', () => {
     const previous = past.value[past.value.length - 1]
     past.value = past.value.slice(0, -1)
     future.value = [...future.value, cloneSnapshot()]
-    applySnapshot(previous)
+    applySnapshot(previous, true)
     return true
   }
 
@@ -296,7 +323,7 @@ export const useGraphStore = defineStore('graph', () => {
     const next = future.value[future.value.length - 1]
     future.value = future.value.slice(0, -1)
     past.value = [...past.value, cloneSnapshot()]
-    applySnapshot(next)
+    applySnapshot(next, true)
     return true
   }
 
@@ -628,9 +655,13 @@ export const useGraphStore = defineStore('graph', () => {
       return
     }
     if (node.data.widgets[key] === value) return
-    captureHistorySnapshot(`widget:${id}:${key}`)
+    if (!NON_UNDOABLE_WIDGET_KEYS.has(key)) {
+      captureHistorySnapshot(`widget:${id}:${key}`)
+    }
     node.data.widgets = { ...node.data.widgets, [key]: value }
-    propagateStaticFrom([id])
+    if (!NON_UNDOABLE_WIDGET_KEYS.has(key)) {
+      propagateStaticFrom([id])
+    }
     touch()
   }
 

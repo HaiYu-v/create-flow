@@ -192,6 +192,108 @@ export interface UseAgentChatProps {
   extraPayload?: () => Record<string, unknown>
 }
 
+const MAX_STORED_TOOL_ARGS_CHARS = 4000
+const MAX_STORED_TOOL_RESULT_CHARS = 6000
+
+function trimStoredText(val: string | undefined, maxChars: number): string | undefined {
+  if (!val) return val
+  return val.length > maxChars ? `${val.slice(0, maxChars)}\n…[已截断 ${val.length - maxChars} 字符]` : val
+}
+
+function compactToolCalls(calls?: ChatToolCallRecord[]): ChatToolCallRecord[] | undefined {
+  if (!calls || calls.length === 0) return undefined
+  return calls.map((tc) => ({
+    ...tc,
+    ...(tc.args ? { args: trimStoredText(tc.args, MAX_STORED_TOOL_ARGS_CHARS) } : {}),
+    ...(tc.result ? { result: trimStoredText(tc.result, MAX_STORED_TOOL_RESULT_CHARS) } : {}),
+  }))
+}
+
+function compactTraceTimeline(entries?: ChatTraceEntry[]): ChatTraceEntry[] | undefined {
+  if (!entries || entries.length === 0) return undefined
+  return entries.map((entry) =>
+    entry.kind === 'tool'
+      ? {
+          ...entry,
+          ...(entry.args ? { args: trimStoredText(entry.args, MAX_STORED_TOOL_ARGS_CHARS) } : {}),
+          ...(entry.result ? { result: trimStoredText(entry.result, MAX_STORED_TOOL_RESULT_CHARS) } : {}),
+        }
+      : entry,
+  )
+}
+
+function compactVersionForStorage(v: ChatMessageVersion): ChatMessageVersion {
+  const hasTimeline = Boolean(v.traceTimeline && v.traceTimeline.length > 0)
+  return {
+    content: v.content,
+    ...(v.steps && v.steps.length > 0 ? { steps: v.steps } : {}),
+    ...(hasTimeline
+      ? { traceTimeline: compactTraceTimeline(v.traceTimeline) }
+      : {
+          ...(v.reasoning ? { reasoning: v.reasoning } : {}),
+          ...(v.toolCalls && v.toolCalls.length > 0 ? { toolCalls: compactToolCalls(v.toolCalls) } : {}),
+        }),
+    ...(v.attachments && v.attachments.length > 0 ? { attachments: v.attachments } : {}),
+    ...(v.questionCard ? { questionCard: v.questionCard } : {}),
+    createdAt: v.createdAt,
+  }
+}
+
+/**
+ * 去除消息存储中的四倍冗余：
+ * 1) 单版本消息（versions.length <= 1）不重复保存 versions 副本（编辑/重生成时按需从消息本体重建首版）；
+ * 2) 已有 traceTimeline 时不再重复保存同内容的 toolCalls 与 reasoning；
+ * 3) 对超大工具入参/返回做展示级截断（完整上下文由后端 pi_sessions.db 独立维护）。
+ */
+function compactMessageForStorage(m: ChatMessageItem): ChatMessageItem {
+  const hasTimeline = Boolean(m.traceTimeline && m.traceTimeline.length > 0)
+  const multiVersions =
+    m.versions && m.versions.length > 1 ? m.versions.map(compactVersionForStorage) : undefined
+  return {
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    ...(m.source ? { source: m.source } : {}),
+    ...(m.upstreamSignature ? { upstreamSignature: m.upstreamSignature } : {}),
+    ...(m.steps && m.steps.length > 0 ? { steps: m.steps } : {}),
+    ...(hasTimeline
+      ? { traceTimeline: compactTraceTimeline(m.traceTimeline) }
+      : {
+          ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+          ...(m.toolCalls && m.toolCalls.length > 0 ? { toolCalls: compactToolCalls(m.toolCalls) } : {}),
+        }),
+    ...(m.attachments && m.attachments.length > 0 ? { attachments: m.attachments } : {}),
+    ...(m.questionCard ? { questionCard: m.questionCard } : {}),
+    ...(multiVersions
+      ? {
+          versions: multiVersions,
+          activeVersion: typeof m.activeVersion === 'number' ? m.activeVersion : multiVersions.length - 1,
+        }
+      : {}),
+    createdAt: m.createdAt,
+  }
+}
+
+function compactSessionsForStorage(list: ChatSessionItem[]): ChatSessionItem[] {
+  return list.map((s) => ({
+    ...s,
+    messages: s.messages.map(compactMessageForStorage),
+  }))
+}
+
+function hasRedundantSessionStorage(raw: string, list: ChatSessionItem[]): boolean {
+  if (raw.length < 32_768) return false
+  for (const s of list) {
+    for (const m of s.messages) {
+      if (m.versions && m.versions.length === 1) return true
+      if (m.traceTimeline && m.traceTimeline.length > 0 && (m.toolCalls?.length || m.reasoning)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 export function useAgentChat(props: UseAgentChatProps) {
   const graph = useGraphStore()
   const models = useModelStore()
@@ -285,6 +387,14 @@ export function useAgentChat(props: UseAgentChatProps) {
         const initial = createDefaultSession(1)
         graph.updateWidget(props.nodeId, 'sessionsJson', JSON.stringify([initial]))
         graph.updateWidget(props.nodeId, 'activeSessionId', initial.id)
+        return
+      }
+      const raw = typeof props.data.widgets.sessionsJson === 'string' ? props.data.widgets.sessionsJson : ''
+      if (raw && hasRedundantSessionStorage(raw, list)) {
+        const compactedJson = JSON.stringify(compactSessionsForStorage(list))
+        if (compactedJson.length + 4096 < raw.length) {
+          graph.updateWidget(props.nodeId, 'sessionsJson', compactedJson)
+        }
       }
     },
     { immediate: true },
@@ -333,7 +443,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   function persistSessions(next: ChatSessionItem[]) {
-    graph.updateWidget(props.nodeId, 'sessionsJson', JSON.stringify(next))
+    graph.updateWidget(props.nodeId, 'sessionsJson', JSON.stringify(compactSessionsForStorage(next)))
   }
 
   function updateActiveSession(updater: (sess: ChatSessionItem) => ChatSessionItem) {
@@ -610,8 +720,11 @@ export function useAgentChat(props: UseAgentChatProps) {
       .map((m, idx) => (m.role === 'assistant' ? idx : -1))
       .filter((idx) => idx >= 0)
     if (assistantIndices.length === 0) return
-    // 如果所有助手消息都已有 toolCalls，无需回填
-    const needsHydrate = assistantIndices.some((idx) => cur.messages[idx].toolCalls === undefined)
+    // 如果所有助手消息都已有 toolCalls 或 traceTimeline，无需回填
+    const needsHydrate = assistantIndices.some((idx) => {
+      const msg = cur.messages[idx]
+      return msg.toolCalls === undefined && !(msg.traceTimeline && msg.traceTimeline.length > 0)
+    })
     if (!needsHydrate) {
       hydratedToolSessions.add(sid)
       return
@@ -625,7 +738,13 @@ export function useAgentChat(props: UseAgentChatProps) {
       const nextSessions = sessions.value.map((s) => {
         if (s.id !== sid) return s
         const nextMsgs = s.messages.map((m, mIdx) => {
-          if (m.role !== 'assistant' || (m.toolCalls && m.toolCalls.length > 0)) return m
+          if (
+            m.role !== 'assistant' ||
+            (m.toolCalls && m.toolCalls.length > 0) ||
+            (m.traceTimeline && m.traceTimeline.length > 0)
+          ) {
+            return m
+          }
           const aPos = assistantIndices.indexOf(mIdx)
           if (aPos < 0) return m
           const turnIdx = aPos - offset
@@ -641,7 +760,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         return { ...s, messages: nextMsgs }
       })
       if (changed) {
-        graph.updateWidget(props.nodeId, 'sessionsJson', JSON.stringify(nextSessions))
+        persistSessions(nextSessions)
       }
     } catch {
       /* ignore */
@@ -810,6 +929,9 @@ export function useAgentChat(props: UseAgentChatProps) {
           content: chosen.content,
           steps: chosen.steps,
           toolCalls: chosen.toolCalls,
+          reasoning: chosen.reasoning,
+          traceTimeline: chosen.traceTimeline,
+          questionCard: chosen.questionCard,
           attachments: chosen.attachments,
         }
       }),
@@ -1252,17 +1374,16 @@ export function useAgentChat(props: UseAgentChatProps) {
               }
             })
           } else if (hasAssistantPayload) {
+            const hasTimeline = Boolean(newVersion.traceTimeline && newVersion.traceTimeline.length > 0)
             const assistantMsg: ChatMessageItem = {
               id: `msg-${Date.now()}-a`,
               role: 'assistant',
               content: newVersion.content,
               steps: newVersion.steps,
-              toolCalls: newVersion.toolCalls,
-              reasoning: newVersion.reasoning,
+              toolCalls: hasTimeline ? undefined : newVersion.toolCalls,
+              reasoning: hasTimeline ? undefined : newVersion.reasoning,
               traceTimeline: newVersion.traceTimeline,
               questionCard: newVersion.questionCard,
-              versions: [newVersion],
-              activeVersion: 0,
               createdAt: newVersion.createdAt,
             }
             nextMessages.push(assistantMsg)
@@ -1543,19 +1664,12 @@ export function useAgentChat(props: UseAgentChatProps) {
       kind: a.kind,
       ...(a.kind === 'image' ? { dataUrl: a.dataUrl } : {}),
     }))
-    const userVersion: ChatMessageVersion = {
-      content: msgText,
-      attachments: attPreviews.length > 0 ? attPreviews : undefined,
-      createdAt: Date.now(),
-    }
     const userMsg: ChatMessageItem = {
       id: `msg-${Date.now()}-u`,
       role: 'user',
       content: msgText,
       attachments: attPreviews.length > 0 ? attPreviews : undefined,
-      versions: [userVersion],
-      activeVersion: 0,
-      createdAt: userVersion.createdAt,
+      createdAt: Date.now(),
     }
 
     const shouldAutoTitle = cur.messages.length === 0 && /^会话 \d+$/.test(cur.title)
