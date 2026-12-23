@@ -26,6 +26,10 @@ import ReactToolList from '@/components/ReactToolList.vue'
 import AgentChatHistoryList, { type SharedChatRecord } from '@/components/AgentChatHistoryList.vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
 import CliConfigFields from '@/components/settings/CliConfigFields.vue'
+import {
+  collectCachedOutputs,
+  renderPromptTemplateLive,
+} from '@/mappers/workflowMapper'
 import { useReactNode } from '@/composables/useReactNode'
 import {
   detectLocalClis,
@@ -347,7 +351,18 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
   for (const edge of incomingEdges) {
     const src = graph.nodes.find((n) => n.id === edge.source)
     if (!src) continue
-    const outMap = src.data.outputs ?? {}
+    if (src.data.kind === 'prompt-template') {
+      const rendered = renderPromptTemplateLive(src, graph.nodes, graph.edges)
+      if (rendered) {
+        items.push({
+          id: `${edge.id}`,
+          label: src.data.title || src.data.kind,
+          value: rendered,
+        })
+      }
+      continue
+    }
+    const outMap = collectCachedOutputs(src)
     const handleKey = edge.sourceHandle?.trim() || ''
     const val = String(
       (handleKey && outMap[handleKey]) ||
@@ -356,8 +371,10 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
         outMap.VIDEO ||
         outMap.AUDIO ||
         outMap.TEXT ||
+        outMap.JSON ||
         src.data.widgets?.file ||
         src.data.widgets?.text ||
+        src.data.widgets?.template ||
         src.data.previewText ||
         '',
     ).trim()
@@ -372,7 +389,10 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
 })
 
 const canSubmit = computed(
-  () => Boolean(messageInput.value.trim()) || draftAttachments.value.length > 0,
+  () =>
+    Boolean(messageInput.value.trim()) ||
+    draftAttachments.value.length > 0 ||
+    upstreamMediaItems.value.length > 0,
 )
 
 /** 通过顶部「父节点」口连入的父智能体名称列表 */
@@ -841,7 +861,8 @@ function removeQueuedPrompt(id: string) {
 
 function handleSubmit() {
   const prompt = messageInput.value.trim()
-  const attached = draftAttachments.value.map((a) => a.url)
+  const upstream = upstreamMediaItems.value.map((i) => i.value)
+  const attached = [...upstream, ...draftAttachments.value.map((a) => a.url)]
   if (!prompt && attached.length === 0) {
     toast.push('info', '请输入消息或添加多媒体附件')
     return
