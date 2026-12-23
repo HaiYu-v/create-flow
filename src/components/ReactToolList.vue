@@ -26,7 +26,6 @@ import {
 import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
 import type { ConnectedReactTool } from '@/composables/useReactNode'
 import {
-  extractTemplateKeys,
   type AgentMessageTemplateConfig,
   type FormFieldDef,
 } from '@/types/formTool'
@@ -279,22 +278,6 @@ function insertTemplateVar(toolId: string, name: string, ev: Event) {
   }
   patchTpl(toolId, { template: current ? `${current}${token}` : token })
 }
-
-function syncTemplateVars(toolId: string) {
-  const cur = getTpl(toolId)
-  const keys = extractTemplateKeys(cur.template)
-  if (keys.length === 0) return
-  const existing = new Set(cur.fields.map((f) => f.key.trim()))
-  const added: FormFieldDef[] = []
-  for (const k of keys) {
-    if (!existing.has(k)) {
-      added.push({ key: k, description: '', required: true })
-    }
-  }
-  if (added.length > 0) {
-    patchTpl(toolId, { fields: [...cur.fields, ...added] })
-  }
-}
 </script>
 
 <template>
@@ -409,18 +392,6 @@ function syncTemplateVars(toolId: string) {
                   <template #content>
                     <div class="msg-template-body nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
                       <div class="flex flex-col gap-1">
-                        <div
-                          v-if="extractTemplateKeys(getTpl(t.id).template).length > 0"
-                          class="flex items-center justify-end text-[10px]"
-                        >
-                          <button
-                            type="button"
-                            class="text-[10px] text-sky-400 transition hover:text-sky-300"
-                            @click.stop="syncTemplateVars(t.id)"
-                          >
-                            提取变量
-                          </button>
-                        </div>
                         <!-- 表单字段快捷插入标签（对齐提示词模板交互） -->
                         <div
                           v-if="getTplFieldKeys(t.id).length > 0"
