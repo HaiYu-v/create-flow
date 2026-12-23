@@ -89,10 +89,10 @@ function basenameOf(filePath: string): string {
         <!-- 命名规则 -->
         <div>
           <div class="mb-0.5 text-[9px] text-ui-500">命名规则</div>
-          <input
-            v-model="naming"
-            type="text"
-            class="mono h-[24px] w-full rounded-md bg-[var(--overlay-soft)] px-2 text-[10px] text-ui-200 placeholder:text-ui-500 focus:outline-none focus:ring-1 focus:ring-accent/50"
+          <a-input
+            v-model:value="naming"
+            size="small"
+            class="mono w-full text-[10px]"
             placeholder="{date}-{index}"
           />
         </div>

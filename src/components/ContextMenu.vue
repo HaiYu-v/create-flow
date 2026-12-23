@@ -282,13 +282,13 @@ function choose(item: MenuItem) {
           :size="11"
           class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ui-500"
         />
-        <input
+        <a-input
           ref="rootSearchInput"
-          v-model="rootQuery"
-          type="text"
-          class="field h-7 w-full pl-6 pr-2 text-[11px]"
+          v-model:value="rootQuery"
+          size="small"
+          class="w-full text-[11px]"
           placeholder="搜索全部节点…"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @click.stop
           @keydown.enter.prevent="
@@ -355,13 +355,13 @@ function choose(item: MenuItem) {
           :size="11"
           class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ui-500"
         />
-        <input
+        <a-input
           ref="subSearchInput"
-          v-model="subQuery"
-          type="text"
-          class="field h-7 w-full pl-6 pr-2 text-[11px]"
+          v-model:value="subQuery"
+          size="small"
+          class="w-full text-[11px]"
           placeholder="搜索特殊组件…"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @click.stop
           @keydown.enter.prevent="filteredSubItems[0] && choose(filteredSubItems[0])"

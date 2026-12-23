@@ -1160,26 +1160,28 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
           </button>
 
           <!-- 可编辑字段 Key（失焦或回车生效） -->
-          <input
+          <a-input
             :value="field"
             :disabled="fieldsLocked"
-            class="nodrag nopan field mono h-[19px] min-w-0 flex-1 px-1 text-[9.5px] text-ui-200 disabled:cursor-not-allowed disabled:opacity-60"
+            size="small"
+            class="nodrag nopan mono min-w-0 flex-1 text-[9.5px]"
             placeholder="字段 key"
-            spellcheck="false"
+            :spellcheck="false"
             title="修改字段名（回车或失焦生效）"
             @mousedown.stop
-            @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+            @press-enter="(e: any) => e.target.blur()"
             @blur="renameFieldKey(field, ($event.target as HTMLInputElement).value)"
           />
 
-          <input
+          <a-input
             :value="fieldLabelOf(field)"
             :disabled="fieldsLocked"
-            class="nodrag nopan field h-[19px] w-[68px] shrink-0 px-1 text-[9px] disabled:cursor-not-allowed disabled:opacity-60"
+            size="small"
+            class="nodrag nopan w-[76px] shrink-0 text-[9px]"
             placeholder="自定义列名"
-            spellcheck="false"
+            :spellcheck="false"
             @mousedown.stop
-            @input="setFieldLabel(field, ($event.target as HTMLInputElement).value)"
+            @update:value="(val: string) => setFieldLabel(field, val)"
           />
 
           <button
@@ -1229,21 +1231,23 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
         v-if="!fieldsLocked"
         class="mt-1.5 flex items-center gap-1 pt-1"
       >
-        <input
-          v-model="newFieldKey"
-          class="nodrag nopan field mono h-[20px] min-w-0 flex-1 px-1.5 text-[9.5px]"
+        <a-input
+          v-model:value="newFieldKey"
+          size="small"
+          class="nodrag nopan mono min-w-0 flex-1 text-[9.5px]"
           placeholder="新增字段名（如 remark）"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
-          @keydown.enter.prevent="addCustomField"
+          @press-enter="addCustomField"
         />
-        <input
-          v-model="newFieldLabel"
-          class="nodrag nopan field h-[20px] w-[68px] shrink-0 px-1.5 text-[9px]"
+        <a-input
+          v-model:value="newFieldLabel"
+          size="small"
+          class="nodrag nopan w-[76px] shrink-0 text-[9px]"
           placeholder="列名(可选)"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
-          @keydown.enter.prevent="addCustomField"
+          @press-enter="addCustomField"
         />
         <button
           type="button"
@@ -1289,14 +1293,15 @@ function handleAntResizeColumn(w: number, col: { key?: string | number }) {
                 : `${displayColumnTitle(String(column.key))} (${String(column.key)}) · 双击重命名`
             "
           >
-            <input
+            <a-input
               v-if="editingColField === String(column.key)"
               ref="colInputRef"
-              v-model="editingColDraft"
-              class="nodrag nopan h-[18px] min-w-0 flex-1 rounded border border-accent/70 bg-ui-950 px-1 text-[9.5px] font-medium text-ui-100 focus:outline-none"
-              spellcheck="false"
+              v-model:value="editingColDraft"
+              size="small"
+              class="nodrag nopan min-w-0 flex-1 text-[9.5px] font-medium"
+              :spellcheck="false"
               @mousedown.stop
-              @keydown.enter.prevent="commitEditCol(String(column.key))"
+              @press-enter="commitEditCol(String(column.key))"
               @keydown.escape.prevent.stop="cancelEditCol"
               @blur="commitEditCol(String(column.key))"
             />

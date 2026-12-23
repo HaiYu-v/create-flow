@@ -850,11 +850,12 @@ function resolveMediaHref(raw: string): string {
                     <span class="mono flex size-4 shrink-0 items-center justify-center rounded bg-sky-500/18 text-[9px] font-semibold text-sky-300">
                       {{ idx + 1 }}
                     </span>
-                    <input
+                    <a-input
                       :value="row.name"
-                      class="field h-[22px] min-w-0 flex-1 px-1.5 text-[10px] text-ui-100"
+                      size="small"
+                      class="min-w-0 flex-1 text-[10px]"
                       placeholder="分镜名称"
-                      @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
+                      @update:value="(val: string) => updateRow(idx, { name: val })"
                     />
                   </div>
                   <!-- 分镜类型 + 时长 -->

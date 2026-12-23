@@ -280,11 +280,13 @@ function setExecutor(executor: StepExecutor) {
                 <component :is="def.icon" :size="15" :stroke-width="2" />
               </span>
               <div class="min-w-0 flex-1">
-                <input
+                <a-input
                   :value="node.data.title"
-                  class="w-full rounded-md bg-transparent px-1 py-0.5 text-[13px] font-medium text-ui-100 transition hover:bg-[var(--overlay-soft)] focus:bg-[var(--overlay-soft)] focus:outline-none"
-                  spellcheck="false"
-                  @change="rename(($event.target as HTMLInputElement).value)"
+                  :bordered="false"
+                  size="small"
+                  class="w-full bg-transparent px-1 text-[13px] font-medium hover:bg-[var(--overlay-soft)] focus:bg-[var(--overlay-soft)]"
+                  :spellcheck="false"
+                  @change="(e: any) => rename(e.target.value)"
                 />
                 <div class="mt-0.5 flex items-center gap-1.5 px-1">
                   <span class="mono text-[9px] text-ui-500">{{ def.typeName }}</span>
@@ -602,11 +604,12 @@ function setExecutor(executor: StepExecutor) {
       <template v-else-if="tab === 'workflow'">
         <div class="px-3 py-3">
           <span class="label-cap">工作流名称</span>
-          <input
+          <a-input
             :value="graph.workflowName"
-            class="field mt-1.5 text-[11.5px]"
-            spellcheck="false"
-            @change="graph.setWorkflowName(($event.target as HTMLInputElement).value)"
+            size="small"
+            class="mt-1.5 w-full text-[11.5px]"
+            :spellcheck="false"
+            @change="(e: any) => graph.setWorkflowName(e.target.value)"
           />
         </div>
 

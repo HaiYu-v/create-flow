@@ -193,13 +193,13 @@ function submitAnswers() {
         <!-- 自定义输入补充 -->
         <div v-if="q.allowCustom !== false" class="pt-0.5">
           <div v-if="customExpanded[q.id]" class="flex items-center gap-1.5">
-            <input
-              v-model="customInputs[q.id]"
-              type="text"
-              class="field h-7 min-w-0 flex-1 rounded-lg px-2.5 text-[11px]"
+            <a-input
+              v-model:value="customInputs[q.id]"
+              size="small"
+              class="min-w-0 flex-1 text-[11px]"
               placeholder="输入你的自定义想法或补充要求…"
               :disabled="disabled"
-              @keydown.enter.prevent="submitAnswers"
+              @press-enter="submitAnswers"
             />
           </div>
           <button

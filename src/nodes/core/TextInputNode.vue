@@ -210,13 +210,14 @@ onBeforeUnmount(() => {
           >
             <div class="mb-1 flex items-center gap-1">
               <span class="mono shrink-0 text-[8.5px] text-ui-500">Key</span>
-              <input
+              <a-input
                 :value="item.key"
-                class="nodrag nopan field mono h-[20px] min-w-0 flex-1 px-1.5 text-[9.5px] text-accent-hi"
+                size="small"
+                class="nodrag nopan mono min-w-0 flex-1 text-[9.5px]"
                 :placeholder="`文本${idx + 1}`"
-                spellcheck="false"
+                :spellcheck="false"
                 @mousedown.stop
-                @input="patchItem(idx, { key: ($event.target as HTMLInputElement).value })"
+                @update:value="(val: string) => patchItem(idx, { key: val })"
               />
               <button
                 type="button"

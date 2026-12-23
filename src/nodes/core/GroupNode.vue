@@ -113,12 +113,13 @@ async function requestUngroup() {
       </span>
 
       <div class="min-w-0 flex-1">
-        <input
+        <a-input
           v-if="editing"
           ref="titleInput"
-          v-model="draft"
-          class="nodrag nopan w-full max-w-[200px] rounded border border-accent/60 bg-ui-900 px-1.5 py-0.5 text-[12px] font-medium text-ui-100 focus:outline-none"
-          spellcheck="false"
+          v-model:value="draft"
+          size="small"
+          class="nodrag nopan w-full max-w-[200px] text-[12px] font-medium"
+          :spellcheck="false"
           @mousedown.stop
           @keydown.enter.prevent="commitEdit"
           @keydown.escape.prevent.stop="cancelEdit"

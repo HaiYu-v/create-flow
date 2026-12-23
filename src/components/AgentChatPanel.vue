@@ -193,13 +193,14 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
     <!-- 顶部：会话管理栏（切换 / 重命名 / 新建 / 压缩 / 清空 / 删除） -->
     <div class="flex shrink-0 items-center gap-1">
       <div class="relative min-w-0 flex-1 max-w-[var(--node-select-max,100%)]">
-        <input
+        <a-input
           v-if="renamingSession"
-          v-model="renameDraft"
-          class="nodrag nopan field h-[24px] w-full px-2 text-[10px]"
+          v-model:value="renameDraft"
+          size="small"
+          class="nodrag nopan w-full text-[10px]"
           placeholder="输入会话名称…"
           @mousedown.stop
-          @keydown.enter.prevent="commitRenameSession"
+          @press-enter="commitRenameSession"
           @keydown.esc.prevent="renamingSession = false"
           @blur="commitRenameSession"
         />

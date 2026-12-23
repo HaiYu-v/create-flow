@@ -209,12 +209,13 @@ onBeforeUnmount(() => {
         />
       </span>
 
-      <input
+      <a-input
         v-if="renamingKey === tab.key"
         :ref="setRenameInput"
-        v-model="renameValue"
-        class="h-5 w-[120px] rounded bg-ui-900 px-1.5 text-[12px] text-ui-100 focus:outline-none"
-        spellcheck="false"
+        v-model:value="renameValue"
+        size="small"
+        class="w-[120px] text-[12px]"
+        :spellcheck="false"
         @click.stop
         @keydown.enter.prevent="submitRename"
         @keydown.esc.prevent="renamingKey = null"

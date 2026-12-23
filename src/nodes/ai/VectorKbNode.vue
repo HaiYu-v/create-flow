@@ -428,12 +428,13 @@ async function runTestSearch() {
 
         <!-- 在线 Embedding 模型名（选了在线服务商时显示） -->
         <div v-if="embedProviderId" class="shrink-0">
-          <input
-            v-model="embedModel"
+          <a-input
+            v-model:value="embedModel"
+            size="small"
             :readonly="locked"
-            spellcheck="false"
+            :spellcheck="false"
             placeholder="Embedding 模型名，如 text-embedding-3-small / bge-m3"
-            class="nodrag nopan field mono h-[22px] w-full px-1.5 text-[9.5px]"
+            class="nodrag nopan mono w-full text-[9.5px]"
             @mousedown.stop
           />
         </div>
@@ -498,11 +499,12 @@ async function runTestSearch() {
 
         <!-- 检索测试栏 -->
         <div class="nodrag nopan flex shrink-0 items-center gap-1" @mousedown.stop>
-          <input
-            v-model="searchQuery"
+          <a-input
+            v-model:value="searchQuery"
+            size="small"
             placeholder="输入关键词或问题测试语义召回…"
-            class="field h-[22px] min-w-0 flex-1 px-1.5 text-[9.5px]"
-            @keydown.enter.prevent="runTestSearch"
+            class="min-w-0 flex-1 text-[9.5px]"
+            @press-enter="runTestSearch"
           />
           <button
             type="button"

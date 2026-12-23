@@ -1291,14 +1291,15 @@ async function generateShotAudio(index: number) {
                 <div class="flex min-w-0 flex-col justify-center gap-1.5">
                   <div class="flex min-w-0 items-center gap-1">
                     <span class="mono shrink-0 text-[9px] text-ui-500">{{ idx + 1 }}</span>
-                    <input
+                    <a-input
                       :value="row.name"
-                      class="nodrag nopan field h-6 min-w-0 flex-1 px-1.5 text-[10px]"
+                      size="small"
+                      class="nodrag nopan min-w-0 flex-1 text-[10px]"
                       :class="row.lockText && 'opacity-70'"
                       placeholder="分镜名"
-                      spellcheck="false"
+                      :spellcheck="false"
                       @mousedown.stop
-                      @input="updateRow(idx, { name: ($event.target as HTMLInputElement).value })"
+                      @update:value="(val: string) => updateRow(idx, { name: val })"
                     />
                   </div>
 
@@ -1455,12 +1456,14 @@ async function generateShotAudio(index: number) {
                       class="group/attr flex w-full flex-col gap-0.5"
                     >
                       <div class="flex w-full items-center gap-1">
-                        <input
+                        <a-input
                           :value="attrKey"
-                          class="min-w-0 flex-1 bg-transparent text-[9.5px] font-medium text-ui-400 placeholder:text-ui-600 focus:text-ui-100 focus:outline-none"
+                          :bordered="false"
+                          size="small"
+                          class="min-w-0 flex-1 bg-transparent px-0 text-[9.5px] font-medium"
                           placeholder="属性名"
-                          spellcheck="false"
-                          @change="updateRowAttrKey(idx, attrKey, ($event.target as HTMLInputElement).value)"
+                          :spellcheck="false"
+                          @change="(e: any) => updateRowAttrKey(idx, attrKey, e.target.value)"
                         />
                         <button
                           class="grid size-4 shrink-0 place-items-center rounded text-ui-600 opacity-0 transition hover:bg-danger/20 hover:text-danger group-hover/attr:opacity-100"

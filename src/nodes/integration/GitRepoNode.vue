@@ -99,9 +99,11 @@ onMounted(() => {
             <span class="flex items-center justify-center text-orange-300">
               <GitBranch :size="10" />
             </span>
-            <input
-              v-model="branch"
-              class="min-w-0 flex-1 bg-transparent text-[10px] text-ui-200 focus:outline-none"
+            <a-input
+              v-model:value="branch"
+              :bordered="false"
+              size="small"
+              class="min-w-0 flex-1 bg-transparent px-0 text-[10px]"
               placeholder="main"
               @change="refreshLog"
             />

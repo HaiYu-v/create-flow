@@ -504,12 +504,12 @@ function toggleTheme() {
               <Workflow :size="12" />
             </span>
             <template v-if="!props.collapsed">
-              <input
+              <a-input
                 v-if="editingId === project.id"
                 ref="renameInputRef"
-                v-model="editingName"
-                type="text"
-                class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[12px] text-ui-100 outline-none ring-1 ring-accent"
+                v-model:value="editingName"
+                size="small"
+                class="min-w-0 flex-1 text-[12px]"
                 @click.stop
                 @keydown.space.stop
                 @keydown.enter.stop.prevent="commitRename"
@@ -582,12 +582,12 @@ function toggleTheme() {
               >
                 <Database :size="11" />
               </span>
-              <input
+              <a-input
                 v-if="editingId === df.id"
                 ref="renameInputRef"
-                v-model="editingName"
-                type="text"
-                class="min-w-0 flex-1 rounded bg-ui-950 px-1.5 py-0.5 text-[11.5px] text-ui-100 outline-none ring-1 ring-accent"
+                v-model:value="editingName"
+                size="small"
+                class="min-w-0 flex-1 text-[11.5px]"
                 @click.stop
                 @keydown.space.stop
                 @keydown.enter.stop.prevent="commitRename"

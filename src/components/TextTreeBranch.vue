@@ -168,13 +168,15 @@ const lockTitle = computed(() => {
         </span>
 
         <!-- 标题 -->
-        <input
+        <a-input
           :value="node.title"
+          :bordered="false"
+          size="small"
           :readonly="node.locked"
-          class="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-[11px] font-medium text-ui-100 placeholder:text-ui-600 focus:bg-ui-950/80 focus:outline-none"
+          class="min-w-0 flex-1 bg-transparent px-1 text-[11px] font-medium"
           :class="node.locked && 'cursor-default opacity-80'"
           placeholder="节点标题…"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @input="emit('update-title', node.id, ($event.target as HTMLInputElement).value)"
         />
