@@ -245,6 +245,41 @@ function patchTpl(toolId: string, patch: Partial<AgentMessageTemplateConfig>) {
   props.setMessageTemplate?.(toolId, { ...getTpl(toolId), ...patch })
 }
 
+function getTplFieldKeys(toolId: string): string[] {
+  const keys: string[] = []
+  const seen = new Set<string>()
+  for (const f of getTpl(toolId).fields) {
+    const k = f.key.trim()
+    if (k && !seen.has(k)) {
+      seen.add(k)
+      keys.push(k)
+    }
+  }
+  return keys
+}
+
+function insertTemplateVar(toolId: string, name: string, ev: Event) {
+  const token = `{{${name}}}`
+  const cur = getTpl(toolId)
+  const current = cur.template
+  const btn = ev.currentTarget as HTMLElement | null
+  const container = btn?.closest('.msg-template-body')
+  const el = container?.querySelector('textarea') as HTMLTextAreaElement | null
+  if (el) {
+    const start = el.selectionStart ?? current.length
+    const end = el.selectionEnd ?? current.length
+    const next = current.slice(0, start) + token + current.slice(end)
+    patchTpl(toolId, { template: next })
+    requestAnimationFrame(() => {
+      el.focus()
+      const pos = start + token.length
+      el.setSelectionRange(pos, pos)
+    })
+    return
+  }
+  patchTpl(toolId, { template: current ? `${current}${token}` : token })
+}
+
 function syncTemplateVars(toolId: string) {
   const cur = getTpl(toolId)
   const keys = extractTemplateKeys(cur.template)
@@ -372,7 +407,7 @@ function syncTemplateVars(toolId: string) {
                     </div>
                   </template>
                   <template #content>
-                    <div class="nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
+                    <div class="msg-template-body nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
                       <div class="flex flex-col gap-1">
                         <div class="flex items-center justify-between text-[10px] text-ui-400">
                           <span>模板（支持 &#123;&#123;字段名&#125;&#125;）</span>
@@ -383,6 +418,23 @@ function syncTemplateVars(toolId: string) {
                             @click.stop="syncTemplateVars(t.id)"
                           >
                             提取变量
+                          </button>
+                        </div>
+                        <!-- 表单字段快捷插入标签（对齐提示词模板交互） -->
+                        <div
+                          v-if="getTplFieldKeys(t.id).length > 0"
+                          class="flex flex-wrap items-center gap-1"
+                        >
+                          <button
+                            v-for="fieldKey in getTplFieldKeys(t.id)"
+                            :key="fieldKey"
+                            type="button"
+                            class="nodrag nopan mono rounded bg-accent/15 px-1.5 py-0.5 text-[9px] text-accent-hi transition hover:bg-accent/25"
+                            :title="`点击插入 {{${fieldKey}}}`"
+                            @mousedown.stop
+                            @click.stop="insertTemplateVar(t.id, fieldKey, $event)"
+                          >
+                            {{ `\{\{${fieldKey}\}\}` }}
                           </button>
                         </div>
                         <a-textarea
