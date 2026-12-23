@@ -122,6 +122,9 @@ const copiedRowKey = ref<string | null>(null)
 const tableHostRef = ref<HTMLElement | null>(null)
 const tableScrollY = ref<number>(340)
 let tableHostObserver: ResizeObserver | null = null
+let activeFetchController: AbortController | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+let fetchSeq = 0
 
 const rowSelection = computed(() =>
   locked.value
@@ -152,11 +155,26 @@ function todayYmd(): string {
 }
 
 async function fetchTasks(silent = true, retryLeft = 2) {
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+  if (activeFetchController) {
+    activeFetchController.abort()
+    activeFetchController = null
+  }
+
+  const seq = ++fetchSeq
+  const controller = new AbortController()
+  activeFetchController = controller
+  const timeoutId = setTimeout(() => controller.abort(), 10000)
+
   loading.value = true
   try {
     const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-query`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         tableName: tableName.value,
         retentionHours: retentionHours.value,
@@ -170,20 +188,37 @@ async function fetchTasks(silent = true, retryLeft = 2) {
       error?: string
     }
     if (!resp.ok) throw new Error(data.error || `查询失败 (${resp.status})`)
+    if (seq !== fetchSeq) return
     tasks.value = Array.isArray(data.items) ? data.items : []
     const validIds = new Set(tasks.value.map((t) => t.id))
     selectedRowKeys.value = selectedRowKeys.value.filter((k) => validIds.has(k))
     expandedRowKeys.value = expandedRowKeys.value.filter((k) => validIds.has(k))
   } catch (err) {
+    if (seq !== fetchSeq) return
     if (silent && retryLeft > 0) {
-      setTimeout(() => void fetchTasks(true, retryLeft - 1), 1200)
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        void fetchTasks(true, retryLeft - 1)
+      }, 1200)
       return
     }
     if (!silent) {
-      toast.push('error', '读取任务列表失败', err instanceof Error ? err.message : String(err))
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? '请求超时，请检查后端服务是否在线'
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      toast.push('error', '读取任务列表失败', msg)
     }
   } finally {
-    loading.value = false
+    clearTimeout(timeoutId)
+    if (activeFetchController === controller) {
+      activeFetchController = null
+    }
+    if (seq === fetchSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -204,6 +239,14 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (retryTimer) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+  if (activeFetchController) {
+    activeFetchController.abort()
+    activeFetchController = null
+  }
   tableHostObserver?.disconnect()
   tableHostObserver = null
 })
