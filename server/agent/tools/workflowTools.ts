@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../../src/types/plan'
 import {
+  formatFormFieldsHint,
   getValidFormFields,
   parseOutputFormConfig,
   renderMessageTemplate,
+  validateFormOptionFields,
   validateRequiredFormFields,
 } from '../../../src/types/formTool'
 import { isPublishNodeKind } from '../../../src/data/publishPlatforms'
@@ -695,14 +697,20 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     const fieldValueSchema = z.unknown()
     const shape: Record<string, z.ZodTypeAny> = {}
     for (const f of validOutputFields) {
-      const desc = f.description
-        ? `${f.description}（按描述提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
-        : `${f.key}（按需要提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
-      shape[f.key] = f.required ? fieldValueSchema.describe(desc) : fieldValueSchema.optional().describe(desc)
+      const hasOpts = Boolean(f.options && f.options.length > 0)
+      const baseDesc = hasOpts
+        ? `${f.description ? `${f.description}；` : ''}必须从以下选项中选择一个：${f.options!.join(' / ')}`
+        : f.description
+          ? `${f.description}（按描述提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
+          : `${f.key}（按需要提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
+      const fieldSchema = hasOpts
+        ? z.enum(f.options as [string, ...string[]])
+        : fieldValueSchema
+      shape[f.key] = f.required ? fieldSchema.describe(baseDesc) : fieldSchema.optional().describe(baseDesc)
     }
     tools.submit_output_form = tool({
       description:
-        '按配置的输出表单字段及说明规范输出内容（支持文本、数字、布尔、JSON 数组/对象以及图片/视频/音频链接或 artifact:// 文件句柄等任意类型），提交后实时推送到组件的多媒体输出口及下游节点。',
+        '按配置的输出表单字段及说明规范输出内容（支持选项枚举、文本、数字、布尔、JSON 数组/对象以及图片/视频/音频链接或 artifact:// 文件句柄等），提交后实时推送到组件的多媒体输出口及下游节点。',
       inputSchema: z.object(shape),
       execute: async (rawValues) => {
         const values = (rawValues ?? {}) as Record<string, unknown>
@@ -711,6 +719,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           return {
             ok: false,
             error: `输出表单缺少必填字段：${missing.join('、')}`,
+          }
+        }
+        const optErrors = validateFormOptionFields(validOutputFields, values)
+        if (optErrors.length > 0) {
+          return {
+            ok: false,
+            error: `输出表单选项值不合法：${optErrors.join('；')}`,
           }
         }
         const cleaned: Record<string, unknown> = {}
@@ -746,10 +761,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     const peerTplHints = peerAgentTools
       .filter((t) => t.messageTemplate?.enabled)
       .map((t) => {
-        const fs = getValidFormFields(t.messageTemplate?.fields ?? [])
-        const desc = fs
-          .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `: ${f.description}` : ''})`)
-          .join('、')
+        const desc = formatFormFieldsHint(t.messageTemplate?.fields ?? [])
         return `「${t.name}」使用表单模板，请填写 formData：{ ${desc || '按模板变量填写'} }`
       })
     tools.send_agent_message = tool({
@@ -788,6 +800,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             return {
               ok: false,
               error: `发消息模板缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          const optErrors = validateFormOptionFields(target.messageTemplate.fields, values)
+          if (optErrors.length > 0) {
+            return {
+              ok: false,
+              error: `发消息模板选项值不合法：${optErrors.join('；')}`,
             }
           }
           cleanMsg = renderMessageTemplate(
@@ -956,10 +975,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     const parentTplHints = parentTargets
       .filter((p) => p.messageTemplate?.enabled)
       .map((p) => {
-        const fs = getValidFormFields(p.messageTemplate?.fields ?? [])
-        const desc = fs
-          .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `: ${f.description}` : ''})`)
-          .join('、')
+        const desc = formatFormFieldsHint(p.messageTemplate?.fields ?? [])
         return `向「${p.name}」汇报使用回复表单，请填写 formData：{ ${desc || '按模板变量填写'} }`
       })
     tools.report_to_parent = tool({
@@ -995,6 +1011,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             return {
               ok: false,
               error: `回复表单缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          const optErrors = validateFormOptionFields(target.messageTemplate.fields, values)
+          if (optErrors.length > 0) {
+            return {
+              ok: false,
+              error: `回复表单选项值不合法：${optErrors.join('；')}`,
             }
           }
           cleanMsg = renderMessageTemplate(
@@ -1292,6 +1315,13 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             return {
               ok: false,
               error: `发消息模板缺少必填字段：${missing.join('、')}。请通过 formData 补全后重试。`,
+            }
+          }
+          const optErrors = validateFormOptionFields(target.messageTemplate.fields, tplValues)
+          if (optErrors.length > 0) {
+            return {
+              ok: false,
+              error: `发消息模板选项值不合法：${optErrors.join('；')}`,
             }
           }
           dispatchedSummary = renderMessageTemplate(

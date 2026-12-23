@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { PlanStep } from '../../src/types/plan'
 import {
+  formatFormFieldsHint,
   getValidFormFields,
   parseOutputFormConfig,
   type AgentMessageTemplateConfig,
@@ -1862,10 +1863,7 @@ export class ReactAgentRunner {
       }
       if (nt.agentRelation === 'peer') {
         if (nt.messageTemplate?.enabled) {
-          const tplFields = getValidFormFields(nt.messageTemplate.fields)
-          const fieldHint = tplFields
-            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
-            .join('、')
+          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
           details.push(
             `- **互联通信（表单模板）**：\`send_agent_message({ agentName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
           )
@@ -1876,10 +1874,7 @@ export class ReactAgentRunner {
         }
       } else if (nt.agentRelation === 'child') {
         if (nt.messageTemplate?.enabled) {
-          const tplFields = getValidFormFields(nt.messageTemplate.fields)
-          const fieldHint = tplFields
-            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
-            .join('、')
+          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
           details.push(
             `- **委派子任务（表单模板）**：\`call_node_tool({ toolName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
           )
@@ -1894,10 +1889,7 @@ export class ReactAgentRunner {
             `- **父节点回复已禁止**：禁止向父智能体「${nt.name}」主动汇报或回复结果。`,
           )
         } else if (nt.messageTemplate?.enabled) {
-          const tplFields = getValidFormFields(nt.messageTemplate.fields)
-          const fieldHint = tplFields
-            .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)
-            .join('、')
+          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
           details.push(
             `- **向父节点汇报（回复表单）**：\`report_to_parent({ parentName: "${nt.name}", formData: { ... }, ok? })\`（已开启回复表单，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
           )
@@ -1981,7 +1973,10 @@ export class ReactAgentRunner {
         ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\`，严格按照各字段描述规范填写内容（不限于文本，可按描述提供数字、布尔、数组/对象或图片/视频/音频链接、` +
           '`artifact://` 句柄等）并提交到多媒体输出口：\n' +
           outFields
-            .map((f) => `- \`${f.key}\`（${f.required ? '必填' : '可选'}）：${f.description || '无描述'}`)
+            .map((f) => {
+              const optNote = f.options && f.options.length > 0 ? `；可选值：${f.options.join(' / ')}` : ''
+              return `- \`${f.key}\`（${f.required ? '必填' : '可选'}）：${f.description || '无描述'}${optNote}`
+            })
             .join('\n')
         : ''
     const parts = [

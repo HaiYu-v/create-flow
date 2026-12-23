@@ -28,6 +28,13 @@ function updateField<K extends keyof FormFieldDef>(index: number, prop: K, val: 
   emit('update:modelValue', next)
 }
 
+function updateFieldOptions(index: number, val: unknown) {
+  const list = Array.isArray(val)
+    ? val.map((v) => String(v).trim()).filter(Boolean)
+    : []
+  updateField(index, 'options', list.length > 0 ? Array.from(new Set(list)) : undefined)
+}
+
 function removeField(index: number) {
   emit(
     'update:modelValue',
@@ -90,6 +97,17 @@ function removeField(index: number) {
           placeholder="字段描述"
           spellcheck="false"
           @update:value="(v: string) => updateField(idx, 'description', v)"
+        />
+        <!-- 选项列表（留空为自由填写，填写后 AI 仅能从中选一项） -->
+        <a-select
+          mode="tags"
+          size="small"
+          class="w-full"
+          :open="false"
+          :token-separators="[',', '，']"
+          :value="field.options ?? []"
+          placeholder="选项（回车/逗号添加，留空不限）"
+          @update:value="(v: unknown) => updateFieldOptions(idx, v)"
         />
       </div>
     </div>

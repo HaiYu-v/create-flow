@@ -10,6 +10,8 @@ export interface FormFieldDef {
   description: string
   /** true=必填，false=可选 */
   required: boolean
+  /** 可选值列表（非空时为选项字段，AI 必须从其中选择一个） */
+  options?: string[]
 }
 
 export interface AgentOutputFormConfig {
@@ -28,16 +30,31 @@ export interface AgentMessageTemplateConfig {
   fields: FormFieldDef[]
 }
 
+function normalizeOptions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    const s = typeof item === 'string' ? item.trim() : ''
+    if (!s || seen.has(s)) continue
+    seen.add(s)
+    out.push(s)
+  }
+  return out.length > 0 ? out : undefined
+}
+
 function normalizeFields(raw: unknown): FormFieldDef[] {
   if (!Array.isArray(raw)) return []
   const out: FormFieldDef[] = []
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const rec = item as Record<string, unknown>
+    const options = normalizeOptions(rec.options)
     out.push({
       key: typeof rec.key === 'string' ? rec.key : '',
       description: typeof rec.description === 'string' ? rec.description : '',
       required: rec.required === true,
+      ...(options ? { options } : {}),
     })
   }
   return out
@@ -51,13 +68,27 @@ export function getValidFormFields(fields: FormFieldDef[]): FormFieldDef[] {
     const k = String(f.key ?? '').trim()
     if (!k || seen.has(k)) continue
     seen.add(k)
+    const options = normalizeOptions(f.options)
     out.push({
       key: k,
       description: String(f.description ?? '').trim(),
       required: f.required === true,
+      ...(options ? { options } : {}),
     })
   }
   return out
+}
+
+/** 格式化表单字段提示（给工具描述 / 系统提示词使用） */
+export function formatFormFieldsHint(fields: FormFieldDef[]): string {
+  return getValidFormFields(fields)
+    .map((f) => {
+      const parts = [f.required ? '必填' : '可选']
+      if (f.description) parts.push(f.description)
+      if (f.options && f.options.length > 0) parts.push(`选项: ${f.options.join('/')}`)
+      return `${f.key}(${parts.join(', ')})`
+    })
+    .join('、')
 }
 
 export function createEmptyOutputFormConfig(): AgentOutputFormConfig {
@@ -181,4 +212,22 @@ export function validateRequiredFormFields(
     }
   }
   return missing
+}
+
+/** 校验选项字段取值是否合法，返回非法字段说明列表 */
+export function validateFormOptionFields(
+  fields: FormFieldDef[],
+  values: Record<string, unknown>,
+): string[] {
+  const errors: string[] = []
+  for (const f of getValidFormFields(fields)) {
+    if (!f.options || f.options.length === 0) continue
+    const v = values[f.key]
+    if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) continue
+    const strVal = typeof v === 'string' ? v.trim() : String(v)
+    if (!f.options.includes(strVal)) {
+      errors.push(`「${f.key}」可选值仅限：${f.options.join(' / ')}（当前：${strVal}）`)
+    }
+  }
+  return errors
 }
