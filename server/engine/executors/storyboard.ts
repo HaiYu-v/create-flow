@@ -861,13 +861,14 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
   void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
       const rawItems = paramStr(step, 'items')
+      let rawShotList: Record<string, unknown>[] = []
       let scenes: MotionCanvasSceneInput[] = []
       if (rawItems) {
         try {
           const parsed = JSON.parse(rawItems) as unknown
           if (Array.isArray(parsed)) {
-            scenes = parsed
-              .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            rawShotList = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+            scenes = rawShotList
               .map((x, i) => ({
                 id: String(x.id ?? `mc-${i + 1}`),
                 name: String(x.name ?? `第 ${i + 1} 帧`),
@@ -1026,15 +1027,19 @@ async function execCanvasStoryboard(ctx: ExecutorContext): Promise<AutoExecuteRe
         tracks: arrangementTracks,
       })
 
+      const shotsJson = JSON.stringify(rawShotList, null, 2)
+
       onStepOutputs?.({
         timeline: timelineJson,
+        shots: shotsJson,
       })
       return {
         handled: true,
         outputs: {
           timeline: timelineJson,
+          shots: shotsJson,
         },
-        logMessage: `分镜-canvas 已输出编排（${scenes.length} 个分镜）`,
+        logMessage: `分镜-canvas 已输出编排与镜头列表（${scenes.length} 个分镜）`,
       }
 }
 

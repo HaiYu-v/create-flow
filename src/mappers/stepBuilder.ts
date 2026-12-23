@@ -163,16 +163,26 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
       try {
         const parsed = JSON.parse(rawItems) as CanvasShotItem[]
         if (Array.isArray(parsed) && parsed.length > 0) {
+          const aspect = String(node.data.widgets?.aspectRatio ?? '')
+          const aspectResMap: Record<string, string> = {
+            '16:9': '1920x1080',
+            '4:3': '1440x1080',
+            '3:4': '1080x1440',
+            '9:16': '1080x1920',
+          }
+          const resolution =
+            aspectResMap[aspect] || String(node.data.widgets?.resolution ?? '1920x1080')
           out.timeline = JSON.stringify(
             shotsToCanvasBoard({
               title: node.data.title || '分镜-canvas',
               sourceNodeId: node.id,
               items: parsed,
-              resolution: String(node.data.widgets?.resolution ?? '1920x1080'),
+              resolution,
               background: String(node.data.widgets?.background ?? '') || undefined,
               subtitleGapMs: Number(node.data.widgets?.subtitleGapMs ?? 200),
             }),
           )
+          out.shots = JSON.stringify(parsed, null, 2)
         }
       } catch {
         /* ignore invalid items JSON */
