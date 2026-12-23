@@ -246,9 +246,13 @@ function patchTpl(toolId: string, patch: Partial<AgentMessageTemplateConfig>) {
   props.setMessageTemplate?.(toolId, { ...getTpl(toolId), ...patch })
 }
 
-function getTplFieldKeys(toolId: string): string[] {
+function getTplFieldKeys(toolId: string, relation?: 'peer' | 'child' | 'parent'): string[] {
   const keys: string[] = []
   const seen = new Set<string>()
+  if (relation === 'parent') {
+    seen.add('状态')
+    keys.push('状态')
+  }
   for (const f of getTpl(toolId).fields) {
     const k = f.key.trim()
     if (k && !seen.has(k)) {
@@ -259,10 +263,31 @@ function getTplFieldKeys(toolId: string): string[] {
   return keys
 }
 
-function insertTemplateVar(toolId: string, name: string, ev: Event) {
+function insertTemplateVar(
+  toolId: string,
+  name: string,
+  ev: Event,
+  relation?: 'peer' | 'child' | 'parent',
+) {
   const token = `{{${name}}}`
   const cur = getTpl(toolId)
   const current = cur.template
+  // 父节点回复表单点击默认 {{状态}} 写入模板时，若表单尚无「状态」字段则自动添加选项字段（成功/失败）
+  const extraPatch: Partial<AgentMessageTemplateConfig> = {}
+  if (relation === 'parent' && name === '状态') {
+    const exists = cur.fields.some((f) => f.key.trim() === '状态')
+    if (!exists) {
+      extraPatch.fields = [
+        ...cur.fields,
+        {
+          key: '状态',
+          description: '任务执行状态',
+          required: true,
+          options: ['成功', '失败'],
+        },
+      ]
+    }
+  }
   const btn = ev.currentTarget as HTMLElement | null
   const container = btn?.closest('.msg-template-body')
   const el = container?.querySelector('textarea') as HTMLTextAreaElement | null
@@ -270,7 +295,7 @@ function insertTemplateVar(toolId: string, name: string, ev: Event) {
     const start = el.selectionStart ?? current.length
     const end = el.selectionEnd ?? current.length
     const next = current.slice(0, start) + token + current.slice(end)
-    patchTpl(toolId, { template: next })
+    patchTpl(toolId, { template: next, ...extraPatch })
     requestAnimationFrame(() => {
       el.focus()
       const pos = start + token.length
@@ -278,7 +303,7 @@ function insertTemplateVar(toolId: string, name: string, ev: Event) {
     })
     return
   }
-  patchTpl(toolId, { template: current ? `${current}${token}` : token })
+  patchTpl(toolId, { template: current ? `${current}${token}` : token, ...extraPatch })
 }
 </script>
 
@@ -418,19 +443,19 @@ function insertTemplateVar(toolId: string, name: string, ev: Event) {
                   <template #content>
                     <div class="msg-template-body nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
                       <div class="flex flex-col gap-1">
-                        <!-- 表单字段快捷插入标签（对齐提示词模板交互） -->
+                        <!-- 表单字段快捷插入标签（对齐提示词模板交互；父节点回复表单默认提供 {{状态}}） -->
                         <div
-                          v-if="getTplFieldKeys(t.id).length > 0"
+                          v-if="getTplFieldKeys(t.id, t.relation).length > 0"
                           class="flex flex-wrap items-center gap-1"
                         >
                           <button
-                            v-for="fieldKey in getTplFieldKeys(t.id)"
+                            v-for="fieldKey in getTplFieldKeys(t.id, t.relation)"
                             :key="fieldKey"
                             type="button"
                             class="nodrag nopan mono rounded bg-accent/15 px-1.5 py-0.5 text-[9px] text-accent-hi transition hover:bg-accent/25"
                             :title="`点击插入 {{${fieldKey}}}`"
                             @mousedown.stop
-                            @click.stop="insertTemplateVar(t.id, fieldKey, $event)"
+                            @click.stop="insertTemplateVar(t.id, fieldKey, $event, t.relation)"
                           >
                             {{ `\{\{${fieldKey}\}\}` }}
                           </button>
