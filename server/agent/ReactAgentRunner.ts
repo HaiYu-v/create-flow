@@ -253,6 +253,7 @@ export class ReactAgentRunner {
     nodeKind: string
     agentRelation?: 'peer' | 'child' | 'parent'
     messageTemplate?: AgentMessageTemplateConfig
+    blockParentReply?: boolean
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -723,6 +724,7 @@ export class ReactAgentRunner {
           nodeKind: t.nodeKind,
           ...(t.agentRelation ? { agentRelation: t.agentRelation } : {}),
           ...(t.messageTemplate?.enabled ? { messageTemplate: t.messageTemplate } : {}),
+          ...(t.blockParentReply ? { blockParentReply: true } : {}),
           description: t.description,
           usageNote: t.usageNote?.trim() || undefined,
           inputPorts: t.inputPorts,
@@ -1887,7 +1889,11 @@ export class ReactAgentRunner {
           )
         }
       } else if (nt.agentRelation === 'parent') {
-        if (nt.messageTemplate?.enabled) {
+        if (nt.blockParentReply) {
+          details.push(
+            `- **父节点回复已禁止**：禁止向父智能体「${nt.name}」主动汇报或回复结果。`,
+          )
+        } else if (nt.messageTemplate?.enabled) {
           const tplFields = getValidFormFields(nt.messageTemplate.fields)
           const fieldHint = tplFields
             .map((f) => `${f.key}(${f.required ? '必填' : '可选'}${f.description ? `, ${f.description}` : ''})`)

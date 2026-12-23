@@ -43,6 +43,8 @@ const {
   setOutputFormConfig,
   getMessageTemplate,
   setMessageTemplate,
+  isParentReplyBlocked,
+  setParentReplyBlocked,
   setToolOrder,
 } = useReactNode(
   () => props.id,
@@ -165,6 +167,8 @@ function updateOutputFormFields(fields: FormFieldDef[]) {
     :set-can-edit-dag="setCanEditDag"
     :get-message-template="getMessageTemplate"
     :set-message-template="setMessageTemplate"
+    :is-parent-reply-blocked="isParentReplyBlocked"
+    :set-parent-reply-blocked="setParentReplyBlocked"
     :set-tool-order="setToolOrder"
     :empty-text="emptyToolsText"
   >

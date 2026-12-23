@@ -34,6 +34,7 @@ export const AGENT_BASE_WIDGETS: WidgetDef[] = [
   { key: 'toolCanEditDag', label: '编辑论点树权限', kind: 'text', default: '{}' },
   { key: 'outputFormConfig', label: '输出表单配置', kind: 'text', default: '' },
   { key: 'toolMessageTemplates', label: '智能体通信模板', kind: 'text', default: '{}' },
+  { key: 'toolBlockParentReply', label: '禁止向父节点回复', kind: 'text', default: '{}' },
 ]
 
 export interface AgentNodeDefSpec extends Omit<NodeDefinition, 'isAgentBased'> {

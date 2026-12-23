@@ -50,6 +50,8 @@ const props = withDefaults(
     setCanEditDag?: (toolNodeId: string, allow: boolean) => void
     getMessageTemplate?: (toolNodeId: string) => AgentMessageTemplateConfig
     setMessageTemplate?: (toolNodeId: string, cfg: AgentMessageTemplateConfig) => void
+    isParentReplyBlocked?: (toolNodeId: string) => boolean
+    setParentReplyBlocked?: (toolNodeId: string, blocked: boolean) => void
     setToolOrder?: (orderedIds: string[]) => void
     emptyText?: string
   }>(),
@@ -364,9 +366,33 @@ function insertTemplateVar(toolId: string, name: string, ev: Event) {
                 </span>
               </div>
               <div class="flex shrink-0 items-center gap-1">
+                <!-- 父节点：禁止向父节点回复开关 -->
+                <button
+                  v-if="t.relation === 'parent' && setParentReplyBlocked"
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded-md transition"
+                  :class="
+                    isParentReplyBlocked?.(t.id)
+                      ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                      : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    isParentReplyBlocked?.(t.id)
+                      ? '已禁止向父节点回复（点击恢复）'
+                      : '禁止向父节点回复'
+                  "
+                  @click.stop="setParentReplyBlocked(t.id, !isParentReplyBlocked?.(t.id))"
+                >
+                  <Ban :size="11.5" />
+                </button>
                 <!-- 智能体通信工具：消息模板 / 回复表单配置浮窗 -->
                 <a-popover
-                  v-if="(t.relation === 'peer' || t.relation === 'child' || t.relation === 'parent') && setMessageTemplate"
+                  v-if="
+                    (t.relation === 'peer' ||
+                      t.relation === 'child' ||
+                      (t.relation === 'parent' && !isParentReplyBlocked?.(t.id))) &&
+                    setMessageTemplate
+                  "
                   :open="templatePopoverToolId === t.id"
                   trigger="click"
                   placement="bottomRight"

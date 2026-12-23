@@ -508,6 +508,38 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolMessageTemplates', JSON.stringify(next))
   }
 
+  const blockParentReplyMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets?.toolBlockParentReply
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function isParentReplyBlocked(toolNodeId: string): boolean {
+    return blockParentReplyMap.value[toolNodeId] === true
+  }
+
+  function setParentReplyBlocked(toolNodeId: string, blocked: boolean) {
+    const next = { ...blockParentReplyMap.value }
+    if (blocked) {
+      next[toolNodeId] = true
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolBlockParentReply', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -534,6 +566,8 @@ export function useReactNode(
     setOutputFormConfig,
     getMessageTemplate,
     setMessageTemplate,
+    isParentReplyBlocked,
+    setParentReplyBlocked,
     setToolOrder,
   }
 }

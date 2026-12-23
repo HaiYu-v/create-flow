@@ -931,9 +931,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     messageTemplate?: (typeof host.nodeTools)[number]['messageTemplate']
   }> = []
   const seenParentIds = new Set<string>()
+  const blockedParentIds = new Set<string>()
   for (const nt of host.nodeTools) {
     if (nt.agentRelation === 'parent' && nt.nodeId && !seenParentIds.has(nt.nodeId)) {
       seenParentIds.add(nt.nodeId)
+      if (nt.blockParentReply) {
+        blockedParentIds.add(nt.nodeId)
+        continue
+      }
       parentTargets.push({
         nodeId: nt.nodeId,
         name: nt.name,
@@ -943,7 +948,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
   const paramParentId = String(host.ctx.step.params?.__parentNodeId ?? '').trim()
   const paramParentName = String(host.ctx.step.params?.__parentAgentName ?? '').trim() || '父节点'
-  if (paramParentId && !seenParentIds.has(paramParentId)) {
+  if (paramParentId && !seenParentIds.has(paramParentId) && !blockedParentIds.has(paramParentId)) {
     seenParentIds.add(paramParentId)
     parentTargets.push({ nodeId: paramParentId, name: paramParentName })
   }

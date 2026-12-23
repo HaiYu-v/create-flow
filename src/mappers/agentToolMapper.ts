@@ -15,6 +15,8 @@ export interface AgentToolEntry {
   agentRelation?: 'peer' | 'child' | 'parent'
   /** 智能体通信消息模板配置（开启后 AI 填写表单，按模板拼接发送） */
   messageTemplate?: AgentMessageTemplateConfig
+  /** 是否禁止向该父节点回复/汇报 */
+  blockParentReply?: boolean
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -262,6 +264,20 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     const toolMessageTemplatesMap = parseMessageTemplatesMap(
       agentNode.data.widgets?.toolMessageTemplates,
     )
+    let blockParentReplyMap: Record<string, boolean> = {}
+    const rawBlockParentReply = agentNode.data.widgets?.toolBlockParentReply
+    if (typeof rawBlockParentReply === 'string' && rawBlockParentReply.trim()) {
+      try {
+        const parsed = JSON.parse(rawBlockParentReply) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) blockParentReplyMap[k] = true
+          }
+        }
+      } catch {
+        blockParentReplyMap = {}
+      }
+    }
 
     const entries: AgentToolEntry[] = []
     const seenToolNodeIds = new Set<string>()
@@ -1023,6 +1039,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         description: String(parentNode.data.widgets?.agentDescription ?? '').trim(),
         agentRelation: 'parent',
         ...(parentTpl && parentTpl.enabled ? { messageTemplate: parentTpl } : {}),
+        ...(blockParentReplyMap[parentNode.id] ? { blockParentReply: true } : {}),
         forwardedInputs: {},
         step: {
           id: parentNode.id,

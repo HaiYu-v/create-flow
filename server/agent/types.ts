@@ -378,6 +378,8 @@ export interface AgentToolRecord {
   agentRelation?: 'peer' | 'child' | 'parent'
   /** 智能体通信消息模板配置（开启后 AI 填写表单，按模板拼接发送） */
   messageTemplate?: AgentMessageTemplateConfig
+  /** 是否禁止向该父节点回复/汇报 */
+  blockParentReply?: boolean
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -823,6 +825,7 @@ export interface AgentToolHost {
     nodeKind: string
     agentRelation?: 'peer' | 'child' | 'parent'
     messageTemplate?: AgentMessageTemplateConfig
+    blockParentReply?: boolean
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>

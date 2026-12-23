@@ -1294,9 +1294,23 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
 
-      // 仅在正常完成（未被用户打断）且尚未主动汇报/回发时，将结果回发给父节点或互联智能体
+      // 仅在正常完成（未被用户打断）、未禁止向父节点回复且尚未主动汇报/回发时，将结果回发给父节点或互联智能体
       if (opts.reportBackTo && !controller.signal.aborted) {
         const isPeerReply = opts.reportBackTo.relation === 'peer'
+        let blockedByChild = false
+        if (!isPeerReply) {
+          const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+          const rawBlocked = selfNode?.data.widgets?.toolBlockParentReply
+          if (typeof rawBlocked === 'string' && rawBlocked.trim()) {
+            try {
+              const parsed = JSON.parse(rawBlocked) as Record<string, unknown>
+              if (parsed?.[opts.reportBackTo.parentNodeId] === true) blockedByChild = true
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        if (!blockedByChild) {
         const calledReportTool = finalToolCalls.some(
           (tc) =>
             tc.toolName === 'report_to_parent' &&
@@ -1330,6 +1344,7 @@ export function useAgentChat(props: UseAgentChatProps) {
                 : {}),
             },
           )
+        }
         }
       }
     } catch (err) {
