@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Bot, Check, ClipboardList, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip } from '@lucide/vue'
+import { Bot, Check, ClipboardList, Copy, FileText, Film, Image as ImageIcon, Music, Paperclip, Zap } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
@@ -159,18 +159,31 @@ async function copyExecutionLog() {
 
 <template>
   <BaseNode :id="id" :data="data" :selected="selected">
-    <!-- 头部右上角：扩展操作 + 并发开关（模型移至输入框时） + 已连接工具浮窗 -->
+    <!-- 头部右上角：扩展操作 + 并发图标 + 输出表单图标 + 已连接工具浮窗 -->
     <template #header-actions>
       <slot name="header-actions-extra" />
-      <label
-        v-if="showParallelToggle && !showModelSelect"
-        class="nodrag nopan mr-0.5 flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
-        title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+      <!-- 并发执行切换图标 -->
+      <button
+        v-if="showParallelToggle"
+        type="button"
+        class="nodrag nopan flex size-5 shrink-0 items-center justify-center rounded-md transition"
+        :class="
+          parallelTools
+            ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+            : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
+        "
+        :title="
+          parallelTools
+            ? '并发已开启（允许同轮并发调用工具与子任务，点击切换为串行）'
+            : '并发已关闭（当前严格串行执行，点击开启并发）'
+        "
+        :aria-label="parallelTools ? '关闭并发执行' : '开启并发执行'"
+        :aria-pressed="parallelTools"
         @mousedown.stop
+        @click.stop="parallelTools = !parallelTools"
       >
-        <span>并发</span>
-        <a-switch v-model:checked="parallelTools" size="small" />
-      </label>
+        <Zap :size="11" class="shrink-0" />
+      </button>
       <a-popover
         v-if="hasSideOutputs"
         v-model:open="outputFormOpen"
@@ -281,14 +294,6 @@ async function copyExecutionLog() {
               :max-steps="maxSteps"
               :set-max-steps="(v: number) => (maxSteps = v)"
             />
-            <label
-              v-if="showParallelToggle"
-              class="ml-auto flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 py-[2px] text-[9.5px] text-ui-300"
-              title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
-            >
-              <span>并发</span>
-              <a-switch v-model:checked="parallelTools" size="small" />
-            </label>
           </div>
         </div>
 
