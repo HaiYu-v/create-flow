@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2, Folder } from '@lucide/vue'
+import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2, Folder, Subtitles } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import StoryboardSubtitleModal, {
+  DEFAULT_SUBTITLE_STYLE,
+  type StoryboardSubtitleStyle,
+  type SubtitleAspectRatio,
+} from '@/components/StoryboardSubtitleModal.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -155,6 +160,27 @@ const zoom = ref(46)
 const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clips.map(end))))
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
 const dimensions = computed(()=>sizes[board.value.aspect] ?? sizes['16:9'])
+const subtitleModalOpen = ref(false)
+const subtitleStyle = computed<StoryboardSubtitleStyle>({
+  get: () => ({ ...DEFAULT_SUBTITLE_STYLE, ...(board.value.subtitleStyle ?? {}) }),
+  set: (next) => {
+    board.value.subtitleStyle = { ...next }
+    save()
+    paint()
+  },
+})
+const subtitleAspectRatio = computed<SubtitleAspectRatio>(() => {
+  const a = board.value.aspect
+  return a === '16:9' || a === '4:3' || a === '3:4' || a === '9:16' ? a : '16:9'
+})
+const sampleSubtitleText = computed(() => {
+  for (const row of board.value.tracks) {
+    if (row.kind !== 'text') continue
+    const first = row.clips.find((c) => c.type === '字幕' && c.text.trim())
+    if (first) return first.text.trim()
+  }
+  return '这是 Canvas 编辑台字幕样式预览'
+})
 async function clearBoard() {
   if (clearing.value) return
   if (document.fullscreenElement) {
@@ -758,6 +784,7 @@ function paint() {
     drawStage(canvas.value, layers, imageFor, {
       motionCanvasFor,
       videoFor,
+      subtitleStyle: subtitleStyle.value,
     })
   }
 }
@@ -1214,8 +1241,26 @@ onBeforeUnmount(()=>{
             <RefreshCw :size="11" />
             <span>同步编排</span>
           </button>
-          <!-- 导出视频、浏览器预览链接与清空操作 -->
+          <!-- 字幕样式、导出视频、浏览器预览链接与清空操作 -->
           <div class="ml-auto flex items-center gap-1">
+            <a-tooltip title="设置视频字幕位置、大小与颜色（复用 3D 镜头编排同款配置）">
+              <button
+                type="button"
+                class="flex h-6 items-center justify-center gap-1 rounded-md bg-[var(--overlay-soft)] px-1.5 text-[10.5px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                @mousedown.stop
+                @click.stop="subtitleModalOpen = true"
+              >
+                <Subtitles :size="12" />
+                <span
+                  class="inline-block size-2 rounded-full border"
+                  :style="{
+                    background: subtitleStyle.color,
+                    borderColor: subtitleStyle.outlineColor,
+                  }"
+                />
+                <span>字幕</span>
+              </button>
+            </a-tooltip>
             <a-tooltip :title="exporting ? `${exportMessage || '导出中'} ${exportPercent}%（点击取消）` : 'GPU 并发导出 MP4 到下游'">
               <button
                 type="button"
@@ -1440,6 +1485,13 @@ onBeforeUnmount(()=>{
           </div>
         </div>
       </div>
+      <!-- 字幕样式配置弹窗（复用 3D 镜头编排同款组件） -->
+      <StoryboardSubtitleModal
+        v-model:open="subtitleModalOpen"
+        v-model="subtitleStyle"
+        :aspect-ratio="subtitleAspectRatio"
+        :sample-text="sampleSubtitleText"
+      />
     </template>
   </BaseNode>
 </template>

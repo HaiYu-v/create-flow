@@ -1,3 +1,4 @@
+import type { StoryboardSubtitleStyle } from '@/components/StoryboardSubtitleModal.vue'
 import type { CanvasAnimTrigger, CanvasSubtitleCue } from './motionCanvasRuntime'
 
 export const lanes = {
@@ -57,6 +58,7 @@ export interface Board {
   background?: string
   title?: string
   sourceNodeId?: string
+  subtitleStyle?: StoryboardSubtitleStyle
   tracks: Lane[]
 }
 

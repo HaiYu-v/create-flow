@@ -1,3 +1,4 @@
+import type { StoryboardSubtitleStyle } from '@/components/StoryboardSubtitleModal.vue'
 import type { Clip, active } from './canvasTimeline'
 
 type Context = CanvasRenderingContext2D
@@ -6,6 +7,7 @@ type Layers = ReturnType<typeof active>
 export interface StageExtraResolvers {
   motionCanvasFor?: (clip: Clip, localTime: number) => HTMLCanvasElement | undefined
   videoFor?: (clip: Clip, localTime: number) => HTMLCanvasElement | undefined
+  subtitleStyle?: StoryboardSubtitleStyle
 }
 
 function shape(ctx: Context, d: string, color: string) {
@@ -183,6 +185,41 @@ export function drawStage(
       if (kind === 'animation' && (clip.shotType === 'video' || clip.type === '视频') && clip.src) {
         const frame = extra?.videoFor?.(clip, time)
         if (frame) drawCoverMedia(ctx, frame, frame.width, frame.height)
+        ctx.restore()
+        continue
+      }
+
+      // 字幕样式渲染通道（与 3D 镜头编排共用 StoryboardSubtitleModal 配置）
+      if (kind === 'text' && clip.type === '字幕' && extra?.subtitleStyle) {
+        const st = extra.subtitleStyle
+        const text = clip.text.trim()
+        if (text) {
+          ctx.save()
+          ctx.setTransform(1, 0, 0, 1, 0, 0)
+          const fontSize = Math.max(12, Math.round((st.fontSizePct / 100) * height))
+          const lineHeight = fontSize * 1.28
+          const lines = text.split('\n')
+          const anchorX = (st.posX / 100) * width
+          const anchorY = (st.posY / 100) * height
+          const maxW = width * 0.9
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.font = `${st.bold ? 'bold' : 'normal'} ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`
+          ctx.lineJoin = 'round'
+          ctx.miterLimit = 2
+          const strokeW = Math.max(0, st.outlineWidth * 2 * (height / 720))
+          lines.forEach((line, i) => {
+            const ly = anchorY + (i - (lines.length - 1) / 2) * lineHeight
+            if (strokeW > 0) {
+              ctx.strokeStyle = st.outlineColor
+              ctx.lineWidth = strokeW
+              ctx.strokeText(line, anchorX, ly, maxW)
+            }
+            ctx.fillStyle = st.color
+            ctx.fillText(line, anchorX, ly, maxW)
+          })
+          ctx.restore()
+        }
         ctx.restore()
         continue
       }
