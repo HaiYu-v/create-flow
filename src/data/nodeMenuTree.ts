@@ -67,6 +67,7 @@ export function buildNodeMenuTree(): NodeMenuTreeItem[] {
     'ego-skill',
     'web-search',
     'jev-judge',
+    'judge',
   ]
   const agentKinds: NodeKind[] = [
     ...agentCoreKinds,

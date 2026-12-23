@@ -1111,6 +1111,7 @@ body.cf-parent-dragging iframe {
  * 节点作用域选择器优先级高于 Tailwind 的 flex-1 / max-w-[...] 工具类，无需 !important。
  */
 .vue-flow__node-card-list .ant-select,
+.vue-flow__node-judge .ant-select,
 .vue-flow__node-quality-judge .ant-select {
   flex: 0 1 auto;
   width: fit-content;

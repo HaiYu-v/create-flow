@@ -7,7 +7,7 @@ import { outputPortId } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: NodeKind
@@ -968,7 +968,9 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
                     ? 'subtitle-asr'
                     : src.data.kind === 'jev-judge'
                       ? 'jev-judge'
-                      : 'node'
+                      : src.data.kind === 'judge'
+                        ? 'judge'
+                        : 'node'
       const mediaCaptureExtra =
         src.data.kind === 'media-capture'
           ? {

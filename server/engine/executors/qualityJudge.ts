@@ -1334,4 +1334,5 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
 
 export const qualityJudgeExecutors: Record<string, NodeExecutor> = {
   'quality-judge': executeQualityJudge,
+  'judge': executeQualityJudge,
 }

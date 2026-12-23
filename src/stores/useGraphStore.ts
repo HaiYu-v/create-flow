@@ -192,7 +192,7 @@ export const useGraphStore = defineStore('graph', () => {
         const portType: PortType = sourceNode
           ? sourceNode.type === 'storyboard' && isStoryboardLoopHandle(sourceHandle)
             ? 'TEXT'
-            : (sourceNode.type === 'quality-judge' && sourceHandle.startsWith('qj-branch-')) ||
+            : ((sourceNode.type === 'quality-judge' || sourceNode.type === 'judge') && sourceHandle.startsWith('qj-branch-')) ||
                 (sourceNode.type === 'jev-judge' && sourceHandle.startsWith('jev-branch-'))
               ? 'MEDIA'
               : normalizeLegacyPortType(
@@ -698,7 +698,7 @@ export const useGraphStore = defineStore('graph', () => {
       return NODE_DEFS[node.data.kind]?.inputs.find((port) => port.id === handle) ?? null
     }
     const findOutputPort = (node: FlowNode, handle: string | null | undefined) => {
-      if (node.data.kind === 'quality-judge' && typeof handle === 'string' && handle.startsWith('qj-branch-')) {
+      if ((node.data.kind === 'quality-judge' || node.data.kind === 'judge') && typeof handle === 'string' && handle.startsWith('qj-branch-')) {
         return { id: handle, label: '分支', type: 'MEDIA' as PortType }
       }
       if (node.data.kind === 'jev-judge' && typeof handle === 'string' && handle.startsWith('jev-branch-')) {

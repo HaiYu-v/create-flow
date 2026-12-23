@@ -370,7 +370,7 @@ export interface ReactSubStepResult {
 }
 
 export interface AgentToolRecord {
-  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
+  toolKind: 'memory' | 'system-prompt' | 'tool-manager' | 'python-scripts' | 'git-repo' | 'project-read' | 'douyin-cli' | 'shell-cli' | 'cli-client' | 'web-search' | 'ego-skill' | 'media-capture' | 'ffmpeg-skill' | 'sfx-skill' | 'json-preview' | 'preview' | 'vector-kb' | 'task-list' | 'text-tree' | 'argument-dag' | 'text-input' | 'image-input' | 'prompt-template' | 'video-read' | 'subtitle-asr' | 'jev-judge' | 'judge' | 'api-request' | 'image-gen' | 'audio-tts' | 'node'
   nodeId: string
   name: string
   nodeKind: string
@@ -802,6 +802,12 @@ export interface AgentToolHost {
     step: PlanStep
   }>
   readonly jevJudgeTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }>
+  readonly judgeTools: Array<{
     nodeId: string
     name: string
     usageNote?: string

@@ -80,7 +80,7 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
     return 'MEDIA'
   }
-  if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
+  if ((node.data.kind === 'quality-judge' || node.data.kind === 'judge') && handleId?.startsWith('qj-branch-')) {
     return 'MEDIA'
   }
   const dynamicPort = findPluginDynamicOutputPort(node, handleId)
@@ -101,7 +101,7 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
   if (node.data.kind === 'jev-judge' && handleId?.startsWith('jev-branch-')) {
     return handleId
   }
-  if (node.data.kind === 'quality-judge' && handleId?.startsWith('qj-branch-')) {
+  if ((node.data.kind === 'quality-judge' || node.data.kind === 'judge') && handleId?.startsWith('qj-branch-')) {
     return handleId
   }
   if (findPluginDynamicOutputPort(node, handleId)) {

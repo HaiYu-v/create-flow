@@ -10,6 +10,7 @@ import type {
 } from '../agent/types'
 import type { PiToolDef as Tool } from '../agent/piRuntime'
 import { broadcastLivePatches, getLiveNodeOutput } from '../agent/livePatchBus'
+import { registerJudgeTools } from '../agent/tools/judgeTools'
 import { registerKnowledgeTools } from '../agent/tools/knowledgeTools'
 import { registerScriptTools } from '../agent/tools/scriptTools'
 import { registerMediaTools } from '../agent/tools/mediaTools'
@@ -147,6 +148,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
   const sfxTools: AgentToolHost['sfxTools'] = []
   const subtitleAsrTools: AgentToolHost['subtitleAsrTools'] = []
   const jevJudgeTools: AgentToolHost['jevJudgeTools'] = []
+  const judgeTools: AgentToolHost['judgeTools'] = []
   const kbTools: AgentToolHost['kbTools'] = []
   const apiTools: AgentToolHost['apiTools'] = []
   const nodeTools: AgentToolHost['nodeTools'] = []
@@ -584,6 +586,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
     sfxTools,
     subtitleAsrTools,
     jevJudgeTools,
+    judgeTools,
     kbTools,
     apiTools,
     nodeTools,
@@ -610,6 +613,7 @@ async function buildNodeToolBridge(db: Database, nodeId: string): Promise<BuiltB
   }
 
   const tools: Record<string, Tool> = {}
+  registerJudgeTools(host, tools)
   registerKnowledgeTools(host, tools)
   await registerScriptTools(host, tools)
   registerMediaTools(host, tools)

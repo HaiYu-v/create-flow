@@ -54,6 +54,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   'api-request': lazyNode(() => import('@/nodes/integration/ApiRequestNode.vue')),
   'api-filter': lazyNode(() => import('@/nodes/integration/ApiFilterNode.vue')),
   'jev-judge': lazyNode(() => import('@/nodes/integration/JevJudgeNode.vue')),
+  'judge': lazyNode(() => import('@/nodes/integration/JudgeNode.vue')),
   'quality-judge': lazyNode(() => import('@/nodes/integration/QualityJudgeNode.vue')),
   'data-filter': lazyNode(() => import('@/nodes/integration/DataFilterNode.vue')),
   'ego-skill': lazyNode(() => import('@/nodes/ai/EgoSkillNode.vue')),

@@ -23,6 +23,7 @@ import { listTasks } from '../storage/taskStore'
 import { listKbDocuments, type EmbedConfig } from '../storage/vectorStore'
 import { deliverChildReportToParent } from './helpers/chatHelper'
 import { updateGoalTreeNode } from './goalTaskTree'
+import { registerJudgeTools } from './tools/judgeTools'
 import { registerKnowledgeTools } from './tools/knowledgeTools'
 import { registerMediaTools } from './tools/mediaTools'
 import type { CliConfig } from '../../src/types/model'
@@ -206,6 +207,12 @@ export class ReactAgentRunner {
     step: PlanStep
   }> = []
   protected readonly jevJudgeTools: Array<{
+    nodeId: string
+    name: string
+    usageNote?: string
+    step: PlanStep
+  }> = []
+  protected readonly judgeTools: Array<{
     nodeId: string
     name: string
     usageNote?: string
@@ -708,6 +715,13 @@ export class ReactAgentRunner {
           usageNote: t.usageNote?.trim() || undefined,
           step: t.step,
         })
+      } else if (t.toolKind === 'judge' && t.step) {
+        this.judgeTools.push({
+          nodeId: t.nodeId,
+          name: t.name,
+          usageNote: t.usageNote?.trim() || undefined,
+          step: t.step,
+        })
       } else if (t.toolKind === 'api-request' && t.step) {
         this.apiTools.push({
           nodeId: t.nodeId,
@@ -869,6 +883,7 @@ export class ReactAgentRunner {
       sfxTools: this.sfxTools,
       subtitleAsrTools: this.subtitleAsrTools,
       jevJudgeTools: this.jevJudgeTools,
+      judgeTools: this.judgeTools,
       kbTools: this.kbTools,
       apiTools: this.apiTools,
       nodeTools: this.nodeTools,
@@ -894,6 +909,7 @@ export class ReactAgentRunner {
   protected async buildTools(): Promise<Record<string, Tool>> {
     const tools: Record<string, Tool> = {}
     const host = this.createToolHost()
+    registerJudgeTools(host, tools)
     registerKnowledgeTools(host, tools)
     await registerScriptTools(host, tools)
     registerMediaTools(host, tools)
@@ -1734,6 +1750,22 @@ export class ReactAgentRunner {
         jj.usageNote ? `- **使用备注**：${jj.usageNote}` : '',
         `- **单条判断**：\`jev_judge({ toolName: "${jj.name}", media?: "本地路径或URL", text?: "标题/说明/上下文", instructions?, mode? })\``,
         `- **批量筛查**：\`jev_judge({ toolName: "${jj.name}", items: [{ title, image, description, ... }] })\` 返回通过/未通过分组与各维度概率。`,
+      ].filter(Boolean)
+      lines.push(details.join('\n'))
+    }
+    for (const jt of this.judgeTools) {
+      let count = 0
+      try {
+        const arr = JSON.parse(String(jt.step.params?.criteriaItemsJson ?? '[]')) as unknown
+        if (Array.isArray(arr)) count = arr.length
+      } catch {
+        /* ignore */
+      }
+      const details = [
+        `### 判断器 · ${jt.name}`,
+        `- 复合质量判断工具（已配置 ${count} 组评分项，支持 AI / Jev / Python 脚本批量评判）。`,
+        jt.usageNote ? `- **使用备注**：${jt.usageNote}` : '',
+        `- **调用方式**：\`run_judge({ toolName: "${jt.name}", content?: "...", items?: [...] })\``,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
