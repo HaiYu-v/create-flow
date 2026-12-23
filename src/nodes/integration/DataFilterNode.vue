@@ -29,11 +29,6 @@ const aiOpen = ref(false)
 const aiPrompt = ref('')
 const aiGenerating = ref(false)
 
-const filterPrompt = computed({
-  get: () => String(props.data.widgets?.filterPrompt ?? ''),
-  set: (v: string) => graph.updateWidget(props.id, 'filterPrompt', v),
-})
-
 const maxKeep = computed<number>({
   get: () => {
     const n = Number(props.data.widgets?.maxKeep ?? 0)
@@ -203,18 +198,8 @@ const lastResult = computed<FilterResultPreview | null>(() => {
       />
     </template>
 
-    <!-- 过滤要求 + 保留上限 + 过滤统计条 -->
+    <!-- 保留上限 + 过滤统计条 -->
     <div class="nodrag nopan flex shrink-0 flex-col gap-1.5" @mousedown.stop>
-      <!-- 过滤要求输入框 -->
-      <div class="shrink-0" @wheel.stop>
-        <a-textarea
-          v-model:value="filterPrompt"
-          :auto-size="{ minRows: 2, maxRows: 5 }"
-          size="small"
-          placeholder="输入过滤要求（顶部可连入 Python 脚本与 Jev 判断工具，ReAct 将自主编排筛选）"
-        />
-      </div>
-
       <!-- 保留数量上限 -->
       <div class="flex shrink-0 items-center justify-between px-0.5 text-[10.5px] text-ui-400">
         <span>最多保留（0 不限）</span>
