@@ -7,6 +7,12 @@ import {
   type SiteLoginStatus,
   type SiteSessionConfig,
 } from '@/data/siteSessions'
+import {
+  createDefaultQualityTemplates,
+  jevTemplateToQualityTemplate,
+  loadCustomQualityTemplates,
+  type QualityJudgePresetTemplate,
+} from '@/data/qualityJudgeTemplates'
 import { fetchStoredSettings, saveStoredSettings } from '@/services/cloudApi'
 
 export type ThemeId = 'dark' | 'light'
@@ -97,6 +103,8 @@ interface Persisted {
   embeddingProviders: EmbeddingProviderConfig[]
   defaultEmbeddingId: string
   jevConfig: JevConfig
+  /** 统一判断模板列表（合并原 Jev 模板与质量评判模板） */
+  judgeTemplates: QualityJudgePresetTemplate[]
   siteSessions: SiteSessionConfig[]
   /** Legacy fields (auto-migrated into ttsProviders) */
   ttsVoice?: string
@@ -393,6 +401,58 @@ function clampAutoCompactTokens(raw: unknown): number {
   return Number.isFinite(n) && n >= 8000 ? Math.min(200000, Math.round(n)) : 32000
 }
 
+function normalizeJudgeTemplates(
+  rawTemplates?: unknown,
+  legacyJevTemplates?: JevJudgeTemplate[],
+): QualityJudgePresetTemplate[] {
+  const defaults = createDefaultQualityTemplates()
+  const baseList: QualityJudgePresetTemplate[] = []
+  const seen = new Set<string>()
+
+  const pushUnique = (tpl: QualityJudgePresetTemplate) => {
+    if (!tpl || typeof tpl !== 'object' || !tpl.id || seen.has(tpl.id)) return
+    seen.add(tpl.id)
+    baseList.push({
+      id: String(tpl.id),
+      name: String(tpl.name ?? '未命名模板').trim() || '未命名模板',
+      tag: String(tpl.tag ?? '').trim() || '自定义',
+      description: String(tpl.description ?? '').trim(),
+      passThreshold:
+        typeof tpl.passThreshold === 'number' && Number.isFinite(tpl.passThreshold)
+          ? Math.max(0, Math.min(100, Math.round(tpl.passThreshold)))
+          : 70,
+      criteria: Array.isArray(tpl.criteria)
+        ? (JSON.parse(JSON.stringify(tpl.criteria)) as QualityJudgePresetTemplate['criteria'])
+        : [],
+      ...(tpl.custom ? { custom: true } : {}),
+    })
+  }
+
+  if (Array.isArray(rawTemplates) && rawTemplates.length > 0) {
+    for (const item of rawTemplates) {
+      if (item && typeof item === 'object') {
+        pushUnique(item as QualityJudgePresetTemplate)
+      }
+    }
+    return baseList
+  }
+
+  // 首次迁移：合并旧质量评判自定义模板 + 旧 Jev 自定义模板 + 统一默认模板
+  for (const custom of loadCustomQualityTemplates()) {
+    pushUnique(custom)
+  }
+  if (Array.isArray(legacyJevTemplates)) {
+    for (const jt of legacyJevTemplates) {
+      if (jt.id === 'tpl-doc-material' || jt.id === 'tpl-photo-score') continue
+      pushUnique(jevTemplateToQualityTemplate(jt))
+    }
+  }
+  for (const d of defaults) {
+    pushUnique(d)
+  }
+  return baseList
+}
+
 function load(): Persisted {
   const defaultList = [createDefaultEdgeTts()]
   const defaultEmbeds = [createDefaultLocalEmbedding()]
@@ -416,6 +476,7 @@ function load(): Persisted {
     embeddingProviders: defaultEmbeds,
     defaultEmbeddingId: defaultEmbeds[0].id,
     jevConfig: createDefaultJevConfig(),
+    judgeTemplates: normalizeJudgeTemplates(),
     siteSessions: [],
   }
   try {
@@ -452,6 +513,10 @@ function load(): Persisted {
       embeddingProviders,
       defaultEmbeddingId,
       jevConfig: normalizeJevConfig(parsed.jevConfig),
+      judgeTemplates: normalizeJudgeTemplates(
+        parsed.judgeTemplates,
+        Array.isArray(parsed.jevConfig?.templates) ? parsed.jevConfig.templates : undefined,
+      ),
       siteSessions: normalizeSiteSessions(parsed.siteSessions),
     }
   } catch {
@@ -487,6 +552,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const embeddingProviders = ref<EmbeddingProviderConfig[]>(initial.embeddingProviders)
   const defaultEmbeddingId = ref(initial.defaultEmbeddingId)
   const jevConfig = ref<JevConfig>(initial.jevConfig)
+  const judgeTemplates = ref<QualityJudgePresetTemplate[]>(initial.judgeTemplates)
   const siteSessions = ref<SiteSessionConfig[]>(initial.siteSessions)
 
   const serverOnline = ref<boolean | null>(null)
@@ -554,6 +620,9 @@ export const useSettingsStore = defineStore('settings', () => {
       embeddingProviders: embeddingProviders.value.map((p) => ({ ...p })),
       defaultEmbeddingId: defaultEmbeddingId.value,
       jevConfig: { ...jevConfig.value },
+      judgeTemplates: judgeTemplates.value.map((t) =>
+        JSON.parse(JSON.stringify(t)) as QualityJudgePresetTemplate,
+      ),
       siteSessions: siteSessions.value.map((s) => ({ ...s })),
     }
   }
@@ -613,6 +682,11 @@ export const useSettingsStore = defineStore('settings', () => {
       if (saved.jevConfig && typeof saved.jevConfig === 'object') {
         jevConfig.value = normalizeJevConfig(saved.jevConfig)
       }
+      if (Array.isArray(saved.judgeTemplates) && saved.judgeTemplates.length > 0) {
+        judgeTemplates.value = normalizeJudgeTemplates(saved.judgeTemplates)
+      } else if (Array.isArray(saved.jevConfig?.templates)) {
+        judgeTemplates.value = normalizeJudgeTemplates(undefined, saved.jevConfig.templates)
+      }
       if (Array.isArray(saved.siteSessions)) {
         siteSessions.value = normalizeSiteSessions(saved.siteSessions)
       }
@@ -623,6 +697,26 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function saveJevConfig(next: Partial<JevConfig>) {
     jevConfig.value = normalizeJevConfig({ ...jevConfig.value, ...next })
+  }
+
+  function saveJudgeTemplate(tpl: QualityJudgePresetTemplate) {
+    const copy: QualityJudgePresetTemplate = JSON.parse(
+      JSON.stringify(tpl),
+    ) as QualityJudgePresetTemplate
+    const idx = judgeTemplates.value.findIndex((item) => item.id === copy.id)
+    if (idx === -1) {
+      judgeTemplates.value = [copy, ...judgeTemplates.value]
+    } else {
+      judgeTemplates.value = judgeTemplates.value.map((item, i) => (i === idx ? copy : item))
+    }
+  }
+
+  function removeJudgeTemplate(id: string) {
+    judgeTemplates.value = judgeTemplates.value.filter((item) => item.id !== id)
+  }
+
+  function resetJudgeTemplates() {
+    judgeTemplates.value = createDefaultQualityTemplates()
   }
 
   function saveJevTemplate(tpl: JevJudgeTemplate) {
@@ -747,6 +841,7 @@ export const useSettingsStore = defineStore('settings', () => {
       embeddingProviders,
       defaultEmbeddingId,
       jevConfig,
+      judgeTemplates,
       siteSessions,
     ],
     () => {
@@ -805,6 +900,10 @@ export const useSettingsStore = defineStore('settings', () => {
     saveEmbeddingProvider,
     removeEmbeddingProvider,
     jevConfig,
+    judgeTemplates,
+    saveJudgeTemplate,
+    removeJudgeTemplate,
+    resetJudgeTemplates,
     saveJevConfig,
     saveJevTemplate,
     removeJevTemplate,

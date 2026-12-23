@@ -260,7 +260,7 @@ async function onMenuSelect(action: string) {
   if (!target) return
 
   if (action === 'create-dataflow') {
-    const df = projects.createDataflow(target.id)
+    const df = await projects.createDataflow(target.id)
     if (df) {
       collapsedParents.value = { ...collapsedParents.value, [target.id]: false }
       toast.push('success', '已创建数据流', df.name)
@@ -280,7 +280,7 @@ async function onMenuSelect(action: string) {
       confirmLabel: '确认覆盖',
     })
     if (!ok) return
-    const updated = projects.overwriteParentWorkflow(df.id)
+    const updated = await projects.overwriteParentWorkflow(df.id)
     if (updated) {
       toast.push('success', '已覆盖工作流', updated.name)
     }
@@ -306,7 +306,7 @@ async function onMenuSelect(action: string) {
   }
 
   if (action === 'duplicate') {
-    const copy = projects.duplicate(target.id)
+    const copy = await projects.duplicate(target.id)
     if (copy) {
       toast.push('info', copy.parentId ? '已复制数据流' : '已复制流水线', copy.name)
     }
@@ -537,7 +537,7 @@ function toggleTheme() {
                   class="mono text-[9.5px] text-ui-500 transition group-hover:opacity-0"
                   :class="menu?.id === project.id && 'opacity-0'"
                 >
-                  {{ project.workflow.nodes.length }}
+                  {{ project.nodeCount ?? project.workflow.nodes.length }}
                 </span>
                 <button
                   class="absolute inset-0 flex items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100"
@@ -615,7 +615,7 @@ function toggleTheme() {
                   class="mono text-[9px] text-ui-500 transition group-hover:opacity-0"
                   :class="menu?.id === df.id && 'opacity-0'"
                 >
-                  {{ df.workflow.nodes.length }}
+                  {{ df.nodeCount ?? df.workflow.nodes.length }}
                 </span>
                 <button
                   class="absolute inset-0 flex items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-strong)] hover:text-ui-100"

@@ -9,8 +9,8 @@ import {
   deleteCachedMedia,
   lookupMediaMeta,
   mediaUrlFor,
-  readCachedMedia,
   resolveCachedMediaLocalPath,
+  resolveCachedMediaStreamTarget,
   resolveMediaDir,
   syncResourcesHtmlCache,
 } from '../storage/mediaCache'
@@ -392,14 +392,24 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
   const mediaMatch = pathname.match(/^\/api\/media\/([^/]+)$/)
   if (mediaMatch) {
     const mediaId = decodeURIComponent(mediaMatch[1])
-    if (req.method === 'GET') {
-      const hit = await readCachedMedia(db, mediaId)
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const hit = resolveCachedMediaStreamTarget(db, mediaId)
       if (!hit) {
         sendJson(res, 404, { error: `找不到缓存文件 ${mediaId}` })
         return true
       }
       setCors(res)
-      const total = hit.data.byteLength
+      const total = hit.size
+      if (req.method === 'HEAD') {
+        res.writeHead(200, {
+          'Content-Type': hit.mime,
+          'Content-Length': String(total),
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+        })
+        res.end()
+        return true
+      }
       const range = req.headers.range
       if (range) {
         const match = range.match(/bytes=(\d*)-(\d*)/)
@@ -411,22 +421,32 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
           return true
         }
         res.writeHead(206, {
-          'Content-Type': hit.record.mime,
+          'Content-Type': hit.mime,
           'Content-Range': `bytes ${start}-${end}/${total}`,
           'Accept-Ranges': 'bytes',
           'Content-Length': String(end - start + 1),
           'Cache-Control': 'no-cache',
         })
-        res.end(hit.data.subarray(start, end + 1))
+        const stream = createReadStream(hit.filePath, { start, end })
+        res.on('close', () => stream.destroy())
+        stream.on('error', () => {
+          if (!res.writableEnded) res.end()
+        })
+        stream.pipe(res)
         return true
       }
       res.writeHead(200, {
-        'Content-Type': hit.record.mime,
+        'Content-Type': hit.mime,
         'Content-Length': String(total),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-cache',
       })
-      res.end(hit.data)
+      const stream = createReadStream(hit.filePath)
+      res.on('close', () => stream.destroy())
+      stream.on('error', () => {
+        if (!res.writableEnded) res.end()
+      })
+      stream.pipe(res)
       return true
     }
     if (req.method === 'DELETE') {

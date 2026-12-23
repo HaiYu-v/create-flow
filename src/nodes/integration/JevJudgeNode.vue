@@ -14,9 +14,13 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import {
   createDefaultJevTemplates,
   useSettingsStore,
-  type JevJudgeTemplate,
   type JevTemplateQuestion,
 } from '@/stores/useSettingsStore'
+import {
+  jevTemplateToQualityTemplate,
+  qualityTemplateToJevPayload,
+  type QualityJudgePresetTemplate,
+} from '@/data/qualityJudgeTemplates'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -119,7 +123,7 @@ onMounted(() => {
   if (!credentials.loaded) void credentials.refresh()
 })
 
-const templates = computed<JevJudgeTemplate[]>(() => settings.jevConfig.templates ?? [])
+const templates = computed<QualityJudgePresetTemplate[]>(() => settings.judgeTemplates ?? [])
 
 const activeTemplate = computed(() => {
   const id = String(props.data.widgets?.templateId ?? '').trim()
@@ -238,37 +242,23 @@ const hasGlobalKey = computed(() => {
   )
 })
 
-/* ---------- 模板套用 & 存为模板 ---------- */
-function applyTemplate(tpl: JevJudgeTemplate) {
-  const mappedMode: JevUiMode =
-    tpl.mode === 'choice' || tpl.mode === 'multi' || tpl.mode === 'score' ? tpl.mode : 'score'
+/* ---------- 模板套用 & 存为模板（统一判断模板） ---------- */
+function applyTemplate(tpl: QualityJudgePresetTemplate) {
+  const payload = qualityTemplateToJevPayload(tpl)
   graph.updateWidget(props.id, 'templateId', tpl.id)
-  graph.updateWidget(props.id, 'mode', mappedMode)
-  if (typeof tpl.instructions === 'string') {
-    graph.updateWidget(props.id, 'instructions', tpl.instructions)
+  graph.updateWidget(props.id, 'mode', payload.mode)
+  graph.updateWidget(props.id, 'instructions', payload.instructions)
+  graph.updateWidget(props.id, 'threshold', payload.threshold)
+  graph.updateWidget(props.id, 'maxScore', payload.maxScore)
+  graph.updateWidget(props.id, 'minScore', payload.minScore)
+  if (payload.criteria.length >= 2) {
+    graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(payload.criteria))
   }
-  if (typeof tpl.threshold === 'number') {
-    graph.updateWidget(props.id, 'threshold', tpl.threshold)
+  if (payload.levels.length >= 2) {
+    graph.updateWidget(props.id, 'levelsJson', JSON.stringify(payload.levels))
   }
-  if (typeof tpl.maxScore === 'number') {
-    graph.updateWidget(props.id, 'maxScore', tpl.maxScore)
-  } else if (Array.isArray(tpl.levels) && tpl.levels.length >= 2) {
-    graph.updateWidget(props.id, 'maxScore', tpl.levels.length)
-  }
-  if (typeof tpl.minScore === 'number') {
-    graph.updateWidget(props.id, 'minScore', tpl.minScore)
-  }
-  if (typeof tpl.topK === 'number') {
-    graph.updateWidget(props.id, 'topK', tpl.topK)
-  }
-  if (Array.isArray(tpl.criteria) && tpl.criteria.length >= 2) {
-    graph.updateWidget(props.id, 'criteriaJson', JSON.stringify(tpl.criteria))
-  }
-  if (Array.isArray(tpl.levels) && tpl.levels.length >= 2) {
-    graph.updateWidget(props.id, 'levelsJson', JSON.stringify(tpl.levels))
-  }
-  if (Array.isArray(tpl.questions) && tpl.questions.length > 0) {
-    graph.updateWidget(props.id, 'questionsJson', JSON.stringify(tpl.questions))
+  if (payload.questions.length > 0) {
+    graph.updateWidget(props.id, 'questionsJson', JSON.stringify(payload.questions))
   }
 }
 
@@ -278,7 +268,7 @@ function saveCurrentAsTemplate() {
     toast.push('warning', '请先输入模板名称')
     return
   }
-  const tpl: JevJudgeTemplate = {
+  const tpl = jevTemplateToQualityTemplate({
     id: `tpl-${Date.now().toString(36)}`,
     name,
     mode: mode.value,
@@ -286,12 +276,11 @@ function saveCurrentAsTemplate() {
     threshold: threshold.value,
     maxScore: scoreMax.value,
     minScore: minScore.value,
-    topK: topK.value,
     criteria: choiceOptions.value,
     levels: scoreLevels.value,
     questions: multiQuestions.value,
-  }
-  settings.saveJevTemplate(tpl)
+  })
+  settings.saveJudgeTemplate(tpl)
   graph.updateWidget(props.id, 'templateId', tpl.id)
   saveTplOpen.value = false
   newTplName.value = ''
@@ -431,7 +420,7 @@ const resultPercent = computed(() => {
               <div class="flex items-center justify-between gap-4">
                 <span>{{ tpl.name }}</span>
                 <span class="text-[10px] text-ui-500">
-                  {{ tpl.mode === 'choice' ? '选项' : tpl.mode === 'multi' ? '多维' : '打分' }}
+                  {{ tpl.tag }}
                 </span>
               </div>
             </a-menu-item>

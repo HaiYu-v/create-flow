@@ -1,9 +1,9 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, markRaw, ref } from 'vue'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import {
   fetchStoredProject,
-  fetchStoredProjects,
+  fetchStoredProjectsSummary,
   saveStoredProject,
   saveStoredProjects,
 } from '@/services/workflowApi'
@@ -21,6 +21,10 @@ export interface ProjectRecord {
   id: string
   name: string
   workflow: SerializedWorkflow
+  /** 节点数量缓存（非激活项目卸载 workflow 后仍可在侧边栏准确展示节点数） */
+  nodeCount?: number
+  /** 当前项目的完整 workflow 是否已加载到前端内存（false 表示仅持有目录摘要） */
+  workflowLoaded?: boolean
   locked?: boolean
   /** 若有值，表示该条目是某个主工作流下的子集「数据流」 */
   parentId?: string
@@ -39,7 +43,7 @@ function uid(): string {
 }
 
 function emptyWorkflow(name: string): SerializedWorkflow {
-  return { version: 1, name, nodes: [], edges: [] }
+  return markRaw({ version: 1, name, nodes: [], edges: [] })
 }
 
 function makeProject(
@@ -51,7 +55,9 @@ function makeProject(
   return {
     id: uid(),
     name,
-    workflow,
+    workflow: markRaw(workflow),
+    nodeCount: workflow.nodes?.length ?? 0,
+    workflowLoaded: true,
     ...(parentId ? { parentId } : {}),
     createdAt: now,
     updatedAt: now,
@@ -116,6 +122,35 @@ export const useProjectStore = defineStore('projects', () => {
     return projects.value.filter((item) => item.parentId === parentId)
   }
 
+  /** 卸载所有非激活项目的重型 workflow 对象，仅保留轻量元数据与节点计数 */
+  function unloadInactiveWorkflows(keepId: string) {
+    for (const item of projects.value) {
+      if (item.id === keepId) continue
+      if (item.workflowLoaded !== false) {
+        item.nodeCount = item.workflow?.nodes?.length ?? item.nodeCount ?? 0
+      }
+      item.workflow = emptyWorkflow(item.name)
+      item.workflowLoaded = false
+    }
+  }
+
+  /** 按需拉取指定项目的完整 workflow（用于复制/派生数据流/覆盖父工作流） */
+  async function ensureProjectWorkflow(id: string): Promise<SerializedWorkflow | null> {
+    const target = projects.value.find((item) => item.id === id)
+    if (!target) return null
+    if (target.id === activeId.value) {
+      const snap = useGraphStore().toJSON()
+      syncActive(snap, true)
+      return snap
+    }
+    if (target.workflowLoaded !== false) {
+      return target.workflow
+    }
+    const settings = useSettingsStore()
+    const fresh = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, id)
+    return fresh?.workflow ?? null
+  }
+
   function persist(): Promise<void> {
     if (!ready.value || hydrating) return Promise.resolve()
     // 后端 SQLite 为唯一数据源，不再每次操作同步序列化 1MB+ 全量项目写入 localStorage
@@ -148,7 +183,7 @@ export const useProjectStore = defineStore('projects', () => {
 
   async function hydrateFromDb() {
     const settings = useSettingsStore()
-    const saved = await fetchStoredProjects<ProjectRecord>(settings.normalizedUrl)
+    const saved = await fetchStoredProjectsSummary<ProjectRecord>(settings.normalizedUrl)
     if (!saved) return
     if (persistTimer) {
       clearTimeout(persistTimer)
@@ -157,10 +192,33 @@ export const useProjectStore = defineStore('projects', () => {
     if (Array.isArray(saved.projects) && saved.projects.length > 0) {
       hydrating = true
       try {
-        projects.value = saved.projects
-        activeId.value = saved.projects.some((item) => item.id === saved.activeId)
+        const nextActiveId = saved.projects.some((item) => item.id === saved.activeId)
           ? saved.activeId
           : saved.projects[0].id
+        let activeFull =
+          saved.activeProject && saved.activeProject.id === nextActiveId
+            ? saved.activeProject
+            : null
+        if (!activeFull && nextActiveId) {
+          activeFull = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, nextActiveId)
+        }
+
+        projects.value = saved.projects.map((summary) => {
+          const isAct = summary.id === nextActiveId && Boolean(activeFull?.workflow)
+          const wf = isAct && activeFull ? markRaw(activeFull.workflow) : emptyWorkflow(summary.name)
+          return {
+            id: summary.id,
+            name: summary.name,
+            workflow: wf,
+            nodeCount: isAct && activeFull ? (activeFull.workflow.nodes?.length ?? summary.nodeCount) : summary.nodeCount,
+            workflowLoaded: isAct,
+            ...(summary.locked ? { locked: true } : {}),
+            ...(summary.parentId ? { parentId: summary.parentId } : {}),
+            createdAt: summary.createdAt,
+            updatedAt: summary.updatedAt,
+          }
+        })
+        activeId.value = nextActiveId
         const current = active.value
         if (current) {
           const graphStore = useGraphStore()
@@ -209,7 +267,12 @@ export const useProjectStore = defineStore('projects', () => {
     try {
       const legacy = read()
       if (legacy) {
-        projects.value = legacy.projects
+        projects.value = legacy.projects.map((p) => ({
+          ...p,
+          workflow: markRaw(p.workflow),
+          nodeCount: p.workflow?.nodes?.length ?? 0,
+          workflowLoaded: true,
+        }))
         activeId.value = legacy.projects.some((item) => item.id === legacy.activeId)
           ? legacy.activeId
           : legacy.projects[0].id
@@ -231,7 +294,9 @@ export const useProjectStore = defineStore('projects', () => {
       hydrating = false
       dbHydrated.value = true
     }
-    void persist()
+    void persist().then(() => {
+      if (activeId.value) unloadInactiveWorkflows(activeId.value)
+    })
   }
 
   function schedulePersist(incremental = false) {
@@ -266,7 +331,9 @@ export const useProjectStore = defineStore('projects', () => {
     if (hydrating || !dbHydrated.value) return
     const project = active.value
     if (!project) return
-    project.workflow = workflow
+    project.workflow = markRaw(workflow)
+    project.nodeCount = workflow.nodes?.length ?? 0
+    project.workflowLoaded = true
     project.name = workflow.name
     project.updatedAt = Date.now()
     useGraphStore().markClean()
@@ -289,8 +356,9 @@ export const useProjectStore = defineStore('projects', () => {
     if (id === activeId.value) return
     const target = projects.value.find((item) => item.id === id)
     if (!target) return
-    const prevNodeCount = active.value?.workflow?.nodes?.length ?? 0
-    const targetNodeCount = target.workflow?.nodes?.length ?? 0
+    const prevProject = active.value
+    const prevNodeCount = prevProject?.nodeCount ?? prevProject?.workflow?.nodes?.length ?? 0
+    const targetNodeCount = target.nodeCount ?? target.workflow?.nodes?.length ?? 0
     const prevHeavy = prevNodeCount > TAB_CACHE_MAX_NODES
     const targetHeavy = targetNodeCount > TAB_CACHE_MAX_NODES
 
@@ -300,7 +368,15 @@ export const useProjectStore = defineStore('projects', () => {
       persistTimer = null
     }
     syncActive(useGraphStore().toJSON(), true)
-    const savePromise = persistActiveProject()
+    const outgoingSnapshot = prevProject ? { ...prevProject } : null
+    const settings = useSettingsStore()
+    const savePromise =
+      outgoingSnapshot && ready.value && dbHydrated.value
+        ? saveStoredProject(settings.normalizedUrl, outgoingSnapshot, id).then(() => undefined)
+        : Promise.resolve()
+
+    // 切换离开旧项目后立即卸载其前端内存中的大型 workflow，仅保留当前激活项目
+    unloadInactiveWorkflows(id)
     activeId.value = id
     useTabsStore().open(target.id, target.name)
 
@@ -309,7 +385,7 @@ export const useProjectStore = defineStore('projects', () => {
       canvasReloadSeq.value += 1
     }
 
-    if (!targetHeavy) {
+    if (target.workflowLoaded !== false && !targetHeavy) {
       tabLoading.value = false
       hydrating = true
       try {
@@ -317,11 +393,10 @@ export const useProjectStore = defineStore('projects', () => {
       } finally {
         hydrating = false
       }
-      void persistActiveProject()
       return
     }
 
-    // 节点数超过阈值：不复用内存缓存，清空画布并从后端 SQLite 单项目重新加载最新数据
+    // 非激活项目已卸载或节点数超过阈值：清空画布并从后端 SQLite 单项目按需加载
     tabLoading.value = true
     hydrating = true
     try {
@@ -334,16 +409,17 @@ export const useProjectStore = defineStore('projects', () => {
       try {
         await savePromise
         if (myToken !== selectToken) return
-        const settings = useSettingsStore()
         let nextWorkflow = target.workflow
         if (dbHydrated.value) {
           const fresh = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, id)
           if (myToken !== selectToken) return
           if (fresh?.workflow) {
-            target.workflow = fresh.workflow
+            target.workflow = markRaw(fresh.workflow)
+            target.nodeCount = fresh.workflow.nodes?.length ?? 0
+            target.workflowLoaded = true
             target.name = fresh.name
             target.updatedAt = fresh.updatedAt
-            nextWorkflow = fresh.workflow
+            nextWorkflow = target.workflow
           }
         }
         hydrating = true
@@ -352,7 +428,6 @@ export const useProjectStore = defineStore('projects', () => {
         } finally {
           hydrating = false
         }
-        void persistActiveProject()
       } finally {
         if (myToken === selectToken) {
           tabLoading.value = false
@@ -365,33 +440,39 @@ export const useProjectStore = defineStore('projects', () => {
     flush()
     const project = makeProject(name, emptyWorkflow(name))
     projects.value = [project, ...projects.value]
+    unloadInactiveWorkflows(project.id)
     activeId.value = project.id
     useGraphStore().loadWorkflow(project.workflow)
     useTabsStore().open(project.id, project.name)
-    persist()
+    void persist()
     return project
   }
 
-  function duplicate(id: string) {
+  async function duplicate(id: string) {
     const source = projects.value.find((item) => item.id === id)
     if (!source) return null
     flush()
+    const sourceWorkflow = await ensureProjectWorkflow(id)
+    if (!sourceWorkflow) return null
     const nextName = `${source.name} 副本`
-    const workflow = cloneWorkflowIsolated(source.workflow, nextName)
+    const workflow = cloneWorkflowIsolated(sourceWorkflow, nextName)
     const project = makeProject(workflow.name, workflow, source.parentId)
     projects.value = [project, ...projects.value]
+    unloadInactiveWorkflows(project.id)
     activeId.value = project.id
     useGraphStore().loadWorkflow(project.workflow)
     useTabsStore().open(project.id, project.name)
-    persist()
+    await persist()
     return project
   }
 
   /** 将指定工作流拷贝一份作为其子集「数据流」（数据完全独立） */
-  function createDataflow(parentId: string) {
+  async function createDataflow(parentId: string) {
     const parent = projects.value.find((item) => item.id === parentId && !item.parentId)
     if (!parent) return null
     flush()
+    const parentWorkflow = await ensureProjectWorkflow(parent.id)
+    if (!parentWorkflow) return null
     const existing = dataflowsOf(parent.id)
     const nextIdx = existing.length + 1
     let name = `数据流 ${nextIdx}`
@@ -400,30 +481,38 @@ export const useProjectStore = defineStore('projects', () => {
       seq += 1
       name = `数据流 ${seq}`
     }
-    const workflow = cloneWorkflowIsolated(parent.workflow, name)
+    const workflow = cloneWorkflowIsolated(parentWorkflow, name)
     const dataflow = makeProject(name, workflow, parent.id)
     projects.value = [...projects.value, dataflow]
+    unloadInactiveWorkflows(dataflow.id)
     activeId.value = dataflow.id
     useGraphStore().loadWorkflow(dataflow.workflow)
     useTabsStore().open(dataflow.id, dataflow.name)
-    persist()
+    await persist()
     return dataflow
   }
 
   /** 将数据流拷贝覆盖回其所属的父工作流（保留父工作流名称） */
-  function overwriteParentWorkflow(dataflowId: string): ProjectRecord | null {
+  async function overwriteParentWorkflow(dataflowId: string): Promise<ProjectRecord | null> {
     const dataflow = projects.value.find((item) => item.id === dataflowId && Boolean(item.parentId))
     if (!dataflow || !dataflow.parentId) return null
     const parent = projects.value.find((item) => item.id === dataflow.parentId)
     if (!parent || parent.locked) return null
     flush()
-    const cloned = cloneWorkflowIsolated(dataflow.workflow, parent.name)
+    const dfWorkflow = await ensureProjectWorkflow(dataflow.id)
+    if (!dfWorkflow) return null
+    const cloned = markRaw(cloneWorkflowIsolated(dfWorkflow, parent.name))
     parent.workflow = cloned
+    parent.nodeCount = cloned.nodes?.length ?? 0
+    parent.workflowLoaded = true
     parent.updatedAt = Date.now()
     if (activeId.value === parent.id) {
       useGraphStore().loadWorkflow(parent.workflow)
     }
-    persist()
+    await saveStoredProject(useSettingsStore().normalizedUrl, parent, activeId.value)
+    if (activeId.value !== parent.id) {
+      unloadInactiveWorkflows(activeId.value)
+    }
     return parent
   }
 
@@ -455,14 +544,22 @@ export const useProjectStore = defineStore('projects', () => {
       activeId.value = project.id
       useGraphStore().loadWorkflow(project.workflow)
       tabs.open(project.id, project.name)
+      void persist()
     } else if (wasActive) {
       const next = projects.value.find((item) => item.id === nextKey) ?? projects.value[0]
-      activeId.value = next.id
-      useGraphStore().loadWorkflow(next.workflow)
       tabs.open(next.id, next.name)
+      if (next.workflowLoaded !== false) {
+        activeId.value = next.id
+        useGraphStore().loadWorkflow(next.workflow)
+        void persist()
+      } else {
+        activeId.value = ''
+        void persist().then(() => select(next.id))
+      }
+    } else {
+      void persist()
     }
 
-    persist()
     return true
   }
 
@@ -489,9 +586,10 @@ export const useProjectStore = defineStore('projects', () => {
   /** Close every tab: the canvas goes blank until a pipeline is opened again. */
   function deactivate() {
     flush()
+    unloadInactiveWorkflows('')
     activeId.value = ''
     useGraphStore().clear()
-    persist()
+    void persist()
   }
 
   function rename(id: string, name: string) {

@@ -57,9 +57,36 @@ export interface PendingStepInfo {
 }
 
 export class WorkflowEngine {
+  private static readonly MAX_FINISHED_RUNS_IN_MEMORY = 3
   private readonly runs = new Map<string, RunRecord>()
 
   constructor(private readonly db: Database) {}
+
+  /**
+   * 淘汰已完成且无活跃 SSE 订阅者的历史运行内存对象（完整结果早已落盘 SQLite，listRuns/getRun 会自动回退查库）。
+   */
+  private pruneFinishedRuns() {
+    const now = Date.now()
+    const finished: RunRecord[] = []
+    for (const run of this.runs.values()) {
+      if (run.status === 'done' || run.status === 'error' || run.status === 'cancelled') {
+        finished.push(run)
+      }
+    }
+    if (finished.length <= WorkflowEngine.MAX_FINISHED_RUNS_IN_MEMORY) return
+    finished.sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))
+    let kept = 0
+    for (const run of finished) {
+      const ageMs = now - (run.finishedAt ?? run.createdAt)
+      if (kept < WorkflowEngine.MAX_FINISHED_RUNS_IN_MEMORY || (run.listeners.size > 0 && ageMs < 30_000)) {
+        kept += 1
+        continue
+      }
+      run.events.length = 0
+      run.listeners.clear()
+      this.runs.delete(run.id)
+    }
+  }
 
   private persistRun(run: RunRecord) {
     this.db.upsertRun(
@@ -119,6 +146,7 @@ export class WorkflowEngine {
     }
 
     this.runs.set(id, run)
+    this.pruneFinishedRuns()
     // 顺手清理过期的历史运行临时目录（保护当前活跃运行）
     const activeRunIds = new Set<string>()
     for (const [rId, r] of this.runs.entries()) {
@@ -152,6 +180,7 @@ export class WorkflowEngine {
     run.listeners.add(listener)
     return () => {
       run.listeners.delete(listener)
+      this.pruneFinishedRuns()
     }
   }
 
@@ -169,6 +198,7 @@ export class WorkflowEngine {
       message: '工作流已取消',
     })
     this.persistRun(run)
+    this.pruneFinishedRuns()
     return true
   }
 
@@ -343,6 +373,7 @@ export class WorkflowEngine {
       message: error,
     })
     this.persistRun(run)
+    this.pruneFinishedRuns()
 
     return { ok: true, runId: run.id, stepId }
   }
@@ -749,6 +780,7 @@ export class WorkflowEngine {
         level: 'ok',
         message: `工作流「${run.plan.name}」全部完成`,
       })
+      this.pruneFinishedRuns()
       return
     }
 

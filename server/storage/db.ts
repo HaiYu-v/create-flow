@@ -7,6 +7,18 @@ export interface ProjectRecord {
   id: string
   name: string
   workflow: Record<string, unknown>
+  nodeCount?: number
+  workflowLoaded?: boolean
+  locked?: boolean
+  parentId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ProjectSummaryRecord {
+  id: string
+  name: string
+  nodeCount: number
   locked?: boolean
   parentId?: string
   createdAt: number
@@ -16,6 +28,12 @@ export interface ProjectRecord {
 export interface ProjectsPayload {
   activeId: string
   projects: ProjectRecord[]
+}
+
+export interface ProjectsSummaryPayload {
+  activeId: string
+  projects: ProjectSummaryRecord[]
+  activeProject: ProjectRecord | null
 }
 
 export type MediaKind = 'image' | 'audio' | 'video' | 'html'
@@ -169,7 +187,61 @@ export class Database {
     return { activeId, projects }
   }
 
+  /**
+   * 轻量读取项目目录摘要 + 当前激活项目完整画布（避免启动与同步时将全部历史项目 10MB+ JSON 一次性拉入内存）。
+   */
+  loadProjectsSummary(): ProjectsSummaryPayload {
+    const rows = this.db
+      .prepare(
+        `SELECT id, name,
+                COALESCE(json_array_length(workflow_json, '$.nodes'), 0) AS node_count,
+                locked, parent_id, created_at, updated_at
+         FROM projects
+         ORDER BY sort_order ASC, updated_at DESC`,
+      )
+      .all() as Array<{
+      id: string
+      name: string
+      node_count: number
+      locked: number
+      parent_id: string | null
+      created_at: number
+      updated_at: number
+    }>
+
+    const projects: ProjectSummaryRecord[] = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      nodeCount: Number(row.node_count) || 0,
+      locked: Boolean(row.locked),
+      ...(row.parent_id ? { parentId: row.parent_id } : {}),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    }))
+
+    const activeRow = this.db
+      .prepare(`SELECT value_json FROM kv_settings WHERE key = 'active_project_id'`)
+      .get() as { value_json: string } | undefined
+    const savedActiveId = activeRow ? safeJsonParse<string>(activeRow.value_json, '') : ''
+    const effectiveActiveId = projects.some((p) => p.id === savedActiveId)
+      ? savedActiveId
+      : (projects[0]?.id ?? '')
+    const activeProject = effectiveActiveId ? this.loadProject(effectiveActiveId) : null
+
+    return {
+      activeId: effectiveActiveId,
+      projects,
+      activeProject,
+    }
+  }
+
   saveProjects(payload: ProjectsPayload): void {
+    const existingRows = this.db
+      .prepare(`SELECT id, name, workflow_json FROM projects`)
+      .all() as Array<{ id: string; name: string; workflow_json: string }>
+    const existingMap = new Map(existingRows.map((r) => [r.id, r]))
+    const patchNameStmt = this.db.prepare(`SELECT json_set(?, '$.name', ?) AS patched`)
+
     this.db.exec('BEGIN')
     try {
       this.db.exec('DELETE FROM projects')
@@ -178,10 +250,22 @@ export class Database {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       payload.projects.forEach((project, idx) => {
+        const prev = existingMap.get(project.id)
+        let workflowJson: string
+        if (project.workflowLoaded === false && prev) {
+          if (prev.name !== project.name) {
+            const patched = patchNameStmt.get(prev.workflow_json, project.name) as { patched?: string } | undefined
+            workflowJson = patched?.patched || prev.workflow_json
+          } else {
+            workflowJson = prev.workflow_json
+          }
+        } else {
+          workflowJson = JSON.stringify(project.workflow ?? {})
+        }
         insert.run(
           project.id,
           project.name,
-          JSON.stringify(project.workflow ?? {}),
+          workflowJson,
           project.locked ? 1 : 0,
           project.parentId ?? null,
           project.createdAt,

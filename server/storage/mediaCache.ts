@@ -369,6 +369,58 @@ export function lookupMediaMeta(db: Database, rawId: string): MediaMetaInfo | nu
   return { id, kind, mime, name: basename(directPath) }
 }
 
+/**
+ * 解析缓存媒体（media_cache / 运行期临时产物 / 素材目录直链文件）对应的本地物理路径、MIME 与字节大小，
+ * 供 HTTP Range 流式分片读取直接复用，避免将几十～几百 MB 的视频整块读入 Node Buffer。
+ */
+export function resolveCachedMediaStreamTarget(
+  db: Database,
+  id: string,
+): { filePath: string; mime: string; size: number } | null {
+  const record = db.getMedia(id)
+  if (record) {
+    const filePath = locateCachedFile(record.filename)
+    if (!filePath) {
+      try {
+        db.deleteMedia(id)
+      } catch {
+        /* ignore */
+      }
+      return null
+    }
+    try {
+      const st = statSync(filePath)
+      if (!st.isFile()) return null
+      return { filePath, mime: record.mime, size: st.size }
+    } catch {
+      return null
+    }
+  }
+
+  const tempHit = lookupTempArtifact(id)
+  if (tempHit && existsSync(tempHit.fullPath)) {
+    try {
+      const st = statSync(tempHit.fullPath)
+      if (st.isFile()) {
+        return { filePath: tempHit.fullPath, mime: tempHit.entry.mime, size: st.size }
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+
+  const directPath = locateDirectResourceFile(id)
+  if (!directPath) return null
+  try {
+    const st = statSync(directPath)
+    if (!st.isFile()) return null
+    const { mime } = guessMimeByFilename(directPath)
+    return { filePath: directPath, mime, size: st.size }
+  } catch {
+    return null
+  }
+}
+
 export async function readCachedMedia(
   db: Database,
   id: string,

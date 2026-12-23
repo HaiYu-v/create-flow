@@ -887,6 +887,137 @@ print(json.dumps({"results": results}, ensure_ascii=False))
 
 export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
   {
+    id: 'tpl-doc-material',
+    name: '纪录片素材质检',
+    tag: 'Jev · 4维度',
+    description: '检查无水印、画质构图、主题贴合与纪实质感，适用于纪录片/科普视频素材筛选',
+    passThreshold: 70,
+    criteria: [
+      {
+        id: 'g-doc-material',
+        label: '纪录片素材质检',
+        evaluator: 'jev',
+        judgeType: 'score',
+        instructions: '使用 Jev 一次批量评判素材的无水印、画质构图、主题贴合与纪实质感',
+        maxScore: 5,
+        minScore: 3.5,
+        levels: [],
+        options: [],
+        passOptions: [],
+        weight: 1,
+        required: true,
+        children: [
+          {
+            id: 'no_watermark',
+            label: '无水印',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'choice',
+            instructions:
+              '仔细检查画面四角、边缘与中央：画面是否完全干净，没有任何平台水印/角标LOGO、图库半透明水印（如 Getty/Shutterstock/视觉中国/摄图网）、网站域名、作者署名、大面积字幕遮挡、拼图边框或二维码？只要出现任何水印、角标或文字水印都判定为不通过。',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [],
+            options: [
+              { key: '通过', description: '画面干净无任何水印、角标或二维码' },
+              { key: '不通过', description: '存在水印、角标 LOGO、域名或文字遮挡' },
+            ],
+            passOptions: ['通过'],
+            weight: 2,
+            required: true,
+          },
+          {
+            id: 'clarity',
+            label: '画质构图',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'score',
+            instructions: '按 1~5 分评估画面的清晰度、对焦和构图质量。',
+            maxScore: 5,
+            minScore: 3.2,
+            levels: [
+              '1分：严重模糊、马赛克或主体被裁断',
+              '2分：偏糊或构图杂乱',
+              '3分：清晰可用、构图正常',
+              '4分：高清锐利、光影构图良好',
+              '5分：电影/纪录片大片质感',
+            ],
+            options: [],
+            passOptions: [],
+            weight: 3,
+            required: true,
+          },
+          {
+            id: 'relevance',
+            label: '主题贴合',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'choice',
+            instructions: '画面主体是否与描述/标题中的主题高度贴合？',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [],
+            options: [
+              { key: '通过', description: '画面主体与标题/描述高度贴合' },
+              { key: '不通过', description: '画面与主题无关或偏离明显' },
+            ],
+            passOptions: ['通过'],
+            weight: 2,
+            required: true,
+          },
+          {
+            id: 'style',
+            label: '纪实质感',
+            evaluator: 'jev',
+            inheritEvaluator: true,
+            judgeType: 'choice',
+            instructions: '判断该素材的视觉风格类型。',
+            maxScore: 5,
+            minScore: 3.5,
+            levels: [],
+            options: [
+              { key: 'documentary', description: '真实摄影或自然纪实画面，适合纪录片' },
+              { key: 'commercial', description: '电商白底图、宣传海报或商业广告图' },
+              { key: 'low_quality', description: '表情包、截图拼贴或廉价 AI 塑料感画面' },
+            ],
+            passOptions: ['documentary'],
+            weight: 2,
+            required: true,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'tpl-photo-score',
+    name: '画面综合打分（5分制）',
+    tag: 'Jev · 5分制',
+    description: '综合画质清晰度、光影构图、无水印程度与专业摄影感，为素材打分',
+    passThreshold: 70,
+    criteria: [
+      {
+        id: 'c-photo-score',
+        label: '画面综合打分',
+        evaluator: 'jev',
+        judgeType: 'score',
+        instructions: '综合画质清晰度、光影构图、无水印程度与专业摄影感，为该素材打分。',
+        maxScore: 5,
+        minScore: 3.5,
+        levels: [
+          '1分：模糊、带水印或明显残缺',
+          '2分：清晰度一般或构图杂乱',
+          '3分：清晰干净、基本可用',
+          '4分：高清锐利、光影构图优秀',
+          '5分：电影级纪录片质感，强烈推荐',
+        ],
+        options: [],
+        passOptions: [],
+        weight: 1,
+        required: true,
+      },
+    ],
+  },
+  {
     id: 'tpl-card-data-driven-quality',
     name: '网页/3D 卡片数据驱动质检',
     tag: '数据驱动 · 脚本 + Jev',
@@ -1316,3 +1447,276 @@ export const QUALITY_JUDGE_PRESET_TEMPLATES: QualityJudgePresetTemplate[] = [
     ],
   },
 ]
+
+export function createDefaultQualityTemplates(): QualityJudgePresetTemplate[] {
+  return JSON.parse(JSON.stringify(QUALITY_JUDGE_PRESET_TEMPLATES)) as QualityJudgePresetTemplate[]
+}
+
+/** 扁平收集模板内所有叶子评分项（优先返回 Jev 叶子项，若无则回退全部叶子项） */
+function pickTemplateLeavesForJev(criteria: QualityCriterionItem[]): QualityCriterionItem[] {
+  const jevLeaves: QualityCriterionItem[] = []
+  const allLeaves: QualityCriterionItem[] = []
+  for (const top of criteria) {
+    if (Array.isArray(top.children) && top.children.length > 0) {
+      for (const child of top.children) {
+        allLeaves.push(child)
+        if (top.evaluator === 'jev') jevLeaves.push(child)
+      }
+    } else {
+      allLeaves.push(top)
+      if (top.evaluator === 'jev') jevLeaves.push(top)
+    }
+  }
+  return jevLeaves.length > 0 ? jevLeaves : allLeaves
+}
+
+export interface JevCompatPayload {
+  mode: 'score' | 'choice' | 'multi'
+  instructions: string
+  threshold: number
+  maxScore: number
+  minScore: number
+  levels: string[]
+  criteria: Array<{ key: string; description: string }>
+  questions: Array<{
+    key: string
+    label: string
+    type: 'noul' | 'choice' | 'score'
+    instructions: string
+    threshold?: number
+    minScore?: number
+    weight: number
+    required: boolean
+    criteria?: Array<{ key: string; description: string }>
+    levels?: string[]
+    passValues?: string[]
+  }>
+}
+
+/** 将统一判断模板转换为 Jev 判断节点可直接套用的规则结构 */
+export function qualityTemplateToJevPayload(tpl: QualityJudgePresetTemplate): JevCompatPayload {
+  const leaves = pickTemplateLeavesForJev(tpl.criteria)
+  const threshold = Math.max(0, Math.min(1, (tpl.passThreshold ?? 70) / 100))
+
+  if (leaves.length === 1) {
+    const leaf = leaves[0]
+    if (leaf.judgeType === 'choice') {
+      return {
+        mode: 'choice',
+        instructions: leaf.instructions || leaf.label,
+        threshold,
+        maxScore: 5,
+        minScore: 3.5,
+        levels: [],
+        criteria: leaf.options?.length
+          ? leaf.options.map((o) => ({ key: o.key, description: o.description ?? '' }))
+          : [
+              { key: '通过', description: '符合要求' },
+              { key: '不通过', description: '不符合要求' },
+            ],
+        questions: [],
+      }
+    }
+    const maxScore = Math.max(2, leaf.maxScore || leaf.levels?.length || 5)
+    return {
+      mode: 'score',
+      instructions: leaf.instructions || leaf.label,
+      threshold,
+      maxScore,
+      minScore: Math.max(0, Math.min(maxScore, Number.isFinite(leaf.minScore) ? leaf.minScore : Math.round(maxScore * 0.7 * 10) / 10)),
+      levels: leaf.levels?.length ? [...leaf.levels] : [],
+      criteria: [],
+      questions: [],
+    }
+  }
+
+  return {
+    mode: 'multi',
+    instructions: tpl.description || '',
+    threshold,
+    maxScore: 5,
+    minScore: 3.5,
+    levels: [],
+    criteria: [],
+    questions: leaves.map((leaf) => {
+      if (leaf.judgeType === 'choice') {
+        const opts = leaf.options?.length
+          ? leaf.options.map((o) => ({ key: o.key, description: o.description ?? '' }))
+          : [
+              { key: '通过', description: '符合要求' },
+              { key: '不通过', description: '不符合要求' },
+            ]
+        const passValues = leaf.passOptions?.length ? [...leaf.passOptions] : [opts[0].key]
+        return {
+          key: leaf.id,
+          label: leaf.label,
+          type: 'choice' as const,
+          instructions: leaf.instructions || leaf.label,
+          criteria: opts,
+          passValues,
+          weight: leaf.weight > 0 ? leaf.weight : 1,
+          required: leaf.required !== false,
+        }
+      }
+      return {
+        key: leaf.id,
+        label: leaf.label,
+        type: 'score' as const,
+        instructions: leaf.instructions || leaf.label,
+        levels: leaf.levels?.length ? [...leaf.levels] : undefined,
+        minScore: Number.isFinite(leaf.minScore) ? leaf.minScore : 3.5,
+        weight: leaf.weight > 0 ? leaf.weight : 1,
+        required: leaf.required !== false,
+      }
+    }),
+  }
+}
+
+/** 将旧版 Jev 模板 / Jev 规则配置转换为统一判断模板（QualityJudgePresetTemplate） */
+export function jevTemplateToQualityTemplate(input: {
+  id: string
+  name: string
+  mode: 'score' | 'choice' | 'multi' | 'noul'
+  instructions?: string
+  threshold?: number
+  maxScore?: number
+  minScore?: number
+  criteria?: Array<{ key: string; description: string }>
+  levels?: string[]
+  questions?: Array<{
+    key: string
+    label: string
+    type: 'noul' | 'choice' | 'score'
+    instructions: string
+    threshold?: number
+    minScore?: number
+    weight?: number
+    required?: boolean
+    criteria?: Array<{ key: string; description: string }>
+    levels?: string[]
+    passValues?: string[]
+  }>
+}): QualityJudgePresetTemplate {
+  const passThreshold =
+    typeof input.threshold === 'number' && Number.isFinite(input.threshold)
+      ? Math.max(0, Math.min(100, Math.round(input.threshold * 100)))
+      : 70
+
+  if (input.mode === 'multi' && Array.isArray(input.questions) && input.questions.length > 0) {
+    const children: QualityCriterionItem[] = input.questions.map((q, idx) => {
+      const isScore = q.type === 'score'
+      const opts =
+        q.type === 'choice' && Array.isArray(q.criteria) && q.criteria.length > 0
+          ? q.criteria.map((c) => ({ key: c.key, description: c.description ?? '' }))
+          : [
+              { key: '通过', description: '符合要求' },
+              { key: '不通过', description: '不符合要求' },
+            ]
+      const passOpts =
+        q.type === 'choice' && Array.isArray(q.passValues) && q.passValues.length > 0
+          ? [...q.passValues]
+          : [opts[0].key]
+      const maxScore = Math.max(2, q.levels?.length || 5)
+      return {
+        id: q.key || `dim-${idx + 1}`,
+        label: q.label || q.key || `维度 ${idx + 1}`,
+        evaluator: 'jev',
+        inheritEvaluator: true,
+        judgeType: isScore ? 'score' : 'choice',
+        instructions: q.instructions || '',
+        maxScore,
+        minScore: typeof q.minScore === 'number' ? q.minScore : Math.round(maxScore * 0.7 * 10) / 10,
+        levels: Array.isArray(q.levels) ? [...q.levels] : [],
+        options: isScore ? [] : opts,
+        passOptions: isScore ? [] : passOpts,
+        weight: typeof q.weight === 'number' && q.weight > 0 ? q.weight : 1,
+        required: q.required !== false,
+      }
+    })
+    return {
+      id: input.id,
+      name: input.name,
+      tag: `Jev · ${children.length}维度`,
+      description: children.map((c) => c.label).join(' / '),
+      passThreshold,
+      custom: true,
+      criteria: [
+        {
+          id: `g-${input.id}`,
+          label: input.name,
+          evaluator: 'jev',
+          judgeType: 'score',
+          instructions: input.instructions || `使用 Jev 一次批量评判 ${children.length} 个维度`,
+          maxScore: 5,
+          minScore: 3.5,
+          levels: [],
+          options: [],
+          passOptions: [],
+          weight: 1,
+          required: true,
+          children,
+        },
+      ],
+    }
+  }
+
+  if (input.mode === 'choice' || input.mode === 'noul') {
+    const opts =
+      input.mode === 'choice' && Array.isArray(input.criteria) && input.criteria.length >= 2
+        ? input.criteria.map((c) => ({ key: c.key, description: c.description ?? '' }))
+        : [
+            { key: '通过', description: '符合要求' },
+            { key: '不通过', description: '不符合要求' },
+          ]
+    return {
+      id: input.id,
+      name: input.name,
+      tag: `Jev · ${opts.length}选项`,
+      description: input.instructions || opts.map((o) => o.key).join(' / '),
+      passThreshold,
+      custom: true,
+      criteria: [
+        {
+          id: `c-${input.id}`,
+          label: input.name,
+          evaluator: 'jev',
+          judgeType: 'choice',
+          instructions: input.instructions || '',
+          maxScore: 5,
+          minScore: 3.5,
+          levels: [],
+          options: opts,
+          passOptions: [opts[0].key],
+          weight: 1,
+          required: true,
+        },
+      ],
+    }
+  }
+
+  const maxScore = Math.max(2, input.maxScore || input.levels?.length || 5)
+  return {
+    id: input.id,
+    name: input.name,
+    tag: `Jev · ${maxScore}分制`,
+    description: input.instructions || `${maxScore}分制打分`,
+    passThreshold,
+    custom: true,
+    criteria: [
+      {
+        id: `c-${input.id}`,
+        label: input.name,
+        evaluator: 'jev',
+        judgeType: 'score',
+        instructions: input.instructions || '',
+        maxScore,
+        minScore: typeof input.minScore === 'number' ? input.minScore : Math.round(maxScore * 0.7 * 10) / 10,
+        levels: Array.isArray(input.levels) ? [...input.levels] : [],
+        options: [],
+        passOptions: [],
+        weight: 1,
+        required: true,
+      },
+    ],
+  }
+}

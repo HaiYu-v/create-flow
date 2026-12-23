@@ -111,6 +111,35 @@ export function subscribeWorkspaceEvents(
   }
 }
 
+export interface StoredProjectSummary {
+  id: string
+  name: string
+  nodeCount: number
+  locked?: boolean
+  parentId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export async function fetchStoredProjectsSummary<T>(
+  baseUrl: string,
+): Promise<{ activeId: string; projects: StoredProjectSummary[]; activeProject: T | null } | null> {
+  const root = cleanBaseUrl(baseUrl)
+  try {
+    const response = await fetch(`${root}/api/storage/projects?summary=1`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) return null
+    return (await response.json()) as {
+      activeId: string
+      projects: StoredProjectSummary[]
+      activeProject: T | null
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function fetchStoredProjects<T>(
   baseUrl: string,
 ): Promise<{ activeId: string; projects: T[] } | null> {

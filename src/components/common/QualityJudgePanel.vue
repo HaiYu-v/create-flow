@@ -37,12 +37,7 @@ import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
-import {
-  loadCustomQualityTemplates,
-  QUALITY_JUDGE_PRESET_TEMPLATES,
-  saveCustomQualityTemplates,
-  type QualityJudgePresetTemplate,
-} from '@/data/qualityJudgeTemplates'
+import { type QualityJudgePresetTemplate } from '@/data/qualityJudgeTemplates'
 import type { GraphNodeData } from '@/types/graph'
 import {
   appendChildInTree,
@@ -549,14 +544,10 @@ function ruleShortTag(row: FlatCriterionRow): string {
   return `${row.item.maxScore}分 ≥${row.item.minScore}`
 }
 
-const customTemplates = ref<QualityJudgePresetTemplate[]>(loadCustomQualityTemplates())
 const saveTplOpen = ref(false)
 const newTplName = ref('')
 
-const allTemplates = computed<QualityJudgePresetTemplate[]>(() => [
-  ...customTemplates.value,
-  ...QUALITY_JUDGE_PRESET_TEMPLATES,
-])
+const allTemplates = computed<QualityJudgePresetTemplate[]>(() => settings.judgeTemplates ?? [])
 
 function applyPresetTemplate(tpl: QualityJudgePresetTemplate) {
   const prev = localCriteria.value
@@ -610,18 +601,14 @@ function handleSaveAsTemplate() {
     criteria: JSON.parse(JSON.stringify(localCriteria.value)) as QualityCriterionItem[],
     custom: true,
   }
-  const next = [tpl, ...customTemplates.value.filter((t) => t.name !== name)]
-  customTemplates.value = next
-  saveCustomQualityTemplates(next)
+  settings.saveJudgeTemplate(tpl)
   newTplName.value = ''
   saveTplOpen.value = false
   toast.push('success', `已保存模板「${name}」`)
 }
 
 function removeCustomTemplate(id: string) {
-  const next = customTemplates.value.filter((t) => t.id !== id)
-  customTemplates.value = next
-  saveCustomQualityTemplates(next)
+  settings.removeJudgeTemplate(id)
   toast.push('info', '已删除自定义模板')
 }
 

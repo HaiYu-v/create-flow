@@ -21,7 +21,19 @@ export interface PiSessionRecord {
 }
 
 let dbInstance: DatabaseSync | null = null
+const MAX_LIVE_AGENTS = 6
 const liveAgents = new Map<string, Agent>()
+
+/** 按 LRU 淘汰空闲的智能体内存实例（正在流式执行中的会话绝不淘汰；再次访问时从 SQLite 自动懒加载） */
+function evictIdleLiveAgents(keepId?: string): void {
+  if (liveAgents.size <= MAX_LIVE_AGENTS) return
+  for (const [sid, agent] of liveAgents.entries()) {
+    if (liveAgents.size <= MAX_LIVE_AGENTS) break
+    if (sid === keepId) continue
+    if (agent.state?.isStreaming) continue
+    liveAgents.delete(sid)
+  }
+}
 
 function resolveSessionDbPath(): string {
   const custom = process.env.CREATEFLOW_PI_SESSION_DB_PATH?.trim()
@@ -103,7 +115,12 @@ export function getPiSessionRecord(sessionId: string): PiSessionRecord | null {
 export function getOrCreatePiAgent(sessionId: string): Agent {
   const id = sessionId.trim()
   const existing = liveAgents.get(id)
-  if (existing) return existing
+  if (existing) {
+    // 刷新 LRU 访问顺序
+    liveAgents.delete(id)
+    liveAgents.set(id, existing)
+    return existing
+  }
 
   const persisted = getPiSessionRecord(id)
   const agent = new Agent({
@@ -113,6 +130,7 @@ export function getOrCreatePiAgent(sessionId: string): Agent {
     },
   })
   liveAgents.set(id, agent)
+  evictIdleLiveAgents(id)
   return agent
 }
 
@@ -146,6 +164,7 @@ export function savePiSession(
        messages_json = excluded.messages_json,
        updated_at = excluded.updated_at`,
   ).run(id, nodeId, title, summary, messagesJson, createdAt, now)
+  evictIdleLiveAgents(id)
 }
 
 export function replacePiSessionMessages(

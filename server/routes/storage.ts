@@ -31,7 +31,11 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
   // --- SQLite Storage ---
   if (pathname === '/api/storage/projects') {
     if (req.method === 'GET') {
-      sendJson(res, 200, db.loadProjects())
+      if (url.searchParams.get('summary') === '1') {
+        sendJson(res, 200, db.loadProjectsSummary())
+      } else {
+        sendJson(res, 200, db.loadProjects())
+      }
       return true
     }
     if (req.method === 'PUT') {
