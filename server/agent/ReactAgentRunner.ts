@@ -1972,9 +1972,11 @@ export class ReactAgentRunner {
     const outFields = getValidFormFields(outForm.fields)
     const outFormBlock =
       outFields.length > 0
-        ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\` 提交以下表单字段到输出口：\n${outFields
+        ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\`，严格按照各字段描述规范填写内容（不限于文本，可按描述提供数字、布尔、数组/对象或图片/视频/音频链接、` +
+          '`artifact://` 句柄等）并提交到多媒体输出口：\n' +
+          outFields
             .map((f) => `- \`${f.key}\`（${f.required ? '必填' : '可选'}）：${f.description || '无描述'}`)
-            .join('\n')}`
+            .join('\n')
         : ''
     const parts = [
       agentName ? `# 智能体名称\n\n${agentName}` : '',

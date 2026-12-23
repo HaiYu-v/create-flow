@@ -168,7 +168,15 @@ export function validateRequiredFormFields(
   for (const f of getValidFormFields(fields)) {
     if (!f.required) continue
     const v = values[f.key]
-    if (v === undefined || v === null || String(v).trim() === '') {
+    if (v === undefined || v === null) {
+      missing.push(f.key)
+      continue
+    }
+    if (typeof v === 'string' && v.trim() === '') {
+      missing.push(f.key)
+      continue
+    }
+    if (Array.isArray(v) && v.length === 0) {
       missing.push(f.key)
     }
   }

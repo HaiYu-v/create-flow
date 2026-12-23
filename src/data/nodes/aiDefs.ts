@@ -181,7 +181,7 @@ export const AI_NODE_DEFS = {
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
-      { id: 'OUT', label: '输出', type: 'TEXT' },
+      { id: 'OUT', label: '输出', type: 'MEDIA' },
     ],
     widgets: [
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },

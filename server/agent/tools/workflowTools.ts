@@ -688,17 +688,21 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     return out
   }
 
-  // 4b. Output form tool (`submit_output_form`) — pushes structured JSON to the node's output port
+  // 4b. Output form tool (`submit_output_form`) — pushes structured result (text / media / JSON) to the multimedia output port
   const outputFormCfg = parseOutputFormConfig(host.ctx.step.params?.outputFormConfig)
   const validOutputFields = getValidFormFields(outputFormCfg.fields)
   if (validOutputFields.length > 0) {
+    const fieldValueSchema = z.unknown()
     const shape: Record<string, z.ZodTypeAny> = {}
     for (const f of validOutputFields) {
-      const desc = f.description || f.key
-      shape[f.key] = f.required ? z.string().describe(desc) : z.string().optional().describe(desc)
+      const desc = f.description
+        ? `${f.description}（按描述提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
+        : `${f.key}（按需要提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
+      shape[f.key] = f.required ? fieldValueSchema.describe(desc) : fieldValueSchema.optional().describe(desc)
     }
     tools.submit_output_form = tool({
-      description: '填写输出表单并提交为结构化 JSON，实时输出到本组件的输出口及下游节点。',
+      description:
+        '按配置的输出表单字段及说明规范输出内容（支持文本、数字、布尔、JSON 数组/对象以及图片/视频/音频链接或 artifact:// 文件句柄等任意类型），提交后实时推送到组件的多媒体输出口及下游节点。',
       inputSchema: z.object(shape),
       execute: async (rawValues) => {
         const values = (rawValues ?? {}) as Record<string, unknown>
@@ -709,10 +713,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             error: `输出表单缺少必填字段：${missing.join('、')}`,
           }
         }
-        const cleaned: Record<string, string> = {}
+        const cleaned: Record<string, unknown> = {}
         for (const f of validOutputFields) {
           const v = values[f.key]
-          if (v !== undefined && v !== null) cleaned[f.key] = String(v)
+          if (v !== undefined) cleaned[f.key] = v
         }
         const json = JSON.stringify(cleaned, null, 2)
         const selfNodeId = host.ctx.step.id || 'default'
@@ -726,11 +730,11 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             }),
           )
         }
-        host.pushLog(`[输出表单] 已提交 ${Object.keys(cleaned).length} 个字段到输出口`)
+        host.pushLog(`[输出表单] 已按表单规范提交 ${Object.keys(cleaned).length} 个字段到输出口`)
         return {
           ok: true,
           outputs: cleaned,
-          message: '已提交输出表单并输出到输出口',
+          message: '已提交输出表单并输出到多媒体输出口',
         }
       },
     })
