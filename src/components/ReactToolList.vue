@@ -443,7 +443,7 @@ function insertTemplateVar(
                   <template #content>
                     <div class="msg-template-body nodrag nopan flex w-[272px] flex-col gap-2" @mousedown.stop @wheel.stop>
                       <div class="flex flex-col gap-1">
-                        <!-- 表单字段快捷插入标签（对齐提示词模板交互；父节点回复表单默认提供 {{状态}}） -->
+                        <!-- 表单字段快捷插入标签（对齐提示词模板交互；父节点回复表单默认 {{状态}} 置于右侧） -->
                         <div
                           v-if="getTplFieldKeys(t.id, t.relation).length > 0"
                           class="flex flex-wrap items-center gap-1"
@@ -453,6 +453,7 @@ function insertTemplateVar(
                             :key="fieldKey"
                             type="button"
                             class="nodrag nopan mono rounded bg-accent/15 px-1.5 py-0.5 text-[9px] text-accent-hi transition hover:bg-accent/25"
+                            :class="t.relation === 'parent' && fieldKey === '状态' ? 'order-last ml-auto' : ''"
                             :title="`点击插入 {{${fieldKey}}}`"
                             @mousedown.stop
                             @click.stop="insertTemplateVar(t.id, fieldKey, $event, t.relation)"
