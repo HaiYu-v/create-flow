@@ -366,6 +366,24 @@ export function createTask(input: CreateTaskInput): TaskRecord {
   return { ...record, ready: computeTaskReady(db, record) }
 }
 
+export function getTaskById(id: string): TaskRecord | null {
+  const cleanId = String(id ?? '').trim()
+  if (!cleanId) return null
+  const db = getTaskDb()
+  const row = db
+    .prepare(`SELECT * FROM workflow_tasks WHERE id = ? LIMIT 1`)
+    .get(cleanId) as unknown as (TaskRecord & { write_back_output?: number | boolean }) | undefined
+  if (!row) return null
+  const record: TaskRecord = {
+    ...row,
+    id: String(row.id),
+    e_id: String(row.e_id ?? ''),
+    pre_id: String(row.pre_id ?? ''),
+    write_back_output: Boolean(row.write_back_output),
+  }
+  return { ...record, ready: computeTaskReady(db, record) }
+}
+
 export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | null {
   const db = getTaskDb()
   const existing = db
@@ -409,6 +427,67 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
         : existing.extra_dict,
     write_back_output: nextWriteBack,
     state: patch.state !== undefined ? normalizeState(patch.state, existing.state) : existing.state,
+    deadline: nextDeadline,
+    updated_at: now,
+  }
+
+  db.prepare(
+    `UPDATE workflow_tasks SET
+      e_id = ?, task_name = ?, date = ?, opening = ?,
+      pre_task_table = ?, pre_id = ?, pre_state = ?,
+      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?,
+      state = ?, deadline = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    next.e_id,
+    next.task_name,
+    next.date,
+    next.opening,
+    next.pre_task_table,
+    next.pre_id,
+    next.pre_state,
+    next.input_data,
+    next.output_data,
+    next.extra_dict,
+    next.write_back_output ? 1 : 0,
+    next.state,
+    next.deadline,
+    next.updated_at,
+    id,
+  )
+
+  return { ...next, ready: computeTaskReady(db, next) }
+}
+
+/** 整条覆盖任务（保留原 id / table_name / created_at，其余可编辑字段全部以新值替换，未传字段重置为默认值） */
+export function replaceTask(id: string, data: UpdateTaskPatch): TaskRecord | null {
+  const db = getTaskDb()
+  const existing = db
+    .prepare(`SELECT * FROM workflow_tasks WHERE id = ? LIMIT 1`)
+    .get(id) as unknown as (TaskRecord & { write_back_output?: number | boolean }) | undefined
+  if (!existing) return null
+
+  const now = Date.now()
+  const nextOpening = (data.opening ?? '').trim()
+  const nextDeadline =
+    (data.deadline ?? '').trim() || computeDefaultDeadline(nextOpening, now)
+  const nextWriteBack = data.write_back_output === true
+
+  const next: TaskRecord = {
+    ...existing,
+    id: String(existing.id),
+    e_id: String(data.e_id ?? '').trim(),
+    task_name: String(data.task_name ?? '').trim() || existing.task_name,
+    date: (data.date ?? '').trim() || formatDateYmd(now),
+    opening: nextOpening,
+    pre_task_table: (data.pre_task_table ?? '').trim(),
+    pre_id: String(data.pre_id ?? '').trim(),
+    pre_state: normalizePreState(data.pre_state),
+    input_data: normalizeJsonStr(data.input_data, '{}'),
+    output_data: normalizeJsonStr(data.output_data, '{}'),
+    extra_dict: normalizeJsonStr(data.extra_dict, '{}'),
+    write_back_output: nextWriteBack,
+    state: normalizeState(data.state, 'pending'),
     deadline: nextDeadline,
     updated_at: now,
   }

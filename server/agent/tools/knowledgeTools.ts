@@ -4,7 +4,16 @@ import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import { broadcastLivePatches } from '../livePatchBus'
 import { saveStructuredMaterial } from '../../storage/mediaCache'
-import { createTasksBatch, deleteTasksBatch, listTasks, updateTasksBatch } from '../../storage/taskStore'
+import {
+  createTasksBatch,
+  deleteTasksBatch,
+  getTaskById,
+  listTasks,
+  replaceTask,
+  updateTask,
+  updateTasksBatch,
+  type UpdateTaskPatch,
+} from '../../storage/taskStore'
 import { addKbDocument, deleteKbDocument, listKbDocuments, searchKb } from '../../storage/vectorStore'
 import type { AgentToolHost, MemoryItemRecord } from '../types'
 import { registerArgumentDagHostTools } from './argumentDagTools'
@@ -400,6 +409,232 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
     }
 
     if (host.taskListTools.some((t) => !t.locked)) {
+    const setByPath = (target: Record<string, unknown>, segments: string[], val: unknown): void => {
+      let cur: Record<string, unknown> = target
+      for (let i = 0; i < segments.length - 1; i++) {
+        const seg = segments[i]
+        const next = cur[seg]
+        if (next == null || typeof next !== 'object' || Array.isArray(next)) {
+          cur[seg] = {}
+        }
+        cur = cur[seg] as Record<string, unknown>
+      }
+      const last = segments[segments.length - 1]
+      if (last) cur[last] = val
+    }
+
+    const ALLOWED_TASK_FIELDS = new Set([
+      'e_id',
+      'task_name',
+      'date',
+      'opening',
+      'pre_task_table',
+      'pre_id',
+      'pre_state',
+      'input_data',
+      'output_data',
+      'extra_dict',
+      'write_back_output',
+      'state',
+      'deadline',
+    ])
+
+    const JSON_TASK_FIELDS = new Set(['input_data', 'output_data', 'extra_dict'])
+
+    tools.update_task = tool({
+      description:
+        '修改「任务列表」中的某一条任务：支持两种模式——mode="patch"（默认，仅修改指定字段，支持通过 field + value 精准修改单个顶层字段或 input_data.xxx / output_data.xxx / extra_dict.xxx 嵌套 JSON 字段，也支持直接传任意顶层字段局部更新）和 mode="replace"（覆盖整个任务，保留 id/table_name/created_at，其余未传字段重置为默认值）。',
+      inputSchema: z.object({
+        tableName: z.string().optional().describe('任务列表组件名；仅连接 1 个时可省略'),
+        id: z.string().describe('要修改的任务 id'),
+        mode: z
+          .enum(['patch', 'replace'])
+          .optional()
+          .default('patch')
+          .describe('修改模式：patch=局部修改某个或多个字段（默认）；replace=覆盖整个任务'),
+        field: z
+          .string()
+          .optional()
+          .describe(
+            'mode="patch" 时可选：要修改的单个字段名或嵌套路径（如 "state"、"task_name"、"deadline"、"input_data.aspectRatio"、"extra_dict.note"）',
+          ),
+        value: z
+          .unknown()
+          .optional()
+          .describe('与 field 配合使用的新字段值（字符串、数字、布尔值、对象或数组）'),
+        e_id: z.string().optional().describe('对应实体 id（字符串）'),
+        task_name: z.string().optional().describe('任务名'),
+        date: z.string().optional().describe('任务日期 YYYY-MM-dd'),
+        opening: z.string().optional().describe('开始时间 YYYY-MM-dd HH:mm:ss（空表示随时可执行）'),
+        pre_task_table: z.string().optional().describe('前置任务组件名（空表示无前置）'),
+        pre_id: z.string().optional().describe('前置任务 id'),
+        pre_state: z.union([taskStateEnum, z.literal('')]).optional().describe('前置任务需达到的状态（空字符串表示清空）'),
+        input_data: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('启动数据 JSON 字符串或对象'),
+        output_data: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('结束数据 JSON 字符串或对象'),
+        extra_dict: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('附加信息 JSON 字符串或对象'),
+        write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
+        state: taskStateEnum.optional().describe('任务状态'),
+        deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss'),
+      }),
+      execute: async ({
+        tableName,
+        id,
+        mode = 'patch',
+        field,
+        value,
+        e_id,
+        task_name,
+        date,
+        opening,
+        pre_task_table,
+        pre_id,
+        pre_state,
+        input_data,
+        output_data,
+        extra_dict,
+        write_back_output,
+        state,
+        deadline,
+      }) => {
+        const cleanId = String(id ?? '').trim()
+        if (!cleanId) {
+          return { ok: false, error: '请提供要修改的任务 id' }
+        }
+        const existing = getTaskById(cleanId)
+        if (!existing) {
+          return { ok: false, error: `未找到任务（id=${cleanId}）` }
+        }
+        const target =
+          (tableName ? resolveTaskList(tableName) : undefined) ??
+          host.taskListTools.find((t) => t.tableName === existing.table_name) ??
+          resolveTaskList()
+        if (target?.locked) {
+          return { ok: false, error: `任务列表「${target.name}」已锁定，不可修改任务` }
+        }
+
+        if (mode === 'replace') {
+          const allowWriteBack = write_back_output === true
+          const nextData: UpdateTaskPatch = {
+            e_id,
+            task_name,
+            date,
+            opening,
+            pre_task_table,
+            pre_id,
+            pre_state,
+            input_data,
+            output_data: allowWriteBack ? output_data : '{}',
+            extra_dict,
+            write_back_output: allowWriteBack,
+            state,
+            deadline,
+          }
+          const replaced = replaceTask(cleanId, nextData)
+          if (!replaced) {
+            return { ok: false, error: `覆盖任务失败（id=${cleanId}）` }
+          }
+          const tbl = target?.tableName ?? existing.table_name ?? tableName ?? ''
+          if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+          broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl || '*' }])
+          const sanitized = sanitizeTasks([replaced], target)[0]
+          host.pushLog(`[任务列表] 覆盖任务「${sanitized.task_name}」(${cleanId})`)
+          return { ok: true, mode: 'replace', task: sanitized }
+        }
+
+        // patch 模式：合并显式传入的字段和 field/value
+        const patch: UpdateTaskPatch = {}
+        if (e_id !== undefined) patch.e_id = e_id
+        if (task_name !== undefined) patch.task_name = task_name
+        if (date !== undefined) patch.date = date
+        if (opening !== undefined) patch.opening = opening
+        if (pre_task_table !== undefined) patch.pre_task_table = pre_task_table
+        if (pre_id !== undefined) patch.pre_id = pre_id
+        if (pre_state !== undefined) patch.pre_state = pre_state
+        if (input_data !== undefined) patch.input_data = input_data
+        if (output_data !== undefined) patch.output_data = output_data
+        if (extra_dict !== undefined) patch.extra_dict = extra_dict
+        if (write_back_output !== undefined) patch.write_back_output = write_back_output
+        if (state !== undefined) patch.state = state
+        if (deadline !== undefined) patch.deadline = deadline
+
+        const cleanField = (field ?? '').trim()
+        if (cleanField) {
+          const dotIdx = cleanField.indexOf('.')
+          if (dotIdx > 0) {
+            const rootField = cleanField.slice(0, dotIdx).trim()
+            const subPath = cleanField
+              .slice(dotIdx + 1)
+              .split('.')
+              .map((s) => s.trim())
+              .filter(Boolean)
+            if (!JSON_TASK_FIELDS.has(rootField) || subPath.length === 0) {
+              return {
+                ok: false,
+                error: `嵌套字段路径仅支持 input_data.* / output_data.* / extra_dict.*（当前：${cleanField}）`,
+              }
+            }
+            const baseRaw =
+              (patch[rootField as 'input_data' | 'output_data' | 'extra_dict'] ??
+                existing[rootField as 'input_data' | 'output_data' | 'extra_dict']) ||
+              '{}'
+            let parsedObj: Record<string, unknown> = {}
+            if (typeof baseRaw === 'string') {
+              try {
+                const parsed = JSON.parse(baseRaw)
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  parsedObj = parsed as Record<string, unknown>
+                }
+              } catch {
+                parsedObj = {}
+              }
+            } else if (baseRaw && typeof baseRaw === 'object' && !Array.isArray(baseRaw)) {
+              parsedObj = { ...(baseRaw as Record<string, unknown>) }
+            }
+            setByPath(parsedObj, subPath, value)
+            patch[rootField as 'input_data' | 'output_data' | 'extra_dict'] = JSON.stringify(parsedObj)
+          } else {
+            if (!ALLOWED_TASK_FIELDS.has(cleanField)) {
+              return {
+                ok: false,
+                error: `不支持修改字段「${cleanField}」，可选字段：${Array.from(ALLOWED_TASK_FIELDS).join(', ')}`,
+              }
+            }
+            ;(patch as Record<string, unknown>)[cleanField] = value
+          }
+        }
+
+        if (Object.keys(patch).length === 0) {
+          return { ok: false, error: '请提供要修改的字段（如 field + value，或直接传入具体字段）' }
+        }
+
+        const allowWriteBack =
+          typeof patch.write_back_output === 'boolean'
+            ? patch.write_back_output
+            : existing.write_back_output === true
+        if (!allowWriteBack && 'output_data' in patch) {
+          delete patch.output_data
+          if (Object.keys(patch).length === 0) {
+            return {
+              ok: false,
+              error: `该任务（id=${cleanId}）未开启 write_back_output，不允许回写 output_data`,
+            }
+          }
+        }
+
+        const updated = updateTask(cleanId, patch)
+        if (!updated) {
+          return { ok: false, error: `修改任务失败（id=${cleanId}）` }
+        }
+        const tbl = target?.tableName ?? existing.table_name ?? tableName ?? ''
+        if (target) host.emitWidgetSync(target.nodeId, 'taskRev', String(Date.now()))
+        broadcastLivePatches([{ nodeId: '__ALL__', key: '__TASKS_CHANGED__', value: tbl || '*' }])
+        const sanitized = sanitizeTasks([updated], target)[0]
+        const changedKeys = cleanField ? [cleanField] : Object.keys(patch)
+        host.pushLog(`[任务列表] 修改任务「${sanitized.task_name}」(${cleanId}) 字段：${changedKeys.join(', ')}`)
+        return { ok: true, mode: 'patch', changedFields: changedKeys, task: sanitized }
+      },
+    })
+
     tools.batch_update_tasks = tool({
       description:
         '批量修改任务（支持 items 逐条传不同字段修改，或传 ids + patch 统一批量改状态/数据，单事务原子写入）。',

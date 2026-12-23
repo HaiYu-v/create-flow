@@ -479,6 +479,12 @@ export const NODE_TOOL_SPECS: Partial<Record<NodeKind, ToolPromptSpec[]>> = {
       description: '向「任务列表」批量新建一条或多条任务记录。',
     },
     {
+      name: 'update_task',
+      label: '修改单个任务',
+      description:
+        '修改「任务列表」中的指定任务：支持局部修改某个字段（含 input_data/output_data/extra_dict 嵌套 JSON 路径）或整体覆盖整个任务。',
+    },
+    {
       name: 'batch_update_tasks',
       label: '批量更新任务',
       description: '批量更新「任务列表」中指定任务的状态、进度、结果或元数据。',

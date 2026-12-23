@@ -34,6 +34,7 @@ const TOOL_CATALOG_BY_KIND: Record<string, { label: string; tools: ManagedToolIt
     tools: [
       { name: 'batch_query_tasks', label: '批量查询任务' },
       { name: 'batch_create_tasks', label: '批量创建任务' },
+      { name: 'update_task', label: '修改单个任务' },
       { name: 'batch_update_tasks', label: '批量更新任务' },
       { name: 'batch_delete_tasks', label: '批量删除任务' },
     ],

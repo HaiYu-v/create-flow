@@ -1511,8 +1511,8 @@ export class ReactAgentRunner {
       const allowedCalls = tl.locked
         ? ''
         : tl.canCreateTask
-          ? ' / `batch_create_tasks` / `batch_update_tasks` / `batch_delete_tasks`'
-          : ' / `batch_update_tasks`'
+          ? ' / `batch_create_tasks` / `update_task` / `batch_update_tasks` / `batch_delete_tasks`'
+          : ' / `update_task` / `batch_update_tasks`'
       const details = [
         `### 任务列表 · ${tl.tableName}`,
         `- 共 **${curItems.length}** 条任务（pending **${pendingCount}** 条，${permLabel}）。`,
@@ -2044,7 +2044,7 @@ export class ReactAgentRunner {
       { label: '向量知识库', tools: ['search_knowledge', 'add_knowledge', 'delete_knowledge'] },
       {
         label: '任务列表',
-        tools: ['batch_query_tasks', 'batch_create_tasks', 'batch_update_tasks', 'batch_delete_tasks'],
+        tools: ['batch_query_tasks', 'batch_create_tasks', 'update_task', 'batch_update_tasks', 'batch_delete_tasks'],
       },
       { label: '文本树', tools: ['get_text_tree', 'upsert_tree_node', 'set_text_tree', 'delete_tree_node'] },
       { label: '文本输入', tools: ['read_text_input', 'write_text_input'] },
