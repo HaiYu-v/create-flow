@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   BellRing,
+  ClipboardList,
   Clock,
   FilePlus2,
   FolderOpen,
@@ -37,6 +38,14 @@ export interface ToolPromptSpec {
  * 在节点库修改后会持久化到 node_builtin_prompts（键名 `tool:<name>`）并对所有工作流实时生效。
  */
 export const SYSTEM_TOOLS_CATALOG: ToolPromptSpec[] = [
+  {
+    name: 'submit_output_form',
+    label: '提交输出表单',
+    group: '交互协作',
+    icon: ClipboardList,
+    description:
+      '按组件配置的输出表单字段（字段名、描述、必填/可选）填写结构化数据，并实时推送到组件输出口及下游节点。',
+  },
   {
     name: 'ask_user_options',
     label: '询问用户选项',

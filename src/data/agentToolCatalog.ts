@@ -276,6 +276,9 @@ export function buildManagedToolTreeForAgent(
   ) {
     builtinTools.unshift({ name: 'ask_user_options', label: '向用户发选项卡片' })
   }
+  if ((NODE_DEFS[agent.data.kind]?.outputs ?? []).some((p) => p.placement !== 'top')) {
+    builtinTools.push({ name: 'submit_output_form', label: '提交输出表单' })
+  }
   pushCat('builtin', '内置协作', builtinTools)
 
   // 1c. 提示词调优专属工具

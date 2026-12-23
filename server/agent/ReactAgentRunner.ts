@@ -1959,7 +1959,7 @@ export class ReactAgentRunner {
     const agentDesc = String(this.ctx.step.params?.agentDescription ?? '').trim()
     const builtinMem = String(this.ctx.step.params?.builtinMemory ?? '').trim()
     const outForm = parseOutputFormConfig(this.ctx.step.params?.outputFormConfig)
-    const outFields = outForm.enabled ? getValidFormFields(outForm.fields) : []
+    const outFields = getValidFormFields(outForm.fields)
     const outFormBlock =
       outFields.length > 0
         ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\` 提交以下表单字段到输出口：\n${outFields

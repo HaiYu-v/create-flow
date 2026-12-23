@@ -690,7 +690,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
 
   // 4b. Output form tool (`submit_output_form`) — pushes structured JSON to the node's output port
   const outputFormCfg = parseOutputFormConfig(host.ctx.step.params?.outputFormConfig)
-  const validOutputFields = outputFormCfg.enabled ? getValidFormFields(outputFormCfg.fields) : []
+  const validOutputFields = getValidFormFields(outputFormCfg.fields)
   if (validOutputFields.length > 0) {
     const shape: Record<string, z.ZodTypeAny> = {}
     for (const f of validOutputFields) {

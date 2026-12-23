@@ -89,17 +89,11 @@ const hasSideOutputs = computed(() =>
   (NODE_DEFS[props.data.kind]?.outputs ?? []).some((p) => p.placement !== 'top'),
 )
 const activeOutputFieldCount = computed(() =>
-  outputFormConfig.value.enabled
-    ? outputFormConfig.value.fields.filter((f) => f.key.trim()).length
-    : 0,
+  outputFormConfig.value.fields.filter((f) => f.key.trim()).length,
 )
 
-function updateOutputFormEnabled(enabled: boolean) {
-  setOutputFormConfig({ ...outputFormConfig.value, enabled })
-}
-
 function updateOutputFormFields(fields: FormFieldDef[]) {
-  setOutputFormConfig({ ...outputFormConfig.value, fields })
+  setOutputFormConfig({ fields })
 }
 
 const reactTrace = computed(() => nodeTraceStore[props.id])
@@ -196,14 +190,7 @@ async function copyExecutionLog() {
               <ClipboardList :size="12" class="text-sky-400" />
               <span>输出表单</span>
             </div>
-            <label class="flex cursor-pointer items-center gap-1 text-[10px] font-normal text-ui-300" @mousedown.stop>
-              <span>开启</span>
-              <a-switch
-                size="small"
-                :checked="outputFormConfig.enabled"
-                @update:checked="updateOutputFormEnabled"
-              />
-            </label>
+            <span class="mono text-[9.5px] text-ui-400">{{ activeOutputFieldCount }} 项</span>
           </div>
         </template>
         <template #content>
@@ -227,7 +214,7 @@ async function copyExecutionLog() {
           "
           :title="
             activeOutputFieldCount > 0
-              ? `输出表单（已开启，${activeOutputFieldCount} 个字段）`
+              ? `输出表单（${activeOutputFieldCount} 个字段）`
               : '配置输出表单'
           "
           aria-label="配置输出表单"

@@ -13,8 +13,8 @@ export interface FormFieldDef {
 }
 
 export interface AgentOutputFormConfig {
-  /** 是否开启结构化表单输出 */
-  enabled: boolean
+  /** @deprecated 不再需要开关，只要存在有效字段即自动生效 */
+  enabled?: boolean
   /** 输出表单字段列表 */
   fields: FormFieldDef[]
 }
@@ -61,7 +61,7 @@ export function getValidFormFields(fields: FormFieldDef[]): FormFieldDef[] {
 }
 
 export function createEmptyOutputFormConfig(): AgentOutputFormConfig {
-  return { enabled: false, fields: [] }
+  return { fields: [] }
 }
 
 export function createEmptyMessageTemplateConfig(): AgentMessageTemplateConfig {
@@ -85,7 +85,6 @@ export function parseOutputFormConfig(raw: unknown): AgentOutputFormConfig {
   }
   const rec = parsed as Record<string, unknown>
   return {
-    enabled: rec.enabled === true,
     fields: normalizeFields(rec.fields),
   }
 }
