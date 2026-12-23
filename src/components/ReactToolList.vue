@@ -80,23 +80,41 @@ function initToolSortable() {
   const el = toolListRef.value
   if (!el || !props.setToolOrder || props.tools.length <= 1) return
   toolSortable = Sortable.create(el, {
-    animation: 150,
+    animation: 180,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    direction: 'vertical',
+    swapThreshold: 0.65,
     handle: '.tool-drag-handle',
     draggable: '[data-tool-item]',
     forceFallback: true,
     fallbackOnBody: true,
+    fallbackTolerance: 2,
+    ghostClass: 'sortable-ghost',
+    fallbackClass: 'sortable-fallback',
     onStart: () => {
+      unlockAxis?.()
       unlockAxis = lockSortableFallbackAxis('y')
     },
     onEnd: (evt) => {
       unlockAxis?.()
       unlockAxis = null
-      const { oldIndex, newIndex } = evt
-      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
+      const from = evt.oldDraggableIndex ?? evt.oldIndex
+      const to = evt.newDraggableIndex ?? evt.newIndex
+      if (from === undefined || to === undefined || from === to) return
+      // 还原 Sortable 对 DOM 的改动，交由 Vue keyed v-for 统一重排
+      const parent = evt.from
+      const item = evt.item
+      item.remove()
+      const remaining = Array.from(parent.querySelectorAll('[data-tool-item]'))
+      const anchor =
+        remaining[from] ??
+        (remaining.length > 0 ? remaining[remaining.length - 1].nextSibling : null)
+      parent.insertBefore(item, anchor)
+
       const next = props.tools.map((t) => t.id)
-      if (oldIndex < 0 || oldIndex >= next.length || newIndex < 0 || newIndex >= next.length) return
-      const [moved] = next.splice(oldIndex, 1)
-      next.splice(newIndex, 0, moved)
+      if (from < 0 || from >= next.length || to < 0 || to >= next.length) return
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
       props.setToolOrder?.(next)
     },
   })
@@ -145,10 +163,15 @@ watch(open, (isOpen) => {
 })
 
 watch(
-  () => props.tools.map((t) => t.id).join(','),
-  () => {
-    if (open.value) nextTick(() => initToolSortable())
+  [toolListRef, open, () => props.tools.map((t) => t.id).join(',')],
+  ([el, isOpen]) => {
+    if (isOpen && el) {
+      nextTick(() => initToolSortable())
+    } else if (!isOpen) {
+      destroyToolSortable()
+    }
   },
+  { flush: 'post' },
 )
 
 onBeforeUnmount(() => {
@@ -271,12 +294,11 @@ function syncTemplateVars(toolId: string) {
           >
             <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
               <div class="flex min-w-0 items-center gap-1">
-                <!-- 左侧拖拽排序手柄 -->
+                <!-- 左侧拖拽排序手柄（不要 stop mousedown，否则会阻止 SortableJS 监听） -->
                 <span
                   v-if="setToolOrder && tools.length > 1"
                   class="tool-drag-handle flex size-4 shrink-0 cursor-grab items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200 active:cursor-grabbing"
                   title="上下拖拽调整工具顺序"
-                  @mousedown.stop
                 >
                   <GripVertical :size="11" />
                 </span>
