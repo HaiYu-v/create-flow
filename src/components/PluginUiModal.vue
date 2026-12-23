@@ -216,11 +216,17 @@ onBeforeUnmount(() => {
   </a-modal>
 
   <!-- 全屏预览层 -->
-  <Teleport v-else to="body">
-    <div
-      v-if="open"
-      class="fixed inset-0 z-[1000] flex flex-col bg-ui-950"
-    >
+  <a-modal
+    v-else
+    :open="open"
+    :footer="null"
+    :closable="false"
+    width="100vw"
+    :style="{ top: '0px', paddingBottom: '0px', maxWidth: '100vw' }"
+    :body-style="{ padding: '0px', height: '100vh' }"
+    @cancel="open = false"
+  >
+    <div class="flex h-full flex-col bg-ui-950">
       <!-- 顶部精简操作栏 -->
       <div class="flex h-10 shrink-0 items-center justify-between bg-ui-900/95 px-3">
         <span class="truncate text-[13px] font-medium text-ui-100">{{ title }}</span>
@@ -263,5 +269,5 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
-  </Teleport>
+  </a-modal>
 </template>

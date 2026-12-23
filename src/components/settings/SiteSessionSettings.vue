@@ -497,10 +497,10 @@ function formatTime(ts?: number): string {
       </div>
     </div>
 
-    <!-- New session form when adding a site that doesn't exist in addedSiteGroups yet -->
+    <!-- 添加新站点账号会话表单 -->
     <div
       v-if="draft && !addedSiteIds.has(draft.site)"
-      class="rounded-xl border border-accent/40 bg-ui-900/80 p-3 space-y-2.5"
+      class="space-y-2.5 rounded-xl border border-accent/40 bg-ui-900/80 p-3"
     >
       <div class="flex items-center gap-2 text-[11.5px] font-medium text-ui-100">
         <span
@@ -509,60 +509,58 @@ function formatTime(ts?: number): string {
         />
         <span>添加「{{ CREATOR_SITE_MAP[draft.site].name }}」账号会话</span>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <div>
-          <label class="mb-1 block text-[10px] text-ui-400">账号 / 会话名称</label>
-          <input
-            v-model="draft.name"
-            class="field h-8 w-full px-2.5 text-[11px]"
-            placeholder="例如：主号 / 历史号"
-            @keydown.enter.prevent="saveDraft(true)"
-          />
+      <a-form layout="vertical">
+        <div class="grid grid-cols-2 gap-2">
+          <a-form-item label="账号 / 会话名称" class="mb-2">
+            <a-input
+              v-model:value="draft.name"
+              size="small"
+              placeholder="例如：主号 / 历史号"
+              @press-enter="saveDraft(true)"
+            />
+          </a-form-item>
+          <a-form-item label="备注（可选）" class="mb-2">
+            <a-input
+              v-model:value="draft.note"
+              size="small"
+              placeholder="例如：绑定尾号 8888"
+              @press-enter="saveDraft(true)"
+            />
+          </a-form-item>
         </div>
-        <div>
-          <label class="mb-1 block text-[10px] text-ui-400">备注（可选）</label>
-          <input
-            v-model="draft.note"
-            class="field h-8 w-full px-2.5 text-[11px]"
-            placeholder="例如：绑定尾号 8888"
-            @keydown.enter.prevent="saveDraft(true)"
-          />
-        </div>
-      </div>
-      <div>
-        <label class="mb-1 block text-[10px] text-ui-400">浏览器配置（默认同步本机已有登录态）</label>
-        <select v-model="draft.profileChoice" class="field h-8 w-full px-2 text-[11px]">
-          <option
-            v-for="p in browserMap[draft.browser]?.profiles ?? []"
-            :key="p.directory"
-            :value="p.directory"
-          >
-            本机同步：{{ p.name }} ({{ p.directory }})
-          </option>
-          <option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
-            本机默认配置（自动同步已有登录）
-          </option>
-          <option value="__isolated__">
-            独立隔离配置（空白新环境，用于同浏览器多账号隔离）
-          </option>
-        </select>
-      </div>
+        <a-form-item label="浏览器配置（默认同步本机已有登录态）" class="mb-2">
+          <a-select v-model:value="draft.profileChoice" size="small" class="w-full">
+            <a-select-option
+              v-for="p in browserMap[draft.browser]?.profiles ?? []"
+              :key="p.directory"
+              :value="p.directory"
+            >
+              本机同步：{{ p.name }} ({{ p.directory }})
+            </a-select-option>
+            <a-select-option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
+              本机默认配置（自动同步已有登录）
+            </a-select-option>
+            <a-select-option value="__isolated__">
+              独立隔离配置（空白新环境，用于同浏览器多账号隔离）
+            </a-select-option>
+          </a-select>
+        </a-form-item>
+      </a-form>
       <div class="flex items-center justify-end gap-2">
-        <button type="button" class="btn h-7 px-2.5 text-[10.5px]" @click="cancelDraft">
-          取消
-        </button>
-        <button type="button" class="btn h-7 px-2.5 text-[10.5px]" @click="saveDraft(false)">
-          <Check :size="11" />
+        <a-button size="small" @click="cancelDraft">取消</a-button>
+        <a-button size="small" class="inline-flex items-center gap-1" @click="saveDraft(false)">
+          <template #icon><Check :size="11" /></template>
           仅保存
-        </button>
-        <button
-          type="button"
-          class="btn h-7 border-accent/50 bg-accent/20 px-2.5 text-[10.5px] text-accent-hi hover:bg-accent/30"
+        </a-button>
+        <a-button
+          type="primary"
+          size="small"
+          class="inline-flex items-center gap-1"
           @click="saveDraft(true)"
         >
-          <QrCode :size="11" />
+          <template #icon><QrCode :size="11" /></template>
           保存并扫码登录
-        </button>
+        </a-button>
       </div>
     </div>
 
@@ -609,50 +607,49 @@ function formatTime(ts?: number): string {
             :key="session.id"
             class="rounded-lg border border-line bg-ui-950/60 px-2.5 py-2"
           >
-            <!-- Edit mode for this session -->
+            <!-- 编辑该会话 -->
             <template v-if="draft && draft.id === session.id">
               <div class="space-y-2">
                 <div class="grid grid-cols-2 gap-2">
-                  <input
-                    v-model="draft.name"
-                    class="field h-7 w-full px-2 text-[11px]"
+                  <a-input
+                    v-model:value="draft.name"
+                    size="small"
                     placeholder="账号名称"
-                    @keydown.enter.prevent="saveDraft(false)"
+                    @press-enter="saveDraft(false)"
                   />
-                  <input
-                    v-model="draft.note"
-                    class="field h-7 w-full px-2 text-[11px]"
+                  <a-input
+                    v-model:value="draft.note"
+                    size="small"
                     placeholder="备注（可选）"
-                    @keydown.enter.prevent="saveDraft(false)"
+                    @press-enter="saveDraft(false)"
                   />
                 </div>
-                <select v-model="draft.profileChoice" class="field h-7 w-full px-2 text-[10.5px]">
-                  <option
+                <a-select v-model:value="draft.profileChoice" size="small" class="w-full">
+                  <a-select-option
                     v-for="p in browserMap[draft.browser]?.profiles ?? []"
                     :key="p.directory"
                     :value="p.directory"
                   >
                     本机同步：{{ p.name }} ({{ p.directory }})
-                  </option>
-                  <option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
+                  </a-select-option>
+                  <a-select-option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
                     本机默认配置（自动同步已有登录）
-                  </option>
-                  <option value="__isolated__">
+                  </a-select-option>
+                  <a-select-option value="__isolated__">
                     独立隔离配置（空白新环境，用于同浏览器多账号隔离）
-                  </option>
-                </select>
+                  </a-select-option>
+                </a-select>
                 <div class="flex justify-end gap-1.5">
-                  <button type="button" class="btn h-6 px-2 text-[10px]" @click="cancelDraft">
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    class="btn h-6 border-accent/50 bg-accent/20 px-2 text-[10px] text-accent-hi"
+                  <a-button size="small" @click="cancelDraft">取消</a-button>
+                  <a-button
+                    type="primary"
+                    size="small"
+                    class="inline-flex items-center gap-1"
                     @click="saveDraft(false)"
                   >
-                    <Check :size="10" />
+                    <template #icon><Check :size="10" /></template>
                     保存
-                  </button>
+                  </a-button>
                 </div>
               </div>
             </template>
@@ -756,55 +753,52 @@ function formatTime(ts?: number): string {
             </template>
           </div>
 
-          <!-- Inline form when adding another account to this existing site -->
+          <!-- 在已有站点下新增账号 -->
           <div
             v-if="draft && !draft.id && draft.site === group.spec.id"
-            class="rounded-lg border border-accent/40 bg-ui-950/80 p-2.5 space-y-2"
+            class="space-y-2 rounded-lg border border-accent/40 bg-ui-950/80 p-2.5"
           >
             <div class="grid grid-cols-2 gap-2">
-              <input
-                v-model="draft.name"
-                class="field h-7 w-full px-2 text-[11px]"
+              <a-input
+                v-model:value="draft.name"
+                size="small"
                 placeholder="新账号名称（如：小号）"
-                @keydown.enter.prevent="saveDraft(true)"
+                @press-enter="saveDraft(true)"
               />
-              <input
-                v-model="draft.note"
-                class="field h-7 w-full px-2 text-[11px]"
+              <a-input
+                v-model:value="draft.note"
+                size="small"
                 placeholder="备注（可选）"
-                @keydown.enter.prevent="saveDraft(true)"
+                @press-enter="saveDraft(true)"
               />
             </div>
-            <select v-model="draft.profileChoice" class="field h-7 w-full px-2 text-[10.5px]">
-              <option
+            <a-select v-model:value="draft.profileChoice" size="small" class="w-full">
+              <a-select-option
                 v-for="p in browserMap[draft.browser]?.profiles ?? []"
                 :key="p.directory"
                 :value="p.directory"
               >
                 本机同步：{{ p.name }} ({{ p.directory }})
-              </option>
-              <option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
+              </a-select-option>
+              <a-select-option v-if="!(browserMap[draft.browser]?.profiles?.length)" value="">
                 本机默认配置（自动同步已有登录）
-              </option>
-              <option value="__isolated__">
+              </a-select-option>
+              <a-select-option value="__isolated__">
                 独立隔离配置（空白新环境，用于同浏览器多账号隔离）
-              </option>
-            </select>
+              </a-select-option>
+            </a-select>
             <div class="flex justify-end gap-1.5">
-              <button type="button" class="btn h-6 px-2 text-[10px]" @click="cancelDraft">
-                取消
-              </button>
-              <button type="button" class="btn h-6 px-2 text-[10px]" @click="saveDraft(false)">
-                仅保存
-              </button>
-              <button
-                type="button"
-                class="btn h-6 border-accent/50 bg-accent/20 px-2 text-[10px] text-accent-hi"
+              <a-button size="small" @click="cancelDraft">取消</a-button>
+              <a-button size="small" @click="saveDraft(false)">仅保存</a-button>
+              <a-button
+                type="primary"
+                size="small"
+                class="inline-flex items-center gap-1"
                 @click="saveDraft(true)"
               >
-                <QrCode :size="10" />
+                <template #icon><QrCode :size="10" /></template>
                 保存并扫码登录
-              </button>
+              </a-button>
             </div>
           </div>
         </div>

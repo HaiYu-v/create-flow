@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Terminal,
   Trash2,
-  X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import DirectoryInput from '@/components/DirectoryInput.vue'
@@ -331,73 +330,49 @@ async function removeScript(item: PyScriptItem) {
       </div>
 
       <!-- Python 脚本 Markdown 预览弹窗 -->
-      <Teleport to="body">
-        <div
-          v-if="modalOpen"
-          class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          @mousedown.stop
-          @click.self="closeModal"
-        >
-          <div
-            class="flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl bg-ui-900 shadow-float"
-            @mousedown.stop
-          >
-            <!-- 弹窗头部 -->
-            <div class="flex shrink-0 items-center justify-between px-4 py-3">
-              <div class="flex min-w-0 items-center gap-2">
-                <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300">
-                  <Terminal :size="13" />
-                </span>
-                <div class="min-w-0">
-                  <div class="truncate text-[13px] font-medium text-ui-100">
-                    {{ previewName || 'Python 脚本' }}
-                  </div>
-                  <div class="mono max-w-[400px] truncate text-[10px] text-ui-500" :title="resolvedDir">
-                    {{ resolvedDir || '全局默认目录' }}
-                  </div>
+      <a-modal
+        :open="modalOpen"
+        :width="680"
+        centered
+        :footer="null"
+        @cancel="closeModal"
+      >
+        <template #title>
+          <div class="flex items-center justify-between gap-2 pr-6">
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300">
+                <Terminal :size="13" />
+              </span>
+              <div class="min-w-0">
+                <div class="truncate text-[13px] font-medium text-ui-100">
+                  {{ previewName || 'Python 脚本' }}
+                </div>
+                <div class="mono max-w-[380px] truncate text-[10px] font-normal text-ui-500" :title="resolvedDir">
+                  {{ resolvedDir || '全局默认目录' }}
                 </div>
               </div>
-
-              <div class="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  class="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--overlay-soft)] px-2.5 text-[11px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-amber-300"
-                  title="在文件资源管理器中定位该文件"
-                  @click="revealInExplorer(previewName)"
-                >
-                  <FileCode2 :size="12" />
-                  <span>打开所在位置</span>
-                </button>
-                <button
-                  type="button"
-                  class="flex size-6 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  @click="closeModal"
-                >
-                  <X :size="14" />
-                </button>
-              </div>
             </div>
+            <a-button
+              size="small"
+              class="inline-flex shrink-0 items-center gap-1"
+              title="在文件资源管理器中定位该文件"
+              @click="revealInExplorer(previewName)"
+            >
+              <template #icon><FileCode2 :size="12" /></template>
+              打开所在位置
+            </a-button>
+          </div>
+        </template>
 
-            <!-- 弹窗正文：Markdown ```python 代码预览 -->
-            <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 pb-4">
-              <div v-if="previewDesc" class="rounded-lg bg-ui-950/60 px-3 py-1.5 text-[11px] text-ui-300">
-                {{ previewDesc }}
-              </div>
-
-              <div class="py-md-preview select-text overflow-auto rounded-xl bg-ui-950 p-1">
-                <MarkdownRenderer :source="previewMarkdown" />
-              </div>
-            </div>
-
-            <!-- 弹窗底部 -->
-            <div class="flex shrink-0 items-center justify-end gap-2 bg-ui-950/60 px-4 py-2.5">
-              <button type="button" class="btn h-[28px] px-3 text-[11.5px]" @click="closeModal">
-                关闭
-              </button>
-            </div>
+        <div class="max-h-[70vh] space-y-2.5 overflow-y-auto pt-1">
+          <div v-if="previewDesc" class="rounded-lg bg-ui-950/60 px-3 py-1.5 text-[11px] text-ui-300">
+            {{ previewDesc }}
+          </div>
+          <div class="py-md-preview select-text overflow-auto rounded-xl bg-ui-950 p-1">
+            <MarkdownRenderer :source="previewMarkdown" />
           </div>
         </div>
-      </Teleport>
+      </a-modal>
     </template>
   </BaseNode>
 </template>

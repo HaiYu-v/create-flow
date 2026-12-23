@@ -2,10 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Check,
-  Eye,
-  EyeOff,
   KeyRound,
-  LoaderCircle,
   Plus,
   RefreshCw,
   Trash2,
@@ -172,7 +169,7 @@ async function removeKey(refKey: string) {
 
 <template>
   <div class="space-y-4">
-    <!-- Header -->
+    <!-- 顶部标题与操作栏 -->
     <div class="flex items-start justify-between gap-3">
       <div>
         <div class="flex items-center gap-1.5 text-[13px] font-medium text-ui-100">
@@ -184,175 +181,156 @@ async function removeKey(refKey: string) {
         </p>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          class="btn h-7 px-2.5 text-[10.5px]"
-          :disabled="refreshing"
+        <a-button
+          size="small"
+          :loading="refreshing"
+          class="inline-flex items-center gap-1"
           @click="refreshList"
         >
-          <RefreshCw :size="11" :class="refreshing && 'animate-spin-slow'" />
+          <template v-if="!refreshing" #icon><RefreshCw :size="11" /></template>
           刷新
-        </button>
-        <button
-          type="button"
-          class="btn h-7 border-accent/40 bg-accent/15 px-2.5 text-[10.5px] text-accent-hi hover:bg-accent/25"
+        </a-button>
+        <a-button
+          type="primary"
+          size="small"
+          class="inline-flex items-center gap-1"
           @click="startAddNew"
         >
-          <Plus :size="11" />
+          <template #icon><Plus :size="11" /></template>
           存入新密钥
-        </button>
+        </a-button>
       </div>
     </div>
 
-    <div
+    <a-alert
       v-if="credentials.error"
-      class="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-[11px] text-danger"
-    >
-      无法读取凭据列表（请确认后端服务已连接）：{{ credentials.error }}
-    </div>
+      type="error"
+      show-icon
+      :message="`无法读取凭据列表（请确认后端服务已连接）：${credentials.error}`"
+    />
 
-    <!-- Add new credential form -->
+    <!-- 新增密钥表单 -->
     <div
       v-if="addingNew"
-      class="rounded-xl border border-accent/40 bg-ui-900/80 p-3.5 space-y-2.5"
+      class="space-y-2.5 rounded-xl border border-accent/40 bg-ui-900/80 p-3.5"
     >
       <div class="text-[11.5px] font-medium text-ui-100">存入新密钥</div>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div>
-          <label class="mb-1 block text-[10px] text-ui-400">凭据名称</label>
-          <input
-            v-model="newRef"
-            class="field mono h-8 w-full px-2.5 text-[11px]"
-            placeholder="例如：DEEPSEEK_API_KEY"
-            spellcheck="false"
-            @keydown.enter.prevent="saveNew"
-          />
-        </div>
-        <div>
-          <label class="mb-1 block text-[10px] text-ui-400">密钥值</label>
-          <div class="relative">
-            <input
-              v-model="newValue"
-              :type="newReveal ? 'text' : 'password'"
-              class="field mono h-8 w-full pl-2.5 pr-8 text-[11px]"
-              placeholder="粘贴 sk-..."
-              spellcheck="false"
-              autocomplete="off"
-              @keydown.enter.prevent="saveNew"
+      <a-form layout="vertical" @finish="saveNew">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <a-form-item label="凭据名称" class="mb-2">
+            <a-input
+              v-model:value="newRef"
+              size="small"
+              class="mono"
+              placeholder="例如：DEEPSEEK_API_KEY"
+              :spellcheck="false"
+              @press-enter="saveNew"
             />
-            <button
-              type="button"
-              class="absolute right-2 top-1/2 -translate-y-1/2 text-ui-500 hover:text-ui-200"
-              :title="newReveal ? '隐藏' : '显示'"
-              @click="newReveal = !newReveal"
-            >
-              <EyeOff v-if="newReveal" :size="12" />
-              <Eye v-else :size="12" />
-            </button>
-          </div>
+          </a-form-item>
+          <a-form-item label="密钥值" class="mb-2">
+            <a-input-password
+              v-model:value="newValue"
+              size="small"
+              class="mono"
+              placeholder="粘贴 sk-..."
+              :spellcheck="false"
+              autocomplete="off"
+              @press-enter="saveNew"
+            />
+          </a-form-item>
         </div>
-      </div>
-      <div class="flex justify-end gap-2">
-        <button type="button" class="btn h-7 px-2.5 text-[10.5px]" @click="cancelAddNew">
-          取消
-        </button>
-        <button
-          type="button"
-          class="btn h-7 border-accent/50 bg-accent/20 px-3 text-[10.5px] text-accent-hi hover:bg-accent/30"
-          :disabled="savingRef !== null"
-          @click="saveNew"
-        >
-          <LoaderCircle v-if="savingRef === newRef.trim()" :size="11" class="animate-spin-slow" />
-          <Check v-else :size="11" />
-          存入密钥
-        </button>
-      </div>
+        <div class="flex justify-end gap-2">
+          <a-button size="small" @click="cancelAddNew">取消</a-button>
+          <a-button
+            type="primary"
+            size="small"
+            :loading="savingRef !== null && savingRef === newRef.trim()"
+            class="inline-flex items-center gap-1"
+            @click="saveNew"
+          >
+            <template v-if="!(savingRef !== null && savingRef === newRef.trim())" #icon>
+              <Check :size="11" />
+            </template>
+            存入密钥
+          </a-button>
+        </div>
+      </a-form>
     </div>
 
-    <!-- Saved credentials list -->
+    <!-- 已存密钥列表 -->
     <div v-if="savedRefs.length > 0" class="space-y-2">
       <div
         v-for="refKey in savedRefs"
         :key="refKey"
-        class="rounded-xl border border-line bg-ui-900/50 px-3.5 py-2.5 space-y-2"
+        class="space-y-2 rounded-xl border border-line bg-ui-900/50 px-3.5 py-2.5"
       >
         <div class="flex items-center justify-between gap-3">
           <div class="flex min-w-0 flex-1 items-center gap-2">
             <span class="mono truncate text-[11.5px] font-medium text-ui-100">{{ refKey }}</span>
-            <span
-              class="mono shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-[1px] text-[9.5px] text-emerald-400"
-            >
+            <a-tag color="success" class="mono m-0 shrink-0 text-[9.5px]">
               {{ credentials.previewOf(refKey) }}
-            </span>
+            </a-tag>
           </div>
           <div class="flex shrink-0 items-center gap-1">
-            <button type="button" class="btn h-7 px-2.5 text-[10.5px]" @click="startEdit(refKey)">
-              更新
-            </button>
-            <button
-              type="button"
-              class="grid size-7 place-items-center rounded-lg text-ui-400 transition hover:bg-danger/15 hover:text-danger"
+            <a-button size="small" @click="startEdit(refKey)">更新</a-button>
+            <a-button
+              type="text"
+              danger
+              size="small"
               title="删除密钥"
+              class="flex items-center justify-center"
               @click="removeKey(refKey)"
             >
-              <Trash2 :size="12" />
-            </button>
+              <template #icon><Trash2 :size="12" /></template>
+            </a-button>
           </div>
         </div>
 
-        <div v-if="editingRef === refKey" class="space-y-2 pt-1">
+        <a-form v-if="editingRef === refKey" layout="vertical" class="pt-1" @finish="saveEdit">
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              v-model="editingNewRef"
-              class="field mono h-8 w-full px-2.5 text-[11px]"
-              placeholder="凭据名称"
-              spellcheck="false"
-              @keydown.enter.prevent="saveEdit"
-            />
-            <div class="relative">
-              <input
-                v-model="editingValue"
-                :type="editingReveal ? 'text' : 'password'"
-                class="field mono h-8 w-full pl-2.5 pr-8 text-[11px]"
-                placeholder="新密钥（留空则仅改凭据名）"
-                spellcheck="false"
-                autocomplete="off"
-                @keydown.enter.prevent="saveEdit"
+            <a-form-item class="mb-2">
+              <a-input
+                v-model:value="editingNewRef"
+                size="small"
+                class="mono"
+                placeholder="凭据名称"
+                :spellcheck="false"
+                @press-enter="saveEdit"
               />
-              <button
-                type="button"
-                class="absolute right-2 top-1/2 -translate-y-1/2 text-ui-500 hover:text-ui-200"
-                @click="editingReveal = !editingReveal"
-              >
-                <EyeOff v-if="editingReveal" :size="12" />
-                <Eye v-else :size="12" />
-              </button>
-            </div>
+            </a-form-item>
+            <a-form-item class="mb-2">
+              <a-input-password
+                v-model:value="editingValue"
+                size="small"
+                class="mono"
+                placeholder="新密钥（留空则仅改凭据名）"
+                :spellcheck="false"
+                autocomplete="off"
+                @press-enter="saveEdit"
+              />
+            </a-form-item>
           </div>
           <div class="flex justify-end gap-1.5">
-            <button type="button" class="btn h-7 px-2.5 text-[10.5px]" @click="cancelEdit">
-              取消
-            </button>
-            <button
-              type="button"
-              class="btn h-7 border-accent/50 bg-accent/20 px-3 text-[10.5px] text-accent-hi"
-              :disabled="savingRef === refKey"
+            <a-button size="small" @click="cancelEdit">取消</a-button>
+            <a-button
+              type="primary"
+              size="small"
+              :loading="savingRef === refKey"
+              class="inline-flex items-center gap-1"
               @click="saveEdit"
             >
-              <LoaderCircle v-if="savingRef === refKey" :size="11" class="animate-spin-slow" />
-              <Check v-else :size="11" />
+              <template v-if="savingRef !== refKey" #icon><Check :size="11" /></template>
               保存
-            </button>
+            </a-button>
           </div>
-        </div>
+        </a-form>
       </div>
     </div>
 
-    <div
+    <a-empty
       v-else-if="!addingNew"
-      class="rounded-xl border border-dashed border-line px-4 py-8 text-center text-[11px] text-ui-500"
-    >
-      暂无已存密钥，点击右上角「存入新密钥」即可添加。
-    </div>
+      class="rounded-xl border border-dashed border-line py-8"
+      description="暂无已存密钥，点击右上角「存入新密钥」即可添加。"
+    />
   </div>
 </template>

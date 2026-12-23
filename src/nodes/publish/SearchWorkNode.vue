@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Globe, LoaderCircle, Monitor, Search, ShieldCheck } from '@lucide/vue'
+import { Globe, Monitor, Search, ShieldCheck } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import {
   SEARCH_PLATFORM_MAP,
@@ -179,106 +179,110 @@ const resultText = computed(() => props.data.outputs?.TEXT || props.data.preview
             </span>
           </div>
           <div class="flex items-center gap-1">
-            <select
-              v-model="siteSessionId"
-              class="nodrag nopan field h-[23px] min-w-0 flex-1 px-1.5 text-[10px] text-ui-200"
+            <a-select
+              v-model:value="siteSessionId"
+              size="small"
+              class="nodrag nopan min-w-0 flex-1 text-[10px]"
               title="选择在「设置 → 网站会话」中登录好的账号"
               @mousedown.stop
             >
-              <option value="">
+              <a-select-option value="">
                 不选账号（默认使用 Ego 浏览器）
-              </option>
-              <optgroup
+              </a-select-option>
+              <a-select-opt-group
                 v-for="g in sessionGroups"
                 :key="g.browser.id"
                 :label="g.browser.name"
               >
-                <option v-for="s in g.sessions" :key="s.id" :value="s.id">
+                <a-select-option v-for="s in g.sessions" :key="s.id" :value="s.id">
                   {{ s.name }}{{ s.note ? `（${s.note}）` : '' }} · {{ statusBadgeLabel(s.loginStatus) }}
-                </option>
-              </optgroup>
-            </select>
-            <button
+                </a-select-option>
+              </a-select-opt-group>
+            </a-select>
+            <a-button
               v-if="selectedSession"
-              type="button"
-              class="nodrag nopan grid h-[23px] w-[26px] shrink-0 place-items-center rounded-md border border-line bg-ui-900 text-ui-300 transition hover:border-accent/60 hover:text-accent-hi"
-              :disabled="checkingSession"
+              size="small"
+              :loading="checkingSession"
+              class="nodrag nopan flex shrink-0 items-center justify-center"
               title="检查该账号当前登录状态"
               @mousedown.stop
               @click.stop="checkSelectedSession"
             >
-              <LoaderCircle v-if="checkingSession" :size="10.5" class="animate-spin-slow" />
-              <ShieldCheck v-else :size="10.5" />
-            </button>
+              <template v-if="!checkingSession" #icon><ShieldCheck :size="10.5" /></template>
+            </a-button>
           </div>
         </div>
 
         <!-- 执行智能体（Computer Use CLI） + 超时 -->
-        <div class="grid grid-cols-[minmax(0,1fr)_58px] gap-1.5">
+        <div class="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5">
           <div>
             <div class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
               <Monitor :size="9.5" />
               <span>执行智能体（Computer Use）</span>
             </div>
-            <select
-              v-model="agentModel"
-              class="nodrag nopan field h-[23px] w-full px-1.5 text-[10px] text-ui-200"
+            <a-select
+              v-model:value="agentModel"
+              size="small"
+              class="nodrag nopan w-full text-[10px]"
               title="选择具备桌面或网页操作能力的本地 CLI（如 DSH / AGY / Codex）"
+              show-search
+              option-filter-prop="label"
               @mousedown.stop
             >
-              <option value="">等待外部 MCP Agent 认领</option>
-              <optgroup v-for="g in agentGroups" :key="g.id" :label="g.name">
-                <option v-for="m in g.models" :key="m.id" :value="m.id">
+              <a-select-option value="" label="等待外部 MCP Agent 认领">等待外部 MCP Agent 认领</a-select-option>
+              <a-select-opt-group v-for="g in agentGroups" :key="g.id" :label="g.name">
+                <a-select-option v-for="m in g.models" :key="m.id" :value="m.id" :label="m.name || m.id">
                   {{ m.name || m.id }}
-                </option>
-              </optgroup>
-            </select>
+                </a-select-option>
+              </a-select-opt-group>
+            </a-select>
           </div>
 
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">超时(秒)</div>
-            <input
-              type="number"
-              min="0"
-              max="3600"
-              step="30"
+            <a-input-number
+              size="small"
+              :min="0"
+              :max="3600"
+              :step="30"
               :value="timeoutSec"
-              class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[10px] text-ui-200"
+              class="nodrag nopan mono w-full text-[10px]"
               title="搜索执行超时秒数（默认 300，填 0 不限时）"
               @mousedown.stop
-              @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"
+              @update:value="(val: any) => { timeoutSec = Number(val) }"
             />
           </div>
         </div>
 
         <!-- 搜索词 + 条数 -->
-        <div class="grid grid-cols-[minmax(0,1fr)_54px] gap-1.5">
+        <div class="grid grid-cols-[minmax(0,1fr)_58px] gap-1.5">
           <div>
             <div class="mb-0.5 flex items-center gap-1 text-[9px] text-ui-500">
               <Search :size="9.5" />
               <span>搜索词</span>
             </div>
-            <input
-              v-model="keyword"
-              class="nodrag nopan field h-[24px] w-full px-2 text-[10.5px]"
+            <a-input
+              v-model:value="keyword"
+              size="small"
+              class="nodrag nopan w-full text-[10.5px]"
               placeholder="输入关键词（留空则用上游）"
-              spellcheck="false"
+              :spellcheck="false"
               @mousedown.stop
             />
           </div>
 
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">条数</div>
-            <input
-              type="number"
-              min="1"
-              max="100"
-              step="1"
+            <a-input-number
+              size="small"
+              :min="1"
+              :max="100"
+              :step="1"
               :value="limit"
-              class="nodrag nopan field mono h-[24px] w-full px-1 text-center text-[10px] text-ui-200"
+              class="nodrag nopan mono w-full text-[10px]"
               title="提取前 N 条作品结果"
               @mousedown.stop
-              @change="limit = Number(($event.target as HTMLInputElement).value)"
+              @update:value="(val: any) => { limit = Number(val) }"
             />
           </div>
         </div>
@@ -287,16 +291,17 @@ const resultText = computed(() => props.data.outputs?.TEXT || props.data.preview
         <div v-if="platform?.filters.length" class="grid grid-cols-2 gap-1.5">
           <div v-for="f in platform.filters" :key="f.key">
             <div class="mb-0.5 text-[9px] text-ui-500">{{ f.label }}</div>
-            <select
+            <a-select
               :value="filterValue(f.key, f.default)"
-              class="nodrag nopan field h-[23px] w-full px-1.5 text-[10px] text-ui-200"
+              size="small"
+              class="nodrag nopan w-full text-[10px]"
               @mousedown.stop
-              @change="setFilterValue(f.key, ($event.target as HTMLSelectElement).value)"
+              @update:value="(val: any) => setFilterValue(f.key, String(val))"
             >
-              <option v-for="opt in f.options" :key="opt.value" :value="opt.value">
+              <a-select-option v-for="opt in f.options" :key="opt.value" :value="opt.value">
                 {{ opt.label }}
-              </option>
-            </select>
+              </a-select-option>
+            </a-select>
           </div>
         </div>
 

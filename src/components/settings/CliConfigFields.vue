@@ -249,69 +249,76 @@ watch(
     </div>
 
     <div :class="showName && draft ? 'grid grid-cols-2 gap-2' : ''">
-      <label v-if="showName && draft" class="block">
+      <div v-if="showName && draft" class="block">
         <span class="label-cap mb-1 block">显示名称</span>
-        <input
-          v-model="draft.name"
-          class="field h-7 w-full text-[10.5px]"
+        <a-input
+          v-model:value="draft.name"
+          size="small"
+          class="w-full"
           placeholder="例如：Antigravity CLI"
-          spellcheck="false"
+          :spellcheck="false"
         />
         <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-      </label>
+      </div>
 
-      <label class="block">
+      <div class="block">
         <span class="label-cap mb-1 block">执行命令 / 路径</span>
-        <input
-          v-model="activeCli.command"
-          class="field mono h-7 w-full text-[10.5px]"
+        <a-input
+          v-model:value="activeCli.command"
+          size="small"
+          class="mono w-full"
           placeholder="agy / codex / dsh"
-          spellcheck="false"
+          :spellcheck="false"
         />
         <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
           {{ errors.cliCommand }}
         </span>
-      </label>
+      </div>
     </div>
 
     <div class="space-y-1.5">
       <div class="flex items-center justify-between">
         <span class="label-cap">选择模型</span>
-        <button
+        <a-button
           v-if="activeCli.tool !== 'custom'"
-          type="button"
-          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100 disabled:opacity-50"
-          :disabled="loadingModels"
+          type="text"
+          size="small"
+          :loading="loadingModels"
+          class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
           @click="loadModels(true)"
         >
-          <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+          <template v-if="!loadingModels" #icon><RefreshCw :size="10" /></template>
           {{ loadingModels ? '刷新中…' : '刷新模型列表' }}
-        </button>
+        </a-button>
       </div>
 
-      <select
+      <a-select
         v-if="cliModels.length > 0"
-        v-model="activeCli.model"
-        class="field h-7 w-full text-[10.5px]"
+        v-model:value="activeCli.model"
+        size="small"
+        class="w-full"
+        show-search
+        option-filter-prop="label"
       >
-        <option value="">使用 CLI 默认模型</option>
+        <a-select-option value="" label="使用 CLI 默认模型">使用 CLI 默认模型</a-select-option>
         <template v-if="hasGroupedModels">
-          <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
-            <option v-for="m in g.list" :key="m.id" :value="m.id">
+          <a-select-opt-group v-for="g in groupedModels" :key="g.group" :label="g.group">
+            <a-select-option v-for="m in g.list" :key="m.id" :value="m.id" :label="m.name">
               {{ m.name }}
-            </option>
-          </optgroup>
+            </a-select-option>
+          </a-select-opt-group>
         </template>
         <template v-else>
-          <option v-for="m in cliModels" :key="m.id" :value="m.id">
+          <a-select-option v-for="m in cliModels" :key="m.id" :value="m.id" :label="m.name">
             {{ m.name }}
-          </option>
+          </a-select-option>
         </template>
-      </select>
+      </a-select>
 
-      <input
-        v-model="activeCli.model"
-        class="field mono h-7 w-full text-[10px]"
+      <a-input
+        v-model:value="activeCli.model"
+        size="small"
+        class="mono w-full"
         :placeholder="
           loadingModels
             ? '正在获取 CLI 模型列表…'
@@ -319,79 +326,82 @@ watch(
               ? '模型 ID（可在附加参数中用 {model} 引用）'
               : '留空使用 CLI 默认模型，或手动输入模型 ID'
         "
-        spellcheck="false"
+        :spellcheck="false"
       />
     </div>
 
     <!-- 思考强度 -->
     <div>
       <span class="label-cap mb-1 block">思考强度</span>
-      <div class="grid grid-cols-7 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-        <button
+      <a-radio-group
+        v-model:value="activeCli.reasoningEffort"
+        size="small"
+        button-style="solid"
+        class="flex w-full"
+      >
+        <a-radio-button
           v-for="opt in EFFORT_OPTIONS"
           :key="opt.value || 'default'"
-          type="button"
-          class="h-6 rounded-md text-[10px] transition"
-          :class="
-            (activeCli.reasoningEffort ?? '') === opt.value
-              ? 'bg-ui-750 text-ui-100'
-              : 'text-ui-400 hover:text-ui-200'
-          "
-          @click="activeCli.reasoningEffort = opt.value"
+          :value="opt.value"
+          class="flex-1 px-0 text-center text-[10px]"
         >
           {{ opt.label }}
-        </button>
-      </div>
+        </a-radio-button>
+      </a-radio-group>
     </div>
 
     <div v-if="showSession">
       <span class="label-cap mb-1 block">会话模式</span>
-      <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-        <button
+      <a-radio-group
+        v-model:value="activeCli.sessionMode"
+        size="small"
+        button-style="solid"
+        class="flex w-full"
+      >
+        <a-radio-button
           v-for="m in SESSION_MODES"
           :key="m.id"
-          type="button"
-          class="h-6 rounded-md text-[10.5px] transition"
-          :class="
-            activeCli.sessionMode === m.id
-              ? 'bg-ui-750 text-ui-100'
-              : 'text-ui-400 hover:text-ui-200'
-          "
-          @click="activeCli.sessionMode = m.id"
+          :value="m.id"
+          class="flex-1 text-center text-[10.5px]"
         >
           {{ m.label }}
-        </button>
-      </div>
+        </a-radio-button>
+      </a-radio-group>
     </div>
 
     <div v-if="showSession && activeCli.sessionMode === 'specific'" class="space-y-1.5">
       <div class="flex items-center justify-between">
         <span class="label-cap">选择会话</span>
-        <button
-          type="button"
-          class="inline-flex items-center gap-1 text-[10px] text-ui-400 transition hover:text-ui-100"
+        <a-button
+          type="text"
+          size="small"
+          :loading="loadingSessions"
+          class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
           @click="loadSessions"
         >
-          <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+          <template v-if="!loadingSessions" #icon><RefreshCw :size="10" /></template>
           刷新会话列表
-        </button>
+        </a-button>
       </div>
 
-      <select
+      <a-select
         v-if="sessions.length > 0"
-        v-model="activeCli.sessionId"
-        class="field h-7 w-full text-[10.5px]"
+        v-model:value="activeCli.sessionId"
+        size="small"
+        class="w-full"
+        show-search
       >
-        <option v-for="s in sessions" :key="s.id" :value="s.id">
+        <a-select-option v-for="s in sessions" :key="s.id" :value="s.id">
           [{{ formatDate(s.updatedAt) }}] {{ s.title }}
-        </option>
-      </select>
+        </a-select-option>
+      </a-select>
 
-      <input
-        v-model="activeCli.sessionId"
-        class="field mono h-7 w-full text-[10px]"
+      <a-input
+        v-model:value="activeCli.sessionId"
+        size="small"
+        class="mono w-full"
         placeholder="或手动输入会话 ID（UUID）"
-        spellcheck="false"
+        :spellcheck="false"
       />
     </div>
 
@@ -407,15 +417,16 @@ watch(
         />
       </div>
 
-      <label class="block">
+      <div class="block">
         <span class="label-cap mb-1 block">附加参数（可选）</span>
-        <input
-          v-model="activeCli.extraArgs"
-          class="field mono h-7 w-full text-[10px]"
+        <a-input
+          v-model:value="activeCli.extraArgs"
+          size="small"
+          class="mono w-full"
           placeholder="如 --model ..."
-          spellcheck="false"
+          :spellcheck="false"
         />
-      </label>
+      </div>
     </div>
 
     <p v-if="showHint && draft" class="text-[10px] leading-relaxed text-ui-500">

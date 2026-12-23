@@ -2121,36 +2121,20 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
           @change="handleAudioFileSelected"
         />
 
-        <Teleport to="body">
-          <!-- 不可恢复操作的二次确认弹窗（删除片段 / 删除轨道） -->
-          <div
-            v-if="pendingConfirm"
-            class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
-            @mousedown.stop
-            @click.self="cancelConfirm"
-          >
-            <div class="w-[286px] rounded-xl border border-line bg-ui-850 p-3 shadow-2xl">
-              <div class="text-[12px] font-semibold text-ui-100">{{ pendingConfirm.title }}</div>
-              <div class="mt-1 text-[11px] leading-relaxed text-ui-400">{{ pendingConfirm.desc }}</div>
-              <div class="mt-3 flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  class="flex h-6 items-center justify-center rounded-md bg-[var(--overlay-soft)] px-2.5 text-[11px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  @click="cancelConfirm"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  class="flex h-6 items-center justify-center rounded-md bg-rose-500 px-2.5 text-[11px] font-medium text-white transition hover:bg-rose-400"
-                  @click="confirmPending"
-                >
-                  删除
-                </button>
-              </div>
-            </div>
-          </div>
-        </Teleport>
+        <!-- 不可恢复操作的二次确认弹窗（删除片段 / 删除轨道） -->
+        <a-modal
+          :open="Boolean(pendingConfirm)"
+          :title="pendingConfirm?.title"
+          :width="360"
+          centered
+          ok-text="删除"
+          cancel-text="取消"
+          :ok-button-props="{ danger: true }"
+          @cancel="cancelConfirm"
+          @ok="confirmPending"
+        >
+          <p class="m-0 text-[12px] leading-relaxed text-ui-300">{{ pendingConfirm?.desc }}</p>
+        </a-modal>
 
         <!-- 顶部区域：左侧设置项（204px）+ 右侧 AI 智能体对话框，与其它分镜组件保持一致 -->
         <div
@@ -2163,26 +2147,28 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             <div class="grid grid-cols-2 gap-1.5">
               <div>
                 <div class="mb-0.5 text-[9px] text-ui-500">画面比例</div>
-                <select
+                <a-select
                   :value="timeline.aspectRatio"
-                  class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-200"
+                  size="small"
+                  class="nodrag nopan w-full text-[10px]"
                   @mousedown.stop
-                  @change="(e) => persistTimeline({ ...timeline, aspectRatio: (e.target as HTMLSelectElement).value as DirectorAspectRatio })"
+                  @update:value="(val: any) => persistTimeline({ ...timeline, aspectRatio: val as DirectorAspectRatio })"
                 >
-                  <option v-for="ar in ASPECT_OPTIONS" :key="ar" :value="ar">{{ ar }}</option>
-                </select>
+                  <a-select-option v-for="ar in ASPECT_OPTIONS" :key="ar" :value="ar">{{ ar }}</a-select-option>
+                </a-select>
               </div>
               <div>
                 <div class="mb-0.5 text-[9px] text-ui-500">导出帧率</div>
-                <select
+                <a-select
                   :value="timeline.fps"
-                  class="nodrag nopan field h-[24px] w-full px-1.5 text-[10px] text-ui-200"
+                  size="small"
+                  class="nodrag nopan w-full text-[10px]"
                   @mousedown.stop
-                  @change="(e) => persistTimeline({ ...timeline, fps: Number((e.target as HTMLSelectElement).value) })"
+                  @update:value="(val: any) => persistTimeline({ ...timeline, fps: Number(val) })"
                 >
-                  <option :value="30">30fps</option>
-                  <option :value="60">60fps</option>
-                </select>
+                  <a-select-option :value="30">30fps</a-select-option>
+                  <a-select-option :value="60">60fps</a-select-option>
+                </a-select>
               </div>
             </div>
 
@@ -2822,14 +2808,15 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             v-if="selectedCameraClip"
             class="flex flex-wrap items-center gap-2.5 rounded-lg bg-[var(--overlay-soft)] px-2.5 py-1.5 text-[11px] text-ui-200"
           >
-            <select
+            <a-select
               :value="getClipActionType(selectedCameraClip)"
-              class="field h-[24px] w-[92px] shrink-0 px-1.5 text-[11px]"
+              size="small"
+              class="w-[96px] shrink-0 text-[11px]"
               title="动效类型"
-              @change="(e) => updateSelectedCamera({ actionType: (e.target as HTMLSelectElement).value as DirectorMotionActionType })"
+              @update:value="(val: any) => updateSelectedCamera({ actionType: val as DirectorMotionActionType })"
             >
-              <option v-for="act in ACTION_LIST" :key="act" :value="act">{{ ACTION_META[act].short }}</option>
-            </select>
+              <a-select-option v-for="act in ACTION_LIST" :key="act" :value="act">{{ ACTION_META[act].short }}</a-select-option>
+            </a-select>
 
             <div class="flex items-center gap-1" title="起始帧 + 持续帧数">
               <span class="text-ui-400">帧</span>
@@ -2854,18 +2841,19 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
             </div>
 
             <!-- 目标卡片（除 exit-2d 外均可选） -->
-            <select
+            <a-select
               v-if="getClipActionType(selectedCameraClip) !== 'exit-2d'"
               :value="selectedCameraClip.targetCellId"
-              class="field h-[24px] max-w-[150px] px-1.5 text-[11px]"
-              @change="(e) => updateSelectedCamera({ targetCellId: (e.target as HTMLSelectElement).value })"
+              size="small"
+              class="min-w-[120px] max-w-[160px] text-[11px]"
+              @update:value="(val: any) => updateSelectedCamera({ targetCellId: String(val) })"
             >
-              <option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="overview">全景视角</option>
-              <option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="custom">拖拽定位视角</option>
-              <option v-for="c in schemaCards" :key="c.id" :value="c.id">
+              <a-select-option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="overview">全景视角</a-select-option>
+              <a-select-option v-if="getClipActionType(selectedCameraClip) === 'camera'" value="custom">拖拽定位视角</a-select-option>
+              <a-select-option v-for="c in schemaCards" :key="c.id" :value="c.id">
                 {{ c.chapterTitle }} · {{ c.title }}
-              </option>
-            </select>
+              </a-select-option>
+            </a-select>
 
             <!-- 运镜（三合一）专属：倾角滑块 + 缩放滑块 + 拖拽中心点定位 + 预览本段 -->
             <template v-if="getClipActionType(selectedCameraClip) === 'camera'">
@@ -2908,14 +2896,15 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
                 <span>{{ panPickMode ? '完成拖拽' : '拖拽定位' }}</span>
               </a-button>
 
-              <select
+              <a-select
                 :value="selectedCameraClip.easing"
-                class="field h-[24px] w-[104px] shrink-0 px-1.5 text-[11px]"
+                size="small"
+                class="w-[108px] shrink-0 text-[11px]"
                 title="过渡缓动"
-                @change="(e) => updateSelectedCamera({ easing: (e.target as HTMLSelectElement).value as DirectorEasing })"
+                @update:value="(val: any) => updateSelectedCamera({ easing: val as DirectorEasing })"
               >
-                <option v-for="eo in EASING_OPTIONS" :key="eo.value" :value="eo.value">{{ eo.label }}</option>
-              </select>
+                <a-select-option v-for="eo in EASING_OPTIONS" :key="eo.value" :value="eo.value">{{ eo.label }}</a-select-option>
+              </a-select>
 
               <a-button size="small" type="text" title="预览本段运镜" @click="previewSelectedCameraClip">
                 <Play :size="11" />

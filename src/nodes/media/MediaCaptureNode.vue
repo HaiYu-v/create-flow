@@ -156,71 +156,76 @@ const totalFrames = computed(() =>
     <template #widgets>
       <div class="nodrag nopan mt-2 flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
         <!-- 视觉模型选择（复用读视频能力） -->
-        <select
-          v-model="model"
-          class="field h-[26px] w-full shrink-0 rounded-lg px-2 text-[10.5px]"
+        <a-select
+          v-model:value="model"
+          size="small"
+          class="w-full shrink-0 text-[10.5px]"
           title="视频理解视觉模型"
+          show-search
+          option-filter-prop="label"
         >
-          <option v-if="visionModelGroups.length === 0" value="">未配置视觉模型</option>
-          <optgroup v-for="group in visionModelGroups" :key="group.id" :label="group.name">
-            <option v-for="m in group.models" :key="m.id" :value="m.id">
+          <a-select-option v-if="visionModelGroups.length === 0" value="" label="未配置视觉模型">未配置视觉模型</a-select-option>
+          <a-select-opt-group v-for="group in visionModelGroups" :key="group.id" :label="group.name">
+            <a-select-option v-for="m in group.models" :key="m.id" :value="m.id" :label="m.name || m.id">
               {{ m.name || m.id }}
-            </option>
-          </optgroup>
-        </select>
+            </a-select-option>
+          </a-select-opt-group>
+        </a-select>
 
         <!-- 默认录屏规格与超时配置 -->
         <div class="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-ui-950/75 px-2 py-1.5 text-[10px] text-ui-300">
           <div class="flex items-center gap-1" title="单次精看（fine）允许的最大时间区间">
             <span class="text-ui-500">精看≤</span>
-            <input
-              type="number"
-              min="15"
-              max="180"
-              step="5"
+            <a-input-number
+              size="small"
+              :min="15"
+              :max="180"
+              :step="5"
               :value="fineScanMaxSec"
-              class="field mono h-[20px] w-[38px] rounded px-1 text-center text-[10px]"
-              @change="fineScanMaxSec = Number(($event.target as HTMLInputElement).value)"
+              class="mono w-[52px] text-[10px]"
+              @update:value="(val: any) => { fineScanMaxSec = Number(val) }"
             />
             <span class="text-ui-500">秒</span>
           </div>
 
           <div class="flex items-center gap-1" title="单次最大下载/录制区间（上限 30 秒）">
             <span class="text-ui-500">下载≤</span>
-            <input
-              type="number"
-              min="5"
-              max="30"
-              step="1"
+            <a-input-number
+              size="small"
+              :min="5"
+              :max="30"
+              :step="1"
               :value="maxDownloadSec"
-              class="field mono h-[20px] w-[36px] rounded px-1 text-center text-[10px]"
-              @change="maxDownloadSec = Number(($event.target as HTMLInputElement).value)"
+              class="mono w-[48px] text-[10px]"
+              @update:value="(val: any) => { maxDownloadSec = Number(val) }"
             />
             <span class="text-ui-500">秒</span>
           </div>
 
           <div class="flex items-center gap-1" title="画质范围（下限 ~ 上限）">
-            <select
+            <a-select
               :value="clipMinHeight"
-              class="field h-[20px] rounded px-1 text-[10px]"
+              size="small"
+              class="w-[72px] text-[10px]"
               title="画质下限"
-              @change="clipMinHeight = Number(($event.target as HTMLSelectElement).value)"
+              @update:value="(val: any) => { clipMinHeight = Number(val) }"
             >
-              <option v-for="opt in QUALITY_OPTIONS" :key="'min-' + opt.value" :value="opt.value">
+              <a-select-option v-for="opt in QUALITY_OPTIONS" :key="'min-' + opt.value" :value="opt.value">
                 {{ opt.label }}
-              </option>
-            </select>
+              </a-select-option>
+            </a-select>
             <span class="text-ui-500">-</span>
-            <select
+            <a-select
               :value="clipMaxHeight"
-              class="field h-[20px] rounded px-1 text-[10px]"
+              size="small"
+              class="w-[72px] text-[10px]"
               title="画质上限"
-              @change="clipMaxHeight = Number(($event.target as HTMLSelectElement).value)"
+              @update:value="(val: any) => { clipMaxHeight = Number(val) }"
             >
-              <option v-for="opt in QUALITY_OPTIONS" :key="'max-' + opt.value" :value="opt.value">
+              <a-select-option v-for="opt in QUALITY_OPTIONS" :key="'max-' + opt.value" :value="opt.value">
                 {{ opt.label }}
-              </option>
-            </select>
+              </a-select-option>
+            </a-select>
           </div>
 
           <label class="flex cursor-pointer items-center gap-1 text-[10px] text-ui-400">

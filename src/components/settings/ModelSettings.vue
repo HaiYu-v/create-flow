@@ -4,8 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  Eye,
-  EyeOff,
   GripVertical,
   LoaderCircle,
   Plus,
@@ -677,26 +675,15 @@ function setProtocol(value: string) {
           </div>
 
           <label class="label-cap mb-1 block">API 密钥</label>
-          <div class="relative">
-            <input
-              v-model="newKey"
-              :type="revealKey ? 'text' : 'password'"
-              class="field mono h-8 w-full pr-9 text-[11px]"
-              :placeholder="currentPreview || '输入 API 密钥'"
-              autocomplete="new-password"
-              spellcheck="false"
-              @input="pendingDelete = false"
-            />
-            <button
-              class="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              :title="revealKey ? '隐藏密钥' : '显示密钥'"
-              :aria-label="revealKey ? '隐藏密钥' : '显示密钥'"
-              @click="revealKey = !revealKey"
-            >
-              <EyeOff v-if="revealKey" :size="12" />
-              <Eye v-else :size="12" />
-            </button>
-          </div>
+          <a-input-password
+            v-model:value="newKey"
+            size="small"
+            class="mono w-full"
+            :placeholder="currentPreview || '输入 API 密钥'"
+            autocomplete="new-password"
+            :spellcheck="false"
+            @update:value="pendingDelete = false"
+          />
           <div class="mt-1 flex items-start gap-2">
             <p class="flex-1 text-[10px] leading-relaxed text-ui-600">{{ keyHint }}</p>
             <button
@@ -724,48 +711,51 @@ function setProtocol(value: string) {
             </button>
 
             <div v-if="openCustom" class="space-y-2.5 border-t border-line px-2.5 py-2.5">
-              <label class="block">
+              <div class="block">
                 <span class="label-cap mb-1 block normal-case">API 地址</span>
-                <input
-                  v-model="draft.baseURL"
-                  class="field mono h-7 w-full text-[10.5px]"
+                <a-input
+                  v-model:value="draft.baseURL"
+                  size="small"
+                  class="mono w-full"
                   placeholder="https://gateway.example/v1"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
                 <span v-if="errors.baseURL" class="mt-1 block text-[10px] text-danger">
                   {{ errors.baseURL }}
                 </span>
-              </label>
-              <label v-if="isHandDeclared" class="block">
+              </div>
+              <div v-if="isHandDeclared" class="block">
                 <span class="label-cap mb-1 block normal-case">显示名称</span>
-                <input v-model="draft.name" class="field h-7 w-full text-[10.5px]" spellcheck="false" />
+                <a-input v-model:value="draft.name" size="small" class="w-full" :spellcheck="false" />
                 <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-              </label>
-              <label v-if="isHandDeclared" class="block">
+              </div>
+              <div v-if="isHandDeclared" class="block">
                 <span class="label-cap mb-1 block normal-case">API 协议</span>
-                <select
+                <a-select
                   :value="draft.protocol"
-                  class="field h-7 w-full text-[10.5px]"
-                  @change="setProtocol(($event.target as HTMLSelectElement).value)"
+                  size="small"
+                  class="w-full"
+                  @update:value="(val: any) => setProtocol(String(val))"
                 >
-                  <option v-for="protocol in apiProtocols" :key="protocol.id" :value="protocol.id">
+                  <a-select-option v-for="protocol in apiProtocols" :key="protocol.id" :value="protocol.id">
                     {{ protocol.label }}
-                  </option>
-                </select>
-              </label>
-              <label v-if="isCustom" class="block">
+                  </a-select-option>
+                </a-select>
+              </div>
+              <div v-if="isCustom" class="block">
                 <span class="label-cap mb-1 block normal-case">Provider ID</span>
-                <input
-                  v-model="draft.id"
-                  class="field mono h-7 w-full text-[10.5px]"
+                <a-input
+                  v-model:value="draft.id"
+                  size="small"
+                  class="mono w-full"
                   placeholder="my-gateway"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
                 <span class="mt-1 block text-[10px] leading-relaxed text-ui-600">
                   以小写字母开头的标识，在请求中唯一标识该提供商，并用于派生凭据名。
                 </span>
                 <span v-if="errors.id" class="mt-1 block text-[10px] text-danger">{{ errors.id }}</span>
-              </label>
+              </div>
 
               <!-- 重试策略 -->
               <div class="rounded-lg border border-line">
@@ -791,47 +781,44 @@ function setProtocol(value: string) {
                 </button>
 
                 <div v-if="openRetry" class="space-y-2.5 border-t border-line px-2.5 py-2.5">
-                  <label class="block">
+                  <div class="block">
                     <span class="label-cap mb-1 block normal-case">模式</span>
-                    <select
+                    <a-select
                       :value="retryMode"
-                      class="field h-7 w-full text-[10.5px]"
-                      @change="setRetryMode(($event.target as HTMLSelectElement).value)"
+                      size="small"
+                      class="w-full"
+                      @update:value="(val: any) => setRetryMode(String(val ?? ''))"
                     >
-                      <option value="">默认（仅临时错误）</option>
-                      <option value="normal">仅临时错误</option>
-                      <option value="always">所有错误</option>
-                    </select>
-                  </label>
+                      <a-select-option value="">默认（仅临时错误）</a-select-option>
+                      <a-select-option value="normal">仅临时错误</a-select-option>
+                      <a-select-option value="always">所有错误</a-select-option>
+                    </a-select>
+                  </div>
 
-                  <label class="block">
+                  <div class="block">
                     <span class="label-cap mb-1 block normal-case">最大重试次数</span>
-                    <input
-                      class="field mono h-7 w-full text-[10.5px]"
-                      type="number"
-                      min="0"
-                      :value="retryPolicy?.maxRetries ?? ''"
+                    <a-input-number
+                      size="small"
+                      class="mono w-full"
+                      :min="0"
+                      :value="retryPolicy?.maxRetries ?? undefined"
                       placeholder="继承默认值"
-                      @change="setNumber('maxRetries', ($event.target as HTMLInputElement).value)"
+                      @update:value="(val: any) => setNumber('maxRetries', val == null ? '' : String(val))"
                     />
-                  </label>
+                  </div>
 
                   <div v-if="retryPolicy?.mode === 'normal'" class="space-y-1">
                     <span class="label-cap block">错误码</span>
                     <div class="grid grid-cols-2 gap-x-3 gap-y-1">
-                      <label
+                      <a-checkbox
                         v-for="code in RETRY_CODES"
                         :key="code.id"
-                        class="flex items-center gap-1.5 text-[10.5px] text-ui-300"
+                        :checked="(retryPolicy?.retryableCodes ?? []).includes(code.id)"
+                        class="m-0 text-[10.5px]"
+                        @change="toggleCode(code.id)"
                       >
-                        <input
-                          type="checkbox"
-                          class="size-3 accent-[var(--color-accent)]"
-                          :checked="(retryPolicy?.retryableCodes ?? []).includes(code.id)"
-                          @change="toggleCode(code.id)"
-                        />
                         {{ code.label }}
-                      </label>
+                      </a-checkbox>
                     </div>
                   </div>
 
@@ -848,41 +835,41 @@ function setProtocol(value: string) {
                       <span class="text-[10.5px] text-ui-300">退避</span>
                     </button>
                     <div v-if="openBackoff" class="grid grid-cols-3 gap-1.5 border-t border-line px-2 py-2">
-                      <label class="block">
+                      <div class="block">
                         <span class="label-cap mb-1 block normal-case">初始延迟</span>
-                        <input
-                          class="field mono h-7 w-full text-[10.5px]"
-                          type="number"
-                          min="1"
+                        <a-input-number
+                          size="small"
+                          class="mono w-full"
+                          :min="1"
                           placeholder="继承"
-                          :value="retryPolicy?.initialDelayMs ?? ''"
-                          @change="setNumber('initialDelayMs', ($event.target as HTMLInputElement).value)"
+                          :value="retryPolicy?.initialDelayMs ?? undefined"
+                          @update:value="(val: any) => setNumber('initialDelayMs', val == null ? '' : String(val))"
                         />
-                      </label>
-                      <label class="block">
+                      </div>
+                      <div class="block">
                         <span class="label-cap mb-1 block normal-case">最大延迟</span>
-                        <input
-                          class="field mono h-7 w-full text-[10.5px]"
-                          type="number"
-                          min="1"
+                        <a-input-number
+                          size="small"
+                          class="mono w-full"
+                          :min="1"
                           placeholder="继承"
-                          :value="retryPolicy?.maxDelayMs ?? ''"
-                          @change="setNumber('maxDelayMs', ($event.target as HTMLInputElement).value)"
+                          :value="retryPolicy?.maxDelayMs ?? undefined"
+                          @update:value="(val: any) => setNumber('maxDelayMs', val == null ? '' : String(val))"
                         />
-                      </label>
-                      <label class="block">
+                      </div>
+                      <div class="block">
                         <span class="label-cap mb-1 block normal-case">抖动比例</span>
-                        <input
-                          class="field mono h-7 w-full text-[10.5px]"
-                          type="number"
-                          min="0"
-                          max="1"
-                          step="0.05"
+                        <a-input-number
+                          size="small"
+                          class="mono w-full"
+                          :min="0"
+                          :max="1"
+                          :step="0.05"
                           placeholder="继承"
-                          :value="retryPolicy?.jitterRatio ?? ''"
-                          @change="setNumber('jitterRatio', ($event.target as HTMLInputElement).value)"
+                          :value="retryPolicy?.jitterRatio ?? undefined"
+                          @update:value="(val: any) => setNumber('jitterRatio', val == null ? '' : String(val))"
                         />
-                      </label>
+                      </div>
                     </div>
                   </div>
 
@@ -904,12 +891,12 @@ function setProtocol(value: string) {
                 :class="openModels ? '' : '-rotate-90'"
               />
               <span class="text-[11.5px] text-ui-200">模型选项</span>
-              <span class="mono text-[9.5px] text-ui-600">{{ draft.models.length }}</span>
+              <span class="mono text-[9.5px] text-ui-600">{{ draft!.models.length }}</span>
             </button>
 
             <div v-if="openModels" class="space-y-2 border-t border-line px-2.5 py-2.5">
               <div
-                v-for="(model, index) in draft.models"
+                v-for="(model, index) in draft!.models"
                 :key="index"
                 class="rounded-lg border border-line bg-ui-950/40 p-2.5"
                 draggable="true"
@@ -925,25 +912,27 @@ function setProtocol(value: string) {
                     >
                       <GripVertical :size="12" />
                     </span>
-                    <label class="block min-w-0 flex-1">
+                    <div class="block min-w-0 flex-1">
                       <span class="label-cap mb-1 block normal-case">模型 ID</span>
-                      <input
-                        v-model="model.id"
-                        class="field mono h-7 w-full text-[10.5px]"
-                        spellcheck="false"
+                      <a-input
+                        v-model:value="model.id"
+                        size="small"
+                        class="mono w-full"
+                        :spellcheck="false"
                       />
-                    </label>
+                    </div>
                   </div>
                   <div class="flex items-end gap-1.5">
-                    <label class="block min-w-0 flex-1">
+                    <div class="block min-w-0 flex-1">
                       <span class="label-cap mb-1 block normal-case">显示名称</span>
-                      <input
-                        v-model="model.name"
-                        class="field h-7 w-full text-[10.5px]"
+                      <a-input
+                        v-model:value="model.name"
+                        size="small"
+                        class="w-full"
                         placeholder="留空时使用模型 ID"
-                        spellcheck="false"
+                        :spellcheck="false"
                       />
-                    </label>
+                    </div>
                     <div class="mb-0.5 flex shrink-0 flex-col">
                       <button
                         class="grid size-3.5 place-items-center rounded text-ui-600 transition hover:text-ui-100 disabled:opacity-30"
@@ -955,118 +944,83 @@ function setProtocol(value: string) {
                       </button>
                       <button
                         class="grid size-3.5 place-items-center rounded text-ui-600 transition hover:text-ui-100 disabled:opacity-30"
-                        :disabled="index === draft.models.length - 1"
+                        :disabled="index === draft!.models.length - 1"
                         aria-label="下移模型"
                         @click="moveModel(index, index + 1)"
                       >
                         <ArrowDown :size="9" />
                       </button>
                     </div>
-                    <button
-                      class="mb-0.5 grid size-7 shrink-0 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-danger"
+                    <a-button
+                      type="text"
+                      danger
+                      size="small"
                       aria-label="删除模型"
+                      class="mb-0.5 flex shrink-0 items-center justify-center"
                       @click="removeModel(index)"
                     >
-                      <X :size="11" />
-                    </button>
+                      <template #icon><X :size="11" /></template>
+                    </a-button>
                   </div>
                 </div>
 
                 <div class="mt-1.5 grid grid-cols-2 gap-1.5">
-                  <label class="block">
+                  <div class="block">
                     <span class="label-cap mb-1 block normal-case">上下文窗口</span>
-                    <input
-                      v-model="model.contextWindow"
-                      class="field mono h-7 w-full text-[10.5px]"
+                    <a-input
+                      v-model:value="model.contextWindow"
+                      size="small"
+                      class="mono w-full"
                       placeholder="使用提供商默认值"
-                      spellcheck="false"
+                      :spellcheck="false"
                     />
-                  </label>
-                  <label class="block">
+                  </div>
+                  <div class="block">
                     <span class="label-cap mb-1 block normal-case">最大输出 token 数</span>
-                    <input
-                      v-model="model.maxTokens"
-                      class="field mono h-7 w-full text-[10.5px]"
+                    <a-input
+                      v-model:value="model.maxTokens"
+                      size="small"
+                      class="mono w-full"
                       placeholder="使用提供商默认值"
-                      spellcheck="false"
+                      :spellcheck="false"
                     />
-                  </label>
+                  </div>
                 </div>
 
                 <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <div class="flex items-center gap-2">
                     <span class="label-cap">输入类型</span>
-                    <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                      <input
-                        v-model="model.input.text"
-                        type="checkbox"
-                        class="size-3 accent-[var(--color-accent)]"
-                      />
-                      文本
-                    </label>
-                    <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                      <input
-                        v-model="model.input.image"
-                        type="checkbox"
-                        class="size-3 accent-[var(--color-accent)]"
-                      />
-                      图片
-                    </label>
+                    <a-checkbox v-model:checked="model.input.text" class="m-0 text-[10.5px]">文本</a-checkbox>
+                    <a-checkbox v-model:checked="model.input.image" class="m-0 text-[10.5px]">图片</a-checkbox>
                   </div>
                   <div class="flex items-center gap-2">
                     <span class="label-cap">输出</span>
-                    <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                      <input
-                        :checked="!model.outImage"
-                        type="checkbox"
-                        class="size-3 accent-[var(--color-accent)]"
-                        @change="model.outImage = false"
-                      />
-                      文本
-                    </label>
-                    <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                      <input
-                        v-model="model.outImage"
-                        type="checkbox"
-                        class="size-3 accent-[var(--color-accent)]"
-                      />
-                      图片
-                    </label>
+                    <a-checkbox :checked="!model.outImage" class="m-0 text-[10.5px]" @change="model.outImage = false">文本</a-checkbox>
+                    <a-checkbox v-model:checked="model.outImage" class="m-0 text-[10.5px]">图片</a-checkbox>
                   </div>
                 </div>
 
                 <div v-if="model.outImage" class="mt-2 flex flex-wrap items-center gap-3">
                   <span class="label-cap">生图支持</span>
-                  <label
+                  <a-checkbox
                     v-for="cap in IMAGE_CAP_ITEMS"
                     :key="cap.key"
-                    class="flex items-center gap-1 text-[10.5px] text-ui-300"
+                    :checked="hasImageCap(model, cap.key)"
+                    class="m-0 text-[10.5px]"
+                    @change="(e: any) => toggleImageCap(model, cap.key, Boolean(e.target.checked))"
                   >
-                    <input
-                      :checked="hasImageCap(model, cap.key)"
-                      type="checkbox"
-                      class="size-3 accent-[var(--color-accent)]"
-                      @change="toggleImageCap(model, cap.key, ($event.target as HTMLInputElement).checked)"
-                    />
                     {{ cap.label }}
-                  </label>
+                  </a-checkbox>
                 </div>
 
                 <div v-if="isCustom" class="mt-2 border-t border-line pt-2">
                   <div class="flex items-center gap-2">
                     <span class="label-cap">推理等级</span>
-                    <button
-                      class="relative h-[16px] w-[28px] rounded-full transition-colors"
-                      :class="model.reasoningEfforts ? 'bg-accent' : 'bg-ui-700'"
-                      role="switch"
-                      :aria-checked="Boolean(model.reasoningEfforts)"
-                      @click="toggleReasoning(model)"
-                    >
-                      <span
-                        class="absolute top-[2px] size-3 rounded-full bg-white transition-[left]"
-                        :class="model.reasoningEfforts ? 'left-[14px]' : 'left-[2px]'"
-                      />
-                    </button>
+                    <a-switch
+                      size="small"
+                      :checked="Boolean(model.reasoningEfforts)"
+                      @change="toggleReasoning(model)"
+                    />
                     <span class="text-[10px] text-ui-600">档位 → API 参数值</span>
                   </div>
 
@@ -1076,36 +1030,43 @@ function setProtocol(value: string) {
                       :key="effortIndex"
                       class="flex items-center gap-1.5"
                     >
-                      <select
+                      <a-select
                         :value="effort.level"
-                        class="field h-6 w-[86px] shrink-0 text-[10px]"
-                        @change="setEffortLevel(effort, ($event.target as HTMLSelectElement).value)"
+                        size="small"
+                        class="w-[86px] shrink-0"
+                        @update:value="(val: any) => setEffortLevel(effort, String(val))"
                       >
-                        <option v-for="level in REASONING_LEVELS" :key="level" :value="level">
+                        <a-select-option v-for="level in REASONING_LEVELS" :key="level" :value="level">
                           {{ level }}
-                        </option>
-                      </select>
-                      <input
-                        v-model="effort.value"
-                        class="field mono h-6 min-w-0 flex-1 text-[10px]"
+                        </a-select-option>
+                      </a-select>
+                      <a-input
+                        v-model:value="effort.value"
+                        size="small"
+                        class="mono min-w-0 flex-1"
                         :placeholder="effort.level === 'off' ? '关闭思考' : effort.level"
                         :disabled="effort.level === 'off'"
-                        spellcheck="false"
+                        :spellcheck="false"
                       />
-                      <button
-                        class="grid size-6 shrink-0 place-items-center rounded text-ui-500 transition hover:text-danger"
+                      <a-button
+                        type="text"
+                        danger
+                        size="small"
                         aria-label="删除档位"
+                        class="flex shrink-0 items-center justify-center"
                         @click="removeEffort(model, effortIndex)"
                       >
-                        <X :size="10" />
-                      </button>
+                        <template #icon><X :size="10" /></template>
+                      </a-button>
                     </div>
-                    <button
-                      class="text-[10px] text-ui-400 transition hover:text-ui-100"
+                    <a-button
+                      type="link"
+                      size="small"
+                      class="h-auto p-0 text-[10px]"
                       @click="addEffort(model)"
                     >
                       + 添加档位
-                    </button>
+                    </a-button>
                   </div>
                   <p v-if="errors[`effort-${model.id}`]" class="mt-1 text-[10px] text-danger">
                     {{ errors[`effort-${model.id}`] }}
@@ -1144,7 +1105,7 @@ function setProtocol(value: string) {
                     {{ discovering ? '正在询问提供商…' : '获取可用模型' }}
                   </button>
                 </div>
-                <span class="text-[10px] text-ui-600">{{ draft.models.length }} 个模型</span>
+                <span class="text-[10px] text-ui-600">{{ draft!.models.length }} 个模型</span>
               </div>
               <p v-if="errors.discover" class="text-[10px] text-danger">{{ errors.discover }}</p>
               <p v-if="errors.models" class="text-[10px] text-danger">{{ errors.models }}</p>
@@ -1208,41 +1169,31 @@ function setProtocol(value: string) {
         }}
       </p>
 
-      <label v-if="mode === 'catalog'" class="mt-2.5 block">
+      <div v-if="mode === 'catalog'" class="mt-2.5 block">
         <span class="label-cap mb-1 block">提供商</span>
-        <select v-model="catalogId" class="field h-7 w-full text-[10.5px]" @change="onCatalogChange">
-          <option v-if="catalogOptions.length === 0" value="">目录中的提供商都已添加。</option>
-          <option v-for="item in catalogOptions" :key="item.id" :value="item.id">
+        <a-select v-model:value="catalogId" size="small" class="w-full" @change="onCatalogChange">
+          <a-select-option v-if="catalogOptions.length === 0" value="">目录中的提供商都已添加。</a-select-option>
+          <a-select-option v-for="item in catalogOptions" :key="item.id" :value="item.id">
             {{ item.name }}
-          </option>
-        </select>
-      </label>
+          </a-select-option>
+        </a-select>
+      </div>
 
-      <label class="mt-2.5 block">
+      <div class="mt-2.5 block">
         <span class="label-cap mb-1 block">API 密钥</span>
-        <div class="relative">
-          <input
-            v-model="newKey"
-            :type="revealKey ? 'text' : 'password'"
-            class="field mono h-7 w-full pr-9 text-[10.5px]"
-            placeholder="输入 API 密钥"
-            autocomplete="new-password"
-            spellcheck="false"
-          />
-          <button
-            class="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-            :title="revealKey ? '隐藏密钥' : '显示密钥'"
-            @click="revealKey = !revealKey"
-          >
-            <EyeOff v-if="revealKey" :size="12" />
-            <Eye v-else :size="12" />
-          </button>
-        </div>
+        <a-input-password
+          v-model:value="newKey"
+          size="small"
+          class="mono w-full"
+          placeholder="输入 API 密钥"
+          autocomplete="new-password"
+          :spellcheck="false"
+        />
         <span class="mt-1 block text-[10px] text-ui-600">
           密钥只写一次：保存后只显示脱敏预览。
         </span>
         <span v-if="errors.key" class="mt-1 block text-[10px] text-danger">{{ errors.key }}</span>
-      </label>
+      </div>
 
       <div class="mt-2 rounded-lg border border-line">
         <button
@@ -1257,45 +1208,48 @@ function setProtocol(value: string) {
           <span class="text-[11.5px] text-ui-200">自定义设置</span>
         </button>
         <div v-if="openCustom" class="space-y-2.5 border-t border-line px-2.5 py-2.5">
-          <label class="block">
+          <div class="block">
             <span class="label-cap mb-1 block normal-case">API 地址</span>
-            <input
-              v-model="draft.baseURL"
-              class="field mono h-7 w-full text-[10.5px]"
+            <a-input
+              v-model:value="draft.baseURL"
+              size="small"
+              class="mono w-full"
               placeholder="https://gateway.example/v1"
-              spellcheck="false"
+              :spellcheck="false"
             />
             <span v-if="errors.baseURL" class="mt-1 block text-[10px] text-danger">
               {{ errors.baseURL }}
             </span>
-          </label>
-          <label v-if="isHandDeclared" class="block">
+          </div>
+          <div v-if="isHandDeclared" class="block">
             <span class="label-cap mb-1 block normal-case">显示名称</span>
-            <input v-model="draft.name" class="field h-7 w-full text-[10.5px]" spellcheck="false" />
+            <a-input v-model:value="draft.name" size="small" class="w-full" :spellcheck="false" />
             <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-          </label>
-          <label v-if="isHandDeclared" class="block">
+          </div>
+          <div v-if="isHandDeclared" class="block">
             <span class="label-cap mb-1 block normal-case">API 协议</span>
-            <select
+            <a-select
               :value="draft.protocol"
-              class="field h-7 w-full text-[10.5px]"
-              @change="setProtocol(($event.target as HTMLSelectElement).value)"
+              size="small"
+              class="w-full"
+              @update:value="(val: any) => setProtocol(String(val))"
             >
-              <option v-for="protocol in apiProtocols" :key="protocol.id" :value="protocol.id">
+              <a-select-option v-for="protocol in apiProtocols" :key="protocol.id" :value="protocol.id">
                 {{ protocol.label }}
-              </option>
-            </select>
-          </label>
-          <label v-if="mode === 'custom'" class="block">
+              </a-select-option>
+            </a-select>
+          </div>
+          <div v-if="mode === 'custom'" class="block">
             <span class="label-cap mb-1 block normal-case">Provider ID</span>
-            <input
-              v-model="draft.id"
-              class="field mono h-7 w-full text-[10.5px]"
+            <a-input
+              v-model:value="draft.id"
+              size="small"
+              class="mono w-full"
               placeholder="my-gateway"
-              spellcheck="false"
+              :spellcheck="false"
             />
             <span v-if="errors.id" class="mt-1 block text-[10px] text-danger">{{ errors.id }}</span>
-          </label>
+          </div>
         </div>
       </div>
 
@@ -1310,114 +1264,87 @@ function setProtocol(value: string) {
             :class="openModels ? '' : '-rotate-90'"
           />
           <span class="text-[11.5px] text-ui-200">模型选项</span>
-          <span class="mono text-[9.5px] text-ui-600">{{ draft.models.length }}</span>
+          <span class="mono text-[9.5px] text-ui-600">{{ draft!.models.length }}</span>
         </button>
         <div v-if="openModels" class="space-y-2 border-t border-line px-2.5 py-2.5">
           <div
-            v-for="(model, index) in draft.models"
+            v-for="(model, index) in draft!.models"
             :key="index"
             class="rounded-lg border border-line bg-ui-950/40 p-2.5"
           >
             <div class="grid grid-cols-2 gap-1.5">
-              <label class="block">
+              <div class="block">
                 <span class="label-cap mb-1 block normal-case">模型 ID</span>
-                <input v-model="model.id" class="field mono h-7 w-full text-[10.5px]" spellcheck="false" />
-              </label>
+                <a-input v-model:value="model.id" size="small" class="mono w-full" :spellcheck="false" />
+              </div>
               <div class="flex items-end gap-1.5">
-                <label class="block min-w-0 flex-1">
+                <div class="block min-w-0 flex-1">
                   <span class="label-cap mb-1 block normal-case">显示名称</span>
-                  <input
-                    v-model="model.name"
-                    class="field h-7 w-full text-[10.5px]"
+                  <a-input
+                    v-model:value="model.name"
+                    size="small"
+                    class="w-full"
                     placeholder="留空时使用模型 ID"
-                    spellcheck="false"
+                    :spellcheck="false"
                   />
-                </label>
-                <button
-                  class="mb-0.5 grid size-7 shrink-0 place-items-center rounded text-ui-500 transition hover:text-danger"
+                </div>
+                <a-button
+                  type="text"
+                  danger
+                  size="small"
                   aria-label="删除模型"
+                  class="mb-0.5 flex shrink-0 items-center justify-center"
                   @click="removeModel(index)"
                 >
-                  <X :size="11" />
-                </button>
+                  <template #icon><X :size="11" /></template>
+                </a-button>
               </div>
             </div>
             <div class="mt-1.5 grid grid-cols-2 gap-1.5">
-              <label class="block">
+              <div class="block">
                 <span class="label-cap mb-1 block normal-case">上下文窗口</span>
-                <input
-                  v-model="model.contextWindow"
-                  class="field mono h-7 w-full text-[10.5px]"
+                <a-input
+                  v-model:value="model.contextWindow"
+                  size="small"
+                  class="mono w-full"
                   placeholder="使用提供商默认值"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
-              </label>
-              <label class="block">
+              </div>
+              <div class="block">
                 <span class="label-cap mb-1 block normal-case">最大输出 token 数</span>
-                <input
-                  v-model="model.maxTokens"
-                  class="field mono h-7 w-full text-[10.5px]"
+                <a-input
+                  v-model:value="model.maxTokens"
+                  size="small"
+                  class="mono w-full"
                   placeholder="使用提供商默认值"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
-              </label>
+              </div>
             </div>
             <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <div class="flex items-center gap-2">
                 <span class="label-cap">输入类型</span>
-                <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                  <input
-                    v-model="model.input.text"
-                    type="checkbox"
-                    class="size-3 accent-[var(--color-accent)]"
-                  />
-                  文本
-                </label>
-                <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                  <input
-                    v-model="model.input.image"
-                    type="checkbox"
-                    class="size-3 accent-[var(--color-accent)]"
-                  />
-                  图片
-                </label>
+                <a-checkbox v-model:checked="model.input.text" class="m-0 text-[10.5px]">文本</a-checkbox>
+                <a-checkbox v-model:checked="model.input.image" class="m-0 text-[10.5px]">图片</a-checkbox>
               </div>
               <div class="flex items-center gap-2">
                 <span class="label-cap">输出</span>
-                <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                  <input
-                    :checked="!model.outImage"
-                    type="checkbox"
-                    class="size-3 accent-[var(--color-accent)]"
-                    @change="model.outImage = false"
-                  />
-                  文本
-                </label>
-                <label class="flex items-center gap-1 text-[10.5px] text-ui-300">
-                  <input
-                    v-model="model.outImage"
-                    type="checkbox"
-                    class="size-3 accent-[var(--color-accent)]"
-                  />
-                  图片
-                </label>
+                <a-checkbox :checked="!model.outImage" class="m-0 text-[10.5px]" @change="model.outImage = false">文本</a-checkbox>
+                <a-checkbox v-model:checked="model.outImage" class="m-0 text-[10.5px]">图片</a-checkbox>
               </div>
             </div>
             <div v-if="model.outImage" class="mt-2 flex flex-wrap items-center gap-3">
               <span class="label-cap">生图支持</span>
-              <label
+              <a-checkbox
                 v-for="cap in IMAGE_CAP_ITEMS"
                 :key="cap.key"
-                class="flex items-center gap-1 text-[10.5px] text-ui-300"
+                :checked="hasImageCap(model, cap.key)"
+                class="m-0 text-[10.5px]"
+                @change="(e: any) => toggleImageCap(model, cap.key, Boolean(e.target.checked))"
               >
-                <input
-                  :checked="hasImageCap(model, cap.key)"
-                  type="checkbox"
-                  class="size-3 accent-[var(--color-accent)]"
-                  @change="toggleImageCap(model, cap.key, ($event.target as HTMLInputElement).checked)"
-                />
                 {{ cap.label }}
-              </label>
+              </a-checkbox>
             </div>
           </div>
           <div class="flex items-center justify-between">
@@ -1434,7 +1361,7 @@ function setProtocol(value: string) {
                 {{ discovering ? '正在询问提供商…' : '获取可用模型' }}
               </button>
             </div>
-            <span class="text-[10px] text-ui-600">{{ draft.models.length }} 个模型</span>
+            <span class="text-[10px] text-ui-600">{{ draft!.models.length }} 个模型</span>
           </div>
           <p v-if="errors.discover" class="text-[10px] text-danger">{{ errors.discover }}</p>
           <p v-if="errors.models" class="text-[10px] text-danger">{{ errors.models }}</p>

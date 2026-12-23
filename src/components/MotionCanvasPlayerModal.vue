@@ -514,16 +514,19 @@ function onCodeKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <Teleport to="body">
+  <!-- Motion Canvas 预览弹窗 -->
+  <a-modal
+    :open="open"
+    :footer="null"
+    :closable="false"
+    width="min(92vw, 1360px)"
+    centered
+    :body-style="{ padding: '0px' }"
+    @cancel="emit('close')"
+  >
     <div
-      v-if="open"
-      class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      @mousedown.stop
-      @click.self="emit('close')"
+      class="flex h-[84vh] w-full flex-col overflow-hidden rounded-lg bg-ui-950"
     >
-      <div
-        class="flex h-[84vh] w-[92vw] max-w-[1360px] flex-col overflow-hidden rounded-xl bg-ui-950 shadow-float"
-      >
         <!-- 顶部标题栏 -->
         <div class="flex shrink-0 items-center justify-between gap-2 bg-ui-900/90 px-4 py-2.5">
           <div class="flex min-w-0 items-center gap-2">
@@ -672,27 +675,28 @@ function onCodeKeydown(e: KeyboardEvent) {
             class="flex w-[44%] min-w-[360px] shrink-0 flex-col gap-2 bg-ui-925 p-3"
           >
             <div class="grid grid-cols-[140px_minmax(0,1fr)] gap-2">
-              <input
-                v-model="draftName"
-                class="field h-[28px] px-2 text-[11px]"
+              <a-input
+                v-model:value="draftName"
+                size="small"
                 placeholder="分镜名称"
               />
-              <input
-                v-model="draftDesc"
-                class="field h-[28px] px-2 text-[11px]"
+              <a-input
+                v-model:value="draftDesc"
+                size="small"
                 placeholder="分镜创意说明"
               />
             </div>
-            <input
-              v-model="draftSubtitle"
-              class="field h-[28px] w-full px-2 text-[11px]"
+            <a-input
+              v-model:value="draftSubtitle"
+              size="small"
+              class="w-full"
               placeholder="本分镜字幕（每行一条，画布底部逐行显示）"
             />
 
-            <textarea
-              v-model="draftCode"
-              spellcheck="false"
-              class="field mono min-h-0 flex-1 resize-none rounded-lg p-2.5 text-[11px] leading-relaxed text-ui-100"
+            <a-textarea
+              v-model:value="draftCode"
+              :spellcheck="false"
+              class="mono min-h-0 flex-1 resize-none rounded-lg text-[11px] leading-relaxed"
               placeholder="输入 Motion Canvas 2D TSX 场景代码…"
               @keydown="onCodeKeydown"
             />
@@ -723,6 +727,5 @@ function onCodeKeydown(e: KeyboardEvent) {
           </div>
         </div>
       </div>
-    </div>
-  </Teleport>
+  </a-modal>
 </template>

@@ -494,137 +494,148 @@ onMounted(async () => {
                   </button>
                 </div>
 
+                <a-form layout="vertical" class="space-y-2.5">
                 <div class="grid grid-cols-2 gap-2">
-                  <label class="block">
-                    <span class="label-cap mb-1 block">会话显示名</span>
-                    <input
-                      v-model="draft.name"
-                      class="field h-7 w-full text-[10.5px]"
+                  <a-form-item label="会话显示名" class="mb-0">
+                    <a-input
+                      v-model:value="draft.name"
+                      size="small"
                       placeholder="例如：历史故事"
-                      spellcheck="false"
+                      :spellcheck="false"
                     />
                     <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-                  </label>
-                  <label class="block">
-                    <span class="label-cap mb-1 block">执行命令 / 路径</span>
-                    <input
-                      v-model="draft.cli.command"
-                      class="field mono h-7 w-full text-[10.5px]"
-                      spellcheck="false"
+                  </a-form-item>
+                  <a-form-item label="执行命令 / 路径" class="mb-0">
+                    <a-input
+                      v-model:value="draft.cli.command"
+                      size="small"
+                      class="mono w-full"
+                      :spellcheck="false"
                     />
                     <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
                       {{ errors.cliCommand }}
                     </span>
-                  </label>
+                  </a-form-item>
                 </div>
 
                 <!-- 模型选择 -->
                 <div class="space-y-1.5">
                   <div class="flex items-center justify-between">
                     <span class="label-cap">选择模型</span>
-                    <button
+                    <a-button
                       v-if="draft.cli.tool !== 'custom'"
-                      type="button"
-                      class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                      type="text"
+                      size="small"
+                      :loading="loadingModels"
+                      class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
                       @click="refreshModels"
                     >
-                      <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+                      <template v-if="!loadingModels" #icon><RefreshCw :size="10" /></template>
                       刷新模型
-                    </button>
+                    </a-button>
                   </div>
-                  <select
+                  <a-select
                     v-if="cliModels.length > 0"
-                    v-model="draft.cli.model"
-                    class="field h-7 w-full text-[10.5px]"
+                    v-model:value="draft.cli.model"
+                    size="small"
+                    class="w-full"
+                    show-search
+                    option-filter-prop="label"
                   >
-                    <option value="">使用 CLI 默认模型</option>
+                    <a-select-option value="" label="使用 CLI 默认模型">使用 CLI 默认模型</a-select-option>
                     <template v-if="hasGroupedModels">
-                      <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
-                        <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
-                      </optgroup>
+                      <a-select-opt-group v-for="g in groupedModels" :key="g.group" :label="g.group">
+                        <a-select-option v-for="m in g.list" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
+                      </a-select-opt-group>
                     </template>
                     <template v-else>
-                      <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+                      <a-select-option v-for="m in cliModels" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
                     </template>
-                  </select>
-                  <input
-                    v-model="draft.cli.model"
-                    class="field mono h-7 w-full text-[10px]"
+                  </a-select>
+                  <a-input
+                    v-model:value="draft.cli.model"
+                    size="small"
+                    class="mono w-full"
                     placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
-                    spellcheck="false"
+                    :spellcheck="false"
                   />
                 </div>
 
                 <!-- 会话模式 -->
                 <div>
                   <span class="label-cap mb-1 block">会话模式</span>
-                  <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-900 p-0.5">
-                    <button
+                  <a-radio-group
+                    :value="draft.cli.sessionMode"
+                    size="small"
+                    button-style="solid"
+                    class="flex w-full"
+                    @update:value="(val: any) => setSessionMode(val)"
+                  >
+                    <a-radio-button
                       v-for="m in SESSION_MODES"
                       :key="m.id"
-                      type="button"
-                      class="h-6 rounded-md text-[10.5px] transition"
-                      :class="
-                        draft.cli.sessionMode === m.id
-                          ? 'bg-ui-750 text-ui-100'
-                          : 'text-ui-400 hover:text-ui-200'
-                      "
-                      @click="setSessionMode(m.id)"
+                      :value="m.id"
+                      class="flex-1 text-center text-[10.5px]"
                     >
                       {{ m.label }}
-                    </button>
-                  </div>
+                    </a-radio-button>
+                  </a-radio-group>
                 </div>
 
                 <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
                   <div class="flex items-center justify-between">
                     <span class="label-cap">选择会话</span>
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                    <a-button
+                      type="text"
+                      size="small"
+                      :loading="loadingSessions"
+                      class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
                       @click="refreshSessions"
                     >
-                      <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+                      <template v-if="!loadingSessions" #icon><RefreshCw :size="10" /></template>
                       刷新会话列表
-                    </button>
+                    </a-button>
                   </div>
-                  <select
+                  <a-select
                     v-if="cliSessions.length > 0"
-                    v-model="draft.cli.sessionId"
-                    class="field h-7 w-full text-[10.5px]"
+                    v-model:value="draft.cli.sessionId"
+                    size="small"
+                    class="w-full"
+                    show-search
                   >
-                    <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+                    <a-select-option v-for="s in cliSessions" :key="s.id" :value="s.id">
                       [{{ formatDate(s.updatedAt) }}] {{ s.title }}
-                    </option>
-                  </select>
-                  <input
-                    v-model="draft.cli.sessionId"
-                    class="field mono h-7 w-full text-[10px]"
+                    </a-select-option>
+                  </a-select>
+                  <a-input
+                    v-model:value="draft.cli.sessionId"
+                    size="small"
+                    class="mono w-full"
                     placeholder="或手动输入会话 ID（UUID）"
-                    spellcheck="false"
+                    :spellcheck="false"
                   />
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">
-                  <label class="block">
-                    <span class="label-cap mb-1 block">附加参数（可选）</span>
-                    <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
-                  </label>
-                  <label class="block">
-                    <span class="label-cap mb-1 block">工作目录（可选）</span>
-                    <input
-                      v-model="draft.cli.cwd"
-                      class="field mono h-7 w-full text-[10px]"
+                  <a-form-item label="附加参数（可选）" class="mb-0">
+                    <a-input v-model:value="draft.cli.extraArgs" size="small" class="mono w-full" :spellcheck="false" />
+                  </a-form-item>
+                  <a-form-item label="工作目录（可选）" class="mb-0">
+                    <a-input
+                      v-model:value="draft.cli.cwd"
+                      size="small"
+                      class="mono w-full"
                       placeholder="留空使用素材目录"
-                      spellcheck="false"
+                      :spellcheck="false"
                     />
-                  </label>
+                  </a-form-item>
                 </div>
 
                 <div class="flex justify-end gap-2 pt-1">
-                  <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
-                  <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">保存</button>
+                  <a-button size="small" @click="closeDraft">取消</a-button>
+                  <a-button type="primary" size="small" @click="saveDraft">保存</a-button>
                 </div>
+                </a-form>
               </div>
             </template>
           </div>
@@ -646,135 +657,146 @@ onMounted(async () => {
               </button>
             </div>
 
+            <a-form layout="vertical" class="space-y-2.5">
             <div class="grid grid-cols-2 gap-2">
-              <label class="block">
-                <span class="label-cap mb-1 block">会话显示名</span>
-                <input
-                  v-model="draft.name"
-                  class="field h-7 w-full text-[10.5px]"
+              <a-form-item label="会话显示名" class="mb-0">
+                <a-input
+                  v-model:value="draft.name"
+                  size="small"
                   placeholder="例如：历史故事 / 抖音发布"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
                 <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-              </label>
-              <label class="block">
-                <span class="label-cap mb-1 block">执行命令 / 路径</span>
-                <input
-                  v-model="draft.cli.command"
-                  class="field mono h-7 w-full text-[10.5px]"
-                  spellcheck="false"
+              </a-form-item>
+              <a-form-item label="执行命令 / 路径" class="mb-0">
+                <a-input
+                  v-model:value="draft.cli.command"
+                  size="small"
+                  class="mono w-full"
+                  :spellcheck="false"
                 />
                 <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">
                   {{ errors.cliCommand }}
                 </span>
-              </label>
+              </a-form-item>
             </div>
 
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
                 <span class="label-cap">选择模型</span>
-                <button
+                <a-button
                   v-if="draft.cli.tool !== 'custom'"
-                  type="button"
-                  class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                  type="text"
+                  size="small"
+                  :loading="loadingModels"
+                  class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
                   @click="refreshModels"
                 >
-                  <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+                  <template v-if="!loadingModels" #icon><RefreshCw :size="10" /></template>
                   刷新模型
-                </button>
+                </a-button>
               </div>
-              <select
+              <a-select
                 v-if="cliModels.length > 0"
-                v-model="draft.cli.model"
-                class="field h-7 w-full text-[10.5px]"
+                v-model:value="draft.cli.model"
+                size="small"
+                class="w-full"
+                show-search
+                option-filter-prop="label"
               >
-                <option value="">使用 CLI 默认模型</option>
+                <a-select-option value="" label="使用 CLI 默认模型">使用 CLI 默认模型</a-select-option>
                 <template v-if="hasGroupedModels">
-                  <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
-                    <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
-                  </optgroup>
+                  <a-select-opt-group v-for="g in groupedModels" :key="g.group" :label="g.group">
+                    <a-select-option v-for="m in g.list" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
+                  </a-select-opt-group>
                 </template>
                 <template v-else>
-                  <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+                  <a-select-option v-for="m in cliModels" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
                 </template>
-              </select>
-              <input
-                v-model="draft.cli.model"
-                class="field mono h-7 w-full text-[10px]"
+              </a-select>
+              <a-input
+                v-model:value="draft.cli.model"
+                size="small"
+                class="mono w-full"
                 placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
-                spellcheck="false"
+                :spellcheck="false"
               />
             </div>
 
             <div>
               <span class="label-cap mb-1 block">会话模式</span>
-              <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-900 p-0.5">
-                <button
+              <a-radio-group
+                :value="draft.cli.sessionMode"
+                size="small"
+                button-style="solid"
+                class="flex w-full"
+                @update:value="(val: any) => setSessionMode(val)"
+              >
+                <a-radio-button
                   v-for="m in SESSION_MODES"
                   :key="m.id"
-                  type="button"
-                  class="h-6 rounded-md text-[10.5px] transition"
-                  :class="
-                    draft.cli.sessionMode === m.id
-                      ? 'bg-ui-750 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
-                  @click="setSessionMode(m.id)"
+                  :value="m.id"
+                  class="flex-1 text-center text-[10.5px]"
                 >
                   {{ m.label }}
-                </button>
-              </div>
+                </a-radio-button>
+              </a-radio-group>
             </div>
 
             <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
               <div class="flex items-center justify-between">
                 <span class="label-cap">选择会话</span>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+                <a-button
+                  type="text"
+                  size="small"
+                  :loading="loadingSessions"
+                  class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
                   @click="refreshSessions"
                 >
-                  <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+                  <template v-if="!loadingSessions" #icon><RefreshCw :size="10" /></template>
                   刷新会话列表
-                </button>
+                </a-button>
               </div>
-              <select
+              <a-select
                 v-if="cliSessions.length > 0"
-                v-model="draft.cli.sessionId"
-                class="field h-7 w-full text-[10.5px]"
+                v-model:value="draft.cli.sessionId"
+                size="small"
+                class="w-full"
+                show-search
               >
-                <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+                <a-select-option v-for="s in cliSessions" :key="s.id" :value="s.id">
                   [{{ formatDate(s.updatedAt) }}] {{ s.title }}
-                </option>
-              </select>
-              <input
-                v-model="draft.cli.sessionId"
-                class="field mono h-7 w-full text-[10px]"
+                </a-select-option>
+              </a-select>
+              <a-input
+                v-model:value="draft.cli.sessionId"
+                size="small"
+                class="mono w-full"
                 placeholder="或手动输入会话 ID（UUID）"
-                spellcheck="false"
+                :spellcheck="false"
               />
             </div>
 
             <div class="grid grid-cols-2 gap-2">
-              <label class="block">
-                <span class="label-cap mb-1 block">附加参数（可选）</span>
-                <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
-              </label>
-              <label class="block">
-                <span class="label-cap mb-1 block">工作目录（可选）</span>
-                <input
-                  v-model="draft.cli.cwd"
-                  class="field mono h-7 w-full text-[10px]"
+              <a-form-item label="附加参数（可选）" class="mb-0">
+                <a-input v-model:value="draft.cli.extraArgs" size="small" class="mono w-full" :spellcheck="false" />
+              </a-form-item>
+              <a-form-item label="工作目录（可选）" class="mb-0">
+                <a-input
+                  v-model:value="draft.cli.cwd"
+                  size="small"
+                  class="mono w-full"
                   placeholder="留空使用素材目录"
-                  spellcheck="false"
+                  :spellcheck="false"
                 />
-              </label>
+              </a-form-item>
             </div>
 
             <div class="flex justify-end gap-2 pt-1">
-              <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
-              <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">添加会话</button>
+              <a-button size="small" @click="closeDraft">取消</a-button>
+              <a-button type="primary" size="small" @click="saveDraft">添加会话</a-button>
             </div>
+            </a-form>
           </div>
         </div>
       </template>
@@ -860,120 +882,134 @@ onMounted(async () => {
         </button>
       </div>
 
+      <a-form layout="vertical" class="space-y-2.5">
       <div class="grid grid-cols-2 gap-2">
-        <label class="block">
-          <span class="label-cap mb-1 block">会话显示名</span>
-          <input v-model="draft.name" class="field h-7 w-full text-[10.5px]" spellcheck="false" />
+        <a-form-item label="会话显示名" class="mb-0">
+          <a-input v-model:value="draft.name" size="small" :spellcheck="false" />
           <span v-if="errors.name" class="mt-1 block text-[10px] text-danger">{{ errors.name }}</span>
-        </label>
-        <label class="block">
-          <span class="label-cap mb-1 block">执行命令 / 路径</span>
-          <input v-model="draft.cli.command" class="field mono h-7 w-full text-[10.5px]" spellcheck="false" />
+        </a-form-item>
+        <a-form-item label="执行命令 / 路径" class="mb-0">
+          <a-input v-model:value="draft.cli.command" size="small" class="mono w-full" :spellcheck="false" />
           <span v-if="errors.cliCommand" class="mt-1 block text-[10px] text-danger">{{ errors.cliCommand }}</span>
-        </label>
+        </a-form-item>
       </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="label-cap">选择模型</span>
-          <button
+          <a-button
             v-if="draft.cli.tool !== 'custom'"
-            type="button"
-            class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+            type="text"
+            size="small"
+            :loading="loadingModels"
+            class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
             @click="refreshModels"
           >
-            <RefreshCw :size="10" :class="loadingModels && 'animate-spin-slow'" />
+            <template v-if="!loadingModels" #icon><RefreshCw :size="10" /></template>
             刷新模型
-          </button>
+          </a-button>
         </div>
-        <select
+        <a-select
           v-if="cliModels.length > 0"
-          v-model="draft.cli.model"
-          class="field h-7 w-full text-[10.5px]"
+          v-model:value="draft.cli.model"
+          size="small"
+          class="w-full"
+          show-search
+          option-filter-prop="label"
         >
-          <option value="">使用 CLI 默认模型</option>
+          <a-select-option value="" label="使用 CLI 默认模型">使用 CLI 默认模型</a-select-option>
           <template v-if="hasGroupedModels">
-            <optgroup v-for="g in groupedModels" :key="g.group" :label="g.group">
-              <option v-for="m in g.list" :key="m.id" :value="m.id">{{ m.name }}</option>
-            </optgroup>
+            <a-select-opt-group v-for="g in groupedModels" :key="g.group" :label="g.group">
+              <a-select-option v-for="m in g.list" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
+            </a-select-opt-group>
           </template>
           <template v-else>
-            <option v-for="m in cliModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+            <a-select-option v-for="m in cliModels" :key="m.id" :value="m.id" :label="m.name">{{ m.name }}</a-select-option>
           </template>
-        </select>
-        <input
-          v-model="draft.cli.model"
-          class="field mono h-7 w-full text-[10px]"
+        </a-select>
+        <a-input
+          v-model:value="draft.cli.model"
+          size="small"
+          class="mono w-full"
           placeholder="留空使用 CLI 默认模型，或手动输入模型 ID"
-          spellcheck="false"
+          :spellcheck="false"
         />
       </div>
 
       <div>
         <span class="label-cap mb-1 block">会话模式</span>
-        <div class="grid grid-cols-3 gap-0.5 rounded-lg bg-ui-950 p-0.5">
-          <button
+        <a-radio-group
+          :value="draft.cli.sessionMode"
+          size="small"
+          button-style="solid"
+          class="flex w-full"
+          @update:value="(val: any) => setSessionMode(val)"
+        >
+          <a-radio-button
             v-for="m in SESSION_MODES"
             :key="m.id"
-            type="button"
-            class="h-6 rounded-md text-[10.5px] transition"
-            :class="draft.cli.sessionMode === m.id ? 'bg-ui-750 text-ui-100' : 'text-ui-400 hover:text-ui-200'"
-            @click="setSessionMode(m.id)"
+            :value="m.id"
+            class="flex-1 text-center text-[10.5px]"
           >
             {{ m.label }}
-          </button>
-        </div>
+          </a-radio-button>
+        </a-radio-group>
       </div>
 
       <div v-if="draft.cli.sessionMode === 'specific'" class="space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="label-cap">选择会话</span>
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 text-[10px] text-ui-400 hover:text-ui-100"
+          <a-button
+            type="text"
+            size="small"
+            :loading="loadingSessions"
+            class="inline-flex h-auto items-center gap-1 px-1 text-[10px] text-ui-400 hover:text-ui-100"
             @click="refreshSessions"
           >
-            <RefreshCw :size="10" :class="loadingSessions && 'animate-spin-slow'" />
+            <template v-if="!loadingSessions" #icon><RefreshCw :size="10" /></template>
             刷新会话列表
-          </button>
+          </a-button>
         </div>
-        <select
+        <a-select
           v-if="cliSessions.length > 0"
-          v-model="draft.cli.sessionId"
-          class="field h-7 w-full text-[10.5px]"
+          v-model:value="draft.cli.sessionId"
+          size="small"
+          class="w-full"
+          show-search
         >
-          <option v-for="s in cliSessions" :key="s.id" :value="s.id">
+          <a-select-option v-for="s in cliSessions" :key="s.id" :value="s.id">
             [{{ formatDate(s.updatedAt) }}] {{ s.title }}
-          </option>
-        </select>
-        <input
-          v-model="draft.cli.sessionId"
-          class="field mono h-7 w-full text-[10px]"
+          </a-select-option>
+        </a-select>
+        <a-input
+          v-model:value="draft.cli.sessionId"
+          size="small"
+          class="mono w-full"
           placeholder="或手动输入会话 ID（UUID）"
-          spellcheck="false"
+          :spellcheck="false"
         />
       </div>
 
       <div class="grid grid-cols-2 gap-2">
-        <label class="block">
-          <span class="label-cap mb-1 block">附加参数（可选）</span>
-          <input v-model="draft.cli.extraArgs" class="field mono h-7 w-full text-[10px]" spellcheck="false" />
-        </label>
-        <label class="block">
-          <span class="label-cap mb-1 block">工作目录（可选）</span>
-          <input
-            v-model="draft.cli.cwd"
-            class="field mono h-7 w-full text-[10px]"
+        <a-form-item label="附加参数（可选）" class="mb-0">
+          <a-input v-model:value="draft.cli.extraArgs" size="small" class="mono w-full" :spellcheck="false" />
+        </a-form-item>
+        <a-form-item label="工作目录（可选）" class="mb-0">
+          <a-input
+            v-model:value="draft.cli.cwd"
+            size="small"
+            class="mono w-full"
             placeholder="留空使用素材目录"
-            spellcheck="false"
+            :spellcheck="false"
           />
-        </label>
+        </a-form-item>
       </div>
 
       <div class="flex justify-end gap-2 pt-1">
-        <button class="text-[11px] text-ui-400 hover:text-ui-100" @click="closeDraft">取消</button>
-        <button class="btn btn-primary h-7 px-3 text-[11px]" @click="saveDraft">保存</button>
+        <a-button size="small" @click="closeDraft">取消</a-button>
+        <a-button type="primary" size="small" @click="saveDraft">保存</a-button>
       </div>
+      </a-form>
     </div>
   </div>
 </template>

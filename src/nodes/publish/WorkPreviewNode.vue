@@ -16,7 +16,6 @@ import {
   ShoppingBag,
   ThumbsUp,
   User,
-  X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import HtmlFrame from '@/components/HtmlFrame.vue'
@@ -806,57 +805,47 @@ const phoneFrameStyle = computed(() => ({
       </div>
 
       <!-- 全屏放大预览弹窗 -->
-      <Teleport to="body">
-        <div
-          v-if="fullModalOpen"
-          class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
-          @mousedown.stop
-          @click.self="fullModalOpen = false"
-        >
-          <div class="flex max-h-[88vh] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float">
-            <div class="flex shrink-0 items-center justify-between border-b border-line px-4 py-2.5">
-              <div class="flex items-center gap-2 text-[12.5px] font-medium text-ui-100">
-                <span class="size-2 rounded-full" :style="{ background: spec.accent }" />
-                <span>{{ spec.title }}</span>
-              </div>
-              <button
-                type="button"
-                class="grid size-6 place-items-center rounded-lg text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="fullModalOpen = false"
-              >
-                <X :size="14" />
-              </button>
-            </div>
-            <div class="min-h-0 flex-1 overflow-y-auto p-4">
-              <div v-if="activeIsVideo" class="mb-3 overflow-hidden rounded-xl bg-black">
-                <video
-                  :src="activeMedia"
-                  :poster="cover || undefined"
-                  preload="metadata"
-                  controls
-                  class="max-h-[65vh] w-full object-contain"
-                />
-              </div>
-              <div v-else-if="activeIsHtml" class="mb-3 h-[420px] overflow-hidden rounded-xl bg-black">
-                <HtmlFrame :key="activeMedia" :src="activeMedia" title="HTML 视频预览" :fill="true" />
-              </div>
-              <div v-else-if="activeIsImage || cover" class="mb-3 overflow-hidden rounded-xl bg-black">
-                <img :src="activeMedia || cover" referrerpolicy="no-referrer" class="max-h-[420px] w-full object-contain" />
-              </div>
-              <div class="text-[15px] font-semibold text-ui-100">{{ title || '（暂无标题）' }}</div>
-              <div class="mt-1 text-[11px] text-ui-400">@{{ author }} · {{ spec.platformName }}</div>
-              <div
-                v-if="content"
-                class="wx-md mt-3 select-text text-[12.5px] leading-relaxed text-ui-200"
-                v-html="renderMarkdown(content)"
-              />
-              <div v-if="tags.length" class="mt-3 flex flex-wrap gap-1.5 text-[11px] text-sky-400">
-                <span v-for="(tag, idx) in tags" :key="idx">#{{ tag }}</span>
-              </div>
-            </div>
+      <a-modal
+        :open="fullModalOpen"
+        :width="460"
+        :footer="null"
+        centered
+        @cancel="fullModalOpen = false"
+      >
+        <template #title>
+          <div class="flex items-center gap-2 text-[12.5px] font-medium">
+            <span class="size-2 rounded-full" :style="{ background: spec.accent }" />
+            <span>{{ spec.title }}</span>
+          </div>
+        </template>
+        <div class="max-h-[76vh] overflow-y-auto py-1">
+          <div v-if="activeIsVideo" class="mb-3 overflow-hidden rounded-xl bg-black">
+            <video
+              :src="activeMedia"
+              :poster="cover || undefined"
+              preload="metadata"
+              controls
+              class="max-h-[65vh] w-full object-contain"
+            />
+          </div>
+          <div v-else-if="activeIsHtml" class="mb-3 h-[420px] overflow-hidden rounded-xl bg-black">
+            <HtmlFrame :key="activeMedia" :src="activeMedia" title="HTML 视频预览" :fill="true" />
+          </div>
+          <div v-else-if="activeIsImage || cover" class="mb-3 overflow-hidden rounded-xl bg-black">
+            <img :src="activeMedia || cover" referrerpolicy="no-referrer" class="max-h-[420px] w-full object-contain" />
+          </div>
+          <div class="text-[15px] font-semibold text-ui-100">{{ title || '（暂无标题）' }}</div>
+          <div class="mt-1 text-[11px] text-ui-400">@{{ author }} · {{ spec.platformName }}</div>
+          <div
+            v-if="content"
+            class="wx-md mt-3 select-text text-[12.5px] leading-relaxed text-ui-200"
+            v-html="renderMarkdown(content)"
+          />
+          <div v-if="tags.length" class="mt-3 flex flex-wrap gap-1.5 text-[11px] text-sky-400">
+            <span v-for="(tag, idx) in tags" :key="idx">#{{ tag }}</span>
           </div>
         </div>
-      </Teleport>
+      </a-modal>
     </template>
   </BaseNode>
 </template>

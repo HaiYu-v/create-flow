@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList, X } from '@lucide/vue'
+import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList } from '@lucide/vue'
 import JsonTreeNode from '@/components/JsonTreeNode.vue'
 import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
 import { fetchMediaMetaBatch } from '@/services/mediaApi'
@@ -284,48 +284,55 @@ defineExpose({
   </div>
 
   <!-- 媒体灯箱预览（图片 / 视频 / 音频） -->
-  <Teleport to="body">
-    <div
-      v-if="lightboxMedia"
-      class="fixed inset-0 z-[10000] flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-sm"
-      @mousedown.stop
-      @click.self="closeLightbox"
-    >
-      <div class="mb-3 flex items-center gap-2">
-        <a
+  <a-modal
+    :open="Boolean(lightboxMedia)"
+    :footer="null"
+    width="min(90vw, 1180px)"
+    centered
+    :body-style="{ padding: '12px' }"
+    @cancel="closeLightbox"
+  >
+    <template #title>
+      <div v-if="lightboxMedia" class="flex items-center gap-2">
+        <span>
+          {{
+            lightboxMedia.kind === 'video'
+              ? '视频预览'
+              : lightboxMedia.kind === 'audio'
+                ? '音频预览'
+                : lightboxMedia.kind === 'html'
+                  ? 'HTML 预览'
+                  : '图片预览'
+          }}
+        </span>
+        <a-button
           v-if="lightboxMedia.url"
+          size="small"
           :href="lightboxMedia.url"
           target="_blank"
           rel="noopener noreferrer"
-          class="btn h-7 px-2.5 text-[11px]"
-          @click.stop
+          class="inline-flex items-center gap-1"
         >
-          <ExternalLink :size="12" />
+          <template #icon><ExternalLink :size="12" /></template>
           {{
             lightboxMedia.kind === 'video'
               ? '原视频链接'
               : lightboxMedia.kind === 'audio'
                 ? '原音频链接'
                 : lightboxMedia.kind === 'html'
-                  ? '新窗口打开 HTML'
+                  ? '新窗口打开'
                   : '原图链接'
           }}
-        </a>
-        <button
-          type="button"
-          class="btn h-7 px-2.5 text-[11px]"
-          @click.stop="closeLightbox"
-        >
-          <X :size="12" />
-          关闭
-        </button>
+        </a-button>
       </div>
+    </template>
+    <div v-if="lightboxMedia" class="flex flex-col items-center justify-center">
       <img
         v-if="lightboxMedia.kind === 'image'"
         :src="lightboxMedia.url"
         referrerpolicy="no-referrer"
         alt="大图预览"
-        class="max-h-[82vh] max-w-[88vw] rounded-xl bg-ui-950 object-contain shadow-float"
+        class="max-h-[78vh] max-w-full rounded-xl bg-ui-950 object-contain"
       />
       <video
         v-else-if="lightboxMedia.kind === 'video'"
@@ -333,18 +340,18 @@ defineExpose({
         controls
         autoplay
         playsinline
-        class="max-h-[82vh] max-w-[88vw] rounded-xl bg-black object-contain shadow-float"
+        class="max-h-[78vh] max-w-full rounded-xl bg-black object-contain"
       />
       <iframe
         v-else-if="lightboxMedia.kind === 'html'"
         :src="lightboxMedia.html ? undefined : lightboxMedia.url"
         :srcdoc="lightboxMedia.html"
         sandbox="allow-scripts allow-same-origin"
-        class="h-[82vh] w-[88vw] rounded-xl border-0 bg-white shadow-float"
+        class="h-[78vh] w-full rounded-xl border-0 bg-white"
       />
       <div
         v-else
-        class="flex w-[440px] max-w-[88vw] items-center justify-center rounded-xl bg-ui-900/95 p-5 shadow-float"
+        class="flex w-[440px] max-w-full items-center justify-center rounded-xl bg-ui-900/95 p-5"
       >
         <audio
           :src="lightboxMedia.url"
@@ -354,5 +361,5 @@ defineExpose({
         />
       </div>
     </div>
-  </Teleport>
+  </a-modal>
 </template>

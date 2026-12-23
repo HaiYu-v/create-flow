@@ -541,19 +541,20 @@ async function compileAllWebCards() {
               <div class="flex items-center justify-between gap-1">
                 <div class="flex items-center gap-1.5">
                   <span class="text-[11px] font-medium text-ui-300">{{ box.label }}（{{ box.cards.length }}）</span>
-                  <select
+                  <a-select
                     :value="box.columns"
-                    class="nodrag nopan field h-[20px] w-[68px] shrink-0 px-1 text-[9.5px] text-ui-300"
+                    size="small"
+                    class="nodrag nopan w-[76px] shrink-0 text-[9.5px]"
                     title="设置该盒子在 3D 工作台中的列数"
                     @mousedown.stop
-                    @change="(e) => setBoxColumns(box.position, Number((e.target as HTMLSelectElement).value))"
+                    @update:value="(val: any) => setBoxColumns(box.position, Number(val))"
                   >
-                    <option :value="0">自动列</option>
-                    <option :value="1">1列</option>
-                    <option :value="2">2列</option>
-                    <option :value="3">3列</option>
-                    <option :value="4">4列</option>
-                  </select>
+                    <a-select-option :value="0">自动列</a-select-option>
+                    <a-select-option :value="1">1列</a-select-option>
+                    <a-select-option :value="2">2列</a-select-option>
+                    <a-select-option :value="3">3列</a-select-option>
+                    <a-select-option :value="4">4列</a-select-option>
+                  </a-select>
                 </div>
                 <div class="flex items-center gap-1">
                   <a-button size="small" type="text" @click="addCard('web', box.position)">

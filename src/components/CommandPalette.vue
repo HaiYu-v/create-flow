@@ -215,79 +215,71 @@ function onKeydown(event: KeyboardEvent) {
 
 <template>
   <!-- Ctrl+K 快捷命令面板 -->
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition-opacity duration-150 ease-out"
-      enter-from-class="opacity-0"
-      leave-active-class="transition-opacity duration-120 ease-out"
-      leave-to-class="opacity-0"
-    >
-      <div
-        v-if="open"
-        class="fixed inset-0 z-[2200] flex items-start justify-center bg-black/45 pt-[14vh] backdrop-blur-[2px]"
-        @mousedown.self="close"
-      >
-        <div
-          class="animate-rise flex w-[520px] max-w-[92vw] flex-col overflow-hidden rounded-2xl bg-ui-900 shadow-float"
-          @keydown="onKeydown"
-        >
-          <!-- 搜索输入栏 -->
-          <div class="flex items-center gap-2.5 bg-[var(--overlay-faint)] px-3.5 py-2.5">
-            <span class="flex size-5 shrink-0 items-center justify-center text-ui-400">
-              <Search :size="15" />
-            </span>
-            <input
-              ref="inputRef"
-              v-model="query"
-              type="text"
-              class="min-w-0 flex-1 bg-transparent text-[13px] text-ui-100 placeholder:text-ui-500"
-              placeholder="搜索节点、添加新组件、切换流水线或快捷操作…"
-              spellcheck="false"
-            />
-            <span class="kbd">ESC</span>
-          </div>
-
-          <!-- 候选结果列表 -->
-          <div class="max-h-[360px] overflow-y-auto p-1.5">
-            <div
-              v-if="filtered.length === 0"
-              class="py-8 text-center text-[12px] text-ui-500"
-            >
-              没有找到匹配项
-            </div>
-
-            <button
-              v-for="(item, idx) in filtered"
-              :key="item.id"
-              type="button"
-              class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors"
-              :class="
-                idx === activeIdx
-                  ? 'bg-accent/15 text-ui-100'
-                  : 'text-ui-300 hover:bg-[var(--overlay-hover)]'
-              "
-              @mouseenter="activeIdx = idx"
-              @mousedown.prevent="execute(item)"
-            >
-              <span
-                class="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--overlay-soft)]"
-                :style="item.accent ? { color: item.accent } : undefined"
-              >
-                <component :is="item.icon" :size="13" />
-              </span>
-              <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium">
-                {{ item.label }}
-              </span>
-              <span v-if="item.hint" class="shrink-0 text-[11px] text-ui-500">
-                {{ item.hint }}
-              </span>
-              <span class="shrink-0 rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-ui-400">
-                {{ item.group }}
-              </span>
-            </button>
-          </div>
-        </div>
+  <a-modal
+    :open="open"
+    :footer="null"
+    :closable="false"
+    :width="520"
+    :body-style="{ padding: '0px' }"
+    :wrap-class-name="'pt-[14vh] align-top'"
+    @cancel="close"
+  >
+    <div class="flex flex-col overflow-hidden rounded-lg" @keydown="onKeydown">
+      <!-- 搜索输入栏 -->
+      <div class="flex items-center gap-2 bg-[var(--overlay-faint)] px-3 py-2">
+        <span class="flex size-5 shrink-0 items-center justify-center text-ui-400">
+          <Search :size="15" />
+        </span>
+        <a-input
+          ref="inputRef"
+          v-model:value="query"
+          :bordered="false"
+          class="min-w-0 flex-1 bg-transparent px-0 text-[13px]"
+          placeholder="搜索节点、添加新组件、切换流水线或快捷操作…"
+          :spellcheck="false"
+        />
+        <span class="kbd">ESC</span>
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- 候选结果列表 -->
+      <div class="max-h-[360px] overflow-y-auto p-1.5">
+        <div
+          v-if="filtered.length === 0"
+          class="py-8 text-center text-[12px] text-ui-500"
+        >
+          没有找到匹配项
+        </div>
+
+        <button
+          v-for="(item, idx) in filtered"
+          :key="item.id"
+          type="button"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors"
+          :class="
+            idx === activeIdx
+              ? 'bg-accent/15 text-ui-100'
+              : 'text-ui-300 hover:bg-[var(--overlay-hover)]'
+          "
+          @mouseenter="activeIdx = idx"
+          @mousedown.prevent="execute(item)"
+        >
+          <span
+            class="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--overlay-soft)]"
+            :style="item.accent ? { color: item.accent } : undefined"
+          >
+            <component :is="item.icon" :size="13" />
+          </span>
+          <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+            {{ item.label }}
+          </span>
+          <span v-if="item.hint" class="shrink-0 text-[11px] text-ui-500">
+            {{ item.hint }}
+          </span>
+          <a-tag class="m-0 shrink-0 text-[10px]">
+            {{ item.group }}
+          </a-tag>
+        </button>
+      </div>
+    </div>
+  </a-modal>
 </template>

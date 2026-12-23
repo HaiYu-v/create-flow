@@ -1529,33 +1529,23 @@ async function generateShotAudio(index: number) {
       </div>
 
       <!-- 大图预览弹窗 -->
-      <Teleport to="body">
-        <div
-          v-if="lightboxUrl"
-          class="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 p-8 backdrop-blur-sm"
-          @click="lightboxUrl = null"
-        >
-          <div
-            class="relative max-h-[85vh] max-w-[85vw] overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-            @click.stop
-          >
-            <div class="flex items-center justify-between px-4 py-2.5">
-              <span class="text-[12px] font-medium text-ui-100">{{ lightboxTitle }}</span>
-              <button
-                class="grid size-6 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="lightboxUrl = null"
-              >
-                <X :size="13" />
-              </button>
-            </div>
-            <img
-              :src="lightboxUrl"
-              :alt="lightboxTitle"
-              class="block max-h-[75vh] max-w-[80vw] object-contain"
-            />
-          </div>
+      <a-modal
+        :open="Boolean(lightboxUrl)"
+        :title="lightboxTitle"
+        :footer="null"
+        width="85vw"
+        centered
+        :body-style="{ padding: '8px' }"
+        @cancel="lightboxUrl = null"
+      >
+        <div v-if="lightboxUrl" class="flex items-center justify-center">
+          <img
+            :src="lightboxUrl"
+            :alt="lightboxTitle"
+            class="block max-h-[75vh] max-w-full rounded-lg object-contain"
+          />
         </div>
-      </Teleport>
+      </a-modal>
       <StoryboardSubtitleModal
         v-model:open="subtitleModalOpen"
         v-model="subtitleStyle"

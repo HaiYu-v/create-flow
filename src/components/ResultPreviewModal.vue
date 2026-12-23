@@ -193,16 +193,20 @@ function kindLabel(kind: FetchedAsset['kind']): string {
 </script>
 
 <template>
-  <Teleport to="body">
+  <!-- 抓取结果预览弹窗 -->
+  <a-modal
+    :open="open && Boolean(activeEntry)"
+    :footer="null"
+    :closable="false"
+    width="min(1040px, 92vw)"
+    centered
+    :body-style="{ padding: '0px' }"
+    @cancel="emit('close')"
+  >
     <div
-      v-if="open && activeEntry"
-      class="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 p-6 backdrop-blur-sm"
-      @click="emit('close')"
+      v-if="activeEntry"
+      class="flex h-[min(84vh,780px)] w-full overflow-hidden rounded-lg bg-ui-900"
     >
-      <div
-        class="flex h-[min(84vh,780px)] w-[min(1040px,92vw)] overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-        @click.stop
-      >
         <!-- 左侧条目切换（多条结果时显示） -->
         <aside
           v-if="entries.length > 1"
@@ -608,8 +612,7 @@ function kindLabel(kind: FetchedAsset['kind']): string {
           </div>
         </div>
       </div>
-    </div>
-  </Teleport>
+  </a-modal>
 </template>
 
 <style scoped>

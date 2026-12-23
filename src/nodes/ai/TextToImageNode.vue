@@ -79,47 +79,52 @@ const refImageCount = computed(
           已接入 {{ refImageCount }} 张参考图片
         </div>
 
-        <select
-          v-model="model"
-          class="nodrag nopan field h-[22px] w-full px-1.5 text-[10px] text-ui-300"
+        <a-select
+          v-model:value="model"
+          size="small"
+          class="nodrag nopan w-full text-[10px]"
           title="模型"
+          show-search
+          option-filter-prop="label"
           @mousedown.stop
         >
-          <option v-if="modelGroups.length === 0" value="">未配置模型</option>
-          <optgroup v-for="group in modelGroups" :key="group.id" :label="group.name">
-            <option v-for="item in group.models" :key="item.id" :value="item.id">
+          <a-select-option v-if="modelGroups.length === 0" value="" label="未配置模型">未配置模型</a-select-option>
+          <a-select-opt-group v-for="group in modelGroups" :key="group.id" :label="group.name">
+            <a-select-option v-for="item in group.models" :key="item.id" :value="item.id" :label="item.name || item.id">
               {{ item.name || item.id }}
-            </option>
-          </optgroup>
-        </select>
+            </a-select-option>
+          </a-select-opt-group>
+        </a-select>
 
         <div
           v-if="caps.clarity || caps.aspectRatio"
           class="grid gap-1.5"
           :class="caps.clarity && caps.aspectRatio ? 'grid-cols-2' : 'grid-cols-1'"
         >
-          <select
+          <a-select
             v-if="caps.clarity"
-            v-model="clarity"
-            class="nodrag nopan field h-[22px] px-1.5 text-[10px] text-ui-300"
+            v-model:value="clarity"
+            size="small"
+            class="nodrag nopan w-full text-[10px]"
             title="清晰度"
             @mousedown.stop
           >
-            <option v-for="option in clarityOptions" :key="option" :value="option">
+            <a-select-option v-for="option in clarityOptions" :key="option" :value="option">
               清晰度 · {{ option }}
-            </option>
-          </select>
-          <select
+            </a-select-option>
+          </a-select>
+          <a-select
             v-if="caps.aspectRatio"
-            v-model="aspectRatio"
-            class="nodrag nopan field h-[22px] px-1.5 text-[10px] text-ui-300"
+            v-model:value="aspectRatio"
+            size="small"
+            class="nodrag nopan w-full text-[10px]"
             title="比例"
             @mousedown.stop
           >
-            <option v-for="option in ratioOptions" :key="option" :value="option">
+            <a-select-option v-for="option in ratioOptions" :key="option" :value="option">
               比例 · {{ option }}
-            </option>
-          </select>
+            </a-select-option>
+          </a-select>
         </div>
 
         <!-- 张数与并发配置 -->

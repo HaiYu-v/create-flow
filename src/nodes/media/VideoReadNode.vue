@@ -77,18 +77,21 @@ const analysisHtml = computed(() => (analysisText.value ? renderMarkdown(analysi
     <template #widgets>
       <div class="nodrag nopan mt-2 flex min-h-0 flex-1 flex-col gap-2" @mousedown.stop>
         <!-- 视觉模型选择 -->
-        <select
-          v-model="model"
-          class="field h-[26px] w-full shrink-0 px-2 text-[10.5px]"
+        <a-select
+          v-model:value="model"
+          size="small"
+          class="w-full shrink-0 text-[10.5px]"
           title="视觉分析模型"
+          show-search
+          option-filter-prop="label"
         >
-          <option v-if="visionModelGroups.length === 0" value="">未配置视觉模型</option>
-          <optgroup v-for="group in visionModelGroups" :key="group.id" :label="group.name">
-            <option v-for="m in group.models" :key="m.id" :value="m.id">
+          <a-select-option v-if="visionModelGroups.length === 0" value="" label="未配置视觉模型">未配置视觉模型</a-select-option>
+          <a-select-opt-group v-for="group in visionModelGroups" :key="group.id" :label="group.name">
+            <a-select-option v-for="m in group.models" :key="m.id" :value="m.id" :label="m.name || m.id">
               {{ m.name || m.id }}
-            </option>
-          </optgroup>
-        </select>
+            </a-select-option>
+          </a-select-opt-group>
+        </a-select>
 
         <!-- 分析提示词 -->
         <a-textarea

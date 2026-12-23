@@ -640,10 +640,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport to="body">
+  <!-- 视频剪辑工作台全屏弹窗 -->
+  <a-modal
+    :open="open"
+    :footer="null"
+    :closable="false"
+    width="100vw"
+    :style="{ top: '0px', paddingBottom: '0px', maxWidth: '100vw' }"
+    :body-style="{ padding: '0px', height: '100vh' }"
+    @cancel="emit('close')"
+  >
     <div
-      v-if="open"
-      class="fixed inset-0 z-[230] flex flex-col bg-ui-950 text-ui-100"
+      class="flex h-full flex-col bg-ui-950 text-ui-100"
     >
       <!-- 顶部工具栏 -->
       <header class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-ui-900 px-4">
@@ -819,168 +827,171 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="selectedClip" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-[11px]">
-            <label class="block">
+            <div class="block">
               <span class="label-cap mb-1 block">名称</span>
-              <input
+              <a-input
                 :value="selectedClip.name"
-                class="field h-7 w-full text-[11px]"
-                @input="updateClip(selectedClip.id, { name: ($event.target as HTMLInputElement).value })"
+                size="small"
+                class="w-full"
+                @update:value="(val: string) => updateClip(selectedClip!.id, { name: val })"
               />
-            </label>
+            </div>
 
             <div class="grid grid-cols-2 gap-2">
-              <label class="block">
+              <div class="block">
                 <span class="label-cap mb-1 block">起始 (秒)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
+                <a-input-number
+                  size="small"
+                  :step="0.1"
+                  :min="0"
                   :value="selectedClip.start"
-                  class="field mono h-7 w-full text-[11px]"
-                  @change="updateClip(selectedClip.id, { start: Math.max(0, Number(($event.target as HTMLInputElement).value) || 0) })"
+                  class="mono w-full"
+                  @update:value="(val: any) => updateClip(selectedClip!.id, { start: Math.max(0, Number(val) || 0) })"
                 />
-              </label>
-              <label class="block">
+              </div>
+              <div class="block">
                 <span class="label-cap mb-1 block">时长 (秒)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.2"
+                <a-input-number
+                  size="small"
+                  :step="0.1"
+                  :min="0.2"
                   :value="selectedClip.duration"
-                  class="field mono h-7 w-full text-[11px]"
-                  @change="updateClip(selectedClip.id, { duration: Math.max(0.2, Number(($event.target as HTMLInputElement).value) || 1) })"
+                  class="mono w-full"
+                  @update:value="(val: any) => updateClip(selectedClip!.id, { duration: Math.max(0.2, Number(val) || 1) })"
                 />
-              </label>
+              </div>
             </div>
 
             <!-- 画面变换（与 WebAV 画布拖拽实时同步） -->
             <template v-if="selectedClip.kind === 'image' || selectedClip.kind === 'video'">
               <div class="flex items-center justify-between pt-1">
                 <span class="label-cap">画面变换</span>
-                <button
-                  class="text-[10px] text-accent-hi hover:underline"
+                <a-button
+                  type="link"
+                  size="small"
+                  class="h-auto p-0 text-[10px]"
                   @click="fitSelectedClipToCanvas"
                 >
                   铺满画布
-                </button>
+                </a-button>
               </div>
 
               <div v-if="selectedClip.rect" class="grid grid-cols-2 gap-2">
-                <label class="block">
+                <div class="block">
                   <span class="mb-0.5 block text-[9.5px] text-ui-500">X</span>
-                  <input
-                    type="number"
+                  <a-input-number
+                    size="small"
                     :value="selectedClip.rect.x"
-                    class="field mono h-6 w-full text-[10.5px]"
-                    @change="updateClip(selectedClip.id, { rect: { ...selectedClip.rect!, x: Number(($event.target as HTMLInputElement).value) || 0 } })"
+                    class="mono w-full"
+                    @update:value="(val: any) => updateClip(selectedClip!.id, { rect: { ...selectedClip!.rect!, x: Number(val) || 0 } })"
                   />
-                </label>
-                <label class="block">
+                </div>
+                <div class="block">
                   <span class="mb-0.5 block text-[9.5px] text-ui-500">Y</span>
-                  <input
-                    type="number"
+                  <a-input-number
+                    size="small"
                     :value="selectedClip.rect.y"
-                    class="field mono h-6 w-full text-[10.5px]"
-                    @change="updateClip(selectedClip.id, { rect: { ...selectedClip.rect!, y: Number(($event.target as HTMLInputElement).value) || 0 } })"
+                    class="mono w-full"
+                    @update:value="(val: any) => updateClip(selectedClip!.id, { rect: { ...selectedClip!.rect!, y: Number(val) || 0 } })"
                   />
-                </label>
-                <label class="block">
+                </div>
+                <div class="block">
                   <span class="mb-0.5 block text-[9.5px] text-ui-500">宽 W</span>
-                  <input
-                    type="number"
+                  <a-input-number
+                    size="small"
+                    :min="10"
                     :value="selectedClip.rect.w"
-                    class="field mono h-6 w-full text-[10.5px]"
-                    @change="updateClip(selectedClip.id, { rect: { ...selectedClip.rect!, w: Math.max(10, Number(($event.target as HTMLInputElement).value) || 100) } })"
+                    class="mono w-full"
+                    @update:value="(val: any) => updateClip(selectedClip!.id, { rect: { ...selectedClip!.rect!, w: Math.max(10, Number(val) || 100) } })"
                   />
-                </label>
-                <label class="block">
+                </div>
+                <div class="block">
                   <span class="mb-0.5 block text-[9.5px] text-ui-500">高 H</span>
-                  <input
-                    type="number"
+                  <a-input-number
+                    size="small"
+                    :min="10"
                     :value="selectedClip.rect.h"
-                    class="field mono h-6 w-full text-[10.5px]"
-                    @change="updateClip(selectedClip.id, { rect: { ...selectedClip.rect!, h: Math.max(10, Number(($event.target as HTMLInputElement).value) || 100) } })"
+                    class="mono w-full"
+                    @update:value="(val: any) => updateClip(selectedClip!.id, { rect: { ...selectedClip!.rect!, h: Math.max(10, Number(val) || 100) } })"
                   />
-                </label>
+                </div>
               </div>
 
-              <label class="block">
+              <div class="block">
                 <div class="mb-1 flex items-center justify-between">
                   <span class="label-cap">不透明度</span>
                   <span class="mono text-[10px] text-ui-300">{{ Math.round((selectedClip.opacity ?? 1) * 100) }}%</span>
                 </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
+                <a-slider
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
                   :value="selectedClip.opacity ?? 1"
-                  class="w-full accent-[var(--color-accent)]"
-                  @input="updateClip(selectedClip.id, { opacity: Number(($event.target as HTMLInputElement).value) })"
+                  @update:value="(val: any) => updateClip(selectedClip!.id, { opacity: Number(val) })"
                 />
-              </label>
+              </div>
 
-              <label v-if="selectedClip.kind === 'image'" class="block">
+              <div v-if="selectedClip.kind === 'image'" class="block">
                 <span class="label-cap mb-1 block">镜头动效（导出生效）</span>
-                <select
+                <a-select
                   :value="selectedClip.motion || 'none'"
-                  class="field h-7 w-full text-[10.5px]"
-                  @change="updateClip(selectedClip.id, { motion: ($event.target as HTMLSelectElement).value as MotionPreset })"
+                  size="small"
+                  class="w-full"
+                  @update:value="(val: any) => updateClip(selectedClip!.id, { motion: val as MotionPreset })"
                 >
-                  <option value="none">无动效</option>
-                  <option value="auto-alternate">慢推拉（奇偶交替）</option>
-                  <option value="slow-push">慢推近</option>
-                  <option value="slow-pull">慢拉远</option>
-                </select>
-              </label>
+                  <a-select-option value="none">无动效</a-select-option>
+                  <a-select-option value="auto-alternate">慢推拉（奇偶交替）</a-select-option>
+                  <a-select-option value="slow-push">慢推近</a-select-option>
+                  <a-select-option value="slow-pull">慢拉远</a-select-option>
+                </a-select>
+              </div>
             </template>
 
             <!-- 音量 -->
-            <label v-if="selectedClip.kind === 'audio' || selectedClip.kind === 'video'" class="block">
+            <div v-if="selectedClip.kind === 'audio' || selectedClip.kind === 'video'" class="block">
               <div class="mb-1 flex items-center justify-between">
                 <span class="label-cap">音量</span>
                 <span class="mono text-[10px] text-ui-300">{{ Math.round((selectedClip.volume ?? 1) * 100) }}%</span>
               </div>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.05"
+              <a-slider
+                :min="0"
+                :max="2"
+                :step="0.05"
                 :value="selectedClip.volume ?? 1"
-                class="w-full accent-[var(--color-accent)]"
-                @input="updateClip(selectedClip.id, { volume: Number(($event.target as HTMLInputElement).value) })"
+                @update:value="(val: any) => updateClip(selectedClip!.id, { volume: Number(val) })"
               />
-            </label>
+            </div>
 
             <!-- 字幕内容 -->
             <template v-if="selectedClip.kind === 'text'">
-              <label class="block">
+              <div class="block">
                 <span class="label-cap mb-1 block">字幕文本</span>
-                <textarea
+                <a-textarea
                   :value="selectedClip.text"
-                  rows="3"
-                  class="field w-full resize-none py-1.5 text-[11px]"
-                  @input="updateClip(selectedClip.id, { text: ($event.target as HTMLTextAreaElement).value })"
+                  :rows="3"
+                  size="small"
+                  class="w-full text-[11px]"
+                  @update:value="(val: string) => updateClip(selectedClip!.id, { text: val })"
                 />
-              </label>
+              </div>
               <div class="grid grid-cols-2 gap-2">
-                <label class="block">
+                <div class="block">
                   <span class="label-cap mb-1 block">字号 (px)</span>
-                  <input
-                    type="number"
-                    min="14"
-                    max="120"
+                  <a-input-number
+                    size="small"
+                    :min="14"
+                    :max="120"
                     :value="selectedClip.fontSize || 48"
-                    class="field mono h-7 w-full text-[11px]"
-                    @change="updateClip(selectedClip.id, { fontSize: Number(($event.target as HTMLInputElement).value) || 48 })"
+                    class="mono w-full"
+                    @update:value="(val: any) => updateClip(selectedClip!.id, { fontSize: Number(val) || 48 })"
                   />
-                </label>
+                </div>
                 <label class="block">
                   <span class="label-cap mb-1 block">颜色</span>
                   <input
                     type="color"
                     :value="selectedClip.color || '#ffffff'"
-                    class="field h-7 w-full cursor-pointer p-0.5"
+                    class="field h-6 w-full cursor-pointer p-0.5"
                     @input="updateClip(selectedClip.id, { color: ($event.target as HTMLInputElement).value })"
                   />
                 </label>
@@ -1001,13 +1012,12 @@ onBeforeUnmount(() => {
           <span>多轨时间轴（共 {{ project.clips.length }} 个片段）</span>
           <div class="flex items-center gap-2">
             <span>缩放</span>
-            <input
-              v-model.number="pxPerSec"
-              type="range"
-              min="24"
-              max="140"
-              step="4"
-              class="w-24 accent-[var(--color-accent)]"
+            <a-slider
+              v-model:value="pxPerSec"
+              :min="24"
+              :max="140"
+              :step="4"
+              class="w-24"
             />
           </div>
         </div>
@@ -1160,7 +1170,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
-  </Teleport>
+  </a-modal>
 </template>
 
 <style scoped>

@@ -10,7 +10,6 @@ import {
   Music,
   RefreshCw,
   Trash,
-  X,
 } from '@lucide/vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import HtmlFrame from '@/components/HtmlFrame.vue'
@@ -272,45 +271,33 @@ async function onMenuSelect(action: string) {
     />
 
     <!-- 大图预览 -->
-    <Teleport to="body">
-      <div
-        v-if="lightbox"
-        class="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 p-8 backdrop-blur-sm"
-        @click="lightbox = null"
-      >
+    <a-modal
+      :open="Boolean(lightbox)"
+      :title="lightbox?.nodeTitle || lightbox?.filename"
+      :footer="null"
+      width="85vw"
+      centered
+      :body-style="{ padding: '8px' }"
+      @cancel="lightbox = null"
+    >
+      <div v-if="lightbox" class="flex items-center justify-center">
         <div
-          class="relative max-h-[85vh] max-w-[85vw] overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-          @click.stop
+          v-if="lightbox.kind === 'html'"
+          class="h-[75vh] w-full"
         >
-          <div class="flex items-center justify-between gap-4 px-4 py-2.5">
-            <span class="truncate text-[12px] font-medium text-ui-100">
-              {{ lightbox.nodeTitle || lightbox.filename }}
-            </span>
-            <button
-              class="grid size-6 shrink-0 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click="lightbox = null"
-            >
-              <X :size="13" />
-            </button>
-          </div>
-          <div
-            v-if="lightbox.kind === 'html'"
-            class="h-[75vh] w-[80vw]"
-          >
-            <HtmlFrame
-              :src="lightbox.url"
-              :title="lightbox.nodeTitle || lightbox.filename"
-              :fill="true"
-            />
-          </div>
-          <img
-            v-else
+          <HtmlFrame
             :src="lightbox.url"
-            :alt="lightbox.filename"
-            class="block max-h-[75vh] max-w-[80vw] object-contain"
+            :title="lightbox.nodeTitle || lightbox.filename"
+            :fill="true"
           />
         </div>
+        <img
+          v-else
+          :src="lightbox.url"
+          :alt="lightbox.filename"
+          class="block max-h-[75vh] max-w-full rounded-lg object-contain"
+        />
       </div>
-    </Teleport>
+    </a-modal>
   </div>
 </template>

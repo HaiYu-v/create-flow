@@ -113,31 +113,33 @@ async function copySrt() {
       <div class="nodrag nopan mt-2 flex flex-col gap-2" @mousedown.stop>
         <!-- 模型 + 语言选择 -->
         <div class="grid grid-cols-[minmax(0,1fr)_84px] gap-1.5">
-          <select
-            v-model="model"
-            class="field h-[26px] w-full px-2 text-[10.5px]"
+          <a-select
+            v-model:value="model"
+            size="small"
+            class="w-full text-[10.5px]"
             title="本机 Whisper 模型（CUDA 显卡加速）"
           >
-            <option value="tiny">tiny（极速）</option>
-            <option value="base">base（轻量）</option>
-            <option value="small">small（推荐）</option>
-            <option value="medium">medium（高精度）</option>
-            <option value="large-v3-turbo">large-v3-turbo</option>
-            <option value="large-v3">large-v3</option>
-          </select>
+            <a-select-option value="tiny">tiny（极速）</a-select-option>
+            <a-select-option value="base">base（轻量）</a-select-option>
+            <a-select-option value="small">small（推荐）</a-select-option>
+            <a-select-option value="medium">medium（高精度）</a-select-option>
+            <a-select-option value="large-v3-turbo">large-v3-turbo</a-select-option>
+            <a-select-option value="large-v3">large-v3</a-select-option>
+          </a-select>
 
-          <select
-            v-model="language"
-            class="field h-[26px] w-full px-1.5 text-[10.5px]"
+          <a-select
+            v-model:value="language"
+            size="small"
+            class="w-full text-[10.5px]"
             title="识别语言"
           >
-            <option value="auto">自动</option>
-            <option value="zh">中文</option>
-            <option value="en">英语</option>
-            <option value="ja">日语</option>
-            <option value="ko">韩语</option>
-            <option value="yue">粤语</option>
-          </select>
+            <a-select-option value="auto">自动</a-select-option>
+            <a-select-option value="zh">中文</a-select-option>
+            <a-select-option value="en">英语</a-select-option>
+            <a-select-option value="ja">日语</a-select-option>
+            <a-select-option value="ko">韩语</a-select-option>
+            <a-select-option value="yue">粤语</a-select-option>
+          </a-select>
         </div>
 
         <!-- 识别结果区 -->

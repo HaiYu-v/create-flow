@@ -12,7 +12,6 @@ import {
   Plus,
   RotateCcw,
   Trash2,
-  X,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
@@ -860,16 +859,17 @@ function resolveMediaHref(raw: string): string {
                   </div>
                   <!-- 分镜类型 + 时长 -->
                   <div class="flex items-center gap-1">
-                    <select
+                    <a-select
                       :value="row.shotType ?? 'canvas'"
-                      class="field h-[20px] min-w-0 flex-1 px-1 text-[9.5px] text-ui-200"
+                      size="small"
+                      class="min-w-0 flex-1 text-[9.5px]"
                       title="选择分镜类型"
-                      @change="handleShotTypeChange(idx, ($event.target as HTMLSelectElement).value as CanvasShotType)"
+                      @update:value="(val: any) => handleShotTypeChange(idx, val as CanvasShotType)"
                     >
-                      <option value="canvas">Canvas 动画</option>
-                      <option value="image">图片</option>
-                      <option value="video">视频</option>
-                    </select>
+                      <a-select-option value="canvas">Canvas 动画</a-select-option>
+                      <a-select-option value="image">图片</a-select-option>
+                      <a-select-option value="video">视频</a-select-option>
+                    </a-select>
                     <input
                       type="number"
                       min="0.3"
@@ -990,110 +990,96 @@ function resolveMediaHref(raw: string): string {
   </BaseNode>
 
   <!-- Git 版本管理弹窗（提交 / 历史 / Diff / 回滚） -->
-  <Teleport to="body">
-    <div
-      v-if="gitModalOpen"
-      class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-      @mousedown.stop
-      @click.self="gitModalOpen = false"
-    >
-      <div class="flex max-h-[82vh] w-[620px] max-w-[92vw] flex-col overflow-hidden rounded-xl bg-ui-950 shadow-float">
-        <!-- 弹窗标题栏 -->
-        <div class="flex shrink-0 items-center justify-between gap-2 bg-ui-900/90 px-4 py-2.5">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="flex size-6 items-center justify-center rounded-lg bg-orange-500/18 text-orange-300">
-              <GitBranch :size="13" />
-            </span>
-            <span class="text-[13px] font-semibold text-ui-100">Git 版本管理</span>
-            <span class="mono rounded bg-[var(--overlay-soft)] px-1.5 py-0.5 text-[10px] text-orange-300">
-              {{ gitBranch }}
-            </span>
-          </div>
-          <button
-            type="button"
-            class="flex size-7 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-            @click="gitModalOpen = false"
+  <a-modal
+    :open="gitModalOpen"
+    :width="620"
+    centered
+    :footer="null"
+    @cancel="gitModalOpen = false"
+  >
+    <template #title>
+      <div class="flex items-center gap-2">
+        <span class="flex size-6 items-center justify-center rounded-lg bg-orange-500/18 text-orange-300">
+          <GitBranch :size="13" />
+        </span>
+        <span>Git 版本管理</span>
+        <a-tag color="orange" class="mono m-0 text-[10px]">
+          {{ gitBranch }}
+        </a-tag>
+      </div>
+    </template>
+
+    <div class="space-y-3 pt-1">
+      <!-- 提交当前版本 -->
+      <div class="flex items-center gap-2">
+        <a-input
+          v-model:value="gitCommitMsg"
+          class="min-w-0 flex-1"
+          size="small"
+          placeholder="输入本次提交说明（如：修复分镜8重叠、完成中文配音）…"
+          @press-enter="handleGitCommit"
+        />
+        <a-button type="primary" size="small" :loading="gitCommitting" @click="handleGitCommit">
+          <template #icon><GitCommitHorizontal :size="12" /></template>
+          提交版本
+        </a-button>
+      </div>
+
+      <!-- 提交历史列表 -->
+      <div class="max-h-[58vh] overflow-y-auto">
+        <div class="mb-2 flex items-center justify-between text-[10.5px] text-ui-400">
+          <span class="inline-flex items-center gap-1">
+            <History :size="11" />
+            <span>提交历史（{{ gitCommits.length }}）</span>
+          </span>
+          <span v-if="gitRepoPath" class="mono max-w-[340px] truncate text-[9.5px] text-ui-500" :title="gitRepoPath">
+            {{ gitRepoPath }}
+          </span>
+        </div>
+
+        <div v-if="gitLoading" class="flex items-center justify-center py-8">
+          <a-spin size="small" />
+        </div>
+        <a-empty v-else-if="gitCommits.length === 0" description="暂无提交记录，点击上方「提交版本」创建第一个版本快照" />
+        <div v-else class="space-y-1.5">
+          <div
+            v-for="c in gitCommits"
+            :key="c.hash"
+            class="flex items-center justify-between gap-2 rounded-lg bg-ui-900/75 px-3 py-2 text-[11px]"
           >
-            <X :size="15" />
-          </button>
-        </div>
-
-        <!-- 提交当前版本 -->
-        <div class="flex shrink-0 items-center gap-2 bg-ui-900/50 px-4 py-2.5">
-          <input
-            v-model="gitCommitMsg"
-            class="field h-[30px] min-w-0 flex-1 px-2.5 text-[11.5px]"
-            placeholder="输入本次提交说明（如：修复分镜8重叠、完成中文配音）…"
-            @keydown.enter.prevent="handleGitCommit"
-          />
-          <a-button type="primary" size="small" :loading="gitCommitting" @click="handleGitCommit">
-            <template #icon><GitCommitHorizontal :size="12" /></template>
-            提交版本
-          </a-button>
-        </div>
-
-        <!-- 提交历史列表 -->
-        <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <div class="mb-2 flex items-center justify-between text-[10.5px] text-ui-400">
-            <span class="inline-flex items-center gap-1">
-              <History :size="11" />
-              <span>提交历史（{{ gitCommits.length }}）</span>
-            </span>
-            <span v-if="gitRepoPath" class="mono max-w-[340px] truncate text-[9.5px] text-ui-500" :title="gitRepoPath">
-              {{ gitRepoPath }}
-            </span>
-          </div>
-
-          <div v-if="gitLoading" class="flex items-center justify-center py-8">
-            <a-spin size="small" />
-          </div>
-          <div v-else-if="gitCommits.length === 0" class="py-8 text-center text-[11px] text-ui-500">
-            暂无提交记录，点击上方「提交版本」创建第一个版本快照
-          </div>
-          <div v-else class="space-y-1.5">
-            <div
-              v-for="c in gitCommits"
-              :key="c.hash"
-              class="flex items-center justify-between gap-2 rounded-lg bg-ui-900/75 px-3 py-2 text-[11px]"
-            >
-              <div class="flex min-w-0 flex-1 items-center gap-2">
-                <span class="mono shrink-0 rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] text-orange-300">
-                  {{ c.shortHash }}
-                </span>
-                <span class="min-w-0 flex-1 truncate text-ui-100" :title="c.message">{{ c.message }}</span>
-                <span class="mono shrink-0 text-[10px] text-ui-500">{{ c.date }}</span>
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  class="rounded bg-[var(--overlay-soft)] px-2 py-0.5 text-[10px] text-ui-300 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                  @click="handleGitViewDiff(c.hash)"
-                >
-                  变更
-                </button>
-                <a-button
-                  size="small"
-                  :loading="gitRestoringHash === c.hash"
-                  class="text-[10px]"
-                  @click="handleGitRestore(c.hash, c.shortHash)"
-                >
-                  <template #icon><RotateCcw :size="10" /></template>
-                  回滚
-                </a-button>
-              </div>
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <a-tag color="orange" class="mono m-0 shrink-0 text-[10px]">
+                {{ c.shortHash }}
+              </a-tag>
+              <span class="min-w-0 flex-1 truncate text-ui-100" :title="c.message">{{ c.message }}</span>
+              <span class="mono shrink-0 text-[10px] text-ui-500">{{ c.date }}</span>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <a-button size="small" class="text-[10px]" @click="handleGitViewDiff(c.hash)">
+                变更
+              </a-button>
+              <a-button
+                size="small"
+                :loading="gitRestoringHash === c.hash"
+                class="text-[10px]"
+                @click="handleGitRestore(c.hash, c.shortHash)"
+              >
+                <template #icon><RotateCcw :size="10" /></template>
+                回滚
+              </a-button>
             </div>
           </div>
+        </div>
 
-          <!-- 变更详情预览 -->
-          <div v-if="gitDiffText" class="mt-3 rounded-lg bg-ui-900 p-2.5">
-            <div class="mb-1 flex items-center justify-between text-[10px] text-ui-400">
-              <span>提交变更详情</span>
-              <button type="button" class="text-ui-500 hover:text-ui-200" @click="gitDiffText = ''">收起</button>
-            </div>
-            <pre class="mono m-0 max-h-[220px] overflow-auto whitespace-pre-wrap break-all text-[10px] leading-relaxed text-ui-300">{{ gitDiffText }}</pre>
+        <!-- 变更详情预览 -->
+        <div v-if="gitDiffText" class="mt-3 rounded-lg bg-ui-900 p-2.5">
+          <div class="mb-1 flex items-center justify-between text-[10px] text-ui-400">
+            <span>提交变更详情</span>
+            <a-button type="link" size="small" class="h-auto p-0 text-[10px]" @click="gitDiffText = ''">收起</a-button>
           </div>
+          <pre class="mono m-0 max-h-[220px] overflow-auto whitespace-pre-wrap break-all text-[10px] leading-relaxed text-ui-300">{{ gitDiffText }}</pre>
         </div>
       </div>
     </div>
-  </Teleport>
+  </a-modal>
 </template>

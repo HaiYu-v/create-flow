@@ -373,40 +373,41 @@ async function runTestSearch() {
         <div class="grid shrink-0 grid-cols-[minmax(0,1fr)_44px_52px] gap-1">
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">向量引擎（SQLite）</div>
-            <select
-              v-model="embedProviderId"
+            <a-select
+              v-model:value="embedProviderId"
               :disabled="locked"
-              class="nodrag nopan field h-[23px] w-full px-1.5 text-[9.5px] disabled:opacity-55"
+              size="small"
+              class="nodrag nopan w-full text-[9.5px]"
               @mousedown.stop
             >
-              <option value="">内置本地向量（免配置）</option>
-              <optgroup v-if="settings.embeddingProviders.length > 0" label="向量模型配置">
-                <option
+              <a-select-option value="">内置本地向量（免配置）</a-select-option>
+              <a-select-opt-group v-if="settings.embeddingProviders.length > 0" label="向量模型配置">
+                <a-select-option
                   v-for="ep in settings.embeddingProviders"
                   :key="ep.id"
                   :value="`embed:${ep.id}`"
                 >
                   {{ ep.name }}（{{ ep.model }}）
-                </option>
-              </optgroup>
-              <optgroup v-if="onlineProviders.length > 0" label="在线提供商">
-                <option v-for="p in onlineProviders" :key="p.id" :value="p.id">
+                </a-select-option>
+              </a-select-opt-group>
+              <a-select-opt-group v-if="onlineProviders.length > 0" label="在线提供商">
+                <a-select-option v-for="p in onlineProviders" :key="p.id" :value="p.id">
                   在线：{{ p.name }}
-                </option>
-              </optgroup>
-            </select>
+                </a-select-option>
+              </a-select-opt-group>
+            </a-select>
           </div>
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">Top-K</div>
-            <input
-              type="number"
-              min="1"
-              max="20"
+            <a-input-number
+              size="small"
+              :min="1"
+              :max="20"
               :value="topK"
               :disabled="locked"
-              class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[9.5px] disabled:opacity-55"
+              class="nodrag nopan mono w-full text-[9.5px]"
               @mousedown.stop
-              @change="topK = Number(($event.target as HTMLInputElement).value)"
+              @update:value="(val: any) => { topK = Number(val) }"
             />
           </div>
           <div>
@@ -598,76 +599,48 @@ async function runTestSearch() {
       </div>
 
       <!-- 添加文本入库弹窗 -->
-      <Teleport to="body">
-        <div
-          v-if="addModalOpen"
-          class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          @mousedown.stop
-          @click.self="closeAddModal"
-        >
-          <div
-            class="flex max-h-[84vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-line-strong bg-ui-900 shadow-float"
-            @mousedown.stop
-          >
-            <div class="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-              <div class="flex items-center gap-2">
-                <span class="grid size-6 place-items-center rounded-lg bg-indigo-500/15 text-indigo-300">
-                  <Database :size="13" />
-                </span>
-                <div>
-                  <div class="text-[13px] font-medium text-ui-100">添加文档到向量知识库</div>
-                  <div class="text-[10px] text-ui-500">
-                    将自动按 {{ chunkSize }} 字分块并向量化存入本地 SQLite
-                  </div>
-                </div>
+      <a-modal
+        :open="addModalOpen"
+        :width="540"
+        centered
+        :confirm-loading="adding"
+        ok-text="入库"
+        cancel-text="取消"
+        :ok-button-props="{ disabled: !draftContent.trim() }"
+        @cancel="closeAddModal"
+        @ok="submitAddText"
+      >
+        <template #title>
+          <div class="flex items-center gap-2">
+            <span class="flex size-6 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300">
+              <Database :size="13" />
+            </span>
+            <div>
+              <div class="text-[13px] font-medium text-ui-100">添加文档到向量知识库</div>
+              <div class="text-[10px] font-normal text-ui-500">
+                将自动按 {{ chunkSize }} 字分块并向量化存入本地 SQLite
               </div>
-              <button
-                type="button"
-                class="grid size-6 place-items-center rounded-lg text-ui-400 hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-                @click="closeAddModal"
-              >
-                <X :size="14" />
-              </button>
-            </div>
-
-            <div class="space-y-2.5 p-4">
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">来源 / 标题</label>
-                <input
-                  v-model="draftSource"
-                  class="field h-[30px] w-full px-2.5 text-[11.5px]"
-                  placeholder="例如：产品资料.md"
-                />
-              </div>
-              <div class="space-y-1">
-                <label class="text-[11px] text-ui-400">文档正文</label>
-                <textarea
-                  v-model="draftContent"
-                  rows="10"
-                  spellcheck="false"
-                  class="field !h-auto min-h-[200px] w-full resize-y px-2.5 py-2 text-[11.5px] leading-relaxed"
-                  placeholder="粘贴文本、Markdown 资料或知识片段…"
-                />
-              </div>
-            </div>
-
-            <div class="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-ui-950/60 px-4 py-2.5">
-              <button type="button" class="btn h-[28px] px-3 text-[11.5px]" @click="closeAddModal">
-                取消
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary h-[28px] px-3 text-[11.5px]"
-                :disabled="adding || !draftContent.trim()"
-                @click="submitAddText"
-              >
-                <LoaderCircle v-if="adding" :size="12" class="animate-spin-slow" />
-                <span>{{ adding ? '向量化入库中…' : '入库' }}</span>
-              </button>
             </div>
           </div>
-        </div>
-      </Teleport>
+        </template>
+
+        <a-form layout="vertical" class="pt-2">
+          <a-form-item label="来源 / 标题" class="mb-3">
+            <a-input
+              v-model:value="draftSource"
+              placeholder="例如：产品资料.md"
+            />
+          </a-form-item>
+          <a-form-item label="文档正文" class="mb-0">
+            <a-textarea
+              v-model:value="draftContent"
+              :rows="10"
+              :spellcheck="false"
+              placeholder="粘贴文本、Markdown 资料或知识片段…"
+            />
+          </a-form-item>
+        </a-form>
+      </a-modal>
     </template>
   </BaseNode>
 </template>
