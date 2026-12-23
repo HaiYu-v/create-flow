@@ -11,6 +11,7 @@ export interface CanvasStoryboardArrangementInput {
   title?: string
   sourceNodeId?: string
   items: CanvasShotItem[]
+  aspectRatio?: string
   resolution?: string
   fps?: number
   background?: string
@@ -27,18 +28,26 @@ export function resolutionToAspect(resolution?: string): string {
   const [w, h] = raw.split('x').map(Number)
   if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
     if (Math.abs(w - h) <= 16) return '1:1'
-    if (h > w) return '9:16'
+    const r = w / h
+    if (r >= 1.55) return '16:9'
+    if (r >= 1.1) return '4:3'
+    if (r >= 0.68) return '3:4'
+    return '9:16'
   }
   return '16:9'
 }
 
 export function aspectToDimensions(aspect?: string): [number, number] {
+  if (aspect === '4:3') return [1200, 900]
+  if (aspect === '3:4') return [900, 1200]
   if (aspect === '9:16') return [720, 1280]
   if (aspect === '1:1') return [960, 960]
   return [1280, 720]
 }
 
 export function aspectToResolution(aspect?: string): string {
+  if (aspect === '4:3') return '1440x1080'
+  if (aspect === '3:4') return '1080x1440'
   if (aspect === '9:16') return '1080x1920'
   if (aspect === '1:1') return '1080x1080'
   return '1920x1080'
@@ -151,7 +160,11 @@ export function canvasBoardToShots(
  * 使「Canvas编辑台」复用与「分镜-canvas」完全一致的 Motion Canvas 渲染管线。
  */
 export function shotsToCanvasBoard(input: CanvasStoryboardArrangementInput): Board {
-  const aspect = resolutionToAspect(input.resolution)
+  const validAspects = new Set(['16:9', '4:3', '3:4', '9:16', '1:1'])
+  const aspect =
+    input.aspectRatio && validAspects.has(input.aspectRatio)
+      ? input.aspectRatio
+      : resolutionToAspect(input.resolution)
   const [width, height] = aspectToDimensions(aspect)
   const fps = typeof input.fps === 'number' && Number.isFinite(input.fps) && input.fps >= 10 ? input.fps : 30
   const gapSec = Math.max(0, (input.subtitleGapMs ?? 200) / 1000)

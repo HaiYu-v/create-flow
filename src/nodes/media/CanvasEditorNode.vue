@@ -28,6 +28,8 @@ import {
 
 const props = defineProps<{id:string; data:GraphNodeData; selected?:boolean}>()
 const icons = {camera:Camera, animation:Sparkles, text:Type, audio:Music}
+type CanvasAspectRatio = '16:9' | '4:3' | '3:4' | '9:16'
+const ASPECT_OPTIONS: CanvasAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
 const sizes: Record<string, [number, number]> = {'16:9':[1280,720],'9:16':[720,1280],'1:1':[960,960],'4:3':[1200,900],'3:4':[900,1200]}
 const graph = useGraphStore()
 const projects = useProjectStore()
@@ -160,6 +162,18 @@ const zoom = ref(46)
 const duration = computed(()=>Math.max(0,...board.value.tracks.flatMap(t=>t.clips.map(end))))
 const span = computed(()=>Math.max(16,Math.ceil(duration.value)+4))
 const dimensions = computed(()=>sizes[board.value.aspect] ?? sizes['16:9'])
+const selectedAspect = computed<CanvasAspectRatio>({
+  get: () => {
+    const raw = board.value.aspect as CanvasAspectRatio
+    return ASPECT_OPTIONS.includes(raw) ? raw : '16:9'
+  },
+  set: (next) => {
+    if (!ASPECT_OPTIONS.includes(next) || board.value.aspect === next) return
+    board.value.aspect = next
+    destroyMcRenderers()
+    save()
+  },
+})
 const subtitleModalOpen = ref(false)
 const subtitleStyle = computed<StoryboardSubtitleStyle>({
   get: () => ({ ...DEFAULT_SUBTITLE_STYLE, ...(board.value.subtitleStyle ?? {}) }),
@@ -214,7 +228,7 @@ async function clearBoard() {
     })
     images.clear()
 
-    const nextBoard = emptyBoard()
+    const nextBoard: Board = { ...emptyBoard(), aspect: board.value.aspect }
     const nextRaw = JSON.stringify(nextBoard)
     const res = await clearCanvasEditorProjectApi(settings.normalizedUrl, {
       nodeId: props.id,
@@ -303,6 +317,7 @@ const upstreamArrangementJson = computed(() => {
         title: src.data.title || '分镜-canvas',
         sourceNodeId: src.id,
         items: parsed,
+        aspectRatio: String(src.data.widgets?.aspectRatio ?? '') || undefined,
         resolution: String(src.data.widgets?.resolution ?? '1920x1080'),
         fps: Number(src.data.widgets?.fps ?? 30) || 30,
         background: String(src.data.widgets?.background ?? '') || undefined,
@@ -342,11 +357,15 @@ function pushBoardToUpstreamStoryboard() {
   const prevItemsJson = String(src.data.widgets?.items ?? '')
 
   // 预先计算写回后上游会生成的编排签名，避免触发回环覆盖
+  const nextUpstreamAspect = ASPECT_OPTIONS.includes(board.value.aspect as CanvasAspectRatio)
+    ? board.value.aspect
+    : undefined
   lastAppliedUpstreamJson = JSON.stringify(
     shotsToCanvasBoard({
       title: src.data.title || '分镜-canvas',
       sourceNodeId: src.id,
       items: synced.items,
+      aspectRatio: nextUpstreamAspect ?? (String(src.data.widgets?.aspectRatio ?? '') || undefined),
       resolution: synced.resolution,
       fps: synced.fps,
       background: String(src.data.widgets?.background ?? '') || undefined,
@@ -360,6 +379,9 @@ function pushBoardToUpstreamStoryboard() {
 
   if (nextItemsJson !== prevItemsJson) {
     graph.updateWidget(src.id, 'items', nextItemsJson)
+  }
+  if (nextUpstreamAspect && nextUpstreamAspect !== String(src.data.widgets?.aspectRatio ?? '')) {
+    graph.updateWidget(src.id, 'aspectRatio', nextUpstreamAspect)
   }
   if (synced.resolution !== String(src.data.widgets?.resolution ?? '1920x1080')) {
     graph.updateWidget(src.id, 'resolution', synced.resolution)
@@ -789,6 +811,7 @@ function paint() {
   }
 }
 watch(board,paint,{deep:true,flush:'post'})
+watch(dimensions,()=>{destroyMcRenderers();paint()},{flush:'post'})
 watch(clock,paint,{flush:'post'})
 function stop() {
   cancelAnimationFrame(frame)
@@ -1310,25 +1333,36 @@ onBeforeUnmount(()=>{
           </div>
         </div>
 
-        <!-- 画面预览区（常规模式下按画幅比例贴合不留垂直黑边，拉伸高度优先让给下方时间轴） -->
+        <!-- 画面预览区（常规模式下按画幅比例自适应并限制最大高度，避免竖屏挤占时间轴） -->
         <div
           class="flex flex-col overflow-hidden rounded-lg bg-black"
           :class="fullscreen ? 'min-h-[294px] flex-1' : 'shrink-0'"
         >
           <div
-            class="relative w-full overflow-hidden"
-            :class="fullscreen && 'min-h-0 flex-1'"
+            class="relative flex w-full items-center justify-center overflow-hidden bg-black"
+            :class="fullscreen ? 'min-h-0 flex-1' : 'max-h-[540px]'"
             :style="!fullscreen ? { aspectRatio: `${dimensions[0]} / ${dimensions[1]}` } : undefined"
           >
-            <canvas ref="canvas" :width="dimensions[0]" :height="dimensions[1]" class="absolute inset-0 h-full w-full object-contain" />
-            <div v-if="!duration" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
+            <canvas
+              ref="canvas"
+              :width="dimensions[0]"
+              :height="dimensions[1]"
+              class="max-h-full max-w-full rounded-sm bg-ui-950 object-contain ring-1 ring-white/10"
+            />
+            <div v-if="!duration" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-ui-400">
               <Sparkles :size="24" /> 暂无时间轴内容
             </div>
           </div>
+          <!-- 预览底部控制栏：视频比例切换 + 播放控制 + 全屏 -->
           <div class="flex h-9 shrink-0 items-center gap-2 bg-ui-850 px-3">
-            <span class="rounded-md bg-[var(--overlay-soft)] px-2 py-0.5 font-mono text-[10px] text-ui-300" title="画面比例">
-              {{ board.aspect }}
-            </span>
+            <!-- 视频比例选择 -->
+            <div class="nodrag nopan flex items-center" @mousedown.stop>
+              <a-segmented
+                v-model:value="selectedAspect"
+                size="small"
+                :options="ASPECT_OPTIONS"
+              />
+            </div>
             <button class="flex items-center justify-center" title="回到开头" @click="seek(0);reveal()"><SkipBack :size="14"/></button>
             <button class="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:opacity-40"
               :title="playing?'暂停':'播放'" :disabled="!duration" @click="play()">
