@@ -4,7 +4,6 @@ import {
   ClipboardPaste,
   Copy,
   Crosshair,
-  Eraser,
   Group,
   LayoutGrid,
   Lock,
@@ -327,8 +326,6 @@ export function useCanvasContextMenu(opts: {
         { id: 'tidy', label: '整理布局', icon: LayoutGrid },
         { id: 'fit', label: '适应视图', icon: Maximize2 },
         { id: 'minimap', label: settings.showMinimap ? '隐藏小地图' : '显示小地图', icon: Map },
-        { id: 'sep-2', separator: true },
-        { id: 'clear', label: '清空画布', icon: Eraser, danger: true },
       ]
     }
 
@@ -441,10 +438,6 @@ export function useCanvasContextMenu(opts: {
         case 'example':
           graph.loadExample()
           toast.push('info', '已载入示例工作流')
-          break
-        case 'clear':
-          graph.clear()
-          toast.push('info', '画布已清空')
           break
         default:
           break
