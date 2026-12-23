@@ -66,6 +66,7 @@ const {
   setOutputFormConfig,
   getMessageTemplate,
   setMessageTemplate,
+  setToolOrder,
 } = useReactNode(
   () => props.id,
   () => props.data,
@@ -246,6 +247,7 @@ async function copyExecutionLog() {
         :set-can-edit-dag="setCanEditDag"
         :get-message-template="getMessageTemplate"
         :set-message-template="setMessageTemplate"
+        :set-tool-order="setToolOrder"
         :empty-text="emptyToolsText"
       >
         <template #header-extra>

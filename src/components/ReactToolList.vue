@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import Sortable from 'sortablejs'
 import {
   Ban,
   BookOpen,
@@ -9,6 +10,7 @@ import {
   Eye,
   Film,
   Globe,
+  GripVertical,
   ImagePlus,
   ListPlus,
   Lock,
@@ -28,6 +30,7 @@ import {
   type AgentMessageTemplateConfig,
   type FormFieldDef,
 } from '@/types/formTool'
+import { lockSortableFallbackAxis } from '@/utils/sortableAxisLock'
 import type { NodeKind } from '@/types/graph'
 
 const props = withDefaults(
@@ -48,6 +51,7 @@ const props = withDefaults(
     setCanEditDag?: (toolNodeId: string, allow: boolean) => void
     getMessageTemplate?: (toolNodeId: string) => AgentMessageTemplateConfig
     setMessageTemplate?: (toolNodeId: string, cfg: AgentMessageTemplateConfig) => void
+    setToolOrder?: (orderedIds: string[]) => void
     emptyText?: string
   }>(),
   {
@@ -60,6 +64,43 @@ const excludePopoverToolId = ref<string | null>(null)
 const templatePopoverToolId = ref<string | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
+const toolListRef = ref<HTMLElement | null>(null)
+let toolSortable: Sortable | null = null
+let unlockAxis: (() => void) | null = null
+
+function destroyToolSortable() {
+  unlockAxis?.()
+  unlockAxis = null
+  toolSortable?.destroy()
+  toolSortable = null
+}
+
+function initToolSortable() {
+  destroyToolSortable()
+  const el = toolListRef.value
+  if (!el || !props.setToolOrder || props.tools.length <= 1) return
+  toolSortable = Sortable.create(el, {
+    animation: 150,
+    handle: '.tool-drag-handle',
+    draggable: '[data-tool-item]',
+    forceFallback: true,
+    fallbackOnBody: true,
+    onStart: () => {
+      unlockAxis = lockSortableFallbackAxis('y')
+    },
+    onEnd: (evt) => {
+      unlockAxis?.()
+      unlockAxis = null
+      const { oldIndex, newIndex } = evt
+      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
+      const next = props.tools.map((t) => t.id)
+      if (oldIndex < 0 || oldIndex >= next.length || newIndex < 0 || newIndex >= next.length) return
+      const [moved] = next.splice(oldIndex, 1)
+      next.splice(newIndex, 0, moved)
+      props.setToolOrder?.(next)
+    },
+  })
+}
 
 function onOutsidePointerDown(ev: PointerEvent) {
   if (!open.value) return
@@ -93,7 +134,9 @@ watch(open, (isOpen) => {
   if (isOpen) {
     window.addEventListener('pointerdown', onOutsidePointerDown, true)
     window.addEventListener('keydown', onEscapeKey, true)
+    nextTick(() => initToolSortable())
   } else {
+    destroyToolSortable()
     excludePopoverToolId.value = null
     templatePopoverToolId.value = null
     window.removeEventListener('pointerdown', onOutsidePointerDown, true)
@@ -101,7 +144,15 @@ watch(open, (isOpen) => {
   }
 })
 
+watch(
+  () => props.tools.map((t) => t.id).join(','),
+  () => {
+    if (open.value) nextTick(() => initToolSortable())
+  },
+)
+
 onBeforeUnmount(() => {
+  destroyToolSortable()
   window.removeEventListener('pointerdown', onOutsidePointerDown, true)
   window.removeEventListener('keydown', onEscapeKey, true)
 })
@@ -211,14 +262,24 @@ function syncTemplateVars(toolId: string) {
           {{ emptyText }}
         </div>
 
-        <div v-else class="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto pr-0.5">
+        <div v-else ref="toolListRef" class="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto pr-0.5">
           <div
             v-for="t in tools"
             :key="t.id"
+            data-tool-item
             class="flex flex-col gap-1.5 rounded-lg bg-ui-900/80 p-2"
           >
             <div class="flex items-center justify-between gap-1.5 text-[10.5px]">
-              <div class="flex min-w-0 items-center gap-1.5">
+              <div class="flex min-w-0 items-center gap-1">
+                <!-- 左侧拖拽排序手柄 -->
+                <span
+                  v-if="setToolOrder && tools.length > 1"
+                  class="tool-drag-handle flex size-4 shrink-0 cursor-grab items-center justify-center rounded text-ui-500 transition hover:bg-[var(--overlay-hover)] hover:text-ui-200 active:cursor-grabbing"
+                  title="上下拖拽调整工具顺序"
+                  @mousedown.stop
+                >
+                  <GripVertical :size="11" />
+                </span>
                 <span
                   class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-[1px] text-[9px]"
                   :class="toolBadgeClass(t.kind)"

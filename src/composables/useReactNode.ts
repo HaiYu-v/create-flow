@@ -96,6 +96,32 @@ export function useReactNode(
     },
   })
 
+  const toolOrderIds = computed<string[]>(() => {
+    const raw = getData().widgets?.toolOrder
+    if (typeof raw !== 'string' || !raw.trim()) return []
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (Array.isArray(parsed)) {
+        return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      }
+    } catch {
+      /* ignore */
+    }
+    return []
+  })
+
+  function setToolOrder(orderedIds: string[]) {
+    const unique: string[] = []
+    const seen = new Set<string>()
+    for (const id of orderedIds) {
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        unique.push(id)
+      }
+    }
+    graph.updateWidget(getId(), 'toolOrder', JSON.stringify(unique))
+  }
+
   const connectedTools = computed<ConnectedReactTool[]>(() => {
     const id = getId()
     const selfIsAgent = NODE_DEFS[getData().kind]?.isAgentBased === true
@@ -164,6 +190,15 @@ export function useReactNode(
           pushTool(dst, 'peer')
         }
       }
+    }
+    const order = toolOrderIds.value
+    if (order.length > 0) {
+      const rank = new Map(order.map((tid, idx) => [tid, idx]))
+      list.sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER
+        const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER
+        return ra - rb
+      })
     }
     return list
   })
@@ -484,5 +519,6 @@ export function useReactNode(
     setOutputFormConfig,
     getMessageTemplate,
     setMessageTemplate,
+    setToolOrder,
   }
 }

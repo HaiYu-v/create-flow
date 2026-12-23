@@ -26,6 +26,7 @@ export const AGENT_BASE_WIDGETS: WidgetDef[] = [
   { key: 'agentDescription', label: '身份和职责', kind: 'textarea', rows: 2, default: '' },
   { key: 'builtinMemory', label: '内置记忆', kind: 'textarea', rows: 8, default: '' },
   { key: 'toolNotes', label: '工具备注', kind: 'text', default: '{}' },
+  { key: 'toolOrder', label: '工具顺序', kind: 'text', default: '[]' },
   { key: 'toolReadOnly', label: '只读工具', kind: 'text', default: '{}' },
   { key: 'toolCanCreateTask', label: '创建任务权限', kind: 'text', default: '{}' },
   { key: 'toolTaskExcludeInputFields', label: '任务输入排除字段', kind: 'text', default: '{}' },

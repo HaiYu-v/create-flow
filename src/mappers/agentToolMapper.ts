@@ -1034,6 +1034,25 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     }
 
     if (entries.length > 0) {
+      const rawOrder = agentNode.data.widgets?.toolOrder
+      if (typeof rawOrder === 'string' && rawOrder.trim()) {
+        try {
+          const parsedOrder = JSON.parse(rawOrder) as unknown
+          if (Array.isArray(parsedOrder)) {
+            const rank = new Map<string, number>()
+            parsedOrder.forEach((tid, idx) => {
+              if (typeof tid === 'string' && !rank.has(tid)) rank.set(tid, idx)
+            })
+            entries.sort((a, b) => {
+              const ra = rank.has(a.nodeId) ? rank.get(a.nodeId)! : Number.MAX_SAFE_INTEGER
+              const rb = rank.has(b.nodeId) ? rank.get(b.nodeId)! : Number.MAX_SAFE_INTEGER
+              return ra - rb
+            })
+          }
+        } catch {
+          /* ignore */
+        }
+      }
       toolsByAgent.set(agentNode.id, entries)
     }
   }
