@@ -80,7 +80,6 @@ export const MEDIA_NODE_DEFS = {
       { id: 'prompt', label: '分镜提示词', type: 'TEXT', optional: true },
     ],
     outputs: [
-      { id: 'timeline', label: '编排', type: 'TEXT' },
       { id: 'shots', label: '镜头列表', type: 'TEXT' },
     ],
     widgets: [
