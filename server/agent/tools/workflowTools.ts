@@ -832,6 +832,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           target.nodeKind === 'chat-agent' ||
           target.nodeKind === 'goal-agent' ||
           target.nodeKind === 'cli-client' ||
+          target.nodeKind === 'data-filter' ||
           target.nodeKind === 'quality-judge' ||
           target.nodeKind === 'prompt-tuner' ||
           target.nodeKind === 'storyboard' ||
@@ -1366,6 +1367,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             target.nodeKind === 'chat-agent' ||
             target.nodeKind === 'goal-agent' ||
             target.nodeKind === 'cli-client' ||
+            target.nodeKind === 'data-filter' ||
             target.nodeKind === 'quality-judge' ||
             target.nodeKind === 'prompt-tuner' ||
             target.nodeKind === 'storyboard' ||
@@ -1434,8 +1436,32 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                   : (res.error || '执行失败'),
             })
             if (wasCancelled) return
-            // 子智能体正常完成后，以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
-            if (ownerId && ownerId !== 'default') {
+            // 子智能体正常完成后，若未禁止向父节点回复，则以「给父节点发消息」的方式进入父节点消息队列并唤醒父节点
+            let replyBlocked = false
+            const rawChildTools = target.step?.params?.agentToolsJson
+            if (typeof rawChildTools === 'string' && rawChildTools.trim()) {
+              try {
+                const parsed = JSON.parse(rawChildTools) as Array<{
+                  nodeId?: string
+                  agentRelation?: string
+                  blockParentReply?: boolean
+                }>
+                if (
+                  Array.isArray(parsed) &&
+                  parsed.some(
+                    (t) =>
+                      t?.agentRelation === 'parent' &&
+                      t?.nodeId === ownerId &&
+                      t?.blockParentReply === true,
+                  )
+                ) {
+                  replyBlocked = true
+                }
+              } catch {
+                /* ignore */
+              }
+            }
+            if (!replyBlocked && ownerId && ownerId !== 'default') {
               deliverChildReportToParent({
                 parentNodeId: ownerId,
                 parentSessionId: parentSid || undefined,

@@ -340,8 +340,8 @@ export const INTEGRATION_NODE_DEFS = {
     category: 'transform',
     icon: Filter,
     description:
-      '基于 ReAct 智能体的数据过滤节点：顶部可连入「Python 脚本」「Jev 判断」等工具，自主编排硬过滤与多模态视觉质检，输出通过与淘汰两路数据。',
-    width: 344,
+      '基于智能体的数据过滤节点：内置多轮对话面板，顶部可连入「Python 脚本」「Jev 判断」等工具，自主编排硬过滤与多模态视觉质检，输出通过与淘汰两路数据。',
+    width: 440,
     defaultParallelTools: true,
     inputs: [
       { id: 'data', label: '待过滤数据', type: 'MEDIA', optional: true, multiple: true },
@@ -352,6 +352,8 @@ export const INTEGRATION_NODE_DEFS = {
       { id: 'JSON', label: '详情', type: 'TEXT' },
     ],
     widgets: [
+      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
       {
         key: 'filterPrompt',
         label: '过滤要求',

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import NodeAiConfigButton, { type AiConfigModelPayload } from '@/components/common/NodeAiConfigButton.vue'
 import { aiGenerateDataFilterConfig } from '@/services/agentApi'
@@ -174,15 +175,13 @@ const lastResult = computed<FilterResultPreview | null>(() => {
 </script>
 
 <template>
-  <!-- 基于 ReAct 的数据过滤节点（继承执行模型、工具浮窗与执行流程面板） -->
+  <!-- 基于智能体的数据过滤节点（复用工具浮窗、并发/输出表单与多轮对话面板） -->
   <AgentNodeShell
     :id="id"
     :data="data"
     :selected="selected"
-    :show-model-label="true"
-    show-execution-log
-    execution-log-height-class="h-[136px]"
-    execution-log-placeholder="等待待过滤数据输入并运行…"
+    :show-model-select="false"
+    v-slot="{ model }"
   >
     <!-- 右上角 AI 配置按钮（同步配置脚本与 Jev 工具） -->
     <template #header-actions-extra>
@@ -228,5 +227,13 @@ const lastResult = computed<FilterResultPreview | null>(() => {
         <span class="mono text-ui-400">淘汰 {{ lastResult.rejectedCount }}</span>
       </div>
     </div>
+
+    <!-- 智能体多轮对话面板 -->
+    <AgentChatPanel
+      :node-id="id"
+      :node-title="data.title"
+      :data="data"
+      :model="model"
+    />
   </AgentNodeShell>
 </template>

@@ -1091,7 +1091,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
     if (!raw || raw.length === 0) return []
     const out: Array<Omit<AgentToolEntry, 'forwardedInputs'>> = []
     for (const entry of raw) {
-      if (ancestors.has(entry.nodeId)) continue
+      if (entry.agentRelation !== 'parent' && ancestors.has(entry.nodeId)) continue
       const { forwardedInputs: _f, ...rest } = entry
       const lightStep = rest.step ? stripNestedHeavyParams(rest.step) : undefined
       if (rest.agentRelation !== 'parent' && lightStep && toolsByAgent.has(entry.nodeId)) {
