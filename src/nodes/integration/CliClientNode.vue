@@ -388,11 +388,18 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
   return items
 })
 
+const upstreamSentInSession = ref(false)
+const pendingUpstreamMedia = computed(() =>
+  !upstreamSentInSession.value && messages.value.length === 0
+    ? upstreamMediaItems.value.map((i) => i.value)
+    : [],
+)
+
 const canSubmit = computed(
   () =>
     Boolean(messageInput.value.trim()) ||
     draftAttachments.value.length > 0 ||
-    upstreamMediaItems.value.length > 0,
+    pendingUpstreamMedia.value.length > 0,
 )
 
 /** 通过顶部「父节点」口连入的父智能体名称列表 */
@@ -533,6 +540,7 @@ function applySavedProvider(providerId: string) {
     sessionId: '',
   })
   messages.value = []
+  upstreamSentInSession.value = false
   saveMessagesToWidget()
   void refreshLocalSessions()
   void refreshLocalModels()
@@ -552,6 +560,7 @@ function switchTool(tool: CliToolId) {
   cliConfig.sessionMode = 'new'
   cliConfig.sessionId = ''
   messages.value = []
+  upstreamSentInSession.value = false
   saveMessagesToWidget()
   void refreshLocalSessions()
   void refreshLocalModels()
@@ -566,6 +575,7 @@ function startNewConversation() {
   cliConfig.sessionId = ''
   messages.value = []
   queuedPrompts.value = []
+  upstreamSentInSession.value = false
   saveMessagesToWidget()
   sessionPopoverOpen.value = false
 }
@@ -861,11 +871,14 @@ function removeQueuedPrompt(id: string) {
 
 function handleSubmit() {
   const prompt = messageInput.value.trim()
-  const upstream = upstreamMediaItems.value.map((i) => i.value)
+  const upstream = pendingUpstreamMedia.value
   const attached = [...upstream, ...draftAttachments.value.map((a) => a.url)]
   if (!prompt && attached.length === 0) {
     toast.push('info', '请输入消息或添加多媒体附件')
     return
+  }
+  if (upstream.length > 0) {
+    upstreamSentInSession.value = true
   }
   if (sending.value) {
     queuedPrompts.value.push({
@@ -1544,7 +1557,9 @@ onBeforeUnmount(() => {
           class="flex items-center gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[10.5px] text-sky-200"
         >
           <span class="min-w-0 flex-1 truncate">
-            已连入 {{ upstreamMediaItems.length }} 项上游多媒体输入
+            已连入 {{ upstreamMediaItems.length }} 项上游输入{{
+              pendingUpstreamMedia.length > 0 ? '（首条消息自动带入）' : '（已带入）'
+            }}
           </span>
         </div>
 
