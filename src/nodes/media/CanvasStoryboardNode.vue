@@ -870,22 +870,20 @@ function resolveMediaHref(raw: string): string {
                       <a-select-option value="image">图片</a-select-option>
                       <a-select-option value="video">视频</a-select-option>
                     </a-select>
-                    <input
-                      type="number"
-                      min="0.3"
-                      max="60"
-                      step="0.1"
-                      :value="row.durationSec ?? ''"
+                    <a-input-number
+                      size="small"
+                      :min="0.3"
+                      :max="60"
+                      :step="0.1"
+                      :value="row.durationSec ?? undefined"
                       :placeholder="`${resolveShotDurationSec(row) || 2.5}s`"
                       title="分镜时长（秒）；留空则自动跟随本分镜「字幕」长度"
-                      class="field mono h-[20px] w-[46px] shrink-0 px-1 text-center text-[9.5px] text-ui-200 placeholder:text-ui-500"
-                      @change="
-                        updateRow(idx, {
-                          durationSec:
-                            Number(($event.target as HTMLInputElement).value) > 0
-                              ? Number(($event.target as HTMLInputElement).value)
-                              : undefined,
-                        })
+                      class="mono w-[58px] shrink-0 text-[9.5px]"
+                      @update:value="
+                        (val: any) =>
+                          updateRow(idx, {
+                            durationSec: Number(val) > 0 ? Number(val) : undefined,
+                          })
                       "
                     />
                   </div>

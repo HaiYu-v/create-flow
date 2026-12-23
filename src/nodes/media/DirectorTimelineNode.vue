@@ -2479,14 +2479,14 @@ const ADD_TRACK_OPTIONS: Array<{ kind: DirectorTrackKind; label: string }> = [
 
             <div class="flex items-center gap-1.5 text-[10.5px] text-ui-400">
               <span>刻度</span>
-              <input
-                v-model.number="pxPerSec"
-                type="range"
-                min="20"
-                max="200"
-                step="4"
+              <a-slider
+                v-model:value="pxPerSec"
+                :min="20"
+                :max="200"
+                :step="4"
+                :tooltip-open="false"
                 title="拖动或 Ctrl+滚轮缩放时间刻度"
-                class="h-1 w-20 accent-accent"
+                class="m-0 w-20"
               />
             </div>
           </div>

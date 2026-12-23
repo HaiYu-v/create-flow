@@ -262,17 +262,18 @@ const lockTitle = computed(() => {
 
       <!-- 节点正文：无内容且未编辑时不显示；编辑态或有内容时展示 -->
       <div v-if="isEditing || hasContent" class="mt-1.5 pl-6">
-        <textarea
+        <a-textarea
           v-if="isEditing"
           ref="textareaRef"
           :value="node.content"
-          rows="6"
-          class="field h-auto min-h-[110px] w-full resize-y px-2 py-1.5 text-[10.5px] leading-relaxed"
+          :rows="6"
+          size="small"
+          class="min-h-[110px] w-full text-[10.5px] leading-relaxed"
           placeholder="输入 Markdown 文本…"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @wheel.stop
-          @input="emit('update-content', node.id, ($event.target as HTMLTextAreaElement).value)"
+          @update:value="(val: string) => emit('update-content', node.id, val)"
           @blur="onTextareaBlur"
           @keydown.esc.prevent="($event.target as HTMLTextAreaElement).blur()"
         />

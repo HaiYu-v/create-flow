@@ -173,28 +173,20 @@ const refImageCount = computed(
         </div>
 
         <div v-if="caps.animated || caps.transparent" class="flex items-center gap-2 pt-0.5">
-          <label
+          <a-checkbox
             v-if="caps.animated"
-            class="nodrag flex cursor-pointer items-center gap-1 text-[9.5px] text-ui-300"
+            v-model:checked="animated"
+            class="nodrag m-0 text-[9.5px]"
           >
-            <input
-              v-model="animated"
-              type="checkbox"
-              class="size-3 accent-[var(--color-accent)]"
-            />
             动图
-          </label>
-          <label
+          </a-checkbox>
+          <a-checkbox
             v-if="caps.transparent"
-            class="nodrag flex cursor-pointer items-center gap-1 text-[9.5px] text-ui-300"
+            v-model:checked="transparent"
+            class="nodrag m-0 text-[9.5px]"
           >
-            <input
-              v-model="transparent"
-              type="checkbox"
-              class="size-3 accent-[var(--color-accent)]"
-            />
             背景透明
-          </label>
+          </a-checkbox>
         </div>
       </div>
     </template>

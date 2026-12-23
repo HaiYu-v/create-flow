@@ -59,15 +59,16 @@ function commitEdit() {
 
 <template>
   <!-- 编辑态：多行输入框，失焦或 Ctrl+Enter / Esc 保存并切回 MD 预览 -->
-  <textarea
+  <a-textarea
     v-if="editing"
     ref="textareaRef"
-    v-model="draft"
+    v-model:value="draft"
     :rows="rows"
-    class="field nodrag nopan h-full w-full min-w-0 flex-1 resize-none px-1.5 py-1 text-[10.5px] leading-relaxed text-ui-100"
+    size="small"
+    class="nodrag nopan h-full w-full min-w-0 flex-1 text-[10.5px] leading-relaxed"
     :class="minHeightClass"
     :placeholder="placeholder"
-    spellcheck="false"
+    :spellcheck="false"
     @mousedown.stop
     @wheel.stop
     @blur="commitEdit"

@@ -412,16 +412,16 @@ async function runTestSearch() {
           </div>
           <div>
             <div class="mb-0.5 text-[9px] text-ui-500">分块字数</div>
-            <input
-              type="number"
-              min="100"
-              max="4000"
-              step="100"
+            <a-input-number
+              size="small"
+              :min="100"
+              :max="4000"
+              :step="100"
               :value="chunkSize"
               :disabled="locked"
-              class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[9.5px] disabled:opacity-55"
+              class="nodrag nopan mono w-full text-[9.5px]"
               @mousedown.stop
-              @change="chunkSize = Number(($event.target as HTMLInputElement).value)"
+              @update:value="(val: any) => { chunkSize = Number(val) }"
             />
           </div>
         </div>

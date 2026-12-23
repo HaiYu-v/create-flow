@@ -188,14 +188,9 @@ function startEdit(item: MemoryItem, ev?: MouseEvent) {
   focusActiveEditor(offset)
 }
 
-function onEditorInput(event: Event) {
-  const el = event.target as HTMLTextAreaElement
-  const raw = el.value
+function onEditorInput(raw: string) {
   const limit = maxChars.value
-  const clamped = limit > 0 && raw.length > limit ? raw.slice(0, limit) : raw
-  draftContent.value = clamped
-  if (el.value !== clamped) el.value = clamped
-  autoSizeTextarea(el)
+  draftContent.value = limit > 0 && raw.length > limit ? raw.slice(0, limit) : raw
 }
 
 function commitEdit(itemId: string) {
@@ -275,30 +270,30 @@ async function removeItem(item: MemoryItem, index: number) {
           <div class="flex items-center gap-1.5">
             <label class="flex items-center gap-0.5 text-ui-500" title="最多保留的记忆条数（0 表示不限）">
               <span>条数</span>
-              <input
-                type="number"
-                min="0"
-                max="500"
-                step="5"
+              <a-input-number
+                size="small"
+                :min="0"
+                :max="500"
+                :step="5"
                 :value="maxItems"
                 :disabled="nodeLocked"
-                class="nodrag nopan field mono h-[20px] w-[42px] px-1 text-center text-[9.5px] disabled:opacity-55"
+                class="nodrag nopan mono w-[56px] text-[9.5px]"
                 @mousedown.stop
-                @change="maxItems = Number(($event.target as HTMLInputElement).value)"
+                @update:value="(val: any) => { maxItems = Number(val) }"
               />
             </label>
             <label class="flex items-center gap-0.5 text-ui-500" title="每条记忆的最大字数（0 表示不限）">
               <span>每条</span>
-              <input
-                type="number"
-                min="0"
-                max="50000"
-                step="100"
+              <a-input-number
+                size="small"
+                :min="0"
+                :max="50000"
+                :step="100"
                 :value="maxChars"
                 :disabled="nodeLocked"
-                class="nodrag nopan field mono h-[20px] w-[48px] px-1 text-center text-[9.5px] disabled:opacity-55"
+                class="nodrag nopan mono w-[64px] text-[9.5px]"
                 @mousedown.stop
-                @change="maxChars = Number(($event.target as HTMLInputElement).value)"
+                @update:value="(val: any) => { maxChars = Number(val) }"
               />
               <span>字</span>
             </label>
@@ -321,14 +316,14 @@ async function removeItem(item: MemoryItem, index: number) {
         <!-- 写入提示词（智能体写记忆时参考） -->
         <div class="shrink-0">
           <div class="mb-0.5 text-[9px] text-ui-500">写入提示词（写记忆时参考）</div>
-          <textarea
-            v-model="writePrompt"
-            rows="2"
+          <a-textarea
+            v-model:value="writePrompt"
+            :rows="2"
+            size="small"
             :readonly="nodeLocked"
-            spellcheck="false"
+            :spellcheck="false"
             placeholder="例如：每条记录一个核心偏好或经验教训，内容精炼不重复…"
-            class="nodrag nopan field field-compact !h-auto min-h-[40px] w-full resize-y px-2 py-1 text-[10px] leading-[1.45]"
-            :class="nodeLocked ? 'cursor-not-allowed opacity-65' : ''"
+            class="nodrag nopan w-full text-[10px] leading-[1.45]"
             @mousedown.stop
             @wheel.stop
           />
@@ -440,14 +435,16 @@ async function removeItem(item: MemoryItem, index: number) {
             </div>
 
             <!-- 内联编辑态：失焦自动保存并切回 Markdown 预览 -->
-            <textarea
+            <a-textarea
               v-if="editingId === item.id"
               data-mem-editor
               :value="draftContent"
-              spellcheck="false"
+              :bordered="false"
+              :auto-size="{ minRows: 1, maxRows: 12 }"
+              :spellcheck="false"
               placeholder="输入记忆内容（支持 Markdown，失焦自动保存）…"
-              class="nodrag nopan block w-full resize-none overflow-hidden bg-transparent p-0 text-[10.5px] leading-relaxed text-ui-100 placeholder:text-ui-600 focus:outline-none"
-              @input="onEditorInput"
+              class="nodrag nopan block w-full bg-transparent p-0 text-[10.5px] leading-relaxed"
+              @update:value="onEditorInput"
               @blur="commitEdit(item.id)"
               @keydown.escape.prevent.stop="commitEdit(item.id)"
             />

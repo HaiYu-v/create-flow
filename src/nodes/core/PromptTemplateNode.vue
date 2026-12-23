@@ -104,11 +104,11 @@ function insertVar(name: string) {
           </button>
         </div>
 
-        <textarea
+        <a-textarea
           ref="textareaEl"
-          class="nodrag nopan min-h-[42px] w-full flex-1 resize-none rounded-lg border border-line bg-ui-950/60 px-2 py-1.5 text-[11px] leading-[1.6] text-ui-200 placeholder:text-ui-600 focus:border-accent/50 focus:outline-none"
+          class="nodrag nopan min-h-[42px] w-full flex-1 text-[11px] leading-[1.6]"
           :rows="data.height ? undefined : 3"
-          spellcheck="false"
+          :spellcheck="false"
           placeholder="使用 {{节点名}} 引用上游文本…"
           :value="template"
           @mousedown.stop

@@ -576,21 +576,20 @@ function setExecutor(executor: StepExecutor) {
                 </span>
               </div>
               <div class="flex items-center gap-2">
-                <input
-                  v-model.number="settings.nodeFontSize"
-                  type="range"
-                  min="10"
-                  max="24"
-                  step="1"
-                  class="h-1.5 flex-1 cursor-pointer accent-[var(--color-accent)]"
+                <a-slider
+                  v-model:value="settings.nodeFontSize"
+                  :min="10"
+                  :max="24"
+                  :step="1"
+                  class="flex-1"
                 />
-                <input
-                  v-model.number="settings.nodeFontSize"
-                  type="number"
-                  min="10"
-                  max="24"
-                  step="1"
-                  class="field mono h-6 w-12 px-1 text-center text-[10.5px] text-ui-200"
+                <a-input-number
+                  v-model:value="settings.nodeFontSize"
+                  size="small"
+                  :min="10"
+                  :max="24"
+                  :step="1"
+                  class="mono w-14 text-[10.5px]"
                 />
               </div>
             </div>

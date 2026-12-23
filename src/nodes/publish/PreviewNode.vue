@@ -348,13 +348,14 @@ watch(
         </div>
 
         <!-- 纯文本编辑态：双击进入，失焦保存 -->
-        <textarea
+        <a-textarea
           v-else-if="editingText"
           ref="editTextareaEl"
-          v-model="editDraft"
-          class="nodrag nopan min-h-[120px] w-full flex-1 resize-none bg-transparent px-2.5 py-2 text-[11px] leading-[1.65] text-ui-100 focus:outline-none"
+          v-model:value="editDraft"
+          :bordered="false"
+          class="nodrag nopan min-h-[120px] w-full flex-1 bg-transparent px-2.5 py-2 text-[11px] leading-[1.65]"
           :class="!data.height && 'h-[220px]'"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @wheel.stop
           @blur="commitTextEdit"

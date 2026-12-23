@@ -6,7 +6,6 @@ import {
   Download,
   Film,
   ImagePlus,
-  LoaderCircle,
   Music,
   Pause,
   Play,
@@ -661,64 +660,66 @@ onBeforeUnmount(() => {
             <span>{{ nodeTitle || '视频剪辑工作台' }}</span>
           </div>
 
-          <div class="flex items-center rounded-lg bg-ui-950 p-0.5 text-[10.5px]">
-            <button
+          <div class="flex items-center gap-0.5">
+            <a-button
               v-for="preset in ASPECT_PRESETS"
               :key="preset.id"
-              class="rounded-md px-2 py-1 transition"
-              :class="
-                project.width === preset.width && project.height === preset.height
-                  ? 'bg-ui-750 text-ui-100'
-                  : 'text-ui-400 hover:text-ui-200'
-              "
+              :type="project.width === preset.width && project.height === preset.height ? 'primary' : 'text'"
+              size="small"
+              class="text-[10.5px]"
               @click="setAspect(preset.width, preset.height)"
             >
               {{ preset.label }}
-            </button>
+            </a-button>
           </div>
         </div>
 
         <div class="flex items-center gap-2">
-          <button
+          <a-button
             v-if="hasUpstream"
-            class="btn h-7 px-2.5 text-[11px]"
+            size="small"
+            class="inline-flex items-center gap-1 text-[11px]"
             title="从已连接的上游分镜/媒体节点导入片段到时间轴"
             @click="emit('import-upstream')"
           >
-            <Upload :size="11" />
-            <span>导入上游素材</span>
-          </button>
+            <template #icon><Upload :size="11" /></template>
+            导入上游素材
+          </a-button>
 
-          <button class="btn h-7 px-2.5 text-[11px]" @click="mediaFileInput?.click()">
-            <ImagePlus :size="11" />
-            <span>画面</span>
-          </button>
-          <button class="btn h-7 px-2.5 text-[11px]" @click="audioFileInput?.click()">
-            <Music :size="11" />
-            <span>音频</span>
-          </button>
-          <button class="btn h-7 px-2.5 text-[11px]" @click="addSubtitleClip">
-            <Type :size="11" />
-            <span>字幕</span>
-          </button>
+          <a-button size="small" class="inline-flex items-center gap-1 text-[11px]" @click="mediaFileInput?.click()">
+            <template #icon><ImagePlus :size="11" /></template>
+            画面
+          </a-button>
+          <a-button size="small" class="inline-flex items-center gap-1 text-[11px]" @click="audioFileInput?.click()">
+            <template #icon><Music :size="11" /></template>
+            音频
+          </a-button>
+          <a-button size="small" class="inline-flex items-center gap-1 text-[11px]" @click="addSubtitleClip">
+            <template #icon><Type :size="11" /></template>
+            字幕
+          </a-button>
 
-          <button
-            class="btn btn-primary h-7 px-3 text-[11px]"
-            :disabled="exporting || project.clips.length === 0"
+          <a-button
+            type="primary"
+            size="small"
+            :loading="exporting"
+            :disabled="project.clips.length === 0"
+            class="inline-flex items-center gap-1 text-[11px]"
             @click="exportWithFfmpeg"
           >
-            <LoaderCircle v-if="exporting" :size="11.5" class="animate-spin-slow" />
-            <Download v-else :size="11.5" />
-            <span>{{ exporting ? 'FFmpeg 导出中…' : '导出 MP4' }}</span>
-          </button>
+            <template v-if="!exporting" #icon><Download :size="11.5" /></template>
+            {{ exporting ? 'FFmpeg 导出中…' : '导出 MP4' }}
+          </a-button>
 
-          <button
-            class="grid size-7 place-items-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+          <a-button
+            type="text"
+            size="small"
             title="关闭剪辑器"
+            class="flex items-center justify-center"
             @click="emit('close')"
           >
-            <X :size="15" />
-          </button>
+            <template #icon><X :size="15" /></template>
+          </a-button>
         </div>
 
         <input

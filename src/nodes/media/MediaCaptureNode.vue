@@ -235,14 +235,14 @@ const totalFrames = computed(() =>
 
           <div class="flex items-center gap-1">
             <span class="text-ui-500">超时</span>
-            <input
-              type="number"
-              min="10"
-              max="600"
-              step="30"
+            <a-input-number
+              size="small"
+              :min="10"
+              :max="600"
+              :step="30"
               :value="timeoutSec"
-              class="field mono h-[20px] w-[38px] rounded px-1 text-center text-[10px]"
-              @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"
+              class="nodrag nopan mono w-[54px] text-[10px]"
+              @update:value="(val: any) => { timeoutSec = Number(val) }"
             />
             <span class="text-ui-500">秒</span>
           </div>

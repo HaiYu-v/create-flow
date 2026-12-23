@@ -204,12 +204,13 @@ async function submitAiPreviewConfig(modelConfig: AiConfigModelPayload) {
     <div class="flex min-h-0 flex-1 flex-col gap-2">
       <div class="shrink-0">
         <div class="mb-0.5 text-[9px] text-ui-500">API 调用说明（分页参数 / 停止条件）</div>
-        <textarea
-          v-model="apiDoc"
-          rows="3"
-          class="nodrag nopan field field-compact h-auto min-h-[58px] w-full resize-y px-2 py-1 text-[10px] leading-[1.45]"
+        <a-textarea
+          v-model:value="apiDoc"
+          :rows="3"
+          size="small"
+          class="nodrag nopan min-h-[58px] w-full text-[10px] leading-[1.45]"
           placeholder="例如：分页参数为 page（从 1 开始）或 cursor（取上一页 data.cursor），has_more 为 false 或收满 15 条即停止…"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
           @wheel.stop
         />

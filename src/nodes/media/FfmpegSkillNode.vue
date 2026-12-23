@@ -45,14 +45,14 @@ const note = computed({
           </div>
           <div class="flex items-center gap-1 text-[10px] text-ui-400">
             <span class="text-ui-500">超时</span>
-            <input
-              type="number"
-              min="15"
-              max="600"
-              step="30"
+            <a-input-number
+              size="small"
+              :min="15"
+              :max="600"
+              :step="30"
               :value="timeoutSec"
-              class="field mono h-[20px] w-[42px] rounded px-1 text-center text-[10px] text-ui-200"
-              @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"
+              class="nodrag nopan mono w-[56px] text-[10px]"
+              @update:value="(val: any) => { timeoutSec = Number(val) }"
             />
             <span class="text-ui-500">秒</span>
           </div>

@@ -306,12 +306,13 @@ const resultText = computed(() => props.data.outputs?.TEXT || props.data.preview
         </div>
 
         <!-- 额外提取要求 -->
-        <textarea
-          v-model="extraPrompt"
-          rows="2"
-          class="nodrag nopan field field-compact !h-auto min-h-[42px] w-full resize-none px-2 py-1 text-[10.5px] leading-[1.45]"
+        <a-textarea
+          v-model:value="extraPrompt"
+          :rows="2"
+          size="small"
+          class="nodrag nopan min-h-[42px] w-full text-[10.5px] leading-[1.45]"
           placeholder="额外筛选或提取要求（如：只要点赞>1万、提取评论区痛点…）"
-          spellcheck="false"
+          :spellcheck="false"
           @mousedown.stop
         />
 

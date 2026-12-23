@@ -1380,7 +1380,7 @@ onBeforeUnmount(()=>{
           <span class="font-medium text-ui-100">时间轴</span>
           <label class="ml-auto flex items-center gap-2">
             <span>缩放</span>
-            <input class="w-24" v-model.number="zoom" type="range" min="10" max="120"/>
+            <a-slider v-model:value="zoom" :min="10" :max="120" :tooltip-open="false" class="m-0 w-24" />
           </label>
           <!-- 全局音量 -->
           <div class="flex items-center gap-1.5">
@@ -1393,14 +1393,14 @@ onBeforeUnmount(()=>{
               <VolumeX v-if="masterMuted || masterVolume === 0" :size="13" />
               <Volume2 v-else :size="13" />
             </button>
-            <input
-              v-model.number="masterVolume"
-              type="range"
-              min="0"
-              max="200"
-              class="w-20"
+            <a-slider
+              v-model:value="masterVolume"
+              :min="0"
+              :max="200"
+              :tooltip-open="false"
+              class="m-0 w-20"
               :title="`全局音量 ${masterMuted ? 0 : masterVolume}%`"
-              @input="onMasterVolumeInput"
+              @update:value="onMasterVolumeInput"
             />
             <span class="w-9 text-right font-mono text-[10px] text-ui-400">
               {{ masterMuted ? 0 : masterVolume }}%

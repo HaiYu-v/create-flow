@@ -1022,16 +1022,16 @@ async function generateShotAudio(index: number) {
             <div class="grid grid-cols-2 gap-1.5">
               <div>
                 <div class="mb-0.5 text-[9px] text-ui-500">最大步数</div>
-                <input
-                  type="number"
-                  min="2"
-                  max="50"
-                  step="1"
+                <a-input-number
+                  size="small"
+                  :min="2"
+                  :max="50"
+                  :step="1"
                   :value="maxSteps"
-                  class="nodrag nopan field mono h-[24px] w-full px-1.5 text-center text-[10px] text-ui-200"
+                  class="nodrag nopan mono w-full text-[10px]"
                   title="智能体最大工具调用步数"
                   @mousedown.stop
-                  @change="maxSteps = Number(($event.target as HTMLInputElement).value)"
+                  @update:value="(val: any) => { maxSteps = Number(val) }"
                 />
               </div>
               <div>
@@ -1060,16 +1060,16 @@ async function generateShotAudio(index: number) {
             <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1.5">
               <div class="flex items-center gap-1.5">
                 <span class="text-[9.5px] text-ui-400">生图并发</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  step="1"
+                <a-input-number
+                  size="small"
+                  :min="1"
+                  :max="20"
+                  :step="1"
                   :value="imageConcurrency"
-                  class="nodrag nopan field mono h-[20px] w-10 px-1 text-center text-[10px] text-ui-200"
+                  class="nodrag nopan mono w-12 text-[10px]"
                   title="分镜批量生图时同时发起的最大并发数（默认 5）"
                   @mousedown.stop
-                  @change="imageConcurrency = Number(($event.target as HTMLInputElement).value)"
+                  @update:value="(val: any) => { imageConcurrency = Number(val) }"
                 />
               </div>
               <div class="flex items-center gap-1.5">
@@ -1087,16 +1087,16 @@ async function generateShotAudio(index: number) {
             <div class="flex items-center justify-between gap-2 rounded-md bg-ui-950/55 px-2 py-1.5">
               <div class="flex items-center gap-1.5">
                 <span class="text-[9.5px] text-ui-400">语音并发</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  step="1"
+                <a-input-number
+                  size="small"
+                  :min="1"
+                  :max="20"
+                  :step="1"
                   :value="audioConcurrency"
-                  class="nodrag nopan field mono h-[20px] w-10 px-1 text-center text-[10px] text-ui-200"
+                  class="nodrag nopan mono w-12 text-[10px]"
                   title="分镜批量生成语音时同时发起的最大并发数（默认 5）"
                   @mousedown.stop
-                  @change="audioConcurrency = Number(($event.target as HTMLInputElement).value)"
+                  @update:value="(val: any) => { audioConcurrency = Number(val) }"
                 />
               </div>
               <div class="flex items-center gap-1.5">
@@ -1476,13 +1476,14 @@ async function generateShotAudio(index: number) {
                           data-node-content
                           class="invisible col-start-1 row-start-1 w-full whitespace-pre-wrap break-words py-0.5 text-[10.5px] leading-relaxed"
                         >{{ attrVal || ' ' }}&#8203;</div>
-                        <textarea
+                        <a-textarea
                           :value="attrVal"
-                          rows="1"
-                          class="col-start-1 row-start-1 w-full resize-none overflow-hidden bg-transparent py-0.5 text-[10.5px] leading-relaxed text-ui-100 placeholder:text-ui-600 focus:outline-none"
+                          :bordered="false"
+                          :auto-size="{ minRows: 1, maxRows: 8 }"
+                          class="col-start-1 row-start-1 w-full bg-transparent px-0 py-0.5 text-[10.5px] leading-relaxed"
                           placeholder="属性值"
-                          spellcheck="false"
-                          @input="updateRowAttrValue(idx, attrKey, ($event.target as HTMLTextAreaElement).value)"
+                          :spellcheck="false"
+                          @update:value="(val: string) => updateRowAttrValue(idx, attrKey, val)"
                         />
                       </div>
 

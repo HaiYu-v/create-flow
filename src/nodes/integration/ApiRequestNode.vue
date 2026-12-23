@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
-  ChevronDown,
   KeyRound,
   Plus,
   X,
@@ -76,58 +75,8 @@ const openMenu = ref<{
   style: Record<string, string>
 } | null>(null)
 
-function isSameKind(a: DropdownKind, b: DropdownKind): boolean {
-  if (a.type !== b.type) return false
-  if (a.type === 'headerCred' && b.type === 'headerCred') return a.idx === b.idx
-  return true
-}
-
-function isMenuOpen(kind: DropdownKind): boolean {
-  return openMenu.value ? isSameKind(openMenu.value.kind, kind) : false
-}
-
 function closeMenu() {
   openMenu.value = null
-}
-
-function toggleMenu(
-  kind: DropdownKind,
-  ev: MouseEvent,
-  opts: { align?: 'left' | 'right'; minWidth?: number } = {},
-) {
-  if (openMenu.value && isSameKind(openMenu.value.kind, kind)) {
-    closeMenu()
-    return
-  }
-  if (kind.type === 'headerCred') {
-    void credentials.refresh()
-  }
-  const triggerEl = ev.currentTarget as HTMLElement | null
-  const anchorEl = (triggerEl?.closest('[data-dd-anchor]') as HTMLElement | null) ?? triggerEl
-  if (!anchorEl) return
-
-  const rect = anchorEl.getBoundingClientRect()
-  const minW = Math.max(Math.round(rect.width), opts.minWidth ?? 140)
-  const spaceBelow = window.innerHeight - rect.bottom
-  const placeAbove = spaceBelow < 230 && rect.top > spaceBelow
-
-  const style: Record<string, string> = {
-    minWidth: `${minW}px`,
-  }
-
-  if (placeAbove) {
-    style.bottom = `${Math.max(8, Math.round(window.innerHeight - rect.top + 4))}px`
-  } else {
-    style.top = `${Math.round(rect.bottom + 4)}px`
-  }
-
-  if (opts.align === 'right') {
-    style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`
-  } else {
-    style.left = `${Math.max(8, Math.min(Math.round(rect.left), window.innerWidth - minW - 8))}px`
-  }
-
-  openMenu.value = { kind, style }
 }
 
 function handleGlobalMouseDown(ev: MouseEvent) {
@@ -513,27 +462,23 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
       <div class="mt-2 flex min-h-0 flex-1 flex-col gap-2">
         <!-- Apifox 顶部栏：Method + URL -->
         <div class="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            data-dd-anchor
-            data-api-dd-trigger
-            class="nodrag nopan field mono flex h-[25px] w-[70px] shrink-0 items-center justify-between gap-1 px-1.5 text-[10px] font-semibold transition"
-            :class="[methodColorClass(method), isMenuOpen({ type: 'method' }) ? '!border-accent/70' : '']"
+          <a-select
+            v-model:value="method"
+            size="small"
+            class="nodrag nopan mono w-[80px] shrink-0 text-[10px] font-semibold"
+            :class="methodColorClass(method)"
             @mousedown.stop
-            @click.stop="toggleMenu({ type: 'method' }, $event, { minWidth: 96 })"
           >
-            <span>{{ method }}</span>
-            <ChevronDown
-              :size="10"
-              class="shrink-0 text-ui-500 transition-transform duration-150"
-              :class="isMenuOpen({ type: 'method' }) ? 'rotate-180 text-ui-200' : ''"
-            />
-          </button>
-          <input
-            v-model="url"
-            class="nodrag nopan field mono h-[25px] min-w-0 flex-1 px-2 text-[10px]"
+            <a-select-option v-for="m in METHODS" :key="m" :value="m">
+              <span class="mono font-semibold" :class="methodColorClass(m)">{{ m }}</span>
+            </a-select-option>
+          </a-select>
+          <a-input
+            v-model:value="url"
+            size="small"
+            class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
             placeholder="https://api.example.com/v1/..."
-            spellcheck="false"
+            :spellcheck="false"
             @mousedown.stop
           />
         </div>
@@ -544,31 +489,28 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
           class="flex shrink-0 flex-wrap items-center gap-1"
         >
           <span class="text-[9px] text-ui-500">输入变量:</span>
-          <button
+          <a-button
             v-for="name in upstreamNames"
             :key="name"
-            type="button"
-            class="nodrag nopan mono rounded bg-accent/14 px-1.5 py-[1px] text-[9px] text-accent-hi transition hover:bg-accent/25"
+            type="text"
+            size="small"
+            class="nodrag nopan mono h-auto rounded bg-accent/14 px-1.5 py-[1px] text-[9px] text-accent-hi hover:bg-accent/25"
             :title="`点击复制 {{${name}}}，可注入到 URL / Headers / Body`"
             @mousedown.stop
             @click.stop="copyVarToken(name)"
           >
             {{ `\{\{${name}\}\}` }}
-          </button>
+          </a-button>
         </div>
 
         <!-- Apifox Tab 栏 -->
         <div class="flex shrink-0 items-center gap-0.5 border-b border-line pb-1">
-          <button
+          <a-button
             v-for="tab in TABS"
             :key="tab.id"
-            type="button"
-            class="nodrag nopan relative rounded px-1.5 py-0.5 text-[9.5px] transition"
-            :class="
-              activeTab === tab.id
-                ? 'bg-[var(--overlay-hover)] font-medium text-ui-100'
-                : 'text-ui-400 hover:text-ui-200'
-            "
+            :type="activeTab === tab.id ? 'primary' : 'text'"
+            size="small"
+            class="nodrag nopan h-[22px] px-2 text-[9.5px]"
             @mousedown.stop
             @click.stop="activeTab = tab.id"
           >
@@ -577,7 +519,7 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
               v-if="tab.dot && tab.id !== 'concurrency'"
               class="ml-0.5 inline-block size-1 rounded-full bg-emerald-400 align-middle"
             />
-          </button>
+          </a-button>
         </div>
 
         <!-- Tab 1: Params -->
@@ -587,47 +529,51 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
             :key="idx"
             class="flex items-center gap-1"
           >
-            <input
-              type="checkbox"
-              class="nodrag nopan size-3 shrink-0 accent-[var(--color-accent)]"
+            <a-checkbox
+              class="nodrag nopan shrink-0"
               :checked="row.enabled"
               @mousedown.stop
-              @change="patchKvRow('queryParams', queryParams, idx, { enabled: ($event.target as HTMLInputElement).checked })"
+              @change="(e: any) => patchKvRow('queryParams', queryParams, idx, { enabled: Boolean(e.target.checked) })"
             />
-            <input
+            <a-input
               :value="row.key"
-              class="nodrag nopan field mono h-[22px] min-w-0 flex-1 px-1.5 text-[10px]"
+              size="small"
+              class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
               placeholder="参数名"
-              spellcheck="false"
+              :spellcheck="false"
               @mousedown.stop
-              @input="patchKvRow('queryParams', queryParams, idx, { key: ($event.target as HTMLInputElement).value })"
+              @update:value="(val: string) => patchKvRow('queryParams', queryParams, idx, { key: val })"
             />
-            <input
+            <a-input
               :value="row.value"
-              class="nodrag nopan field mono h-[22px] min-w-0 flex-1 px-1.5 text-[10px]"
+              size="small"
+              class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
               placeholder="值"
-              spellcheck="false"
+              :spellcheck="false"
               @mousedown.stop
-              @input="patchKvRow('queryParams', queryParams, idx, { value: ($event.target as HTMLInputElement).value })"
+              @update:value="(val: string) => patchKvRow('queryParams', queryParams, idx, { value: val })"
             />
-            <button
-              type="button"
-              class="nodrag nopan grid size-5 shrink-0 place-items-center rounded text-ui-500 hover:text-danger"
+            <a-button
+              type="text"
+              danger
+              size="small"
+              class="nodrag nopan flex size-5 shrink-0 items-center justify-center p-0"
               @mousedown.stop
               @click.stop="removeKvRow('queryParams', queryParams, idx)"
             >
-              <X :size="10" />
-            </button>
+              <template #icon><X :size="10" /></template>
+            </a-button>
           </div>
-          <button
-            type="button"
-            class="nodrag nopan inline-flex items-center gap-1 text-[9.5px] text-ui-400 hover:text-accent-hi"
+          <a-button
+            type="link"
+            size="small"
+            class="nodrag nopan inline-flex h-auto items-center gap-1 p-0 text-[9.5px]"
             @mousedown.stop
             @click.stop="addKvRow('queryParams', queryParams)"
           >
-            <Plus :size="10" />
+            <template #icon><Plus :size="10" /></template>
             添加 Query 参数
-          </button>
+          </a-button>
         </div>
 
         <!-- Tab 2: Headers -->
@@ -637,12 +583,11 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
             :key="idx"
             class="group/hdr flex items-center gap-1"
           >
-            <input
-              type="checkbox"
-              class="nodrag nopan size-3 shrink-0 accent-[var(--color-accent)]"
+            <a-checkbox
+              class="nodrag nopan shrink-0"
               :checked="row.enabled"
               @mousedown.stop
-              @change="patchKvRow('headerRows', headerRows, idx, { enabled: ($event.target as HTMLInputElement).checked })"
+              @change="(e: any) => patchKvRow('headerRows', headerRows, idx, { enabled: Boolean(e.target.checked) })"
             />
             <!-- Key 下拉输入框 -->
             <ComboInput
@@ -655,75 +600,105 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
               @update:model-value="patchKvRow('headerRows', headerRows, idx, { key: $event })"
             />
 
-            <!-- Value 输入框（右侧悬浮显示绑定密钥图标） -->
-            <div data-dd-anchor class="relative min-w-0 flex-1">
-              <input
+            <!-- Value 输入框（右侧绑定密钥浮层） -->
+            <div class="relative flex min-w-0 flex-1 items-center gap-0.5">
+              <a-input
                 :value="row.value"
-                class="nodrag nopan field mono h-[22px] w-full pl-1.5 pr-5 text-[10px]"
-                :class="isMenuOpen({ type: 'headerCred', idx }) ? '!border-accent/70' : ''"
+                size="small"
+                class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
                 placeholder="值"
-                spellcheck="false"
+                :spellcheck="false"
                 @mousedown.stop
-                @input="patchKvRow('headerRows', headerRows, idx, { value: ($event.target as HTMLInputElement).value })"
+                @update:value="(val: string) => patchKvRow('headerRows', headerRows, idx, { value: val })"
               />
-              <button
-                type="button"
-                data-api-dd-trigger
-                class="nodrag nopan absolute inset-y-0 right-0.5 my-auto grid size-[18px] place-items-center rounded transition"
-                :class="[
-                  isMenuOpen({ type: 'headerCred', idx })
-                    ? 'bg-accent/18 text-accent-hi opacity-100'
-                    : rowHasAnyCred(row)
-                      ? 'text-emerald-400/90 opacity-80 hover:bg-[var(--overlay-hover)] hover:opacity-100'
-                      : 'text-ui-400 opacity-0 hover:bg-[var(--overlay-hover)] hover:text-accent-hi group-hover/hdr:opacity-100 focus-visible:opacity-100',
-                ]"
-                title="绑定「设置 → 密钥」中的凭据"
-                @mousedown.stop
-                @click.stop="toggleMenu({ type: 'headerCred', idx }, $event, { align: 'right', minWidth: 224 })"
-              >
-                <KeyRound :size="10" />
-              </button>
+              <a-popover trigger="click" placement="bottomRight">
+                <template #title>
+                  <div class="flex items-center justify-between gap-2 text-[10.5px]">
+                    <span class="inline-flex items-center gap-1">
+                      <KeyRound :size="10" class="text-accent-hi" />
+                      绑定已存密钥
+                    </span>
+                    <span class="mono text-[9.5px] text-ui-500">&#123;&#123;KEY&#125;&#125;</span>
+                  </div>
+                </template>
+                <template #content>
+                  <div v-if="savedCredKeys.length > 0" class="max-h-[200px] min-w-[200px] space-y-0.5 overflow-y-auto">
+                    <a-button
+                      v-for="k in savedCredKeys"
+                      :key="k"
+                      type="text"
+                      size="small"
+                      class="flex h-auto w-full items-center justify-between gap-2 px-2 py-1 text-left"
+                      @click.stop="bindCredentialToHeader(idx, k)"
+                    >
+                      <span class="mono flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium">
+                        <span class="truncate">{{ k }}</span>
+                        <Check v-if="rowUsesCred(row, k)" :size="11" class="shrink-0 text-accent-hi" />
+                      </span>
+                      <a-tag color="success" class="mono m-0 shrink-0 text-[9px]">
+                        {{ credentials.previewOf(k) }}
+                      </a-tag>
+                    </a-button>
+                  </div>
+                  <div v-else class="px-2 py-2 text-center text-[10.5px] text-ui-500">
+                    <div>暂无已存密钥</div>
+                    <div class="mt-0.5 text-[9.5px]">请前往「设置 → 密钥」添加</div>
+                  </div>
+                </template>
+                <a-button
+                  type="text"
+                  size="small"
+                  class="nodrag nopan flex size-5 shrink-0 items-center justify-center p-0"
+                  :class="rowHasAnyCred(row) ? 'text-emerald-400' : 'text-ui-400'"
+                  title="绑定「设置 → 密钥」中的凭据"
+                  @mousedown.stop
+                >
+                  <template #icon><KeyRound :size="10" /></template>
+                </a-button>
+              </a-popover>
             </div>
 
-            <button
-              type="button"
-              class="nodrag nopan grid size-5 shrink-0 place-items-center rounded text-ui-500 hover:text-danger"
+            <a-button
+              type="text"
+              danger
+              size="small"
+              class="nodrag nopan flex size-5 shrink-0 items-center justify-center p-0"
               @mousedown.stop
               @click.stop="removeKvRow('headerRows', headerRows, idx)"
             >
-              <X :size="10" />
-            </button>
+              <template #icon><X :size="10" /></template>
+            </a-button>
           </div>
-          <button
-            type="button"
-            class="nodrag nopan inline-flex items-center gap-1 text-[9.5px] text-ui-400 hover:text-accent-hi"
+          <a-button
+            type="link"
+            size="small"
+            class="nodrag nopan inline-flex h-auto items-center gap-1 p-0 text-[9.5px]"
             @mousedown.stop
             @click.stop="addKvRow('headerRows', headerRows)"
           >
-            <Plus :size="10" />
+            <template #icon><Plus :size="10" /></template>
             添加 Header
-          </button>
+          </a-button>
         </div>
 
         <!-- Tab 3: Body -->
         <div v-else-if="activeTab === 'body'" class="shrink-0 space-y-1.5">
-          <div class="flex items-center gap-1 rounded-md bg-ui-950 p-0.5">
-            <button
+          <a-radio-group
+            v-model:value="bodyType"
+            size="small"
+            button-style="solid"
+            class="nodrag nopan flex w-full"
+            @mousedown.stop
+          >
+            <a-radio-button
               v-for="bt in (['none', 'json', 'form', 'raw'] as BodyType[])"
               :key="bt"
-              type="button"
-              class="nodrag nopan h-[20px] flex-1 rounded text-[9.5px] transition"
-              :class="
-                bodyType === bt
-                  ? 'bg-ui-750 font-medium text-ui-100'
-                  : 'text-ui-400 hover:text-ui-200'
-              "
-              @mousedown.stop
-              @click.stop="bodyType = bt"
+              :value="bt"
+              class="flex-1 text-center text-[9.5px]"
             >
               {{ bt }}
-            </button>
-          </div>
+            </a-radio-button>
+          </a-radio-group>
 
           <div v-if="bodyType === 'none'" class="py-2 text-center text-[9.5px] text-ui-500">
             该请求不发送 Body（GET / DELETE 默认）
@@ -731,60 +706,65 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
 
           <div v-else-if="bodyType === 'form'" class="space-y-1">
             <div v-for="(row, idx) in formRows" :key="idx" class="flex items-center gap-1">
-              <input
-                type="checkbox"
-                class="nodrag nopan size-3 shrink-0 accent-[var(--color-accent)]"
+              <a-checkbox
+                class="nodrag nopan shrink-0"
                 :checked="row.enabled"
                 @mousedown.stop
-                @change="patchKvRow('formRows', formRows, idx, { enabled: ($event.target as HTMLInputElement).checked })"
+                @change="(e: any) => patchKvRow('formRows', formRows, idx, { enabled: Boolean(e.target.checked) })"
               />
-              <input
+              <a-input
                 :value="row.key"
-                class="nodrag nopan field mono h-[22px] min-w-0 flex-1 px-1.5 text-[10px]"
+                size="small"
+                class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
                 placeholder="字段"
-                spellcheck="false"
+                :spellcheck="false"
                 @mousedown.stop
-                @input="patchKvRow('formRows', formRows, idx, { key: ($event.target as HTMLInputElement).value })"
+                @update:value="(val: string) => patchKvRow('formRows', formRows, idx, { key: val })"
               />
-              <input
+              <a-input
                 :value="row.value"
-                class="nodrag nopan field mono h-[22px] min-w-0 flex-1 px-1.5 text-[10px]"
+                size="small"
+                class="nodrag nopan mono min-w-0 flex-1 text-[10px]"
                 placeholder="值"
-                spellcheck="false"
+                :spellcheck="false"
                 @mousedown.stop
-                @input="patchKvRow('formRows', formRows, idx, { value: ($event.target as HTMLInputElement).value })"
+                @update:value="(val: string) => patchKvRow('formRows', formRows, idx, { value: val })"
               />
-              <button
-                type="button"
-                class="nodrag nopan grid size-5 shrink-0 place-items-center rounded text-ui-500 hover:text-danger"
+              <a-button
+                type="text"
+                danger
+                size="small"
+                class="nodrag nopan flex size-5 shrink-0 items-center justify-center p-0"
                 @mousedown.stop
                 @click.stop="removeKvRow('formRows', formRows, idx)"
               >
-                <X :size="10" />
-              </button>
+                <template #icon><X :size="10" /></template>
+              </a-button>
             </div>
-            <button
-              type="button"
-              class="nodrag nopan inline-flex items-center gap-1 text-[9.5px] text-ui-400 hover:text-accent-hi"
+            <a-button
+              type="link"
+              size="small"
+              class="nodrag nopan inline-flex h-auto items-center gap-1 p-0 text-[9.5px]"
               @mousedown.stop
               @click.stop="addKvRow('formRows', formRows)"
             >
-              <Plus :size="10" />
+              <template #icon><Plus :size="10" /></template>
               添加 Form 字段
-            </button>
+            </a-button>
           </div>
 
-          <textarea
+          <a-textarea
             v-else
-            v-model="body"
-            rows="6"
-            class="nodrag nopan field field-compact mono !h-auto min-h-[132px] w-full resize-y px-2 py-1.5 text-[10px] leading-[1.45]"
+            v-model:value="body"
+            :rows="6"
+            size="small"
+            class="nodrag nopan mono min-h-[132px] w-full text-[10px] leading-[1.45]"
             :placeholder="
               bodyType === 'json'
                 ? '{\n  &quot;input&quot;: &quot;{{item}}&quot;\n}'
                 : '原始文本请求体（支持 {{item}}、{{body}}）'
             "
-            spellcheck="false"
+            :spellcheck="false"
             @mousedown.stop
             @wheel.stop
           />
@@ -792,60 +772,53 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
 
         <!-- Tab 4: 并发 & 提取 -->
         <div v-else class="shrink-0 space-y-1.5">
-          <div class="grid grid-cols-[62px_minmax(0,1fr)_54px] gap-1.5">
+          <div class="grid grid-cols-[68px_minmax(0,1fr)_64px] gap-1.5">
             <div>
               <div class="mb-0.5 text-[9px] text-ui-500">并发数</div>
-              <input
-                type="number"
-                min="1"
-                max="20"
-                step="1"
+              <a-input-number
+                size="small"
+                :min="1"
+                :max="20"
+                :step="1"
                 :value="concurrency"
-                class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[10px]"
+                class="nodrag nopan mono w-full text-[10px]"
                 @mousedown.stop
-                @change="concurrency = Number(($event.target as HTMLInputElement).value)"
+                @update:value="(val: any) => { concurrency = Number(val) }"
               />
             </div>
             <div>
               <div class="mb-0.5 text-[9px] text-ui-500">批量模式</div>
-              <button
-                type="button"
-                data-dd-anchor
-                data-api-dd-trigger
-                class="nodrag nopan field flex h-[23px] w-full items-center justify-between gap-1 px-1.5 text-[10px] text-ui-200 transition"
-                :class="isMenuOpen({ type: 'batchMode' }) ? '!border-accent/70' : ''"
+              <a-select
+                v-model:value="batchMode"
+                size="small"
+                class="nodrag nopan w-full text-[10px]"
                 @mousedown.stop
-                @click.stop="toggleMenu({ type: 'batchMode' }, $event, { minWidth: 150 })"
               >
-                <span class="truncate">
-                  {{ batchMode === 'single' ? '仅单次请求' : '多行/数组自动并发' }}
-                </span>
-                <ChevronDown
-                  :size="10"
-                  class="shrink-0 text-ui-500 transition-transform duration-150"
-                  :class="isMenuOpen({ type: 'batchMode' }) ? 'rotate-180 text-ui-200' : ''"
-                />
-              </button>
+                <a-select-option v-for="opt in BATCH_MODE_OPTIONS" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </a-select-option>
+              </a-select>
             </div>
             <div>
               <div class="mb-0.5 text-[9px] text-ui-500">超时(秒)</div>
-              <input
-                type="number"
-                min="1"
-                max="600"
-                step="5"
+              <a-input-number
+                size="small"
+                :min="1"
+                :max="600"
+                :step="5"
                 :value="timeoutSec"
-                class="nodrag nopan field mono h-[23px] w-full px-1 text-center text-[10px]"
+                class="nodrag nopan mono w-full text-[10px]"
                 @mousedown.stop
-                @change="timeoutSec = Number(($event.target as HTMLInputElement).value)"
+                @update:value="(val: any) => { timeoutSec = Number(val) }"
               />
             </div>
           </div>
-          <input
-            v-model="extractPath"
-            class="nodrag nopan field mono h-[23px] w-full px-2 text-[10px]"
+          <a-input
+            v-model:value="extractPath"
+            size="small"
+            class="nodrag nopan mono w-full text-[10px]"
             placeholder="可选：提取 JSON 字段路径（如 data.url）"
-            spellcheck="false"
+            :spellcheck="false"
             @mousedown.stop
           />
         </div>
@@ -861,101 +834,6 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
           @update:visual-config="visualConfig = $event"
         />
       </div>
-
-      <!-- 自定义悬浮下拉菜单（Method / 密钥绑定 / 批量模式） -->
-      <Teleport to="body">
-        <div
-          v-if="openMenu"
-          data-api-dd-menu
-          class="fixed z-[9999] overflow-hidden rounded-xl border border-line-strong bg-ui-850/98 p-1 shadow-float backdrop-blur-md"
-          :style="openMenu.style"
-          @mousedown.stop.prevent
-          @wheel.stop
-        >
-          <!-- HTTP Method -->
-          <div v-if="openMenu.kind.type === 'method'" class="space-y-0.5">
-            <button
-              v-for="m in METHODS"
-              :key="m"
-              type="button"
-              class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold transition"
-              :class="
-                method === m
-                  ? 'bg-accent/14'
-                  : 'hover:bg-[var(--overlay-hover)]'
-              "
-              @click.stop="method = m; closeMenu()"
-            >
-              <span class="mono" :class="methodColorClass(m)">{{ m }}</span>
-              <Check v-if="method === m" :size="11" class="text-accent-hi" />
-            </button>
-          </div>
-
-          <!-- 批量模式 -->
-          <div v-else-if="openMenu.kind.type === 'batchMode'" class="space-y-0.5">
-            <button
-              v-for="opt in BATCH_MODE_OPTIONS"
-              :key="opt.value"
-              type="button"
-              class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition"
-              :class="
-                batchMode === opt.value
-                  ? 'bg-accent/14 text-accent-hi'
-                  : 'text-ui-200 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-              "
-              @click.stop="batchMode = opt.value; closeMenu()"
-            >
-              <span>{{ opt.label }}</span>
-              <Check v-if="batchMode === opt.value" :size="11" class="text-accent-hi" />
-            </button>
-          </div>
-
-          <!-- Header 密钥选择 -->
-          <div v-else-if="openMenu.kind.type === 'headerCred'">
-            <div class="flex items-center justify-between border-b border-line px-2 py-1">
-              <span class="inline-flex items-center gap-1 text-[10px] font-medium text-ui-400">
-                <KeyRound :size="10" class="text-accent-hi" />
-                绑定已存密钥
-              </span>
-              <span class="mono text-[9.5px] text-ui-500">&#123;&#123;KEY&#125;&#125;</span>
-            </div>
-
-            <div
-              v-if="savedCredKeys.length > 0"
-              class="mt-0.5 max-h-[200px] space-y-0.5 overflow-y-auto"
-            >
-              <button
-                v-for="k in savedCredKeys"
-                :key="k"
-                type="button"
-                class="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition"
-                :class="
-                  headerRows[openMenu.kind.idx] && rowUsesCred(headerRows[openMenu.kind.idx]!, k)
-                    ? 'bg-accent/14 text-accent-hi'
-                    : 'text-ui-200 hover:bg-[var(--overlay-hover)] hover:text-ui-100'
-                "
-                @click.stop="bindCredentialToHeader(openMenu.kind.idx, k)"
-              >
-                <span class="mono flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium">
-                  <span class="truncate">{{ k }}</span>
-                  <Check
-                    v-if="headerRows[openMenu.kind.idx] && rowUsesCred(headerRows[openMenu.kind.idx]!, k)"
-                    :size="11"
-                    class="shrink-0 text-accent-hi"
-                  />
-                </span>
-                <span class="mono shrink-0 rounded border border-line bg-ui-950/90 px-1.5 py-0.5 text-[9.5px] text-emerald-400/90">
-                  {{ credentials.previewOf(k) }}
-                </span>
-              </button>
-            </div>
-            <div v-else class="px-2.5 py-3 text-center text-[10.5px] leading-relaxed text-ui-500">
-              <div>暂无已存密钥</div>
-              <div class="mt-0.5 text-[9.5px] text-ui-500/80">请前往「设置 → 密钥」添加</div>
-            </div>
-          </div>
-        </div>
-      </Teleport>
 
     </template>
   </BaseNode>

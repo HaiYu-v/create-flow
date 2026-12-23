@@ -319,10 +319,11 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
         <!-- 用户消息内联编辑态 -->
         <template #message-editor="{ index }">
           <div class="w-[92%] space-y-1.5 rounded-xl bg-ui-900 p-2">
-            <textarea
-              v-model="editingMsgText"
-              rows="2"
-              class="field h-auto w-full resize-none px-2 py-1 text-[10.5px] leading-relaxed"
+            <a-textarea
+              v-model:value="editingMsgText"
+              :rows="2"
+              size="small"
+              class="w-full text-[10.5px] leading-relaxed"
               @keydown.enter.ctrl.prevent="submitEditMessage(index)"
               @keydown.esc.prevent="cancelEditMessage"
             />
@@ -554,10 +555,11 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
         >
           <!-- 队列消息内联编辑态 -->
           <div v-if="editingQueuedId === q.id" class="flex flex-col gap-1">
-            <textarea
-              v-model="editingQueuedText"
-              rows="2"
-              class="field h-auto w-full resize-none px-1.5 py-1 text-[10px] leading-snug"
+            <a-textarea
+              v-model:value="editingQueuedText"
+              :rows="2"
+              size="small"
+              class="w-full text-[10px] leading-snug"
               placeholder="编辑排队消息…"
               @keydown.enter.exact.prevent="saveEditQueuedMessage(q.id)"
               @keydown.esc.prevent="cancelEditQueuedMessage"
@@ -624,13 +626,13 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
         class="hidden"
         @change="onFileInputChange"
       />
-      <textarea
-        v-model="inputText"
-        :rows="compact ? 1 : 2"
+      <a-textarea
+        v-model:value="inputText"
+        :bordered="false"
+        :auto-size="compact ? { minRows: 1, maxRows: 3 } : { minRows: 2, maxRows: 5 }"
         :disabled="compacting"
         :placeholder="sending ? '上一条回复中，回车可加入待发送队列…' : placeholder"
-        class="w-full resize-none border-0 bg-transparent px-1 text-[11px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
-        :class="compact ? 'min-h-[24px] max-h-[72px]' : 'min-h-[34px] max-h-[110px]'"
+        class="w-full bg-transparent px-1 text-[11px] leading-[1.5]"
         @keydown="onInputKeydown"
         @paste="onPaste"
         @wheel.stop

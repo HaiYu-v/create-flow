@@ -791,14 +791,14 @@ onBeforeUnmount(() => {
       >
         <ChevronRight :size="14" />
       </a-button>
-      <input
-        class="mx-2 flex-1 cursor-pointer accent-indigo-500"
-        type="range"
-        min="0"
+      <a-slider
+        class="mx-2 flex-1"
+        :min="0"
         :max="Math.max(0.1, duration)"
-        step="0.02"
+        :step="0.02"
+        :tooltip-open="false"
         :value="Math.min(clock, Math.max(0.1, duration))"
-        @input="seek(Number(($event.target as HTMLInputElement).value))"
+        @update:value="(val: any) => seek(Number(val))"
       />
       <span class="w-28 text-right font-mono text-[11px] text-ui-300">
         {{ timeLabel(clock) }} / {{ timeLabel(duration) }}

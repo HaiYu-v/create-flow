@@ -228,13 +228,13 @@ function clearPrompt() {
         </div>
 
         <!-- 系统提示词编辑区 -->
-        <textarea
+        <a-textarea
           v-else
           ref="editorRef"
-          v-model="content"
+          v-model:value="content"
           :rows="data.height ? undefined : 9"
           placeholder="连上智能体或 ReAct 后自动拉取其默认系统提示词，支持 Markdown 编辑并覆盖…"
-          class="field w-full resize-none rounded-lg px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-ui-100 placeholder:text-ui-500"
+          class="w-full rounded-lg font-mono text-[10.5px] leading-relaxed"
           :class="data.height ? 'min-h-[120px] flex-1' : 'min-h-[180px]'"
           @blur="exitEditModeOnBlur"
           @keydown.esc.stop="exitEditModeOnBlur"

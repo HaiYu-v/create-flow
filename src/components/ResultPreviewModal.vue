@@ -260,57 +260,53 @@ function kindLabel(kind: FetchedAsset['kind']): string {
             </div>
 
             <div class="flex shrink-0 items-center gap-1.5">
-              <div class="flex items-center rounded-lg bg-ui-950 p-0.5 text-[10.5px]">
-                <button
-                  class="rounded-md px-2.5 py-1 transition"
-                  :class="
-                    viewMode === 'combined'
-                      ? 'bg-accent/25 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
+              <div class="flex items-center gap-0.5">
+                <a-button
+                  :type="viewMode === 'combined' ? 'primary' : 'text'"
+                  size="small"
+                  class="text-[10.5px]"
                   @click="viewMode = 'combined'; focusedAsset = null"
                 >
                   综合预览
-                </button>
-                <button
+                </a-button>
+                <a-button
                   v-if="activeParsed && activeParsed.assets.length > 0"
-                  class="rounded-md px-2.5 py-1 transition"
-                  :class="
-                    viewMode === 'files'
-                      ? 'bg-accent/25 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
+                  :type="viewMode === 'files' ? 'primary' : 'text'"
+                  size="small"
+                  class="text-[10.5px]"
                   @click="viewMode = 'files'"
                 >
                   文件 ({{ activeParsed.assets.length }})
-                </button>
-                <button
-                  class="rounded-md px-2.5 py-1 transition"
-                  :class="
-                    viewMode === 'raw'
-                      ? 'bg-accent/25 text-ui-100'
-                      : 'text-ui-400 hover:text-ui-200'
-                  "
+                </a-button>
+                <a-button
+                  :type="viewMode === 'raw' ? 'primary' : 'text'"
+                  size="small"
+                  class="text-[10.5px]"
                   @click="viewMode = 'raw'; focusedAsset = null"
                 >
                   原始文本
-                </button>
+                </a-button>
               </div>
 
-              <button
-                class="grid size-7 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              <a-button
+                type="text"
+                size="small"
                 title="复制原始文本"
+                class="flex items-center justify-center"
                 @click="copyText(activeEntry.content, '已复制抓取文本')"
               >
-                <Copy :size="12.5" />
-              </button>
+                <template #icon><Copy :size="12.5" /></template>
+              </a-button>
 
-              <button
-                class="grid size-7 place-items-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              <a-button
+                type="text"
+                size="small"
+                title="关闭"
+                class="flex items-center justify-center"
                 @click="emit('close')"
               >
-                <X :size="14" />
-              </button>
+                <template #icon><X :size="14" /></template>
+              </a-button>
             </div>
           </div>
 

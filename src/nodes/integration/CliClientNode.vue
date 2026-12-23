@@ -1506,10 +1506,11 @@ onBeforeUnmount(() => {
             <!-- 用户消息内联重编辑态 -->
             <template #message-editor="{ index }">
               <div class="w-[92%] space-y-1.5 rounded-xl bg-ui-900 p-2" @mousedown.stop @wheel.stop>
-                <textarea
-                  v-model="editingMsgText"
-                  rows="2"
-                  class="field h-auto w-full resize-none px-2 py-1 text-[10.5px] leading-relaxed"
+                <a-textarea
+                  v-model:value="editingMsgText"
+                  :rows="2"
+                  size="small"
+                  class="w-full text-[10.5px] leading-relaxed"
                   @keydown.enter.ctrl.prevent="submitEditMessage(index)"
                   @keydown.esc.prevent="cancelEditMessage"
                 />
@@ -1637,13 +1638,13 @@ onBeforeUnmount(() => {
           class="nodrag nopan flex shrink-0 flex-col gap-1 rounded-[16px] bg-ui-900/95 px-2.5 py-1.5 transition focus-within:ring-1 focus-within:ring-accent/45"
           @mousedown.stop
         >
-          <textarea
+          <a-textarea
             ref="composerRef"
-            v-model="messageInput"
-            rows="1"
-            class="min-h-[24px] max-h-[110px] w-full resize-none border-0 bg-transparent px-0.5 py-0.5 text-[11.5px] leading-[1.5] text-ui-100 placeholder:text-ui-500 focus:outline-none"
+            v-model:value="messageInput"
+            :bordered="false"
+            :auto-size="{ minRows: 1, maxRows: 5 }"
+            class="w-full bg-transparent px-0.5 py-0.5 text-[11.5px] leading-[1.5]"
             :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送…`"
-            @input="adjustComposerHeight(composerRef)"
             @keydown="onTextareaKeydown"
             @paste="onComposerPaste"
             @wheel.stop
@@ -1951,10 +1952,11 @@ onBeforeUnmount(() => {
               <!-- 大窗用户消息内联重编辑态 -->
               <template #message-editor="{ index }">
                 <div class="w-[82%] space-y-1.5 rounded-xl bg-ui-900 p-2.5">
-                  <textarea
-                    v-model="editingMsgText"
-                    rows="3"
-                    class="field h-auto w-full resize-none px-2.5 py-1.5 text-[12px] leading-relaxed"
+                  <a-textarea
+                    v-model:value="editingMsgText"
+                    :rows="3"
+                    size="small"
+                    class="w-full text-[12px] leading-relaxed"
                     @keydown.enter.ctrl.prevent="submitEditMessage(index)"
                     @keydown.esc.prevent="cancelEditMessage"
                   />
@@ -2046,13 +2048,13 @@ onBeforeUnmount(() => {
                 </button>
               </span>
             </div>
-            <textarea
+            <a-textarea
               ref="modalComposerRef"
-              v-model="messageInput"
-              rows="2"
-              class="min-h-[40px] max-h-[160px] w-full resize-none border-0 bg-transparent text-[13px] leading-[1.6] text-ui-100 placeholder:text-ui-500 focus:outline-none"
+              v-model:value="messageInput"
+              :bordered="false"
+              :auto-size="{ minRows: 2, maxRows: 7 }"
+              class="w-full bg-transparent text-[13px] leading-[1.6]"
               :placeholder="isRunning ? '继续输入可排队发送…' : `给 ${currentToolMeta.shortLabel} 发消息，Enter 发送，Shift+Enter 换行…`"
-              @input="adjustComposerHeight(modalComposerRef)"
               @keydown="onTextareaKeydown"
               @paste="onComposerPaste"
             />

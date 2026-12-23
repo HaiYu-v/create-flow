@@ -91,12 +91,13 @@ onMounted(() => void refresh())
         <!-- 补充说明 -->
         <div>
           <div class="mb-0.5 text-[9px] text-ui-500">补充说明（可选，注入到 ReAct 提示词）</div>
-          <textarea
-            v-model="note"
-            rows="2"
-            spellcheck="false"
+          <a-textarea
+            v-model:value="note"
+            :rows="2"
+            size="small"
+            :spellcheck="false"
             placeholder="例如：只查询最近的作品、优先给出文本摘要…"
-            class="nodrag nopan field field-compact !h-auto min-h-[44px] w-full resize-none px-2 py-1 text-[10px] leading-[1.45]"
+            class="nodrag nopan min-h-[44px] w-full text-[10px] leading-[1.45]"
             @mousedown.stop
             @wheel.stop
           />

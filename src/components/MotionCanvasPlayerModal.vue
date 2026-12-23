@@ -546,24 +546,25 @@ function onCodeKeydown(e: KeyboardEvent) {
           </div>
 
           <div class="flex shrink-0 items-center gap-1.5">
-            <button
+            <a-button
               v-if="mode === 'single'"
-              type="button"
-              class="btn h-7 gap-1 px-2.5 text-[11px]"
-              :class="showCode ? 'bg-accent/20 text-accent-hi' : ''"
+              size="small"
+              :type="showCode ? 'primary' : 'default'"
+              class="inline-flex items-center gap-1 text-[11px]"
               @click="showCode = !showCode"
             >
-              <span class="flex items-center justify-center"><Code2 :size="12" /></span>
-              <span>{{ showCode ? '隐藏代码' : '编辑代码' }}</span>
-            </button>
-            <button
-              type="button"
-              class="flex size-7 items-center justify-center rounded-lg text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+              <template #icon><Code2 :size="12" /></template>
+              {{ showCode ? '隐藏代码' : '编辑代码' }}
+            </a-button>
+            <a-button
+              type="text"
+              size="small"
               title="关闭"
+              class="flex items-center justify-center"
               @click="emit('close')"
             >
-              <X :size="15" />
-            </button>
+              <template #icon><X :size="15" /></template>
+            </a-button>
           </div>
         </div>
 
@@ -636,13 +637,13 @@ function onCodeKeydown(e: KeyboardEvent) {
                   <VolumeX v-if="muted" :size="13" />
                   <Volume2 v-else :size="13" />
                 </button>
-                <input
-                  type="range"
-                  min="0"
+                <a-slider
+                  :min="0"
                   :max="totalFrames"
+                  :tooltip-open="false"
                   :value="currentFrame"
-                  class="flex-1 cursor-pointer accent-sky-400"
-                  @input="onScrub"
+                  class="flex-1"
+                  @update:value="(val: any) => onScrub({ target: { value: String(val) } } as any)"
                 />
                 <span class="mono min-w-[92px] text-right text-[11px] text-ui-400">
                   {{ formatTime(currentFrame) }} / {{ formatTime(totalFrames) }}
@@ -704,24 +705,25 @@ function onCodeKeydown(e: KeyboardEvent) {
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] text-ui-500">支持 TSX/JSX（Ctrl+S 保存并刷新预览）</span>
               <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  class="btn h-7 gap-1 px-2.5 text-[11px]"
+                <a-button
+                  size="small"
                   :disabled="loading"
+                  class="inline-flex items-center gap-1 text-[11px]"
                   @click="mountPlayer(draftCode)"
                 >
-                  <span class="flex items-center justify-center"><RefreshCw :size="11.5" /></span>
-                  <span>仅预览</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn-primary flex h-7 items-center gap-1 rounded-lg px-3 text-[11px] font-medium"
+                  <template #icon><RefreshCw :size="11.5" /></template>
+                  仅预览
+                </a-button>
+                <a-button
+                  type="primary"
+                  size="small"
                   :disabled="loading"
+                  class="inline-flex items-center gap-1 text-[11px]"
                   @click="applyAndSave"
                 >
-                  <span class="flex items-center justify-center"><Save :size="11.5" /></span>
-                  <span>保存并预览</span>
-                </button>
+                  <template #icon><Save :size="11.5" /></template>
+                  保存并预览
+                </a-button>
               </div>
             </div>
           </div>

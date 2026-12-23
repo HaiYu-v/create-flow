@@ -154,13 +154,13 @@ onBeforeUnmount(() => {
       <!-- 单文本模式（默认，组件名即为 key） -->
       <div v-if="!isMulti" class="mt-1.5 flex min-h-0 flex-1 flex-col overflow-hidden">
         <!-- 编辑态：失焦保存 -->
-        <textarea
+        <a-textarea
           v-if="editingSingle"
           ref="singleEditorRef"
-          v-model="singleDraft"
-          class="nodrag nopan min-h-[64px] w-full flex-1 resize-none rounded-lg border border-accent/50 bg-ui-950/75 px-2 py-1.5 text-[11px] leading-[1.6] text-ui-200 placeholder:text-ui-600 focus:outline-none"
+          v-model:value="singleDraft"
+          class="nodrag nopan min-h-[64px] w-full flex-1 text-[11px] leading-[1.6]"
           :rows="data.height ? undefined : 4"
-          spellcheck="false"
+          :spellcheck="false"
           placeholder="写点什么…"
           @mousedown.stop
           @wheel.stop
@@ -229,14 +229,15 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <!-- 多文本项编辑态 -->
-            <textarea
+            <a-textarea
               v-if="editingItemId === item.id"
               :ref="(el: unknown) => setItemEditorRef(item.id, el)"
-              v-model="itemDraft"
-              rows="3"
-              spellcheck="false"
+              v-model:value="itemDraft"
+              :rows="3"
+              size="small"
+              :spellcheck="false"
               placeholder="输入文本内容…"
-              class="nodrag nopan field-compact min-h-[48px] w-full resize-none rounded-md border border-accent/50 bg-ui-950/85 px-1.5 py-1 text-[10.5px] leading-[1.5] text-ui-200 placeholder:text-ui-600 focus:outline-none"
+              class="nodrag nopan min-h-[48px] w-full text-[10.5px] leading-[1.5]"
               @mousedown.stop
               @wheel.stop
               @blur="saveItem(item.id)"

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
-  LoaderCircle,
   Play,
   Plus,
   RefreshCw,
@@ -326,36 +325,46 @@ onBeforeUnmount(() => {
             {{ voiceDisplayName(provider.voice) }}
           </span>
 
-          <div class="ml-auto flex shrink-0 items-center gap-2.5">
-            <button
+          <div class="ml-auto flex shrink-0 items-center gap-1">
+            <a-button
               v-if="settings.defaultTtsId !== provider.id"
-              class="text-[10.5px] text-ui-500 transition hover:text-ui-100"
+              type="text"
+              size="small"
+              class="text-[10.5px]"
               @click="settings.defaultTtsId = provider.id"
             >
               设为默认
-            </button>
-            <button
-              class="inline-flex items-center gap-1 text-[11px] text-ui-400 transition hover:text-accent-hi disabled:opacity-40"
-              :disabled="previewingId === provider.id"
+            </a-button>
+            <a-button
+              type="text"
+              size="small"
+              :loading="previewingId === provider.id"
+              class="inline-flex items-center gap-1 text-[11px]"
               @click="playPreview(provider)"
             >
-              <LoaderCircle v-if="previewingId === provider.id" :size="10.5" class="animate-spin-slow" />
-              <Square v-else-if="playingId === provider.id" :size="9.5" />
-              <Play v-else :size="10" />
-              <span>{{ playingId === provider.id ? '停止' : '试听' }}</span>
-            </button>
-            <button
-              class="text-[11px] text-ui-400 transition hover:text-ui-100"
+              <template v-if="previewingId !== provider.id" #icon>
+                <Square v-if="playingId === provider.id" :size="9.5" />
+                <Play v-else :size="10" />
+              </template>
+              {{ playingId === provider.id ? '停止' : '试听' }}
+            </a-button>
+            <a-button
+              type="text"
+              size="small"
+              class="text-[11px]"
               @click="editingId === provider.id && !adding ? closeCard() : openEdit(provider)"
             >
               {{ editingId === provider.id && !adding ? '收起' : '编辑' }}
-            </button>
-            <button
-              class="text-[11px] text-ui-500 transition hover:text-danger"
+            </a-button>
+            <a-button
+              type="text"
+              danger
+              size="small"
+              class="text-[11px]"
               @click="removeProvider(provider)"
             >
               删除
-            </button>
+            </a-button>
           </div>
         </div>
 
