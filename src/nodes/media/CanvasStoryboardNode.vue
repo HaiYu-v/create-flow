@@ -303,6 +303,27 @@ const textModel = computed({
   set: (v: string) => graph.updateWidget(props.id, 'textModel', v),
 })
 
+type CanvasAspectRatio = '16:9' | '4:3' | '3:4' | '9:16'
+
+const CANVAS_ASPECT_OPTIONS: CanvasAspectRatio[] = ['16:9', '4:3', '3:4', '9:16']
+
+const CANVAS_ASPECT_DIMENSIONS: Record<CanvasAspectRatio, { width: number; height: number }> = {
+  '16:9': { width: 1920, height: 1080 },
+  '4:3': { width: 1440, height: 1080 },
+  '3:4': { width: 1080, height: 1440 },
+  '9:16': { width: 1080, height: 1920 },
+}
+
+const aspectRatio = computed<CanvasAspectRatio>({
+  get: () => {
+    const raw = String(props.data.widgets.aspectRatio ?? '16:9') as CanvasAspectRatio
+    return CANVAS_ASPECT_OPTIONS.includes(raw) ? raw : '16:9'
+  },
+  set: (v: CanvasAspectRatio) => graph.updateWidget(props.id, 'aspectRatio', v),
+})
+
+const canvasDimensions = computed(() => CANVAS_ASPECT_DIMENSIONS[aspectRatio.value])
+
 const parallelTools = computed({
   get: () => props.data.widgets.parallelTools === true,
   set: (v: boolean) => graph.updateWidget(props.id, 'parallelTools', v),
@@ -633,8 +654,9 @@ function buildCanvasChatExtra() {
   return {
     canvasStoryboard: {
       items: items.value,
-      width: 1920,
-      height: 1080,
+      aspectRatio: aspectRatio.value,
+      width: canvasDimensions.value.width,
+      height: canvasDimensions.value.height,
       script: resolveHandleText('script'),
       prompt: resolveHandleText('prompt'),
     },
@@ -720,6 +742,17 @@ function resolveMediaHref(raw: string): string {
                 v-model:checked="parallelTools"
                 size="small"
                 title="开启后允许同轮并发调用多个工具并启用并发子任务；关闭则严格串行执行"
+              />
+            </div>
+
+            <!-- 视频比例 -->
+            <div class="flex flex-col gap-1 text-[9.5px] text-ui-400">
+              <span>视频比例</span>
+              <a-segmented
+                v-model:value="aspectRatio"
+                size="small"
+                block
+                :options="CANVAS_ASPECT_OPTIONS"
               />
             </div>
           </div>

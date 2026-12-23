@@ -74,6 +74,7 @@ export interface ChatAgentTurnRequest {
   }
   canvasStoryboard?: {
     items: CanvasStoryboardShotRecord[]
+    aspectRatio?: '16:9' | '4:3' | '3:4' | '9:16'
     width: number
     height: number
     fps?: number
@@ -1144,7 +1145,7 @@ export async function previewAgentSystemPrompt(req: {
           ? { qualityJudgeMode: req.qualityJudgeMode }
           : {}),
         ...(kind === 'canvas-storyboard'
-          ? { canvasStoryboard: { items: [], width: 1920, height: 1080, fps: 30 } }
+          ? { canvasStoryboard: { items: [], aspectRatio: '16:9', width: 1920, height: 1080, fps: 30 } }
           : {}),
         ...(kind === 'card-list'
           ? { cardList: { data: { name: '3D 信息图卡片集', chapters: [], cards: [] } } }

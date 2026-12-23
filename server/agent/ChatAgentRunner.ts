@@ -112,6 +112,7 @@ export interface ChatAgentOptions {
   }
   canvasStoryboard?: {
     items: CanvasStoryboardShotRecord[]
+    aspectRatio?: '16:9' | '4:3' | '3:4' | '9:16'
     width: number
     height: number
     fps?: number
@@ -2504,9 +2505,11 @@ export default makeScene2D(function* (view) {
       ? `<summary>\n${this.chatOpts.summary.trim()}\n</summary>`
       : ''
     const csb = this.chatOpts.canvasStoryboard
+    const csbRatio = csb?.aspectRatio || (csb ? (csb.width >= csb.height ? '16:9' : '9:16') : '16:9')
     const csbBlock = csb
       ? `<canvas_storyboard>\n${[
-          `- 当前挂载在「分镜-canvas」节点（画布 ${csb.width}×${csb.height}，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
+          `- 当前挂载在「分镜-canvas」节点（视频比例 **${csbRatio}**，画布 ${csb.width}×${csb.height}，当前共 **${this.workingCanvasShots.length}** 个分镜）。`,
+          `- **创建素材任务必传视频比例**：调用 \`batch_create_tasks\` 创建任何素材任务（如生图、视频素材等）时，必须在任务的 \`input_data\` JSON 中明确传入当前视频比例 \`"aspectRatio": "${csbRatio}"\`（及对应分辨率 \`"resolution": "${csb.width}x${csb.height}"\`），确保产出的素材比例与成片画布一致。`,
           '- **自主选择最佳分镜类型（`shotType`）**：制作或规划分镜时，不要一刀切全用 `canvas`，请按每个分镜的内容形态自主判断最合适的类型：\n  - `canvas`（Canvas 动画）：数据动态图表、流程图/架构演变、几何与图标动态演绎、需要和字幕精准卡点（`atCue`/`atTrigger`）的多步骤动效；\n  - `image`（图片 + 推拉/平移动效）：适合使用现成图片/插画/生图素材的画面，填 `mediaUrl` 并按画面情绪选择 `imageEffect`（`none` / `zoom-in` / `zoom-out` / `pan-left` / `pan-right`）；\n  - `video`（视频片段）：适合嵌入现成视频/录屏/裁剪片段，填 `mediaUrl`，按需设置 `keepAudio` 与 `trimStartSec`/`trimEndSec`。',
           '- **双轨解耦编排原则**：分镜采用 **轨道 1（字幕/语音轨 `cues[]`）+ 轨道 2（动画帧触发轨）** 双轨结构——**不是所有底层动画帧都要有字幕**，无字幕的开场/过渡/连贯动作可在任意时刻独立触发，需要和字幕卡点的动作则按字幕锚点触发；字幕一行算一条（自动编号 `s1, s2, s3...`，支持在 `cues[i].gapAfterSec` 设置句尾留白，留白期间字幕自动隐藏给无字幕过渡动画）；画布底部自动渲染字幕，画面 `code` 中不要重复绘制相同字幕文本；常规讲解/纯展示分镜设为静态（`animated: false`），关键分镜设为动画（`animated: true`）。',
           '- **精准卡点写法**：场景代码可从 `@createflow/timeline` 导入 `{ atCue, atTime, atTrigger }`（或直接使用）：`yield* atTime(0)`（无字幕开场/绝对时间触发）、`yield* atCue("s1", -0.15)`（在字幕 `s1` 开口前 0.15s 抢拍触发，负数为抢拍/正数为滞后）、无字幕连续动作直接紧跟上一 `yield*` 执行、`yield* atTrigger("t1")`（按 `triggers[]` 中 `start`/`subtitle`/`after_prev` 声明触发，且 `triggers[i].sfx` 会在同一时刻自动播放音效）。',
