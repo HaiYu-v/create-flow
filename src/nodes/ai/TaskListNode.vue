@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Check,
   ChevronDown,
@@ -14,6 +14,7 @@ import {
   Trash2,
 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
+import { focusTextareaAtOffset, resolveDblClickOffset } from '@/utils/dblclickCaret'
 import { highlightJson } from '@/utils/highlight'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -642,6 +643,56 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
     /* ignore */
   }
 }
+
+// 展开行输入 JSON：双击鼠标所在行进入编辑，失焦保存
+const editingInputRowId = ref<string | null>(null)
+const editingInputDraft = ref('')
+const savingInputRowId = ref<string | null>(null)
+const inputEditorRef = ref<unknown>(null)
+
+function startEditRowInput(record: TaskRecordItem, ev: MouseEvent) {
+  if (locked.value || savingInputRowId.value === record.id) return
+  const formatted = prettyJson(record.input_data)
+  const offset = resolveDblClickOffset(ev, formatted)
+  const container = ev.currentTarget as HTMLElement | null
+  const preferredRelY = container ? ev.clientY - container.getBoundingClientRect().top : undefined
+  editingInputDraft.value = formatted
+  editingInputRowId.value = record.id
+  nextTick(() => {
+    const el = Array.isArray(inputEditorRef.value) ? inputEditorRef.value[0] : inputEditorRef.value
+    focusTextareaAtOffset(el, offset, preferredRelY)
+  })
+}
+
+async function commitRowInput(record: TaskRecordItem) {
+  if (editingInputRowId.value !== record.id) return
+  const draft = editingInputDraft.value
+  const originalFormatted = prettyJson(record.input_data)
+  editingInputRowId.value = null
+  if (locked.value || draft === originalFormatted) return
+  const nextVal = draft.trim() || '{}'
+  if (!validateJsonField('input_data', nextVal)) return
+
+  savingInputRowId.value = record.id
+  try {
+    const resp = await fetch(`${settings.normalizedUrl}/api/tasks/batch-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: record.id, input_data: nextVal }],
+      }),
+    })
+    const data = (await resp.json().catch(() => ({}))) as { error?: string }
+    if (!resp.ok) throw new Error(data.error || `保存失败 (${resp.status})`)
+    record.input_data = nextVal
+    toast.push('success', '已保存输入数据')
+    await fetchTasks(true)
+  } catch (err) {
+    toast.push('error', '保存输入失败', err instanceof Error ? err.message : String(err))
+  } finally {
+    if (savingInputRowId.value === record.id) savingInputRowId.value = null
+  }
+}
 </script>
 
 <template>
@@ -806,7 +857,12 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
                   <!-- 左侧：输入 JSON -->
                   <div class="min-w-0 rounded-lg bg-ui-950/90 p-2">
                     <div class="mb-1 flex items-center justify-between gap-1">
-                      <span class="text-[9.5px] font-medium text-ui-300">输入 (input_data)</span>
+                      <span class="text-[9.5px] font-medium text-ui-300">
+                        输入 (input_data)
+                        <span v-if="savingInputRowId === record.id" class="ml-1 text-[9px] text-accent">
+                          保存中…
+                        </span>
+                      </span>
                       <button
                         type="button"
                         class="flex size-5 items-center justify-center rounded text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
@@ -821,8 +877,22 @@ async function copyRowJson(rowId: string, field: 'input_data' | 'output_data', r
                         <Copy v-else :size="10" />
                       </button>
                     </div>
+                    <a-textarea
+                      v-if="editingInputRowId === record.id"
+                      ref="inputEditorRef"
+                      v-model:value="editingInputDraft"
+                      class="mono w-full text-[9.5px] leading-relaxed"
+                      :auto-size="{ minRows: 4, maxRows: 12 }"
+                      @mousedown.stop
+                      @wheel.stop
+                      @blur="commitRowInput(record)"
+                    />
                     <pre
+                      v-else
                       class="mono m-0 max-h-[220px] select-text overflow-auto rounded bg-ui-900/60 p-2 text-[9.5px] leading-relaxed text-ui-200"
+                      :class="!locked && 'cursor-text'"
+                      :title="locked ? undefined : '双击编辑输入 JSON'"
+                      @dblclick.stop="startEditRowInput(record, $event)"
                       v-html="highlightJson(prettyJson(record.input_data))"
                     />
                   </div>

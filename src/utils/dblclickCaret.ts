@@ -119,14 +119,16 @@ export function resolveDblClickOffset(ev: MouseEvent | undefined, rawText: strin
 
   const caret = getCaretPoint(ev.clientX, ev.clientY)
 
-  // 2. 纯文本预览（如 whitespace-pre-wrap）：DOM 文本与 rawText 一致（兼容模板前后缩进空白），可直接取精确字符位置
-  if (caret && container && container.children.length === 0) {
+  // 2. 纯文本或语法高亮 <pre>（DOM textContent 与 rawText 完全一致时，直接取精确字符位置）
+  if (caret && container) {
     const fullText = container.textContent ?? ''
-    const startInContainer = fullText.indexOf(rawText)
-    if (startInContainer >= 0) {
-      const exact = getOffsetInPlainContainer(container, caret.node, caret.offset)
-      if (exact !== null) {
-        return Math.max(0, Math.min(rawText.length, exact - startInContainer))
+    if (fullText.trim() === rawText.trim()) {
+      const startInContainer = fullText.indexOf(rawText)
+      if (startInContainer >= 0) {
+        const exact = getOffsetInPlainContainer(container, caret.node, caret.offset)
+        if (exact !== null) {
+          return Math.max(0, Math.min(rawText.length, exact - startInContainer))
+        }
       }
     }
   }
