@@ -373,6 +373,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
               output_data: z.string().optional().describe('结束数据 JSON 字符串'),
               extra_dict: z.string().optional().describe('附加信息 JSON 字符串，默认 {}'),
               write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data，默认 false（不需要）'),
+              retry_count: z.number().int().min(0).optional().describe('重试次数，默认 0'),
               state: taskStateEnum.optional().describe('初始状态，默认 pending'),
               deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss（留空自动按规则计算）'),
             }),
@@ -435,6 +436,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
       'output_data',
       'extra_dict',
       'write_back_output',
+      'retry_count',
       'state',
       'deadline',
     ])
@@ -473,6 +475,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         output_data: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('结束数据 JSON 字符串或对象'),
         extra_dict: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('附加信息 JSON 字符串或对象'),
         write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
+        retry_count: z.number().int().min(0).optional().describe('重试次数（非负整数）'),
         state: taskStateEnum.optional().describe('任务状态'),
         deadline: z.string().optional().describe('截止时间 YYYY-MM-dd HH:mm:ss'),
       }),
@@ -493,6 +496,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         output_data,
         extra_dict,
         write_back_output,
+        retry_count,
         state,
         deadline,
       }) => {
@@ -526,6 +530,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
             output_data: allowWriteBack ? output_data : '{}',
             extra_dict,
             write_back_output: allowWriteBack,
+            retry_count,
             state,
             deadline,
           }
@@ -554,6 +559,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
         if (output_data !== undefined) patch.output_data = output_data
         if (extra_dict !== undefined) patch.extra_dict = extra_dict
         if (write_back_output !== undefined) patch.write_back_output = write_back_output
+        if (retry_count !== undefined) patch.retry_count = retry_count
         if (state !== undefined) patch.state = state
         if (deadline !== undefined) patch.deadline = deadline
 
@@ -649,6 +655,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
               input_data: z.string().optional(),
               extra_dict: z.string().optional(),
               write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
+              retry_count: z.number().int().min(0).optional().describe('重试次数'),
               task_name: z.string().optional(),
               opening: z.string().optional(),
               deadline: z.string().optional(),
@@ -664,6 +671,7 @@ export function registerKnowledgeTools(host: AgentToolHost, tools: Record<string
             input_data: z.string().optional(),
             extra_dict: z.string().optional(),
             write_back_output: z.boolean().optional().describe('是否需要回写输出 output_data'),
+            retry_count: z.number().int().min(0).optional().describe('重试次数'),
             task_name: z.string().optional(),
             opening: z.string().optional(),
             deadline: z.string().optional(),

@@ -38,6 +38,7 @@ export interface TaskRecordItem {
   output_data: string
   extra_dict: string
   write_back_output: boolean
+  retry_count: number
   state: TaskState
   deadline: string
   created_at: number
@@ -134,13 +135,14 @@ const rowSelection = computed(() =>
 )
 
 const columns = [
-  { title: '任务信息', key: 'task', width: 156 },
-  { title: '状态', key: 'state', width: 78, align: 'center' as const },
-  { title: '任务日期', key: 'date', width: 88, align: 'center' as const },
-  { title: '开始 / 截止', key: 'window', width: 150 },
-  { title: '前置依赖', key: 'pre', width: 122 },
-  { title: '数据', key: 'data', width: 124 },
-  { title: '操作', key: 'actions', width: 54, align: 'center' as const },
+  { title: '任务信息', key: 'task', width: 150 },
+  { title: '状态', key: 'state', width: 76, align: 'center' as const },
+  { title: '重试', key: 'retry_count', width: 48, align: 'center' as const },
+  { title: '任务日期', key: 'date', width: 86, align: 'center' as const },
+  { title: '开始 / 截止', key: 'window', width: 142 },
+  { title: '前置依赖', key: 'pre', width: 112 },
+  { title: '数据', key: 'data', width: 114 },
+  { title: '操作', key: 'actions', width: 52, align: 'center' as const },
 ]
 
 function todayYmd(): string {
@@ -266,6 +268,7 @@ const form = ref({
   output_data: '{}',
   extra_dict: '{}',
   write_back_output: false,
+  retry_count: 0,
   state: 'pending' as TaskState,
   deadline: '',
 })
@@ -288,6 +291,7 @@ function openCreateModal() {
     output_data: '{}',
     extra_dict: '{}',
     write_back_output: false,
+    retry_count: 0,
     state: 'pending',
     deadline: '',
   }
@@ -310,6 +314,7 @@ function openEditModal(item: TaskRecordItem) {
     output_data: item.output_data || '{}',
     extra_dict: item.extra_dict || '{}',
     write_back_output: item.write_back_output === true,
+    retry_count: Number.isFinite(Number(item.retry_count)) ? Math.max(0, Math.floor(Number(item.retry_count))) : 0,
     state: item.state,
     deadline: item.deadline,
   }
@@ -352,6 +357,9 @@ async function submitTask() {
     output_data: form.value.output_data || '{}',
     extra_dict: form.value.extra_dict || '{}',
     write_back_output: form.value.write_back_output === true,
+    retry_count: Number.isFinite(Number(form.value.retry_count))
+      ? Math.max(0, Math.floor(Number(form.value.retry_count)))
+      : 0,
     state: form.value.state,
   }
 
@@ -1000,7 +1008,17 @@ async function commitRowInput(record: TaskRecordItem) {
                   </div>
                 </template>
 
-                <!-- 列 3：任务日期（date 独立一列） -->
+                <!-- 列 3：重试次数（retry_count） -->
+                <template v-else-if="column.key === 'retry_count'">
+                  <span
+                    class="mono text-[10px]"
+                    :class="(record.retry_count ?? 0) > 0 ? 'font-medium text-amber-400' : 'text-ui-400'"
+                  >
+                    {{ record.retry_count ?? 0 }}
+                  </span>
+                </template>
+
+                <!-- 列 4：任务日期（date 独立一列） -->
                 <template v-else-if="column.key === 'date'">
                   <span class="mono text-[9.5px] text-ui-200">{{ record.date || '-' }}</span>
                 </template>
@@ -1184,8 +1202,8 @@ async function commitRowInput(record: TaskRecordItem) {
               placeholder="留空表示随时可执行"
             />
           </div>
-          <div class="col-span-2">
-            <div class="mb-1 text-[11px] text-ui-400">截止时间 (deadline，留空默认 opening 或创建时间 + 24h)</div>
+          <div>
+            <div class="mb-1 text-[11px] text-ui-400">截止时间 (deadline，留空默认 +24h)</div>
             <a-date-picker
               v-model:value="form.deadline"
               show-time
@@ -1195,6 +1213,18 @@ async function commitRowInput(record: TaskRecordItem) {
               allow-clear
               :disabled="locked"
               placeholder="留空自动计算"
+            />
+          </div>
+          <div>
+            <div class="mb-1 text-[11px] text-ui-400">重试次数 (retry_count)</div>
+            <a-input-number
+              v-model:value="form.retry_count"
+              :min="0"
+              :precision="0"
+              size="small"
+              class="w-full"
+              :disabled="locked"
+              placeholder="0"
             />
           </div>
 

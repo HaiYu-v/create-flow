@@ -28,6 +28,7 @@ export interface TaskRecord {
   output_data: string
   extra_dict: string
   write_back_output: boolean
+  retry_count: number
   state: TaskState
   deadline: string
   created_at: number
@@ -49,6 +50,7 @@ export interface CreateTaskInput {
   output_data?: string | Record<string, unknown>
   extra_dict?: string | Record<string, unknown>
   write_back_output?: boolean
+  retry_count?: number
   state?: TaskState
   deadline?: string
 }
@@ -65,6 +67,7 @@ export interface UpdateTaskPatch {
   output_data?: string | Record<string, unknown>
   extra_dict?: string | Record<string, unknown>
   write_back_output?: boolean
+  retry_count?: number
   state?: TaskState
   deadline?: string
 }
@@ -120,6 +123,12 @@ function normalizePreState(val: unknown): TaskState | '' {
   return TASK_STATES.includes(s) ? s : ''
 }
 
+function normalizeRetryCount(val: unknown, fallback = 0): number {
+  if (val === undefined || val === null || val === '') return fallback
+  const n = Number(val)
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : fallback
+}
+
 let cachedDb: DatabaseSync | null = null
 
 function getTaskDb(): DatabaseSync {
@@ -145,6 +154,7 @@ function getTaskDb(): DatabaseSync {
       output_data TEXT NOT NULL DEFAULT '{}',
       extra_dict TEXT NOT NULL DEFAULT '{}',
       write_back_output INTEGER NOT NULL DEFAULT 0,
+      retry_count INTEGER NOT NULL DEFAULT 0,
       state TEXT NOT NULL DEFAULT 'pending',
       deadline TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
@@ -163,6 +173,11 @@ function getTaskDb(): DatabaseSync {
   }
   try {
     db.exec(`ALTER TABLE workflow_tasks ADD COLUMN write_back_output INTEGER NOT NULL DEFAULT 0`)
+  } catch {
+    /* column already exists */
+  }
+  try {
+    db.exec(`ALTER TABLE workflow_tasks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0`)
   } catch {
     /* column already exists */
   }
@@ -292,13 +307,16 @@ export function listTasks(opts: {
   const sql = `SELECT * FROM workflow_tasks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`
   params.push(limit)
 
-  const rows = db.prepare(sql).all(...params) as unknown as Array<TaskRecord & { write_back_output?: number | boolean }>
+  const rows = db.prepare(sql).all(...params) as unknown as Array<
+    TaskRecord & { write_back_output?: number | boolean; retry_count?: number }
+  >
   const enriched = rows.map((r) => ({
     ...r,
     id: String(r.id),
     e_id: String(r.e_id ?? ''),
     pre_id: String(r.pre_id ?? ''),
     write_back_output: Boolean(r.write_back_output),
+    retry_count: normalizeRetryCount(r.retry_count, 0),
     ready: computeTaskReady(db, r),
   }))
 
@@ -330,6 +348,7 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     output_data: normalizeJsonStr(input.output_data, '{}'),
     extra_dict: normalizeJsonStr(input.extra_dict, '{}'),
     write_back_output: input.write_back_output === true,
+    retry_count: normalizeRetryCount(input.retry_count, 0),
     state: normalizeState(input.state, 'pending'),
     deadline,
     created_at: now,
@@ -340,9 +359,9 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     `INSERT INTO workflow_tasks (
       id, table_name, e_id, task_name, date, opening,
       pre_task_table, pre_id, pre_state,
-      input_data, output_data, extra_dict, write_back_output,
+      input_data, output_data, extra_dict, write_back_output, retry_count,
       state, deadline, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     record.id,
     record.table_name,
@@ -357,6 +376,7 @@ export function createTask(input: CreateTaskInput): TaskRecord {
     record.output_data,
     record.extra_dict,
     record.write_back_output ? 1 : 0,
+    record.retry_count,
     record.state,
     record.deadline,
     record.created_at,
@@ -372,7 +392,7 @@ export function getTaskById(id: string): TaskRecord | null {
   const db = getTaskDb()
   const row = db
     .prepare(`SELECT * FROM workflow_tasks WHERE id = ? LIMIT 1`)
-    .get(cleanId) as unknown as (TaskRecord & { write_back_output?: number | boolean }) | undefined
+    .get(cleanId) as unknown as (TaskRecord & { write_back_output?: number | boolean; retry_count?: number }) | undefined
   if (!row) return null
   const record: TaskRecord = {
     ...row,
@@ -380,6 +400,7 @@ export function getTaskById(id: string): TaskRecord | null {
     e_id: String(row.e_id ?? ''),
     pre_id: String(row.pre_id ?? ''),
     write_back_output: Boolean(row.write_back_output),
+    retry_count: normalizeRetryCount(row.retry_count, 0),
   }
   return { ...record, ready: computeTaskReady(db, record) }
 }
@@ -402,6 +423,11 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
     patch.write_back_output !== undefined
       ? Boolean(patch.write_back_output)
       : Boolean(existing.write_back_output)
+  const existingRetryCount = normalizeRetryCount(existing.retry_count, 0)
+  const nextRetryCount =
+    patch.retry_count !== undefined
+      ? normalizeRetryCount(patch.retry_count, existingRetryCount)
+      : existingRetryCount
 
   const next: TaskRecord = {
     ...existing,
@@ -426,6 +452,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
         ? normalizeJsonStr(patch.extra_dict, '{}')
         : existing.extra_dict,
     write_back_output: nextWriteBack,
+    retry_count: nextRetryCount,
     state: patch.state !== undefined ? normalizeState(patch.state, existing.state) : existing.state,
     deadline: nextDeadline,
     updated_at: now,
@@ -435,7 +462,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
     `UPDATE workflow_tasks SET
       e_id = ?, task_name = ?, date = ?, opening = ?,
       pre_task_table = ?, pre_id = ?, pre_state = ?,
-      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?,
+      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?, retry_count = ?,
       state = ?, deadline = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -450,6 +477,7 @@ export function updateTask(id: string, patch: UpdateTaskPatch): TaskRecord | nul
     next.output_data,
     next.extra_dict,
     next.write_back_output ? 1 : 0,
+    next.retry_count,
     next.state,
     next.deadline,
     next.updated_at,
@@ -487,6 +515,7 @@ export function replaceTask(id: string, data: UpdateTaskPatch): TaskRecord | nul
     output_data: normalizeJsonStr(data.output_data, '{}'),
     extra_dict: normalizeJsonStr(data.extra_dict, '{}'),
     write_back_output: nextWriteBack,
+    retry_count: normalizeRetryCount(data.retry_count, 0),
     state: normalizeState(data.state, 'pending'),
     deadline: nextDeadline,
     updated_at: now,
@@ -496,7 +525,7 @@ export function replaceTask(id: string, data: UpdateTaskPatch): TaskRecord | nul
     `UPDATE workflow_tasks SET
       e_id = ?, task_name = ?, date = ?, opening = ?,
       pre_task_table = ?, pre_id = ?, pre_state = ?,
-      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?,
+      input_data = ?, output_data = ?, extra_dict = ?, write_back_output = ?, retry_count = ?,
       state = ?, deadline = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -511,6 +540,7 @@ export function replaceTask(id: string, data: UpdateTaskPatch): TaskRecord | nul
     next.output_data,
     next.extra_dict,
     next.write_back_output ? 1 : 0,
+    next.retry_count,
     next.state,
     next.deadline,
     next.updated_at,
