@@ -1787,10 +1787,36 @@ export class ReactAgentRunner {
           nt.nodeKind === 'director-timeline' && nt.agentRelation !== 'parent' && this.ctx.step.type !== 'director-timeline'
             ? `- **直连轨道与效果编排**：你已直接拥有 \`get_director_state({ toolName: "${nt.name}" })\`、\`manage_director_track\`、\`upsert_director_clip\`、\`set_director_timeline\`、\`delete_director_clip\` 与 \`update_director_settings\` 工具，可直接管理该节点的 5 类轨道（镜头/动效/字幕/音效/BGM）并编排轨道上的运镜、卡片动效、立起、进出 2D、字幕与音频效果，改动会实时同步到画布预览。`
             : ''
+        let commHint = ''
+        if (nt.agentRelation === 'peer') {
+          if (nt.messageTemplate?.enabled) {
+            const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
+            commHint = `- **互联通信（表单模板）**：\`send_agent_message({ agentName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`
+          } else {
+            commHint = `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`
+          }
+        } else if (nt.agentRelation === 'child') {
+          if (nt.messageTemplate?.enabled) {
+            const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
+            commHint = `- **委派子任务（表单模板）**：\`call_node_tool({ toolName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`
+          } else {
+            commHint = `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（相当于向该子智能体发送任务消息并立即返回；它完成后会自动把结果发回你的对话并排队依次处理）`
+          }
+        } else if (nt.agentRelation === 'parent') {
+          if (nt.blockParentReply) {
+            commHint = `- **父节点回复已禁止**：禁止向父智能体「${nt.name}」主动汇报或回复结果。`
+          } else if (nt.messageTemplate?.enabled) {
+            const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
+            commHint = `- **向父节点汇报（回复表单）**：\`report_to_parent({ parentName: "${nt.name}", formData: { ... }, ok? })\`（已开启回复表单，请按字段填写 formData：${fieldHint || '见模板占位符'}）`
+          } else {
+            commHint = `- **向父节点汇报**：\`report_to_parent({ parentName: "${nt.name}", message: "简洁汇报任务结论或阻塞原因", ok? })\``
+          }
+        }
         lines.push(
           [
             `### ${roleLabel} · ${nt.name}`,
             descBlock,
+            commHint,
             cardListDirectHint,
             directorDirectHint,
             nt.usageNote ? `- **备注**：${nt.usageNote}` : '',
@@ -1861,42 +1887,7 @@ export class ReactAgentRunner {
           }
         }
       }
-      if (nt.agentRelation === 'peer') {
-        if (nt.messageTemplate?.enabled) {
-          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
-          details.push(
-            `- **互联通信（表单模板）**：\`send_agent_message({ agentName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
-          )
-        } else {
-          details.push(
-            `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`,
-          )
-        }
-      } else if (nt.agentRelation === 'child') {
-        if (nt.messageTemplate?.enabled) {
-          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
-          details.push(
-            `- **委派子任务（表单模板）**：\`call_node_tool({ toolName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
-          )
-        } else {
-          details.push(
-            `- **委派子任务**：\`call_node_tool({ toolName: "${nt.name}", inputs: { prompt: "具体任务指令" } })\`（相当于向该子智能体发送任务消息并立即返回；它完成后会自动把结果发回你的对话并排队依次处理）`,
-          )
-        }
-      } else if (nt.agentRelation === 'parent') {
-        if (nt.blockParentReply) {
-          details.push(
-            `- **父节点回复已禁止**：禁止向父智能体「${nt.name}」主动汇报或回复结果。`,
-          )
-        } else if (nt.messageTemplate?.enabled) {
-          const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
-          details.push(
-            `- **向父节点汇报（回复表单）**：\`report_to_parent({ parentName: "${nt.name}", formData: { ... }, ok? })\`（已开启回复表单，请按字段填写 formData：${fieldHint || '见模板占位符'}）`,
-          )
-        }
-      } else {
-        details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
-      }
+      details.push(`- **调用**：\`call_node_tool({ toolName: "${nt.name}", inputs?, params? })\``)
       lines.push(details.join('\n'))
     }
     return lines
