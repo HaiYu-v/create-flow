@@ -55,8 +55,6 @@ function isBranchHit(branchKey: string): boolean {
     :id="id"
     :data="data"
     :selected="selected"
-    resizable
-    content-fill
   >
     <!-- 头部扩展：现成质检模板 + AI 一键生成评分项树 -->
     <template #header-actions>
@@ -138,30 +136,32 @@ function isBranchHit(branchKey: string): boolean {
     </template>
 
     <!-- 主体：复用的判断器面板 -->
-    <QualityJudgePanel
-      ref="panelRef"
-      :id="id"
-      :data="data"
-      :model="selectedModel"
-      compact
-    >
-      <template #top>
-        <!-- 紧凑模型选择行（供 AI 评分项与生成 Python 脚本使用） -->
-        <div class="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2 py-1">
-          <span class="shrink-0 text-[10.5px] text-ui-400">AI 模型</span>
-          <a-select
-            v-model:value="selectedModel"
-            size="small"
-            class="min-w-0 flex-1"
-            :options="modelOptions"
-            show-search
-            option-filter-prop="label"
-            placeholder="自动（默认模型）"
-            @mousedown.stop
-          />
-        </div>
-      </template>
-    </QualityJudgePanel>
+    <template #widgets>
+      <QualityJudgePanel
+        ref="panelRef"
+        :id="id"
+        :data="data"
+        :model="selectedModel"
+        compact
+      >
+        <template #top>
+          <!-- 紧凑模型选择行（供 AI 评分项与生成 Python 脚本使用） -->
+          <div class="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--overlay-soft)] px-2 py-1">
+            <span class="shrink-0 text-[10.5px] text-ui-400">AI 模型</span>
+            <a-select
+              v-model:value="selectedModel"
+              size="small"
+              class="min-w-0 flex-1"
+              :options="modelOptions"
+              show-search
+              option-filter-prop="label"
+              placeholder="自动（默认模型）"
+              @mousedown.stop
+            />
+          </div>
+        </template>
+      </QualityJudgePanel>
+    </template>
   </BaseNode>
 </template>
 
