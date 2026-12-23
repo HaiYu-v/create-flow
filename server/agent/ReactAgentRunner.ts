@@ -1969,7 +1969,9 @@ export class ReactAgentRunner {
               return `- \`${f.key}\`（${f.required ? '必填' : '可选'}）：${f.description || '无描述'}${optNote}`
             })
             .join('\n')
-        : ''
+        : this.ctx.step.type === 'data-filter'
+          ? '# 数据过滤输出\n\n过滤完成后请务必调用 `submit_filter_result({ passed, rejected, summary })` 将通过与淘汰的数据输出到下游端口（否则下游节点无法收到结果）。'
+          : ''
     const parts = [
       agentName ? `# 智能体名称\n\n${agentName}` : '',
       agentDesc ? `# 身份和职责\n\n${demoteH1(agentDesc)}` : '',

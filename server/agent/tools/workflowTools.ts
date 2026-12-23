@@ -734,13 +734,42 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           if (v !== undefined) cleaned[f.key] = v
         }
         const json = JSON.stringify(cleaned, null, 2)
+        const outMap: Record<string, string> = {
+          OUT: json,
+          TEXT: json,
+          JSON: json,
+        }
+        const toOutStr = (val: unknown): string =>
+          typeof val === 'string' ? val : JSON.stringify(val, null, 2)
+        if (host.ctx.step.type === 'data-filter') {
+          const passedVal = cleaned.passed ?? cleaned.PASSED ?? cleaned['通过']
+          const rejectedVal = cleaned.rejected ?? cleaned.REJECTED ?? cleaned['淘汰']
+          if (passedVal !== undefined) outMap.PASSED = toOutStr(passedVal)
+          if (rejectedVal !== undefined) outMap.REJECTED = toOutStr(rejectedVal)
+          if (passedVal === undefined && rejectedVal === undefined) {
+            outMap.PASSED = json
+          }
+        }
+        for (const [k, v] of Object.entries(cleaned)) {
+          if (
+            k === 'PASSED' ||
+            k === 'REJECTED' ||
+            k === 'TEXT' ||
+            k === 'IMAGE' ||
+            k === 'VIDEO' ||
+            k === 'AUDIO' ||
+            k === 'HTML'
+          ) {
+            outMap[k] = toOutStr(v)
+          }
+        }
         const selfNodeId = host.ctx.step.id || 'default'
         if (selfNodeId && selfNodeId !== 'default') {
           host.emitWidgetSync(
             selfNodeId,
             '__NODE_OUTPUTS__',
             JSON.stringify({
-              outputs: { OUT: json, TEXT: json, JSON: json },
+              outputs: outMap,
               inactivePorts: [],
             }),
           )
@@ -750,6 +779,65 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           ok: true,
           outputs: cleaned,
           message: '已提交输出表单并输出到多媒体输出口',
+        }
+      },
+    })
+  }
+
+  // 4b-2. Dedicated data-filter output tool when running as a chat agent without a custom output form
+  if (host.ctx.step.type === 'data-filter' && validOutputFields.length === 0) {
+    tools.submit_filter_result = tool({
+      description:
+        '提交数据过滤结果并实时输出到「通过」(PASSED)、「淘汰」(REJECTED) 与「详情」(JSON) 下游端口。过滤完成后必须调用此工具，下游节点才能收到通过的数据。',
+      inputSchema: z.object({
+        passed: z.array(z.unknown()).describe('通过过滤的数据列表'),
+        rejected: z.array(z.unknown()).optional().describe('被淘汰的数据列表（可选）'),
+        summary: z.string().optional().describe('一句简洁过滤总结（可选）'),
+      }),
+      execute: async ({ passed, rejected, summary }) => {
+        const passedList = Array.isArray(passed) ? passed : []
+        const rejectedList = Array.isArray(rejected) ? rejected : []
+        const total = passedList.length + rejectedList.length
+        const summaryPayload = {
+          engine: 'chat-agent',
+          total,
+          passedCount: passedList.length,
+          rejectedCount: rejectedList.length,
+          summary: (summary ?? '').trim() || `过滤完成：通过 ${passedList.length}/${total} 条`,
+          passed: passedList,
+          rejected: rejectedList,
+        }
+        const passedJson = JSON.stringify(passedList, null, 2)
+        const rejectedJson = JSON.stringify(rejectedList, null, 2)
+        const summaryJson = JSON.stringify(summaryPayload, null, 2)
+        const inactivePorts: string[] = []
+        if (passedList.length === 0) inactivePorts.push('PASSED')
+        if (rejectedList.length === 0) inactivePorts.push('REJECTED')
+        const selfNodeId = host.ctx.step.id || 'default'
+        if (selfNodeId && selfNodeId !== 'default') {
+          host.emitWidgetSync(
+            selfNodeId,
+            '__NODE_OUTPUTS__',
+            JSON.stringify({
+              outputs: {
+                PASSED: passedJson,
+                REJECTED: rejectedJson,
+                JSON: summaryJson,
+                TEXT: passedJson,
+                OUT: passedJson,
+              },
+              inactivePorts,
+            }),
+          )
+        }
+        host.pushLog(
+          `[过滤结果] 通过 ${passedList.length}/${total} · 淘汰 ${rejectedList.length}`,
+        )
+        return {
+          ok: true,
+          passedCount: passedList.length,
+          rejectedCount: rejectedList.length,
+          message: '已将通过与淘汰结果输出到下游端口',
         }
       },
     })
