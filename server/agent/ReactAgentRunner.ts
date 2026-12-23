@@ -272,8 +272,8 @@ export class ReactAgentRunner {
   /** 本轮通过 report_to_parent 缓存的父节点汇报消息，等本轮执行彻底结束后统一发送 */
   protected readonly pendingParentReports: PendingParentReport[] = []
   /** 当前模型回复轮次是否已调用过智能体通信工具（严禁同轮并发调用多个智能体通信工具） */
-  protected agentCommCalledInTurn = false
-  protected agentCommInFlight = false
+  protected agentCommCalledTargetsInTurn = new Set<string>()
+  protected agentCommInFlightTargets = new Set<string>()
   protected finishedResult = ''
   protected isFinished = false
   protected egoSkillGuideBlock = ''
@@ -2508,23 +2508,23 @@ export class ReactAgentRunner {
   protected acquireAgentCommSlot(
     toolLabel: string,
   ): { ok: true; release: () => void } | { ok: false; error: string } {
-    if (this.agentCommInFlight || this.agentCommCalledInTurn) {
-      this.pushLog(`[通信拦截] 禁止并发调用智能体通信工具（${toolLabel}）`)
+    const key = toolLabel.trim() || '__default__'
+    if (this.agentCommInFlightTargets.has(key) || this.agentCommCalledTargetsInTurn.has(key)) {
+      this.pushLog(`[通信拦截] 同轮禁止重复调用同一智能体通信（${key}）`)
       return {
         ok: false,
-        error:
-          '不允许并发调用智能体通信工具（send_agent_message / report_to_parent / 派发子智能体），每次回复最多只能发起 1 次智能体通信，请等待本轮完成后再沟通。',
+        error: `同轮回复内对同一目标智能体（${key}）最多只能发起 1 次通信，请勿重复或并发向同一个智能体发送消息（不同子智能体之间可分别发送）。`,
       }
     }
-    this.agentCommCalledInTurn = true
-    this.agentCommInFlight = true
+    this.agentCommCalledTargetsInTurn.add(key)
+    this.agentCommInFlightTargets.add(key)
     let released = false
     return {
       ok: true,
       release: () => {
         if (released) return
         released = true
-        this.agentCommInFlight = false
+        this.agentCommInFlightTargets.delete(key)
       },
     }
   }
@@ -2579,8 +2579,8 @@ export class ReactAgentRunner {
     this.currentTurnReasoning = ''
     this.pendingParentReports.length = 0
     this.savedMaterialUrls.length = 0
-    this.agentCommCalledInTurn = false
-    this.agentCommInFlight = false
+    this.agentCommCalledTargetsInTurn.clear()
+    this.agentCommInFlightTargets.clear()
     const tools = await this.buildTools()
     this.builtTools = tools
     const system = await this.buildSystemPrompt()
@@ -2608,8 +2608,8 @@ export class ReactAgentRunner {
         },
         onEvent: (ev) => {
           if (ev.type === 'message_start' && ev.message.role === 'assistant') {
-            this.agentCommCalledInTurn = false
-            this.agentCommInFlight = false
+            this.agentCommCalledTargetsInTurn.clear()
+            this.agentCommInFlightTargets.clear()
           } else if (ev.type === 'message_end' && ev.message.role === 'assistant') {
             const blocks = Array.isArray(ev.message.content) ? ev.message.content : []
             const fullThinking = blocks
@@ -2929,8 +2929,8 @@ export class ReactAgentRunner {
     this.finishedResult = ''
     this.savedMaterialUrls.length = 0
     this.pendingParentReports.length = 0
-    this.agentCommCalledInTurn = false
-    this.agentCommInFlight = false
+    this.agentCommCalledTargetsInTurn.clear()
+    this.agentCommInFlightTargets.clear()
     this.pushLog(`[启动] ${this.startStatusText}`)
     const { text, rounds } = await this.runAcpToolLoop(invokeAcpPrompt, { abortSignal })
     this.flushPendingParentReports(Boolean(abortSignal?.aborted))
