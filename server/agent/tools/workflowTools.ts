@@ -773,25 +773,17 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         agentName: z.string().describe('目标互联智能体名称'),
         message: z.string().optional().describe('简洁的消息内容（目标未开启发消息模板时填写）'),
         formData: z
-          .record(z.string(), z.string())
+          .record(z.string(), z.unknown())
           .optional()
           .describe('目标已开启发消息模板时填写：按配置的表单字段填值，系统自动按模板拼接成消息发送'),
       }),
       execute: async ({ agentName, message, formData }) => {
-        const commSlot = host.acquireAgentCommSlot(`send_agent_message(${agentName})`)
-        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
-        try {
         const target = peerAgentTools.find((t) => t.name === agentName) ?? peerAgentTools[0]
         if (!target) return { ok: false, error: `未找到互联智能体「${agentName}」` }
         const currentDepth = Number(host.ctx.step.params?.__subAgentDepth ?? 0) || 0
         if (currentDepth >= 5) {
           return { ok: false, error: '智能体间消息往返超过最大深度（5 层），已中止以防死循环' }
         }
-        const senderName = host.ctx.step.title || host.ctx.step.id
-        const senderNodeId = host.ctx.step.id || 'default'
-        const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
-        const goalSid = String(host.ctx.step.params?.__goalSessionId ?? senderSid).trim()
-        const wfName = String(host.ctx.step.params?.__workflowName ?? '').trim()
         let cleanMsg = String(message ?? '').trim()
         if (target.messageTemplate?.enabled) {
           const values: Record<string, unknown> = { ...(formData ?? {}) }
@@ -816,6 +808,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           ).trim()
         }
         if (!cleanMsg) return { ok: false, error: '消息内容不能为空' }
+        const commSlot = host.acquireAgentCommSlot(`send_agent_message(${target.name})`)
+        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+        try {
+        const senderName = host.ctx.step.title || host.ctx.step.id
+        const senderNodeId = host.ctx.step.id || 'default'
+        const senderSid = String(host.ctx.step.params?.__activeSessionId ?? '').trim()
+        const goalSid = String(host.ctx.step.params?.__goalSessionId ?? senderSid).trim()
+        const wfName = String(host.ctx.step.params?.__workflowName ?? '').trim()
         const snippet = cleanMsg.length > 160 ? `${cleanMsg.slice(0, 160)}…` : cleanMsg
         host.pushLog(`[消息] 向互联智能体「${target.name}」发送消息：${snippet}`)
 
@@ -990,15 +990,12 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           .optional()
           .describe('简洁汇报任务最终情况、结论或失败原因（目标未开启回复表单时填写）'),
         formData: z
-          .record(z.string(), z.string())
+          .record(z.string(), z.unknown())
           .optional()
           .describe('目标已开启回复表单时填写：按配置的表单字段填值，系统自动按模板拼接后汇报'),
         ok: z.boolean().optional().describe('任务是否正常产出结果（默认 true；遇失败/阻塞传 false）'),
       }),
       execute: async ({ parentName, message, formData, ok }) => {
-        const commSlot = host.acquireAgentCommSlot(`report_to_parent(${parentName || '父智能体'})`)
-        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
-        try {
         const target =
           (parentName ? parentTargets.find((p) => p.name === parentName) : undefined) ??
           parentTargets[0]
@@ -1027,6 +1024,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           ).trim()
         }
         if (!cleanMsg) return { ok: false, error: '汇报内容不能为空' }
+        const commSlot = host.acquireAgentCommSlot(`report_to_parent(${target.name})`)
+        if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+        try {
         const childName = host.ctx.step.title || host.ctx.step.id || '子智能体'
         const parentSessionId = String(host.ctx.step.params?.__parentSessionId ?? '').trim() || undefined
         const goalSessionId = String(host.ctx.step.params?.__goalSessionId ?? '').trim() || undefined
@@ -1290,7 +1290,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         toolName: z.string().describe('要调用的节点名称'),
         inputs: z.record(z.string(), z.string()).optional().describe('传给该节点的输入端口键值对'),
         formData: z
-          .record(z.string(), z.string())
+          .record(z.string(), z.unknown())
           .optional()
           .describe('子智能体开启发消息模板时填写：按配置的表单字段填值，系统自动按模板拼接成消息发送'),
         params: z
@@ -1337,9 +1337,6 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           : ''
 
         if (isSubAgent) {
-          const commSlot = host.acquireAgentCommSlot(`call_node_tool(${target.name})`)
-          if (commSlot.ok === false) return { ok: false, error: commSlot.error }
-          try {
           if (!dispatchedSummary) {
             return {
               ok: false,
@@ -1347,6 +1344,9 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
                 '向子智能体委派任务时 inputs 不能为空！首次派发请原样传入完整计划内容（如 { prompt: "完整计划原文" }）；后续巡检仅在计划表存在失败/未正常完成任务时，传入需要重新触发的具体节点情况。',
             }
           }
+          const commSlot = host.acquireAgentCommSlot(`call_node_tool(${target.name})`)
+          if (commSlot.ok === false) return { ok: false, error: commSlot.error }
+          try {
           host.pushLog(
             `[子智能体] 向「${target.name}」发送任务消息${logSnippet ? `：${logSnippet}` : ''}`,
           )
