@@ -388,12 +388,25 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
   return items
 })
 
-const upstreamSentInSession = ref(false)
+const lastSentUpstreamSig = ref('')
+const currentUpstreamSig = computed(() =>
+  upstreamMediaItems.value.length > 0
+    ? JSON.stringify(upstreamMediaItems.value.map((i) => i.value))
+    : '',
+)
 const pendingUpstreamMedia = computed(() =>
-  !upstreamSentInSession.value && messages.value.length === 0
+  currentUpstreamSig.value && currentUpstreamSig.value !== lastSentUpstreamSig.value
     ? upstreamMediaItems.value.map((i) => i.value)
     : [],
 )
+
+function consumePendingUpstream(): string[] {
+  const list = pendingUpstreamMedia.value
+  if (list.length > 0) {
+    lastSentUpstreamSig.value = currentUpstreamSig.value
+  }
+  return list
+}
 
 const canSubmit = computed(
   () =>
@@ -540,7 +553,7 @@ function applySavedProvider(providerId: string) {
     sessionId: '',
   })
   messages.value = []
-  upstreamSentInSession.value = false
+  lastSentUpstreamSig.value = ''
   saveMessagesToWidget()
   void refreshLocalSessions()
   void refreshLocalModels()
@@ -560,7 +573,7 @@ function switchTool(tool: CliToolId) {
   cliConfig.sessionMode = 'new'
   cliConfig.sessionId = ''
   messages.value = []
-  upstreamSentInSession.value = false
+  lastSentUpstreamSig.value = ''
   saveMessagesToWidget()
   void refreshLocalSessions()
   void refreshLocalModels()
@@ -575,7 +588,7 @@ function startNewConversation() {
   cliConfig.sessionId = ''
   messages.value = []
   queuedPrompts.value = []
-  upstreamSentInSession.value = false
+  lastSentUpstreamSig.value = ''
   saveMessagesToWidget()
   sessionPopoverOpen.value = false
 }
@@ -871,14 +884,11 @@ function removeQueuedPrompt(id: string) {
 
 function handleSubmit() {
   const prompt = messageInput.value.trim()
-  const upstream = pendingUpstreamMedia.value
+  const upstream = consumePendingUpstream()
   const attached = [...upstream, ...draftAttachments.value.map((a) => a.url)]
   if (!prompt && attached.length === 0) {
     toast.push('info', '请输入消息或添加多媒体附件')
     return
-  }
-  if (upstream.length > 0) {
-    upstreamSentInSession.value = true
   }
   if (sending.value) {
     queuedPrompts.value.push({
@@ -1085,6 +1095,7 @@ async function stopSending() {
 
 function clearHistory() {
   messages.value = []
+  lastSentUpstreamSig.value = ''
   saveMessagesToWidget()
 }
 
@@ -1168,13 +1179,15 @@ onMounted(async () => {
   unregisterAgentMsgHandler = registerFrontendAgentMessageHandler(props.id, (content) => {
     const clean = content.trim()
     if (!clean) return
+    const upstream = consumePendingUpstream()
     if (sending.value) {
       queuedPrompts.value.push({
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text: clean,
+        ...(upstream.length > 0 ? { mediaInputs: upstream } : {}),
       })
     } else {
-      void sendPrompt(clean)
+      void sendPrompt(clean, upstream)
     }
   })
   detectedClis.value = await detectLocalClis(settings.normalizedUrl).catch(() => [])
@@ -1556,10 +1569,18 @@ onBeforeUnmount(() => {
           v-if="upstreamMediaItems.length > 0"
           class="flex items-center gap-1.5 rounded-lg bg-sky-500/10 px-2 py-1 text-[10.5px] text-sky-200"
         >
-          <span class="min-w-0 flex-1 truncate">
-            已连入 {{ upstreamMediaItems.length }} 项上游输入{{
-              pendingUpstreamMedia.length > 0 ? '（首条消息自动带入）' : '（已带入）'
-            }}
+          <span class="min-w-0 flex-1 truncate" :title="upstreamMediaItems.map((i) => i.label).join('、')">
+            上游输入：{{ upstreamMediaItems.map((i) => i.label).join('、') }}
+          </span>
+          <span
+            class="shrink-0 rounded px-1 py-[1px] text-[9.5px]"
+            :class="
+              pendingUpstreamMedia.length > 0
+                ? 'bg-amber-500/20 text-amber-200'
+                : 'bg-emerald-500/20 text-emerald-300'
+            "
+          >
+            {{ pendingUpstreamMedia.length > 0 ? '下次发送带入' : '已带入' }}
           </span>
         </div>
 
