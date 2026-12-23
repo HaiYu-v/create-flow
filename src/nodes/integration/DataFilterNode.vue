@@ -181,7 +181,6 @@ const lastResult = computed<FilterResultPreview | null>(() => {
     :data="data"
     :selected="selected"
     :show-model-select="false"
-    v-slot="{ model }"
   >
     <!-- 右上角 AI 配置按钮（同步配置脚本与 Jev 工具） -->
     <template #header-actions-extra>
@@ -197,43 +196,45 @@ const lastResult = computed<FilterResultPreview | null>(() => {
       />
     </template>
 
-    <!-- 保留上限 + 过滤统计条 -->
-    <div class="nodrag nopan flex shrink-0 flex-col gap-1.5" @mousedown.stop>
-      <!-- 保留数量上限 -->
-      <div class="flex shrink-0 items-center justify-between px-0.5 text-[10.5px] text-ui-400">
-        <span>最多保留（0 不限）</span>
-        <a-input-number
-          v-model:value="maxKeep"
-          :min="0"
-          :max="500"
-          size="small"
-          :style="{ width: '64px' }"
-          class="mono"
-        />
-      </div>
+    <template #default="{ model }">
+      <!-- 保留上限 + 过滤统计条 -->
+      <div class="nodrag nopan flex shrink-0 flex-col gap-1.5" @mousedown.stop>
+        <!-- 保留数量上限 -->
+        <div class="flex shrink-0 items-center justify-between px-0.5 text-[10.5px] text-ui-400">
+          <span>最多保留（0 不限）</span>
+          <a-input-number
+            v-model:value="maxKeep"
+            :min="0"
+            :max="500"
+            size="small"
+            :style="{ width: '64px' }"
+            class="mono"
+          />
+        </div>
 
-      <!-- 过滤结果统计条 -->
-      <div
-        v-if="lastResult"
-        class="flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-[10.5px]"
-        :class="lastResult.passedCount > 0 ? 'bg-success/10' : 'bg-[var(--overlay-faint)]'"
-      >
-        <span
-          class="font-medium"
-          :class="lastResult.passedCount > 0 ? 'text-success' : 'text-ui-300'"
+        <!-- 过滤结果统计条 -->
+        <div
+          v-if="lastResult"
+          class="flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-[10.5px]"
+          :class="lastResult.passedCount > 0 ? 'bg-success/10' : 'bg-[var(--overlay-faint)]'"
         >
-          通过 {{ lastResult.passedCount }} / {{ lastResult.total }}
-        </span>
-        <span class="mono text-ui-400">淘汰 {{ lastResult.rejectedCount }}</span>
+          <span
+            class="font-medium"
+            :class="lastResult.passedCount > 0 ? 'text-success' : 'text-ui-300'"
+          >
+            通过 {{ lastResult.passedCount }} / {{ lastResult.total }}
+          </span>
+          <span class="mono text-ui-400">淘汰 {{ lastResult.rejectedCount }}</span>
+        </div>
       </div>
-    </div>
 
-    <!-- 智能体多轮对话面板 -->
-    <AgentChatPanel
-      :node-id="id"
-      :node-title="data.title"
-      :data="data"
-      :model="model"
-    />
+      <!-- 智能体多轮对话面板 -->
+      <AgentChatPanel
+        :node-id="id"
+        :node-title="data.title"
+        :data="data"
+        :model="model"
+      />
+    </template>
   </AgentNodeShell>
 </template>
