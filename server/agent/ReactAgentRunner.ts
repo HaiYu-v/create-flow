@@ -1761,11 +1761,16 @@ export class ReactAgentRunner {
       } catch {
         /* ignore */
       }
+      const locked =
+        jt.step.params?.criteriaLocked === true || jt.step.params?.criteriaLocked === 'true'
       const details = [
         `### 判断器 · ${jt.name}`,
         `- 复合质量判断工具（已配置 ${count} 组评分项，支持 AI / Jev / Python 脚本批量评判）。`,
         jt.usageNote ? `- **使用备注**：${jt.usageNote}` : '',
-        `- **调用方式**：\`run_judge({ toolName: "${jt.name}", content?: "...", items?: [...] })\``,
+        `- **执行评判**：\`run_judge({ toolName: "${jt.name}", content?: "...", items?: [...] })\``,
+        locked
+          ? '- **评分项编辑权限**：已锁定（只读，不可修改评分项与及格线）'
+          : `- **评分项编辑权限**：已解锁（可用 \`upsert_judge_criterion\` / \`delete_judge_criterion\` / \`set_judge_pass_threshold\` 管理评分项与及格线）`,
       ].filter(Boolean)
       lines.push(details.join('\n'))
     }
