@@ -49,6 +49,7 @@ export interface JevDimensionResult {
   minScore?: number
   confidence?: number
   probabilities?: Record<string, number>
+  reason?: string
 }
 
 export interface JevSingleResult {
@@ -1030,20 +1031,54 @@ export async function runJevSingleEvaluation(
   )
 
   const mediaParts: InlineMediaPart[] = []
+  let mediaLoadError = ''
   for (const ref of mediaRefs.slice(0, 6)) {
-    const loaded = await loadSingleMediaRef(ref)
-    if (loaded) mediaParts.push(loaded)
+    try {
+      const loaded = await loadSingleMediaRef(ref)
+      if (loaded) mediaParts.push(loaded)
+    } catch (err) {
+      mediaLoadError = err instanceof Error ? err.message : String(err)
+    }
   }
+
+  const makeInputFailedResult = (reason: string): JevSingleResult => ({
+    mode,
+    passed: false,
+    winner: 'fail',
+    label: reason,
+    score100: 0,
+    ...(mode === 'multi'
+      ? {
+          dimensions: normalizedQuestions.map((q) => ({
+            key: q.key,
+            label: q.label || q.key,
+            type: q.type,
+            weight: Number.isFinite(Number(q.weight)) && Number(q.weight) > 0 ? Number(q.weight) : 1,
+            required: q.required === true,
+            passed: false,
+            winner: 'fail',
+            score100: 0,
+            reason,
+          })),
+          passedDimensions: 0,
+          totalDimensions: normalizedQuestions.length,
+        }
+      : {}),
+    mediaCount: 0,
+    model,
+  })
 
   const hasWatermarkCheck = normalizedQuestions.some((q) =>
     /watermark|水印|角标|logo/i.test(`${q.key} ${q.label ?? ''} ${q.instructions}`),
   )
 
   if (mediaRefs.length > 0 && mediaParts.length === 0) {
-    throw new Error(`无法读取待质检的媒体文件（${mediaRefs[0]}），拒绝在看不到画面的情况下评估`)
+    return makeInputFailedResult(
+      mediaLoadError || `无法读取待质检的媒体文件（${mediaRefs[0]}），判定未通过`,
+    )
   }
   if (!textContext && mediaParts.length === 0) {
-    throw new Error('待判断内容为空，请连接上游文本、图片或视频素材')
+    return makeInputFailedResult('待判断内容为空，判定未通过')
   }
 
   // 当包含水印/角标检测时，为本地图片自动附带「四角 2×2 局部放大图」，让左上/右上/左下/右下水印无处遁形

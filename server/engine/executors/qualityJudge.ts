@@ -233,7 +233,7 @@ function buildItemPreview(item: unknown, mediaField?: string): QualityItemPrevie
 function parseInputItems(
   resolvedInputs: Record<string, string>,
   requireJson = false,
-): { batch: boolean; items: unknown[]; rawInput: string } {
+): { batch: boolean; items: unknown[]; rawInput: string; inputError?: string } {
   const entries = Object.entries(resolvedInputs)
   // multiple 端口在 stepBuilder 中会同时生成 input#<srcId> 槽位键与 <节点名>/input 别名，优先按槽位键取值避免重复拼接
   const slotValues = entries
@@ -255,7 +255,11 @@ function parseInputItems(
   }
 
   const rawText = values.join('\n\n').trim()
-  if (!rawText) return { batch: false, items: requireJson ? [] : [''], rawInput: '' }
+  if (!rawText) {
+    return requireJson
+      ? { batch: false, items: [''], rawInput: '', inputError: '待判断内容为空，判定未通过' }
+      : { batch: false, items: [''], rawInput: '' }
+  }
 
   // 支持纯 JSON、```json 代码块包裹的 JSON、以及前后带简短说明的嵌套 JSON
   const parseOneJson = (text: string): { ok: true; value: unknown; formatted: string } | { ok: false } => {
@@ -310,9 +314,12 @@ function parseInputItems(
   }
   if (requireJson) {
     const preview = rawText.replace(/\s+/g, ' ').slice(0, 120)
-    throw new Error(
-      `判断器仅接收合法 JSON（对象或数组），当前收到：${preview}${rawText.length > 120 ? '…' : ''}`,
-    )
+    return {
+      batch: false,
+      items: [rawText],
+      rawInput: rawText,
+      inputError: `输入不是合法 JSON（对象或数组），判定未通过；当前收到：${preview}${rawText.length > 120 ? '…' : ''}`,
+    }
   }
   return { batch: false, items: [rawText], rawInput: rawText }
 }
@@ -799,7 +806,9 @@ async function runJevMultiLeavesBatch(
               passed: c.judgeType === 'choice' ? passSet.has(d.winner) : d.passed,
               score: d.expectedScore ?? d.score100,
               winner: d.winner,
-              reason: `${d.label}: ${d.expectedScore !== undefined ? `${d.expectedScore}/${d.maxScore ?? c.maxScore}` : d.winner}`,
+              reason:
+                d.reason ||
+                `${d.label}: ${d.expectedScore !== undefined ? `${d.expectedScore}/${d.maxScore ?? c.maxScore}` : d.winner}`,
             }),
           )
         }
@@ -1225,7 +1234,42 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
   const concurrency = Math.max(1, Math.min(8, Math.round(readNumParam(step, 'concurrency', 3))))
   const timeoutSec = Math.max(5, Math.min(300, Math.round(readNumParam(step, 'timeoutSec', 30))))
 
-  const { batch, items, rawInput } = parseInputItems(resolvedInputs, step.type === 'judge')
+  const { batch, items, rawInput, inputError } = parseInputItems(resolvedInputs, step.type === 'judge')
+  if (inputError) {
+    const failRecord: QualityItemRecord = {
+      index: 0,
+      raw: items[0] ?? rawInput,
+      preview: buildItemPreview(items[0] ?? rawInput, mediaField),
+      verdicts: leaves.map((leaf) =>
+        normalizeCriterionVerdict(leaf, {
+          passed: false,
+          score: leaf.criterion.judgeType === 'score' ? leaf.criterion.minScore : 0,
+          winner: 'fail',
+          reason: inputError,
+        }),
+      ),
+      passed: false,
+      score100: 0,
+      winner: 'fail',
+      reason: inputError,
+    }
+    const failRes = finalizeQualityJudgeOutputs(
+      false,
+      criteriaTree,
+      [failRecord],
+      passThreshold,
+      topK,
+      enableScoreThreshold,
+      rawInput,
+    )
+    return {
+      handled: true,
+      outputs: failRes.outputs,
+      inactivePorts: failRes.inactivePorts,
+      previewText: failRes.previewText,
+      logMessage: inputError,
+    }
+  }
   if (items.length === 0) {
     const emptyRes = finalizeQualityJudgeOutputs(
       true,
