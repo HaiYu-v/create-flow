@@ -270,6 +270,9 @@ function syncStaticNodeOutput(
   return false
 }
 
+/** 需要后端异步执行的静态节点集合（由静态级联统一发现并交由任务队列执行） */
+const ASYNC_STATIC_NODE_KINDS = new Set<string>(['judge'])
+
 /**
  * 静态组件串行级联传播：
  * 从变更节点出发，沿数据流边按拓扑顺序串行刷新后续未锁定的静态节点，遇到动态节点立刻停下。
@@ -278,9 +281,11 @@ export function propagateStaticCascade(
   nodes: FlowNode[],
   edges: FlowEdge[],
   startNodeIds?: string[],
+  outAsyncStaticIds?: string[],
 ): string[] {
   if (nodes.length === 0) return []
   const byId = new Map(nodes.map((n) => [n.id, n]))
+  const startSet = new Set(startNodeIds ?? [])
 
   // 构造数据流邻接表（排除 TOOL / CONFIG 非数据流边）
   const outgoing = new Map<string, string[]>()
@@ -324,6 +329,8 @@ export function propagateStaticCascade(
     // 遇到动态节点或已锁定节点：立刻停下，不继续往其下游传播
     if (isDynamicNode(curNode.data.kind) || curNode.data.locked === true) continue
     reachableStatic.add(curId)
+    // 异步静态节点（如判断器）需先等待后端执行完毕后再由其结果继续向下游传播
+    if (ASYNC_STATIC_NODE_KINDS.has(curNode.data.kind)) continue
     for (const nextId of outgoing.get(curId) ?? []) {
       if (!reachableStatic.has(nextId)) queue.push(nextId)
     }
@@ -338,6 +345,13 @@ export function propagateStaticCascade(
     if (!reachableStatic.has(id)) continue
     const node = byId.get(id)
     if (!node) continue
+    if (ASYNC_STATIC_NODE_KINDS.has(node.data.kind)) {
+      // 仅在由上游触发（非初始全量加载、非编辑节点自身）时加入待异步执行列表
+      if (outAsyncStaticIds && startSet.size > 0 && !startSet.has(id)) {
+        outAsyncStaticIds.push(id)
+      }
+      continue
+    }
     if (syncStaticNodeOutput(node, nodes, edges, byId)) {
       updatedIds.push(id)
     }

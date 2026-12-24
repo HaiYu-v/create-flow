@@ -361,13 +361,21 @@ export const useGraphStore = defineStore('graph', () => {
   const revision = ref(0)
 
   let isStaticCascading = false
+  let asyncStaticRunner: ((nodeIds: string[]) => void) | null = null
+  function registerAsyncStaticRunner(runner: (nodeIds: string[]) => void) {
+    asyncStaticRunner = runner
+  }
   function propagateStaticFrom(startNodeIds?: string[]) {
     if (isStaticCascading) return
     isStaticCascading = true
+    const asyncStaticIds: string[] = []
     try {
-      propagateStaticCascade(nodes.value, edges.value, startNodeIds)
+      propagateStaticCascade(nodes.value, edges.value, startNodeIds, asyncStaticIds)
     } finally {
       isStaticCascading = false
+    }
+    if (asyncStaticIds.length > 0 && asyncStaticRunner) {
+      asyncStaticRunner(asyncStaticIds)
     }
   }
 
@@ -1177,6 +1185,7 @@ export const useGraphStore = defineStore('graph', () => {
     resetRuntimeState,
     stopRunningState,
     propagateStaticFrom,
+    registerAsyncStaticRunner,
   }
 })
 

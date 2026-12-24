@@ -1,5 +1,5 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { isDynamicNode, isStaticNode } from '@/data/nodeDefs'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
@@ -390,7 +390,7 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   /** Re-run a single node (reusing cached upstream outputs when available, plus direct downstream preview/save). */
-  async function runFromNode(nodeId: string) {
+  async function runFromNode(nodeId: string, opts?: { skipUpstreamDynamic?: boolean }) {
     const graph = useGraphStore()
     const settings = useSettingsStore()
     const toast = useToastStore()
@@ -429,7 +429,7 @@ export const useTaskStore = defineStore('task', () => {
     const targetIsDynamic = targetNode ? isDynamicNode(targetNode.data.kind) : !isStaticNode(targetStep.type)
     if (targetIsDynamic) {
       triggerDynamicIds.add(nodeId)
-    } else {
+    } else if (!opts?.skipUpstreamDynamic) {
       const walkBackToFirstDynamic = (id: string, seen = new Set<string>()) => {
         if (seen.has(id)) return
         seen.add(id)
@@ -599,6 +599,41 @@ export const useTaskStore = defineStore('task', () => {
       toast.push('error', '重新生成失败', errorMessage.value)
     }
   }
+
+  // 统一接入静态级联：当上游变化触达需要后端执行的静态节点（如判断器）时，沿同一条静态触发链自动执行
+  const graphStore = useGraphStore()
+  const pendingAsyncStaticQueue: string[] = []
+  let asyncStaticTimer: ReturnType<typeof setTimeout> | null = null
+
+  function flushAsyncStaticQueue() {
+    if (status.value === 'running') return
+    while (pendingAsyncStaticQueue.length > 0) {
+      const nextId = pendingAsyncStaticQueue.shift()!
+      const node = graphStore.nodes.find((n) => n.id === nextId)
+      if (!node || node.data.locked === true || node.data.state === 'running') continue
+      void runFromNode(nextId, { skipUpstreamDynamic: true })
+      return
+    }
+  }
+
+  graphStore.registerAsyncStaticRunner((ids) => {
+    for (const id of ids) {
+      if (!pendingAsyncStaticQueue.includes(id)) {
+        pendingAsyncStaticQueue.push(id)
+      }
+    }
+    if (asyncStaticTimer) clearTimeout(asyncStaticTimer)
+    asyncStaticTimer = setTimeout(() => {
+      asyncStaticTimer = null
+      flushAsyncStaticQueue()
+    }, 250)
+  })
+
+  watch(status, (st) => {
+    if (st !== 'running' && pendingAsyncStaticQueue.length > 0) {
+      flushAsyncStaticQueue()
+    }
+  })
 
   return {
     status,
