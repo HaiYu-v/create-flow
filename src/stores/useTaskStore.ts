@@ -248,7 +248,7 @@ export const useTaskStore = defineStore('task', () => {
             mutated = true
           }
           if (mutated) {
-            graph.propagateStaticFrom([event.nodeId])
+            graph.propagateStaticFrom([event.nodeId], { triggerAsync: true })
             graph.touch()
           }
           if (event.outputs?.__SYNC_WIDGETS__) {

@@ -738,7 +738,7 @@ function syncMcpOutputToNode(output: string, meta?: { outputType?: string; summa
       ...(node.data.outputs ?? {}),
       [meta.outputType]: clean,
     }
-    graph.propagateStaticFrom([props.id])
+    graph.propagateStaticFrom([props.id], { triggerAsync: true })
   }
 }
 

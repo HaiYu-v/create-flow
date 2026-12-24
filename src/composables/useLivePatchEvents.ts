@@ -369,7 +369,7 @@ export function applyNodeWidgetPatches(
           target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
           target.data.previewText = parsed.previewText ? parsed.previewText : undefined
           if (outputsChanged) {
-            graph.propagateStaticFrom([target.id])
+            graph.propagateStaticFrom([target.id], { triggerAsync: true })
           }
           graph.touch()
           // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）

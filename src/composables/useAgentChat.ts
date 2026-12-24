@@ -1402,7 +1402,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId])
+          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
         }
       }
       scrollToBottom(true)

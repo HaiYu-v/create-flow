@@ -366,21 +366,22 @@ export const useGraphStore = defineStore('graph', () => {
   function registerAsyncStaticRunner(runner: (nodeIds: string[]) => void) {
     asyncStaticRunner = runner
   }
-  function propagateStaticFrom(startNodeIds?: string[], opts?: { syncOnly?: boolean }) {
+  function propagateStaticFrom(startNodeIds?: string[], opts?: { triggerAsync?: boolean }) {
     if (isStaticCascading) return
     isStaticCascading = true
     const asyncStaticIds: string[] = []
+    const triggerAsync = opts?.triggerAsync === true
     try {
       propagateStaticCascade(
         nodes.value,
         edges.value,
         startNodeIds,
-        opts?.syncOnly ? undefined : asyncStaticIds,
+        triggerAsync ? asyncStaticIds : undefined,
       )
     } finally {
       isStaticCascading = false
     }
-    if (!opts?.syncOnly && asyncStaticIds.length > 0 && asyncStaticRunner) {
+    if (triggerAsync && asyncStaticIds.length > 0 && asyncStaticRunner) {
       asyncStaticRunner(asyncStaticIds)
     }
   }
@@ -686,7 +687,7 @@ export const useGraphStore = defineStore('graph', () => {
     captureHistorySnapshot(`rename:${id}`)
     node.data = { ...node.data, title }
     // 重命名仅同步下游纯前端模板/组装的变量名，不触发后端异步静态节点
-    propagateStaticFrom([id], { syncOnly: true })
+    propagateStaticFrom([id])
     touch()
   }
 
