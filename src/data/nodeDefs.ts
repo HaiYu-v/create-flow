@@ -145,6 +145,7 @@ const STATIC_NODE_KINDS = new Set<string>([
   'sfx-skill',
   'douyin-cli',
   'video-editor',
+  'judge',
 ])
 
 export function getNodeExecutionMode(kind: NodeKind): NodeExecutionMode {
