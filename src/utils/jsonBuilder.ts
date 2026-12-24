@@ -179,17 +179,21 @@ export function collectJsonBuilderInputs(
 ): JsonBuilderUpstreamSnapshot {
   const fields: JsonBuilderInputField[] = []
   const valuesByNodeId = new Map<string, unknown>()
-  const seenSourceIds = new Set<string>()
+  const seenSourceKeys = new Set<string>()
+  const sourcePortCounts = new Map<string, number>()
 
   for (const edge of edges) {
     if (edge.target !== node.id) continue
     if (isNonDataFlowEdge(edge, byId)) continue
     const src = byId.get(edge.source)
-    if (!src || seenSourceIds.has(src.id)) continue
-    seenSourceIds.add(src.id)
+    if (!src) continue
+    const outKey = outputPortId(src, edge.sourceHandle)
+    const sourceKey = `${src.id}::${outKey}`
+    if (seenSourceKeys.has(sourceKey)) continue
+    seenSourceKeys.add(sourceKey)
+    sourcePortCounts.set(src.id, (sourcePortCounts.get(src.id) ?? 0) + 1)
 
     const srcCached = collectCachedOutputs(src)
-    const outKey = outputPortId(src, edge.sourceHandle)
     const isBranchPort =
       outKey.startsWith('qj-branch-') ||
       outKey.startsWith('jev-branch-') ||
@@ -210,26 +214,34 @@ export function collectJsonBuilderInputs(
             '',
         )
 
-    const title = src.data.title.trim() || src.id
+    const baseTitle = src.data.title.trim() || src.id
+    const hasMultiFromSameNode = edges.filter(
+      (e) => e.target === node.id && e.source === src.id && !isNonDataFlowEdge(e, byId),
+    ).length > 1
+    const title = hasMultiFromSameNode ? `${baseTitle}.${outKey}` : baseTitle
     const parsed = tryParseJsonObjectOrArray(rawVal)
     const value = parsed.ok ? parsed.value : rawVal
-    valuesByNodeId.set(src.id, value)
+    // 按 sourceKey（节点ID::输出口）存储，避免同节点多口互盖；同时保留节点ID兜底兼容旧配置
+    valuesByNodeId.set(sourceKey, value)
+    if (!valuesByNodeId.has(src.id)) {
+      valuesByNodeId.set(src.id, value)
+    }
 
     if (parsed.ok && !Array.isArray(parsed.value)) {
       const obj = parsed.value as Record<string, unknown>
       fields.push({
-        uid: `${src.id}::`,
-        sourceNodeId: src.id,
+        uid: `${sourceKey}::`,
+        sourceNodeId: sourceKey,
         sourceTitle: title,
         path: [],
         label: title,
         typeLabel: 'obj',
-        children: buildFieldChildren(src.id, title, obj, []),
+        children: buildFieldChildren(sourceKey, title, obj, []),
       })
     } else {
       fields.push({
-        uid: `${src.id}::`,
-        sourceNodeId: src.id,
+        uid: `${sourceKey}::`,
+        sourceNodeId: sourceKey,
         sourceTitle: title,
         path: [],
         label: title,
