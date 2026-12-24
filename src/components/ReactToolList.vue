@@ -6,6 +6,9 @@ import {
   BookOpen,
   Bot,
   Braces,
+  Check,
+  ClipboardPaste,
+  Copy,
   Database,
   Eye,
   Film,
@@ -25,7 +28,9 @@ import {
 } from '@lucide/vue'
 import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
 import type { ConnectedReactTool } from '@/composables/useReactNode'
+import { useToastStore } from '@/stores/useToastStore'
 import {
+  parseClipboardMessageTemplate,
   type AgentMessageTemplateConfig,
   type FormFieldDef,
 } from '@/types/formTool'
@@ -60,9 +65,12 @@ const props = withDefaults(
   },
 )
 
+const toast = useToastStore()
 const open = ref(false)
 const excludePopoverToolId = ref<string | null>(null)
 const templatePopoverToolId = ref<string | null>(null)
+const copiedTplToolId = ref<string | null>(null)
+let tplCopyTimer: ReturnType<typeof setTimeout> | null = null
 const triggerRef = ref<HTMLElement | null>(null)
 const contentRef = ref<HTMLElement | null>(null)
 const toolListRef = ref<HTMLElement | null>(null)
@@ -176,6 +184,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (tplCopyTimer) clearTimeout(tplCopyTimer)
   destroyToolSortable()
   window.removeEventListener('pointerdown', onOutsidePointerDown, true)
   window.removeEventListener('keydown', onEscapeKey, true)
@@ -244,6 +253,41 @@ function getTpl(toolId: string): AgentMessageTemplateConfig {
 
 function patchTpl(toolId: string, patch: Partial<AgentMessageTemplateConfig>) {
   props.setMessageTemplate?.(toolId, { ...getTpl(toolId), ...patch })
+}
+
+async function copyTplConfig(toolId: string) {
+  try {
+    const cur = getTpl(toolId)
+    const payload = JSON.stringify(
+      { enabled: cur.enabled, template: cur.template, fields: cur.fields },
+      null,
+      2,
+    )
+    await navigator.clipboard.writeText(payload)
+    copiedTplToolId.value = toolId
+    if (tplCopyTimer) clearTimeout(tplCopyTimer)
+    tplCopyTimer = setTimeout(() => {
+      copiedTplToolId.value = null
+    }, 1400)
+    toast.push('success', '已复制表单配置')
+  } catch {
+    toast.push('error', '复制失败，请检查剪贴板权限')
+  }
+}
+
+async function pasteTplConfig(toolId: string) {
+  try {
+    const raw = await navigator.clipboard.readText()
+    const parsed = parseClipboardMessageTemplate(raw)
+    if (!parsed) {
+      toast.push('warning', '剪贴板内容不是有效的表单配置')
+      return
+    }
+    patchTpl(toolId, parsed)
+    toast.push('success', '已粘贴表单配置')
+  } catch {
+    toast.push('error', '读取剪贴板失败，请检查剪贴板权限')
+  }
 }
 
 function getTplFieldKeys(toolId: string, relation?: 'peer' | 'child' | 'parent'): string[] {
@@ -430,14 +474,36 @@ function insertTemplateVar(
                         <MessageSquareText :size="12" class="text-sky-400" />
                         <span>{{ t.relation === 'parent' ? '回复表单' : '发消息模板' }}</span>
                       </div>
-                      <label class="flex cursor-pointer items-center gap-1 text-[10px] font-normal text-ui-300" @mousedown.stop>
-                        <span>开启</span>
-                        <a-switch
-                          size="small"
-                          :checked="getTpl(t.id).enabled"
-                          @update:checked="(v: boolean) => patchTpl(t.id, { enabled: v })"
-                        />
-                      </label>
+                      <!-- 通信表单复制/粘贴配置 + 开启开关 -->
+                      <div class="flex items-center gap-1" @mousedown.stop>
+                        <button
+                          type="button"
+                          class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                          :title="copiedTplToolId === t.id ? '已复制' : '复制表单配置'"
+                          aria-label="复制表单配置"
+                          @click.stop="copyTplConfig(t.id)"
+                        >
+                          <Check v-if="copiedTplToolId === t.id" :size="11" class="text-emerald-400" />
+                          <Copy v-else :size="11" />
+                        </button>
+                        <button
+                          type="button"
+                          class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+                          title="粘贴表单配置"
+                          aria-label="粘贴表单配置"
+                          @click.stop="pasteTplConfig(t.id)"
+                        >
+                          <ClipboardPaste :size="11" />
+                        </button>
+                        <label class="ml-0.5 flex cursor-pointer items-center gap-1 text-[10px] font-normal text-ui-300">
+                          <span>开启</span>
+                          <a-switch
+                            size="small"
+                            :checked="getTpl(t.id).enabled"
+                            @update:checked="(v: boolean) => patchTpl(t.id, { enabled: v })"
+                          />
+                        </label>
+                      </div>
                     </div>
                   </template>
                   <template #content>

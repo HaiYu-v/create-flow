@@ -231,3 +231,48 @@ export function validateFormOptionFields(
   }
   return errors
 }
+
+/** 解析剪贴板中的输出表单配置（兼容 { fields } 或字段数组） */
+export function parseClipboardOutputForm(raw: string): FormFieldDef[] | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (Array.isArray(parsed)) {
+      return normalizeFields(parsed)
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>).fields)) {
+      return normalizeFields((parsed as Record<string, unknown>).fields)
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
+
+/** 解析剪贴板中的智能体通信表单配置（兼容完整模板对象或纯字段数组） */
+export function parseClipboardMessageTemplate(raw: string): Partial<AgentMessageTemplateConfig> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (Array.isArray(parsed)) {
+      return { fields: normalizeFields(parsed) }
+    }
+    if (parsed && typeof parsed === 'object') {
+      const rec = parsed as Record<string, unknown>
+      const hasTemplate = typeof rec.template === 'string'
+      const hasFields = Array.isArray(rec.fields)
+      const hasEnabled = typeof rec.enabled === 'boolean'
+      if (!hasTemplate && !hasFields && !hasEnabled) return null
+      return {
+        ...(hasEnabled ? { enabled: rec.enabled as boolean } : {}),
+        ...(hasTemplate ? { template: rec.template as string } : {}),
+        ...(hasFields ? { fields: normalizeFields(rec.fields) } : {}),
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}

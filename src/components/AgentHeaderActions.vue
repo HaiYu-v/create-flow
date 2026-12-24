@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ClipboardList, Zap } from '@lucide/vue'
+import { Check, ClipboardList, ClipboardPaste, Copy, Zap } from '@lucide/vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { useReactNode } from '@/composables/useReactNode'
 import { useGraphStore } from '@/stores/useGraphStore'
-import type { FormFieldDef } from '@/types/formTool'
+import { useToastStore } from '@/stores/useToastStore'
+import { parseClipboardOutputForm, type FormFieldDef } from '@/types/formTool'
 import type { GraphNodeData } from '@/types/graph'
 
 const props = withDefaults(
@@ -23,6 +24,7 @@ const props = withDefaults(
 )
 
 const graph = useGraphStore()
+const toast = useToastStore()
 
 const {
   connectedTools,
@@ -62,6 +64,8 @@ const parallelTools = computed({
 })
 
 const outputFormOpen = ref(false)
+const outputFormCopied = ref(false)
+let outputFormCopyTimer: ReturnType<typeof setTimeout> | null = null
 const outputFormTriggerRef = ref<HTMLElement | null>(null)
 const outputFormContentRef = ref<HTMLElement | null>(null)
 const hasSideOutputs = computed(() =>
@@ -73,6 +77,36 @@ const activeOutputFieldCount = computed(() =>
 
 function updateOutputFormFields(fields: FormFieldDef[]) {
   setOutputFormConfig({ fields })
+}
+
+async function copyOutputFormConfig() {
+  try {
+    const payload = JSON.stringify({ fields: outputFormConfig.value.fields }, null, 2)
+    await navigator.clipboard.writeText(payload)
+    outputFormCopied.value = true
+    if (outputFormCopyTimer) clearTimeout(outputFormCopyTimer)
+    outputFormCopyTimer = setTimeout(() => {
+      outputFormCopied.value = false
+    }, 1400)
+    toast.push('success', '已复制输出表单配置')
+  } catch {
+    toast.push('error', '复制失败，请检查剪贴板权限')
+  }
+}
+
+async function pasteOutputFormConfig() {
+  try {
+    const raw = await navigator.clipboard.readText()
+    const fields = parseClipboardOutputForm(raw)
+    if (!fields) {
+      toast.push('warning', '剪贴板内容不是有效的表单配置')
+      return
+    }
+    setOutputFormConfig({ fields })
+    toast.push('success', `已粘贴 ${fields.length} 个表单字段`)
+  } catch {
+    toast.push('error', '读取剪贴板失败，请检查剪贴板权限')
+  }
 }
 
 function onOutputFormOutsidePointerDown(ev: PointerEvent) {
@@ -103,6 +137,7 @@ watch(outputFormOpen, (isOpen) => {
 })
 
 onBeforeUnmount(() => {
+  if (outputFormCopyTimer) clearTimeout(outputFormCopyTimer)
   window.removeEventListener('pointerdown', onOutputFormOutsidePointerDown, true)
   window.removeEventListener('keydown', onOutputFormEscapeKey, true)
 })
@@ -144,8 +179,30 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-1.5">
           <ClipboardList :size="12" class="text-sky-400" />
           <span>输出表单</span>
+          <span class="mono text-[9.5px] font-normal text-ui-400">JSON · {{ activeOutputFieldCount }} 项</span>
         </div>
-        <span class="mono text-[9.5px] text-ui-400">JSON · {{ activeOutputFieldCount }} 项</span>
+        <!-- 输出表单复制/粘贴配置 -->
+        <div class="flex items-center gap-0.5" @mousedown.stop>
+          <button
+            type="button"
+            class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            :title="outputFormCopied ? '已复制' : '复制表单配置'"
+            aria-label="复制表单配置"
+            @click.stop="copyOutputFormConfig"
+          >
+            <Check v-if="outputFormCopied" :size="11" class="text-emerald-400" />
+            <Copy v-else :size="11" />
+          </button>
+          <button
+            type="button"
+            class="flex size-5 items-center justify-center rounded-md text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
+            title="粘贴表单配置"
+            aria-label="粘贴表单配置"
+            @click.stop="pasteOutputFormConfig"
+          >
+            <ClipboardPaste :size="11" />
+          </button>
+        </div>
       </div>
     </template>
     <template #content>
