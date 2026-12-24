@@ -350,13 +350,16 @@ export function applyNodeWidgetPatches(
           outputs?: Record<string, string>
           inactivePorts?: string[]
           replaceOutputs?: boolean
+          mergeOutputs?: boolean
           previewUrl?: string | null
           previewText?: string | null
         }
         const outMap = parsed?.outputs
         const inactive = new Set(Array.isArray(parsed?.inactivePorts) ? parsed.inactivePorts : [])
         if (outMap && typeof outMap === 'object') {
-          const nextOutputs: Record<string, string> = { ...outMap }
+          const nextOutputs: Record<string, string> = parsed.mergeOutputs
+            ? { ...(target.data.outputs ?? {}), ...outMap }
+            : { ...outMap }
           // 清除未命中分支口，确保节点只保留当前本次运行的输出数据
           for (const portId of inactive) {
             delete nextOutputs[portId]

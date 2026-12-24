@@ -166,8 +166,8 @@ export const AI_NODE_DEFS = {
       { id: 'trigger', label: '触发消息', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
-      { id: 'TEXT', label: '输出', type: 'TEXT' },
-      { id: 'OUT', label: '结果', type: 'MEDIA' },
+      { id: 'OUT', label: '输出', type: 'MEDIA' },
+      { id: 'TEXT', label: '结果', type: 'TEXT' },
     ],
     widgets: [
       { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },

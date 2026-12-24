@@ -2504,11 +2504,13 @@ export class ReactAgentRunner {
     }
     const outFormCfg = parseOutputFormConfig(this.ctx.step.params?.outputFormConfig)
     const hasOutputForm = getValidFormFields(outFormCfg.fields).length > 0
+    const isReactAgent = this.ctx.step.type === 'agent'
+    const aiReplyText = (this.finishedResult || fallbackText || '').trim()
     if (submittedFormJson) {
       return {
         handled: true,
         outputs: {
-          TEXT: submittedFormJson,
+          TEXT: isReactAgent ? aiReplyText : submittedFormJson,
           JSON: submittedFormJson,
           OUT: submittedFormJson,
           ...this.getSyncOutputs(),
@@ -2520,11 +2522,12 @@ export class ReactAgentRunner {
         logMessage: `智能体完成（ReAct ${stepCount} 步 · 输出表单 JSON）`,
       }
     }
-    // 已配置输出表单但未调用 submit_output_form 时，严禁把对话总结文本写入输出口
+    // 已配置输出表单但未调用 submit_output_form 时，严禁把对话总结文本写入表单输出口 OUT（ReAct 仅写入结果口 TEXT）
     if (hasOutputForm) {
       return {
         handled: true,
         outputs: {
+          ...(isReactAgent && aiReplyText ? { TEXT: aiReplyText } : {}),
           ...this.getSyncOutputs(),
         },
         previewText: [

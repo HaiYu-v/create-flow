@@ -1392,7 +1392,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       finishRunningStates('done')
-      // 将智能体的最新文本回复同步到节点输出（如质量评判的「详情」文本输出口）
+      // 将智能体的最新文本回复同步到节点输出（质量评判 → RESULT/TEXT；ReAct → 结果口 TEXT，保留表单输出口 OUT）
       if (newVersion.content) {
         const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
         if (selfNode && selfNode.data.kind === 'quality-judge') {
@@ -1402,7 +1402,14 @@ export function useAgentChat(props: UseAgentChatProps) {
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
+          graph.propagateStaticFrom([props.nodeId])
+        } else if (selfNode && selfNode.data.kind === 'agent') {
+          selfNode.data.outputs = {
+            ...(selfNode.data.outputs ?? {}),
+            TEXT: newVersion.content,
+          }
+          selfNode.data.previewText = newVersion.content
+          graph.propagateStaticFrom([props.nodeId])
         }
       }
       scrollToBottom(true)

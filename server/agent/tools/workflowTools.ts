@@ -751,11 +751,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             error: '输出表单产出必须是一个合法 JSON 对象，请修正后重新调用 submit_output_form。',
           }
         }
-        const outMap: Record<string, string> = {
-          OUT: json,
-          TEXT: json,
-          JSON: json,
-        }
+        const isReactAgent = host.ctx.step.type === 'agent'
+        const outMap: Record<string, string> = isReactAgent
+          ? { OUT: json, JSON: json }
+          : { OUT: json, TEXT: json, JSON: json }
         const toOutStr = (val: unknown): string =>
           typeof val === 'string' ? val : JSON.stringify(val, null, 2)
         if (host.ctx.step.type === 'data-filter') {
@@ -771,7 +770,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           if (
             k === 'PASSED' ||
             k === 'REJECTED' ||
-            k === 'TEXT' ||
+            (!isReactAgent && k === 'TEXT') ||
             k === 'IMAGE' ||
             k === 'VIDEO' ||
             k === 'AUDIO' ||
@@ -787,6 +786,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             '__NODE_OUTPUTS__',
             JSON.stringify({
               outputs: outMap,
+              ...(isReactAgent ? { mergeOutputs: true } : {}),
               inactivePorts: [],
             }),
           )
