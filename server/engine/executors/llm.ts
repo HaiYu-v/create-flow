@@ -1,3 +1,4 @@
+import { imageInputs } from '../../../src/utils/imageRequest'
 import type { CliConfig } from '../../../src/types/model'
 import { formatCliChatHistory, parseCliMessagesJson } from '../../../src/utils/cliChatHistory'
 import { resolveCredential } from '../../storage/credentials'
@@ -76,43 +77,8 @@ async function execImageToText(ctx: ExecutorContext): Promise<AutoExecuteResult>
 async function execTextToImage(ctx: ExecutorContext): Promise<AutoExecuteResult> {
   const { step, resolvedInputs, runId, onStreamText, onStepOutputs, runSubStep } = ctx
   void step; void resolvedInputs; void runId; void onStreamText; void onStepOutputs; void runSubStep
-      const refImages: string[] = []
-      for (const [k, v] of Object.entries(resolvedInputs ?? {})) {
-        if ((k === 'images' || k.startsWith('images#')) && typeof v === 'string' && v.trim()) {
-          for (const part of v.split(/\r?\n/)) {
-            if (part.trim()) refImages.push(part.trim())
-          }
-        }
-      }
-      const staticRefs = paramStr(step, 'refImages')
-      if (staticRefs) {
-        try {
-          const parsed = JSON.parse(staticRefs) as string[]
-          if (Array.isArray(parsed)) {
-            for (const u of parsed) {
-              if (typeof u === 'string' && u.trim()) refImages.push(u.trim())
-            }
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-      const builtinPrompt = getNodeBuiltinPromptOverride('text-to-image')?.trim() ?? ''
-      const basePrompt = [builtinPrompt, paramStr(step, 'basePrompt').trim()].filter(Boolean).join('\n')
-      const dynPrompt = (resolvedInputs.prompt ?? '').trim()
-      let finalPrompt = dynPrompt
-      if (basePrompt) {
-        if (!dynPrompt) {
-          finalPrompt = basePrompt
-        } else if (/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/i.test(basePrompt)) {
-          finalPrompt = basePrompt.replace(/\{\{\s*(?:输入|input|prompt|desc|提示词)\s*\}\}/gi, dynPrompt)
-        } else if (dynPrompt.includes(basePrompt)) {
-          finalPrompt = dynPrompt
-        } else {
-          finalPrompt = `${basePrompt}\n${dynPrompt}`
-        }
-      }
-      return callAiImage(finalPrompt, step, runId, refImages)
+  const { finalPrompt, refImages } = imageInputs(step, resolvedInputs, getNodeBuiltinPromptOverride('text-to-image'))
+  return callAiImage(finalPrompt, step, runId, refImages)
 }
 
 async function execCliClient(ctx: ExecutorContext): Promise<AutoExecuteResult> {

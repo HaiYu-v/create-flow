@@ -1,9 +1,8 @@
 import { ref, type Ref } from 'vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
-import { uploadMediaCacheFile, type MediaCacheItem } from '@/services/mediaApi'
+import type { MediaCacheItem } from '@/services/mediaApi'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useMediaStore } from '@/stores/useMediaStore'
-import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { NodeKind } from '@/types/graph'
 
@@ -32,7 +31,6 @@ export function useCanvasDropImport(opts: {
   projectPoint: (clientX: number, clientY: number) => { x: number; y: number }
 }) {
   const graph = useGraphStore()
-  const settings = useSettingsStore()
   const media = useMediaStore()
   const toast = useToastStore()
 
@@ -51,7 +49,6 @@ export function useCanvasDropImport(opts: {
 
   async function importDroppedFilesToCanvas(files: File[], clientX: number, clientY: number) {
     const basePoint = opts.projectPoint(clientX, clientY)
-    let uploadedMedia = false
 
     const patchPreviewNode = (nodeId: string, patch: Partial<(typeof graph.nodes)[number]['data']>) => {
       const live = graph.nodes.find((n) => n.id === nodeId)
@@ -98,11 +95,10 @@ export function useCanvasDropImport(opts: {
           previewText: '正在导入文件…',
         })
         try {
-          const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+          const res = await media.upload(file)
           if (!res.ok || !res.url) {
             throw new Error(res.error || '导入文件失败')
           }
-          uploadedMedia = true
           if (fileKind === 'image') {
             patchPreviewNode(nodeId, {
               locked: true,
@@ -157,9 +153,6 @@ export function useCanvasDropImport(opts: {
       }),
     )
 
-    if (uploadedMedia) {
-      void media.refresh()
-    }
     toast.push(
       'success',
       files.length === 1 ? '已导入预览节点' : `已导入 ${files.length} 个预览节点`,

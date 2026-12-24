@@ -62,6 +62,7 @@ export function resolveMediaDir(): string {
 }
 
 export interface NodeDirScope {
+  signal?: AbortSignal
   workflowName?: string
   dataFlow?: string
   componentName?: string
@@ -80,6 +81,7 @@ export function runWithNodeDirScope<T>(scope: NodeDirScope, fn: () => T): T {
     componentName: scope.componentName?.trim() || prev?.componentName,
     componentId: scope.componentId?.trim() || prev?.componentId,
     runId: scope.runId?.trim() || prev?.runId,
+    signal: scope.signal ?? prev?.signal,
   }
   return nodeDirScopeStorage.run(merged, fn)
 }

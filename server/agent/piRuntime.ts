@@ -1,3 +1,4 @@
+import { turnChannel } from './turnBridge'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
 import {
@@ -901,6 +902,8 @@ export async function piRunAgent(opts: {
       ? Math.max(1, Math.round(opts.maxSteps))
       : Number.POSITIVE_INFINITY
   const stopNames = new Set(opts.stopOnToolNames ?? [])
+  const nextTurn = turnChannel(opts.nodeId)
+  let turnTools: string[] = []
 
   const isNonEmptyUserMsg = (m: AgentMessage): boolean => {
     if (m.role !== 'user') return false
@@ -998,6 +1001,10 @@ export async function piRunAgent(opts: {
       turnCount += 1
       consecutiveRetries = 0
       if (opts.shouldStop?.()) return true
+      if (nextTurn) {
+        turnTools = toolResults.map((result) => result.toolName)
+        return true
+      }
       if (stopNames.size > 0 && toolResults.some((tr) => stopNames.has(tr.toolName))) {
         return true
       }
@@ -1055,6 +1062,7 @@ export async function piRunAgent(opts: {
 
   while (true) {
     fatalError = ''
+    turnTools = []
     let thrownErr: unknown = null
     try {
       let batch: AgentMessage[]
@@ -1080,7 +1088,12 @@ export async function piRunAgent(opts: {
     }
 
     const errToCheck = thrownErr ?? (fatalError ? new Error(fatalError) : null)
-    if (!errToCheck) break
+    if (!errToCheck) {
+      if (!nextTurn || !turnTools.length || opts.shouldStop?.()) break
+      const resume = await nextTurn(turnCount, turnTools, [...stopNames], opts.signal)
+      if (!resume || turnCount >= maxTurns || opts.signal?.aborted) break
+      continue
+    }
 
     const errMsg = errToCheck instanceof Error ? errToCheck.message : String(errToCheck)
     if (

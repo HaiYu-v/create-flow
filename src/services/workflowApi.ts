@@ -1,4 +1,4 @@
-import type { ExecutionPlan, PingResult, SubmitResult, TaskProgressEvent } from '@/types/plan'
+import type { PingResult, TaskProgressEvent } from '@/types/plan'
 import { cleanBaseUrl } from './http'
 
 export async function pingServer(baseUrl: string): Promise<PingResult> {
@@ -31,20 +31,6 @@ export async function pingServer(baseUrl: string): Promise<PingResult> {
       detail: error instanceof Error ? error.message : String(error),
     }
   }
-}
-
-export async function submitPlan(baseUrl: string, plan: ExecutionPlan): Promise<SubmitResult> {
-  const root = cleanBaseUrl(baseUrl)
-  const response = await fetch(`${root}/api/runs`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(plan),
-  })
-  if (!response.ok) {
-    const text = await response.text()
-    throw new Error(text || `提交失败 (HTTP ${response.status})`)
-  }
-  return (await response.json()) as SubmitResult
 }
 
 export async function cancelRun(baseUrl: string, runId: string): Promise<void> {

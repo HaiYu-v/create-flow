@@ -13,7 +13,7 @@ import {
   loadCustomQualityTemplates,
   type QualityJudgePresetTemplate,
 } from '@/data/qualityJudgeTemplates'
-import { fetchStoredSettings, saveStoredSettings } from '@/services/cloudApi'
+import { fetchStoredSettings, saveStoredSettings } from '@/services/projectRepository'
 
 export type ThemeId = 'dark' | 'light'
 export type TtsProtocol = 'edge' | 'openai-tts'

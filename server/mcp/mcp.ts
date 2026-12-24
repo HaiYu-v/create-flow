@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import type { ExecutionPlan, PlanLink, PlanStep } from '../../src/types/plan'
 import { PUBLISH_PLATFORMS } from '../../src/data/publishPlatforms'
 import type { Database, ProjectRecord, ProjectsPayload } from '../storage/db'
 import type { WorkflowEngine } from '../engine/engine'
@@ -179,84 +178,6 @@ function nextNodeId(nodes: Array<Record<string, unknown>>): string {
     if (!Number.isNaN(num) && num > max) max = num
   }
   return String(max + 1)
-}
-
-function compileWorkflowToPlan(project: ProjectRecord): ExecutionPlan {
-  const wf = project.workflow as {
-    nodes?: Array<{
-      id: string
-      type: PlanStep['type']
-      data?: {
-        kind?: PlanStep['type']
-        title?: string
-        executor?: 'auto' | 'agent'
-        widgets?: Record<string, string | number | boolean>
-      }
-    }>
-    edges?: Array<{
-      source: string
-      target: string
-      sourceHandle?: string
-      targetHandle?: string
-    }>
-  }
-
-  const nodes = wf.nodes ?? []
-  const edges = wf.edges ?? []
-  if (nodes.length === 0) throw new Error('工作流画布为空，请先添加节点')
-
-  const ids = nodes.map((n) => n.id)
-  const byId = new Map(nodes.map((n) => [n.id, n]))
-  const indegree = new Map(ids.map((id) => [id, 0]))
-  const outgoing = new Map<string, string[]>(ids.map((id) => [id, []]))
-
-  for (const edge of edges) {
-    if (!indegree.has(edge.source) || !indegree.has(edge.target)) continue
-    indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1)
-    outgoing.get(edge.source)?.push(edge.target)
-  }
-
-  const queue = ids.filter((id) => (indegree.get(id) ?? 0) === 0)
-  const order: string[] = []
-  while (queue.length) {
-    const id = queue.shift()!
-    order.push(id)
-    for (const next of outgoing.get(id) ?? []) {
-      const left = (indegree.get(next) ?? 0) - 1
-      indegree.set(next, left)
-      if (left === 0) queue.push(next)
-    }
-  }
-  if (order.length < ids.length) throw new Error('检测到环路，无法运行工作流')
-
-  const steps: PlanStep[] = order.map((id) => {
-    const node = byId.get(id)!
-    const type = node.type ?? node.data?.kind ?? 'text-input'
-    const inputs: Record<string, PlanLink> = {}
-    for (const edge of edges) {
-      if (edge.target === id && edge.targetHandle) {
-        const link: PlanLink = [edge.source, edge.sourceHandle || 'TEXT']
-        if (type === 'prompt-template' && edge.targetHandle === 'text') {
-          const srcNode = byId.get(edge.source)
-          const key = srcNode?.data?.title?.trim() || edge.source
-          inputs[key] = link
-          if (!inputs.text) inputs.text = link
-        } else {
-          inputs[edge.targetHandle] = link
-        }
-      }
-    }
-    return {
-      id,
-      type,
-      title: node.data?.title || type,
-      executor: node.data?.executor ?? 'auto',
-      params: { ...(node.data?.widgets ?? {}) },
-      inputs,
-    }
-  })
-
-  return { version: 1, name: project.name, steps }
 }
 
 function jsonText(data: unknown) {
@@ -602,8 +523,7 @@ export function createCreateFlowMcpServer(
       const payload = db.loadProjects()
       const idx = resolveProjectIndex(payload, projectId)
       const project = payload.projects[idx]
-      const plan = compileWorkflowToPlan(project)
-      const res = engine.submit(plan)
+      const res = engine.requestWorkflow({ version: 1, name: project.name, steps: [] }, project.id)
       emitWorkspace({ type: 'run_started', projectId: project.id, runId: res.taskId })
       return jsonText({ ok: true, projectId: project.id, runId: res.taskId, status: res.status })
     },

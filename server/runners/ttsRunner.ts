@@ -1,3 +1,4 @@
+import { getCurrentNodeDirScope } from '../storage/mediaCache'
 import { spawn } from 'node:child_process'
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 
@@ -26,7 +27,7 @@ export function trimTtsSilence(input: Buffer): Promise<Buffer> {
         'mp3',
         'pipe:1',
       ],
-      { windowsHide: true },
+      { windowsHide: true, signal: getCurrentNodeDirScope()?.signal },
     )
     const chunks: Buffer[] = []
     let settled = false
@@ -181,6 +182,7 @@ export async function synthesizeOpenAiTts(options: {
   const endpoint = base.endsWith('/audio/speech') ? base : `${base}/audio/speech`
 
   const resp = await fetch(endpoint, {
+    signal: getCurrentNodeDirScope()?.signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

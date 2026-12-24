@@ -8,7 +8,7 @@ import {
   parseVisualConfigUniqueKeys,
 } from '@/utils/jsonPreviewHelper'
 import { isBranchOutput, isNonDataFlowEdge, outputPortId, topologicalOrder } from '@/mappers/portResolver'
-import { collectCachedOutputs } from '@/mappers/stepBuilder'
+import { collectCachedOutputs, collectNodeResult } from '@/mappers/stepBuilder'
 import { renderPromptTemplateLive } from '@/mappers/agentToolMapper'
 import { buildJsonFromBuilderNode } from '@/utils/jsonBuilder'
 import type { FlowEdge, FlowNode, QueuedNodeInput } from '@/types/graph'
@@ -146,7 +146,7 @@ function formatIncomingJson(node: FlowNode, raw: string) {
   return normalizeArtifactRefsInString(finalVal)
 }
 
-function syncStaticNodeOutput(
+export function syncStaticNodeOutput(
   node: FlowNode,
   nodes: FlowNode[],
   edges: FlowEdge[],
@@ -191,7 +191,7 @@ function syncStaticNodeOutput(
     const outPort = outputPortId(src, inEdge.sourceHandle)
     const isBranchPort = isBranchOutput(outPort)
     const unified =
-      src.data.kind === 'prompt-template'
+      src.data.kind === 'prompt-template' && !src.data.inputSnapshot
         ? renderPromptTemplateLive(src, nodes, edges)
         : isBranchPort
           ? String(srcCached[outPort] ?? '').trim()
@@ -333,7 +333,7 @@ function syncStaticNodeOutput(
     if (kind === 'pdf-input' && edges.some((e) => e.target === node.id && !isNonDataFlowEdge(e, byId))) {
       return false
     }
-    const fresh = collectCachedOutputs(node)
+    const fresh = emitted ? collectNodeResult(node) : collectCachedOutputs(node)
     const prev = node.data.outputs ?? {}
     const freshKeys = Object.keys(fresh)
     const prevKeys = Object.keys(prev)
@@ -384,50 +384,41 @@ export function propagateStaticCascade(
 ) {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const starts = new Set(startNodeIds)
-  const emitted = !!outAsyncTriggers && starts.size > 0
-  const outgoing = new Map<string, FlowEdge[]>()
-  for (const edge of edges) {
-    const target = byId.get(edge.target)
-    if (!target || isNonDataFlowEdge(edge, byId)) continue
-    const list = outgoing.get(edge.source) ?? []
-    list.push(edge)
-    outgoing.set(edge.source, list)
+  if (outAsyncTriggers) {
+    const targets = new Map<string, QueuedNodeInput['sources']>()
+    for (const edge of edges) {
+      if (!starts.has(edge.source) || isNonDataFlowEdge(edge, byId)) continue
+      const source = byId.get(edge.source)
+      if (!source || source.data.locked || byId.get(edge.target)?.data.locked) continue
+      if (isDynamicNode(source.data.kind) && !options?.release) continue
+      const port = outputPortId(source, edge.sourceHandle)
+      if (options?.ports && !options.ports.includes(port)) continue
+      const values = collectCachedOutputs(source)
+      const value = values[port] ?? (isBranchOutput(port) ? undefined :
+        values.JSON ?? values.OUT ?? values.TEXT ?? values.IMAGE ?? values.VIDEO ?? values.AUDIO)
+      if (!value?.trim()) continue
+      const sources = targets.get(edge.target) ?? Object.create(null)
+      const ports = sources[source.id] ??= Object.create(null)
+      ports[port] = value
+      if (source.data.kind === 'text-input' || source.data.kind === 'image-input') {
+        Object.assign(ports, values)
+      }
+      targets.set(edge.target, sources)
+    }
+    for (const [targetNodeId, sources] of targets) outAsyncTriggers.push({ targetNodeId, sources })
+    return
   }
 
-  const incoming = new Map<string, QueuedNodeInput['sources']>()
+  // 编辑与加载只推导显示值，所有执行事件交给工作流调度器。
+  const refresh = new Set(starts)
   for (const id of topologicalOrder(nodes, edges).order) {
-    const node = byId.get(id)!
-    if (node.data.locked) continue
-    const sources = incoming.get(id)
-    const start = starts.has(id)
-    if (starts.size && !start && !sources) continue
-    if (start && emitted) {
-      // 输出事件已经携带处理结果，动态节点仅能从手动输出入口放行。
-      if (isDynamicNode(node.data.kind) && !options?.release) continue
-    } else if (isDynamicNode(node.data.kind) || !canRefreshLocally(node.data.kind)) {
-      if (emitted && sources) {
-        outAsyncTriggers.push({ targetNodeId: id, sources })
-      }
-      continue
-    } else {
-      syncStaticNodeOutput(node, nodes, edges, byId, emitted)
-      if (node.data.state === 'error') continue
-    }
-    if (!starts.size) continue
-    const values = collectCachedOutputs(node)
-    for (const edge of outgoing.get(id) ?? []) {
-      const port = outputPortId(node, edge.sourceHandle)
-      if (start && options?.ports && !options.ports.includes(port)) continue
-      if (isBranchOutput(port) && !values[port]) continue
-      const target = incoming.get(edge.target) ?? Object.create(null)
-      if (emitted) {
-        const value = values[port] ?? values.JSON ?? values.OUT ?? values.TEXT ??
-          values.IMAGE ?? values.VIDEO ?? values.AUDIO
-        if (!value?.trim()) continue
-        const ports = target[id] ??= Object.create(null)
-        ports[port] = value
-      }
-      incoming.set(edge.target, target)
+    if (starts.size && !refresh.has(id)) continue
+    const node = byId.get(id)
+    if (!node || node.data.locked || isDynamicNode(node.data.kind) || !canRefreshLocally(node.data.kind)) continue
+    syncStaticNodeOutput(node, nodes, edges, byId, false)
+    if (!starts.size || node.data.state === 'error') continue
+    for (const edge of edges) {
+      if (edge.source === id && !isNonDataFlowEdge(edge, byId)) refresh.add(edge.target)
     }
   }
 }

@@ -1,25 +1,24 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
+import { executeWorkflow, type Sources } from '@/runtime/workflowRuntime'
+import { handleWorkflowRequest, type WorkflowRequest } from '@/runtime/workflowRequests'
+import { executeNode } from '@/runtime/nodeExecutor'
+import { generateImages } from '@/runtime/mediaGeneration'
+import { followNodeJob, type NodeResult } from '@/runtime/nodeJob'
+import { latestRun, recordRun } from '@/services/projectRepository'
+import { outputPortLabel } from '@/mappers/portResolver'
 import { isAwaitingOutput, isDynamicNode } from '@/data/nodeDefs'
 import { buildTriggerPlan } from '@/mappers/triggerPlan'
 import { collectNodeResult, hasNodeResult } from '@/mappers/stepBuilder'
 import type { FlowNode, QueuedNodeInput } from '@/types/graph'
-import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
-import { stopAllFrontendAgentChats, triggerFrontendAgentMessage } from '@/composables/useAgentChat'
+import { applyNodeWidgetPatches, bgRunningNodeIds, type LiveWidgetPatch } from '@/composables/useLivePatchEvents'
+import { stopAllFrontendAgentChats } from '@/composables/useAgentChat'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { TaskProgressEvent } from '@/types/plan'
 import { formatClock, formatDuration } from '@/utils/format'
-import { extractEmbeddedJson } from '@/utils/extractJson'
-import {
-  dedupeJsonValueByUniqueKeys,
-  normalizeArtifactRefsInJson,
-  normalizeArtifactRefsInString,
-  parseVisualConfigUniqueKeys,
-} from '@/utils/jsonPreviewHelper'
 
 export type TaskStatus = 'idle' | 'running' | 'success' | 'error'
 export type LogLevel = 'info' | 'ok' | 'warn' | 'error' | 'run'
@@ -42,11 +41,9 @@ export const useTaskStore = defineStore('task', () => {
   const logs = ref<LogEntry[]>([])
   const logOpen = ref(false)
 
-  let runToken = 0
+  let currentRun: AbortController | undefined
   let logSeq = 0
-  let unsubscribe: (() => void) | null = null
-  let currentRunLabel: string | null = null
-  let queuedRun: { node: FlowNode; item: QueuedNodeInput } | undefined
+  let dispatchRelease: ((id: string) => void) | undefined
   const pendingNodes = computed(() => useGraphStore().nodes.filter((node) => isAwaitingOutput(node.data)))
 
   function pendingOutputLabel(nodes: FlowNode[]) {
@@ -99,20 +96,23 @@ export const useTaskStore = defineStore('task', () => {
     }
   })
 
-  function closeStream() {
-    if (unsubscribe) {
-      unsubscribe()
-      unsubscribe = null
-    }
-  }
-
   function log(level: LogLevel, text: string) {
     logs.value = [...logs.value, { id: ++logSeq, at: formatClock(), level, text }].slice(-200)
   }
 
+  function saveHistory() {
+    if (!taskId.value || !startedAt.value) return
+    recordRun(useSettingsStore().normalizedUrl, useProjectStore().activeId, {
+      id: taskId.value, startedAt: startedAt.value, finishedAt: finishedAt.value ?? Date.now(),
+      status: status.value === 'idle' ? 'cancelled' : status.value,
+      logs: logs.value.slice(-200),
+    })
+  }
+
   function reset() {
-    closeStream()
-    runToken += 1
+    dispatchRelease = undefined
+    currentRun?.abort('detach')
+    currentRun = undefined
     status.value = 'idle'
     progress.value = 0
     activeNodeId.value = null
@@ -124,18 +124,20 @@ export const useTaskStore = defineStore('task', () => {
 
   function cancel() {
     if (!anyRunning.value && !hasActiveGoalSupervisor.value) return
-    const currentId = taskId.value
-    const settings = useSettingsStore()
     const graph = useGraphStore()
-    closeStream()
-    runToken += 1
-    restoreQueuedInput()
-    if (currentId) {
-      void cancelRun(settings.normalizedUrl, currentId)
+    dispatchRelease = undefined
+    currentRun?.abort()
+    currentRun = undefined
+    for (const node of graph.nodes) {
+      retainInput(node)
+      if (node.data.outputs?.__HUMAN_REVIEW__) delete node.data.outputs.__HUMAN_REVIEW__
+      node.data.jobId = undefined
+      node.data.jobInputId = undefined
+      node.data.jobBatchId = undefined
+      node.data.imageJobIds = undefined
     }
     // 同步中止所有前端智能体流与后端智能体/子智能体/工作流运行
     stopAllFrontendAgentChats()
-    void fetch(`${settings.normalizedUrl}/api/agent/cancel-all`, { method: 'POST' }).catch(() => {})
     bgRunningNodeIds.clear()
     // 同步停止所有处于监工状态的「目标」组件，并同步清除 localStorage 中的监工持久化标记防止重载复活
     let stoppedAnyGoal = false
@@ -176,204 +178,62 @@ export const useTaskStore = defineStore('task', () => {
       if (node.data.inputQueue?.length) node.data.queuePaused = true
     }
     graph.stopRunningState()
+    graph.touch()
     status.value = 'idle'
     activeNodeId.value = null
     progress.value = 0
     finishedAt.value = Date.now()
     log('warn', '已停止所有运行')
+    saveHistory()
+    useProjectStore().flush()
     useToastStore().push('warning', '已停止所有运行')
   }
 
-  function handleEvent(token: number, event: TaskProgressEvent) {
-    if (token !== runToken) return
-    const graph = useGraphStore()
-    const toast = useToastStore()
-
-    if (typeof event.overallProgress === 'number') {
-      progress.value = event.overallProgress
+  function applyJobUpdate(node: FlowNode, event: TaskProgressEvent) {
+    const data = node.data
+    if (event.state) data.state = event.state
+    if (event.progress !== undefined) data.progress = event.progress
+    if (event.assignee !== undefined) data.assignee = event.assignee
+    if (event.previewText !== undefined) data.previewText = event.previewText
+    if (event.previewUrl !== undefined) data.preview = event.previewUrl
+    if (event.message) log(event.level ?? 'info', event.message)
+    if (event.outputs) {
+      data.outputs = event.outputs.__HUMAN_REVIEW__ ? { ...event.outputs } : { ...data.outputs, ...event.outputs }
+      applyWidgetUpdates(event.outputs)
     }
+    if (event.state === 'waiting') graphStore.touch()
+  }
 
-    if (event.message) {
-      log(event.level ?? 'info', event.message)
-    }
-
-    if (event.nodeId && event.queuedSources) {
-      // SSE 可能重放事件。按运行 ID、节点和输入快照去重，不依赖本地临时步骤集合。
-      const inputKey =
-        String(event.runId) + ':' + event.nodeId + ':' + JSON.stringify(event.queuedSources)
-      if (!deliveredQueuedInputs.has(inputKey)) {
-        deliveredQueuedInputs.add(inputKey)
-        if (deliveredQueuedInputs.size > 500) {
-          const first = deliveredQueuedInputs.values().next().value
-          if (first) deliveredQueuedInputs.delete(first)
-        }
-        const node = graph.nodes.find((item) => item.id === event.nodeId)
-        if (node && !node.data.locked) deliverInput(node, event.queuedSources)
-      }
-      deferredSteps.delete(event.nodeId)
-      return
-    }
-
-    if (event.nodeId && activeRunStepIds.has(event.nodeId)) {
-      const node = graph.nodes.find((item) => item.id === event.nodeId)
-      if (node) {
-        if (event.state) node.data.state = event.state
-        if (typeof event.progress === 'number') node.data.progress = event.progress
-        if (event.assignee !== undefined) node.data.assignee = event.assignee
-        if (node.data.locked !== true) {
-          let mutated = false
-          // 智能体提交表单后，后续进度和最终对话摘要只更新运行状态与预览。
-          if (event.outputs && !submittedFormNodes.has(node.id)) {
-            if (node.data.kind === 'json-preview') {
-              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(
-                String(node.data.widgets?.visualConfig ?? ''),
-              )
-              const normalizedOutputs = { ...event.outputs }
-              for (const k of ['JSON', 'OUT', 'TEXT'] as const) {
-                const rawVal = normalizedOutputs[k]
-                if (typeof rawVal === 'string' && rawVal.trim()) {
-                  const ext = extractEmbeddedJson(rawVal)
-                  if (ext.ok) {
-                    const deduped = dedupeJsonValueByUniqueKeys(ext.value, uniqueKeys, sourcePath)
-                    normalizedOutputs[k] = JSON.stringify(deduped.value, null, 2)
-                  }
-                }
-              }
-              node.data.outputs = normalizedOutputs
-            } else {
-              node.data.outputs = { ...event.outputs }
-            }
-            // 用当前运行结果覆盖时，同步清理本次未返回的旧预览残留
-            if (event.previewUrl === undefined) {
-              node.data.preview = undefined
-            }
-            if (event.previewText === undefined) {
-              node.data.previewText = undefined
-            }
-            mutated = true
-          }
-          if (event.previewUrl !== undefined) {
-            node.data.preview = event.previewUrl
-            mutated = true
-          }
-          if (event.previewText !== undefined) {
-            if (node.data.kind === 'json-preview' && event.previewText.trim()) {
-              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(
-                String(node.data.widgets?.visualConfig ?? ''),
-              )
-              const ext = extractEmbeddedJson(event.previewText)
-              if (ext.ok) {
-                const normalized = normalizeArtifactRefsInJson(ext.value)
-                const deduped = dedupeJsonValueByUniqueKeys(normalized, uniqueKeys, sourcePath)
-                node.data.previewText = JSON.stringify(deduped.value, null, 2)
-              } else {
-                node.data.previewText = normalizeArtifactRefsInString(event.previewText)
-              }
-            } else {
-              node.data.previewText = event.previewText
-            }
-            mutated = true
-          }
-          if (node.data.kind === 'storyboard' && event.outputs?.ITEMS_JSON) {
-            node.data.widgets = { ...node.data.widgets, items: event.outputs.ITEMS_JSON }
-            mutated = true
-          }
-          // 下游已在同一次执行计划内，流式预览和完成事件都只更新本节点。
-          if (mutated) graph.touch()
-          if (event.outputs?.__SYNC_WIDGETS__) {
-            try {
-              const patches = JSON.parse(event.outputs.__SYNC_WIDGETS__) as Array<{
-                nodeId?: string
-                key?: string
-                value?: string | number | boolean
-              }>
-              if (Array.isArray(patches)) {
-                applyNodeWidgetPatches(
-                  graph,
-                  patches
-                    .filter((p) => Boolean(p?.nodeId && p.key && p.value !== undefined))
-                    .map((p) => ({
-                      nodeId: String(p.nodeId),
-                      key: String(p.key),
-                      value: String(p.value),
-                    })),
-                )
-              }
-            } catch {
-              /* ignore malformed sync payload */
-            }
-          }
-        }
-        if (event.state === 'done' && queuedRun?.node.id === node.id) queuedRun = undefined
-        if (event.state === 'done' && !node.data.locked) {
-          node.data.awaitingOutput =
-            isDynamicNode(node.data.kind) && !submittedFormNodes.has(node.id) && hasNodeResult(node)
-        }
-        if (event.state === 'error' && event.message) node.data.error = event.message
-        if (event.state === 'running') activeNodeId.value = event.nodeId
-        if (
-          event.state === 'done' ||
-          event.outputs !== undefined ||
-          event.previewUrl !== undefined ||
-          event.previewText !== undefined
-        ) {
-          useProjectStore().syncActive(graph.toJSON())
-        }
-      }
-    }
-
-    if (event.type === 'done') {
-      queuedRun = undefined
-      closeStream()
-      activeNodeId.value = null
-      progress.value = 100
-      status.value = 'success'
-      finishedAt.value = Date.now()
-      useProjectStore().flush()
-      // 完成提示只报告本轮实际执行的节点，其他分支的待输出结果留在状态栏。
-      const runPending = pendingNodes.value.filter((node) => activeRunStepIds.has(node.id))
-      if (runPending.length) {
-        toast.push('info', pendingOutputLabel(runPending))
-      } else {
-        toast.push(
-          'success',
-          currentRunLabel ? `「${currentRunLabel}」执行完成` : '工作流执行完成',
-          `用时 ${formatDuration(elapsed.value)}`,
-        )
-      }
-      currentRunLabel = null
-    } else if (event.type === 'error') {
-      restoreQueuedInput()
-      closeStream()
-      activeNodeId.value = null
-      status.value = 'error'
-      errorMessage.value = event.message ?? '执行失败'
-      finishedAt.value = Date.now()
-      useProjectStore().flush()
-      toast.push(
-        'error',
-        currentRunLabel ? `「${currentRunLabel}」执行失败` : '工作流执行失败',
-        errorMessage.value,
-      )
-      currentRunLabel = null
-    } else if (event.type === 'cancelled') {
-      restoreQueuedInput()
-      closeStream()
-      activeNodeId.value = null
-      status.value = 'idle'
-      finishedAt.value = Date.now()
-      useProjectStore().flush()
-      currentRunLabel = null
+  function applyWidgetUpdates(outputs: Record<string, string>) {
+    if (!outputs.__SYNC_WIDGETS__) return
+    try {
+      const patches = JSON.parse(outputs.__SYNC_WIDGETS__) as LiveWidgetPatch[]
+      if (Array.isArray(patches)) applyNodeWidgetPatches(graphStore, patches)
+    } catch {
+      log('warn', '节点返回的更新内容无效')
     }
   }
 
-  function restoreQueuedInput() {
-    if (!queuedRun) return
-    const { node, item } = queuedRun
-    queuedRun = undefined
-    node.data.inputQueue = [item, ...(node.data.inputQueue ?? [])]
-    node.data.queuePaused = true
+  function completeNode(node: FlowNode, result: NodeResult) {
+    const data = node.data
+    const outputs = { ...result.outputs }
+    for (const port of result.inactivePorts ?? []) delete outputs[port]
+    data.outputs = data.kind === 'agent' ? { ...data.outputs, ...outputs } : outputs
+    data.preview = result.previewUrl
+    data.previewText = result.previewText
+    if (data.kind === 'storyboard' && outputs.ITEMS_JSON) {
+      data.widgets = { ...data.widgets, items: outputs.ITEMS_JSON }
+    }
+    applyWidgetUpdates(outputs)
+    data.awaitingOutput = isDynamicNode(data.kind) && hasNodeResult(node)
+    data.state = 'done'
+    data.progress = 100
+    data.jobId = undefined
+    data.jobInputId = undefined
+    data.jobBatchId = undefined
+    data.imageJobIds = undefined
     graphStore.touch()
+    return { ...result, outputs }
   }
 
   function run() {
@@ -389,12 +249,10 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   function releaseOutput(nodeId: string, source: 'manual' | 'submit_output_form' = 'manual') {
-    const graph = useGraphStore()
-    const node = graph.nodes.find((item) => item.id === nodeId)
+    const node = graphStore.nodes.find((item) => item.id === nodeId)
     if (!node || node.data.locked) return
-    const form = source === 'submit_output_form'
     const busy = node.data.state === 'running' || node.data.state === 'waiting'
-    if (!form && (busy || node.data.state === 'error')) return
+    if (source === 'manual' && (busy || node.data.state === 'error')) return
     const outputs = collectNodeResult(node)
     if (!hasNodeResult(node, outputs)) {
       useToastStore().push('info', '还没有可输出的结果')
@@ -407,148 +265,34 @@ export const useTaskStore = defineStore('task', () => {
       node.data.outputs = outputs
     }
     if (node.data.kind === 'text-input') node.data.previewText = outputs.TEXT
-    if (form && status.value === 'running' && activeRunStepIds.has(nodeId)) {
-      submittedFormNodes.add(nodeId)
-    }
-    // 表单可以在对话中途多次提交，下一条输入仍需等当前对话结束。
     if (!busy) {
       node.data.state = 'done'
       node.data.progress = 100
     }
-    graph.propagateStaticFrom([nodeId], { triggerAsync: true, release: true })
-    graph.touch()
+    graphStore.propagateStaticFrom([nodeId], { triggerAsync: true, release: true })
+    graphStore.touch()
     log('ok', '已输出「' + node.data.title + '」')
   }
 
-  async function execute(nodeId?: string, queued?: QueuedNodeInput) {
-    const graph = useGraphStore()
-    const settings = useSettingsStore()
-    const toast = useToastStore()
-    if (status.value === 'running') {
-      toast.push('info', '已有任务正在运行', '请等待完成或先取消')
-      return
-    }
-    if (!graph.nodes.length) {
-      toast.push('warning', '画布是空的', '先添加一个节点')
-      return
-    }
-    const issue = graph.issues.find((item) => item.severity === 'error')
-    if (issue) {
-      restoreQueuedInput()
-      toast.push('error', '工作流存在错误', issue.message)
-      return
-    }
-    const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]))
-    const target = nodeId ? nodeMap.get(nodeId) : undefined
-    if (target?.data.locked) {
-      toast.push('info', '请先解锁节点')
-      return
-    }
-    const subPlan = buildTriggerPlan(graph.plan, graph.nodes, nodeId, queued?.sources)
-    if (!subPlan.steps.length) {
-      queuedRun = undefined
-      if (!queued) toast.push('info', '请先让上游节点输出')
-      return
-    }
-    if (!nodeId) logs.value = []
-    const label = target?.data.title
-    if (label) subPlan.name += ' · ' + label
-
-    // 重置即将重跑的非缓存节点状态，并清空旧数据（仅开启缓存模式的 JSON 预览保留已有数据）
-    for (const s of subPlan.steps) {
-      if (s.snapshot || s.deferInput) continue
-      const node = nodeMap.get(s.id)
-      if (!node) continue
-      node.data.state = 'idle'
-      node.data.progress = 0
-      node.data.assignee = undefined
-      node.data.error = undefined
-      node.data.elapsedMs = undefined
-      node.data.awaitingOutput = false
-      if (!(node.data.kind === 'json-preview' && node.data.widgets?.cacheMode === true)) {
-        node.data.outputs = undefined
-        node.data.preview = undefined
-        node.data.previewText = undefined
-      }
-    }
-
-    closeStream()
-    errorMessage.value = null
-    finishedAt.value = null
-    startedAt.value = Date.now()
-    progress.value = 0
-
-    const token = ++runToken
-    currentRunLabel = label ?? null
-    activeRunStepIds.clear()
-    submittedFormNodes.clear()
-    deferredSteps.clear()
-    for (const step of subPlan.steps) {
-      if (step.deferInput) deferredSteps.add(step.id)
-      else if (!step.snapshot) activeRunStepIds.add(step.id)
-    }
-    taskId.value = null
-    status.value = 'running'
-    log('info', label ? '触发「' + label + '」' : '运行工作流')
-
-    try {
-      const result = await submitPlan(settings.normalizedUrl, subPlan)
-      if (token !== runToken) return
-      taskId.value = result.taskId
-      settings.serverOnline = true
-
-      unsubscribe = subscribeRunEvents(
-        settings.normalizedUrl,
-        result.taskId,
-        (event) => handleEvent(token, event),
-        () => {
-          if (token !== runToken || status.value !== 'running') return
-          log('warn', '事件流连接中断，等待重连…')
-        },
-      )
-    } catch (error) {
-      if (token !== runToken) return
-      restoreQueuedInput()
-      settings.serverOnline = false
-      status.value = 'error'
-      errorMessage.value = error instanceof Error ? error.message : String(error)
-      finishedAt.value = Date.now()
-      log('error', errorMessage.value)
-      toast.push('error', '执行失败', errorMessage.value)
-    }
-  }
-
   const graphStore = useGraphStore()
-  const activeRunStepIds = new Set<string>()
-  const submittedFormNodes = new Set<string>()
-  const deferredSteps = new Set<string>()
-  const deliveredQueuedInputs = new Set<string>()
 
-  function sendAgentInput(nodeId: string, sources: QueuedNodeInput['sources']) {
-    const content = Object.values(sources)
-      .flatMap((ports) => Object.values(ports))
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .join('\n\n')
-    if (content) triggerFrontendAgentMessage(nodeId, content, { workflowInput: true })
-  }
-
-  function deliverInput(node: FlowNode, sources: QueuedNodeInput['sources']) {
-    const agent = node.data.kind === 'agent' || node.data.kind === 'chat-agent'
-    if (agent && !isAwaitingOutput(node.data) && !node.data.inputQueue?.length) {
-      sendAgentInput(node.id, sources)
-      return
-    }
+  function snapshotInput(sources: Sources, id = runtimeId()) {
     const ids = Object.keys(sources)
     if (!ids.length) return
     const labels = ids.map((id) => graphStore.nodes.find((item) => item.id === id)?.data.title || id)
     const value = Object.values(sources[ids[0]])[0] ?? ''
     const item: QueuedNodeInput = {
-      id: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2),
+      id,
       sourceLabel: labels.join('、'),
       preview: value.replace(/\s+/g, ' ').slice(0, 120),
       sources,
     }
+    return item
+  }
+
+  function enqueueInput(node: FlowNode, sources: Sources, id = runtimeId()) {
+    const item = snapshotInput(sources, id)
+    if (!item) return
     node.data.inputQueue = [...(node.data.inputQueue ?? []), item]
     graphStore.touch()
   }
@@ -561,6 +305,13 @@ export const useTaskStore = defineStore('task', () => {
     graphStore.touch()
   }
 
+  function pauseQueue(nodeId: string) {
+    const node = graphStore.nodes.find((item) => item.id === nodeId)
+    if (!node) return
+    node.data.queuePaused = true
+    graphStore.touch()
+  }
+
   function resumeQueue(nodeId: string) {
     const node = graphStore.nodes.find((item) => item.id === nodeId)
     if (!node) return
@@ -569,40 +320,336 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   graphStore.registerInputRunner((triggers) => {
-    const byId = new Map(graphStore.nodes.map((node) => [node.id, node]))
+    const batchId = runtimeId()
     for (const { targetNodeId, sources } of triggers) {
-      const target = byId.get(targetNodeId)
-      if (!target || target.data.locked) continue
-      const alreadyPlanned = activeRunStepIds.has(target.id) || deferredSteps.has(target.id)
-      const fromPlan = Object.keys(sources).every((id) => activeRunStepIds.has(id))
-      if (status.value === 'running' && alreadyPlanned && fromPlan) continue
-      deliverInput(target, sources)
+      const node = graphStore.nodes.find((item) => item.id === targetNodeId)
+      if (node && !node.data.locked) enqueueInput(node, sources, batchId)
     }
+    dispatchRelease?.(batchId)
   })
 
-  // 每次只消费队首。动态节点处理完一条后，必须等用户输出，其他分支仍可继续。
-  const nextInput = computed(() => {
-    if (status.value === 'running') return
-    for (const node of graphStore.nodes) {
-      const data = node.data
-      const item = data.inputQueue?.[0]
-      if (!item || data.queuePaused || data.locked || isAwaitingOutput(data)) continue
-      if (data.state === 'running' || data.state === 'waiting') continue
-      return { node, item }
-    }
-  })
+  function runtimeId() {
+    return globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)
+  }
 
-  watch(nextInput, (next) => {
-    if (!next) return
-    const { node, item } = next
-    removeQueuedInput(node.id, item.id)
-    if (node.data.kind === 'agent' || node.data.kind === 'chat-agent') {
-      sendAgentInput(node.id, item.sources)
+  function jobCallbacks(node: FlowNode, signal: AbortSignal, inputId?: string, batchId?: string) {
+    return {
+      signal,
+      started(id: string, index?: number) {
+        if (signal.aborted) return
+        if (index !== undefined) node.data.imageJobIds = { ...node.data.imageJobIds, [index]: id }
+        node.data.jobId = id
+        node.data.jobInputId = inputId
+        node.data.jobBatchId = batchId
+        graphStore.touch()
+        useProjectStore().flush()
+      },
+      update(event: TaskProgressEvent) {
+        if (!signal.aborted && !node.data.locked) applyJobUpdate(node, event)
+      },
+    }
+  }
+
+  function retainInput(node: FlowNode) {
+    const input = node.data.activeInput
+    if (!input) return
+    if (!node.data.inputQueue?.some((item) => item.id === input.id)) {
+      node.data.inputQueue = [input, ...(node.data.inputQueue ?? [])]
+    }
+    node.data.activeInput = undefined
+    node.data.queuePaused = true
+  }
+
+  function markFailed(node: FlowNode, message: string) {
+    node.data.state = 'error'
+    if (node.data.outputs?.__HUMAN_REVIEW__) delete node.data.outputs.__HUMAN_REVIEW__
+    node.data.error = message
+    retainInput(node)
+    node.data.jobId = undefined
+    node.data.jobInputId = undefined
+    node.data.jobBatchId = undefined
+    node.data.imageJobIds = undefined
+    if (node.data.inputQueue?.length) node.data.queuePaused = true
+    log('error', '「' + node.data.title + '」' + message)
+    graphStore.touch()
+  }
+
+  let requests = Promise.resolve()
+  function acceptWorkflow(id: string) {
+    requests = requests.then(() => handleWorkflowRequest(useSettingsStore().normalizedUrl, id, async (projectId, request) => {
+      if (anyRunning.value) throw new Error('已有任务正在运行')
+      const projects = useProjectStore()
+      await projects.select(projectId)
+      request.controller.signal.throwIfAborted()
+      if (projects.activeId !== projectId || projects.tabLoading) throw new Error('工作流加载失败')
+      await execute(undefined, undefined, request)
+    })).catch((error) => { log('error', String(error)) })
+  }
+
+  async function execute(nodeId?: string, queued?: QueuedNodeInput, request?: WorkflowRequest) {
+    const graph = graphStore
+    const toast = useToastStore()
+    if (status.value === 'running') {
+      if (request) throw new Error('已有任务正在运行')
+      toast.push('info', '已有任务正在运行')
       return
     }
-    queuedRun = { node, item }
-    void execute(node.id, item)
-  })
+    if (!graph.nodes.length) {
+      if (request) throw new Error('画布是空的')
+      toast.push('warning', '画布是空的')
+      return
+    }
+    const issue = graph.issues.find((item) => item.severity === 'error')
+    if (issue) {
+      if (queued && nodeId) {
+        const target = graph.nodes.find((item) => item.id === nodeId)
+        if (target) target.data.queuePaused = true
+      }
+      if (request) throw new Error(issue.message)
+      toast.push('error', '工作流存在错误', issue.message)
+      return
+    }
+    const nodes = new Map(graph.nodes.map((node) => [node.id, node]))
+    const target = nodeId ? nodes.get(nodeId) : undefined
+    if (nodeId && (!target || target.data.locked)) return
+    function prepare(targetId?: string, batchId?: string) {
+      const batch = batchId ? new Map<string, Sources>() : undefined
+      if (batch) {
+        for (const { id, data } of graph.nodes) {
+          const head = data.inputQueue?.[0]
+          if (head && head.id === batchId && canConsume(data)) batch.set(id, head.sources)
+        }
+      }
+      const plan = buildTriggerPlan(graph.plan, graph.nodes, targetId, batch)
+      for (const id of batch?.keys() ?? []) {
+        if (!plan.steps.some((step) => step.id === id && !step.snapshot)) removeQueuedInput(id, batchId)
+      }
+      return { plan, batch, batchId: batchId ?? runtimeId() }
+    }
+    const initial = prepare(nodeId, queued?.id)
+    const { plan } = initial
+    if (!plan.steps.length) {
+      if (request) throw new Error('没有可执行的节点')
+      if (queued && nodeId) removeQueuedInput(nodeId, queued.id)
+      else toast.push('info', '请先让上游节点输出')
+      return
+    }
+    if (!nodeId) logs.value = []
+    const label = target?.data.title ?? graph.workflowName
+    const controller = request?.controller ?? new AbortController()
+    const signal = controller.signal
+    request?.report({ type: 'started' }, plan)
+    currentRun = controller
+    taskId.value = request?.id ?? runtimeId()
+    startedAt.value = Date.now()
+    finishedAt.value = null
+    progress.value = 0
+    errorMessage.value = null
+    status.value = 'running'
+    log('info', '触发「' + label + '」')
+    const completed = new Set<string>()
+    const baseUrl = useSettingsStore().normalizedUrl
+    const edges = [...graph.edges]
+    const graphNodes = [...graph.nodes]
+    function runBatch({ plan, batch, batchId }: ReturnType<typeof prepare>) {
+      return executeWorkflow(plan, signal, {
+        async execute(step, input) {
+          const node = nodes.get(step.id)
+          if (!node || !graph.nodes.includes(node) || node.data.locked) return
+          const data = node.data
+          const isQueueHead = batch?.has(node.id)
+          if (isAwaitingOutput(data) || data.state === 'running' || data.state === 'waiting' ||
+              (!isQueueHead && data.inputQueue?.length)) {
+            enqueueInput(node, input.sources)
+            return
+          }
+          const start = Date.now()
+          activeNodeId.value = node.id
+          data.activeInput = isQueueHead ? data.inputQueue?.[0] : snapshotInput(input.sources)
+          data.state = 'running'
+          graph.touch()
+          data.error = undefined
+          data.assignee = undefined
+          data.progress = 0
+          request?.report({ type: 'step', nodeId: node.id, state: 'running' })
+          log('run', '开始「' + data.title + '」')
+          const result = await executeNode(node, step, input, {
+            ...jobCallbacks(node, signal, data.activeInput?.id, batchId),
+            parentRunId: request?.id, baseUrl, workflowName: plan.name, nodes: graphNodes, edges,
+          })
+          signal.throwIfAborted()
+          if (!graph.nodes.includes(node)) return
+          if (isQueueHead) removeQueuedInput(node.id, batchId)
+          data.activeInput = undefined
+          data.elapsedMs = Date.now() - start
+          completed.add(node.id)
+          if (data.locked) {
+            data.state = 'idle'
+            data.jobId = undefined
+            data.jobInputId = undefined
+            data.jobBatchId = undefined
+            data.imageJobIds = undefined
+            return
+          }
+          const output = result ? completeNode(node, result) : undefined
+          data.progress = 100
+          graph.touch()
+          request?.report({ type: 'step', nodeId: node.id, state: 'done', progress: 100, outputs: data.outputs })
+          log('ok', '完成「' + data.title + '」')
+          if (step.type === 'judge' && output) {
+            for (const edge of edges) {
+              if (edge.source !== node.id || !edge.sourceHandle || !output.outputs[edge.sourceHandle]) continue
+              const downstream = nodes.get(edge.target)
+              if (!downstream) continue
+              const port = outputPortLabel(node, edge.sourceHandle)
+              log('info', port + ' → ' + downstream.data.title + (downstream.data.locked ? '（已锁定，跳过）' : ''))
+            }
+          }
+          return output
+        },
+        skip(step, reason) {
+          log('info', '跳过「' + step.title + '」' + reason)
+          if (batch?.has(step.id)) removeQueuedInput(step.id, batchId)
+          request?.report({ type: 'step', nodeId: step.id, state: 'done', progress: 100, message: reason })
+        },
+        progress(percent) {
+          progress.value = percent
+          request?.report({ type: 'progress', overallProgress: percent })
+        },
+        failure(step, error) {
+          request?.report({ type: 'step', nodeId: step.id, state: 'error', message: error.message })
+          const node = nodes.get(step.id)
+          if (node) markFailed(node, error.message)
+        },
+      })
+    }
+
+    // 表单或手动输出可在另一个分支仍运行时继续，整轮结束前等待所有已派发的分支。
+    const branches = new Set<Promise<void>>()
+    let branchError: unknown
+    function dispatch(batch: ReturnType<typeof prepare>) {
+      const work = runBatch(batch).then(() => {}, (error) => { branchError ??= error })
+      branches.add(work)
+      void work.finally(() => branches.delete(work))
+    }
+    dispatchRelease = (id) => {
+      if (!signal.aborted) dispatch(prepare(undefined, id))
+    }
+    try {
+      dispatch(initial)
+      while (branches.size) await Promise.all(branches)
+      signal.throwIfAborted()
+      if (branchError) throw branchError
+      status.value = 'success'
+      progress.value = 100
+      const pending = pendingNodes.value.filter((node) => completed.has(node.id))
+      if (pending.length) toast.push('info', pendingOutputLabel(pending))
+      else if (completed.size) toast.push('success', '「' + label + '」执行完成', '用时 ' + formatDuration(Date.now() - startedAt.value))
+    } catch (error) {
+      if (signal.aborted) {
+        if (currentRun === controller) cancel()
+        return
+      }
+      status.value = 'error'
+      errorMessage.value = error instanceof Error ? error.message : String(error)
+      toast.push('error', '执行失败', errorMessage.value)
+      if (request) throw error
+    } finally {
+      if (currentRun === controller) {
+        currentRun = undefined
+        dispatchRelease = undefined
+        activeNodeId.value = null
+        finishedAt.value = Date.now()
+        saveHistory()
+        useProjectStore().flush()
+      }
+    }
+  }
+
+  async function recover(first: FlowNode, jobId: string) {
+    const controller = new AbortController()
+    const { signal } = controller
+    const baseUrl = useSettingsStore().normalizedUrl
+    const group = first.data.jobBatchId
+    const jobs = group
+      ? graphStore.nodes.filter(({ data }) => data.jobId && data.jobBatchId === group)
+      : [first]
+    currentRun = controller
+    status.value = 'running'
+    taskId.value = group || jobId
+    activeNodeId.value = first.id
+    startedAt.value = Date.now()
+    finishedAt.value = null
+    errorMessage.value = null
+    progress.value = 0
+    let completed = 0
+
+    async function reconnect(node: FlowNode) {
+      const id = node.data.jobId
+      if (!id) return
+      node.data.state = 'running'
+      try {
+        const callbacks = jobCallbacks(node, signal)
+        const follow = (key: string) => followNodeJob(baseUrl, key, callbacks, true)
+        const ids = Object.values(node.data.imageJobIds ?? {})
+        const result = ids.length
+          ? await generateImages(ids.length, ids.length, signal, (index) => follow(ids[index]))
+          : await follow(id)
+        if (signal.aborted || !graphStore.nodes.includes(node) || node.data.jobId !== id) return
+        if (node.data.jobInputId) removeQueuedInput(node.id, node.data.jobInputId)
+        node.data.activeInput = undefined
+        completeNode(node, result)
+        return node.id
+      } catch (error) {
+        if (signal.aborted || !graphStore.nodes.includes(node)) return
+        errorMessage.value = error instanceof Error ? error.message : String(error)
+        markFailed(node, errorMessage.value)
+      } finally {
+        if (!signal.aborted) progress.value = Math.round(++completed * 100 / jobs.length)
+      }
+    }
+
+    try {
+      const successful = (await Promise.all(jobs.map(reconnect))).filter((id): id is string => !!id)
+      if (signal.aborted) return
+      if (successful.length) graphStore.propagateStaticFrom(successful, { triggerAsync: true })
+      status.value = errorMessage.value ? 'error' : 'success'
+    } finally {
+      if (currentRun === controller) {
+        currentRun = undefined
+        activeNodeId.value = null
+        finishedAt.value = Date.now()
+        saveHistory()
+        useProjectStore().flush()
+      }
+    }
+  }
+
+  function canConsume(data: FlowNode['data']) {
+    return data.inputQueue?.length && !data.queuePaused && !data.locked && !isAwaitingOutput(data) &&
+      data.state !== 'running' && data.state !== 'waiting'
+  }
+
+  watch(() => graphStore.workspaceVersion, reset, { flush: 'sync' })
+  watch(() => useProjectStore().activeId, async (id) => {
+    logs.value = []
+    if (!id) return
+    const last = await latestRun(useSettingsStore().normalizedUrl, id).catch(() => undefined)
+    if (last && id === useProjectStore().activeId && !logs.value.length) {
+      logs.value = last.logs
+      logSeq = Math.max(logSeq, ...last.logs.map((entry) => entry.id))
+    }
+  }, { immediate: true })
+  watch(() => {
+    if (status.value === 'running') return
+    const job = graphStore.nodes.find((node) => node.data.jobId)
+    if (job) return job
+    return graphStore.nodes.find(({ data }) => canConsume(data))
+  }, (node) => {
+    if (!node) return
+    if (node.data.jobId) void recover(node, node.data.jobId)
+    else if (node.data.inputQueue?.length) void execute(node.id, node.data.inputQueue[0])
+  }, { immediate: true })
 
   return {
     status,
@@ -620,10 +667,12 @@ export const useTaskStore = defineStore('task', () => {
     hasActiveGoalSupervisor,
     statusLabel,
     removeQueuedInput,
+    pauseQueue,
     resumeQueue,
     log,
     run,
     runFromNode,
+    acceptWorkflow,
     releaseOutput,
     cancel,
     reset,

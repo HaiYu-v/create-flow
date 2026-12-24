@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, effectScope, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import type { AgentQuestionCardData } from '@/components/AgentQuestionCard.vue'
 import {
@@ -23,7 +23,7 @@ import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { getValidFormFields, parseOutputFormConfig } from '@/types/formTool'
-import type { GraphNodeData } from '@/types/graph'
+import type { FlowNode, GraphNodeData } from '@/types/graph'
 
 export interface ChatAttachmentItem {
   id: string
@@ -66,6 +66,8 @@ export interface ChatMessageItem {
 
 export interface IncomingAgentMessageOptions {
   workflowInput?: boolean
+  workflowMedia?: UpstreamInputPayload[]
+  requireJsonOutput?: boolean
   sessionId?: string
   createIfMissing?: boolean
   goalTreeNodeId?: string
@@ -298,7 +300,65 @@ function hasRedundantSessionStorage(raw: string, list: ChatSessionItem[]): boole
   return false
 }
 
+// 工作流和聊天面板共享同一个会话，组件的挂载和卸载不决定任务生命周期。
+const conversations = new WeakMap<GraphNodeData, ReturnType<typeof createConversation>>()
+
+function conversationFor(node: FlowNode) {
+  const data = node.data
+  const existing = conversations.get(data)
+  if (existing) return existing
+  const graph = useGraphStore()
+  const scope = effectScope(true)
+  const session = scope.run(() => {
+    watch(() => graph.nodes.find((item) => item.id === node.id)?.data, (current) => {
+      if (current !== data) scope.stop()
+    })
+    onScopeDispose(() => conversations.delete(data))
+    return createConversation({
+      nodeId: node.id,
+      get nodeTitle() { return data.title },
+      data,
+      get model() { return String(data.widgets.model ?? '') },
+      get maxSteps() { return Number(data.widgets.maxSteps) || undefined },
+      stateless: data.kind === 'agent',
+    })
+  })!
+  conversations.set(data, session)
+  return session
+}
+
 export function useAgentChat(props: UseAgentChatProps) {
+  const node = useGraphStore().nodes.find((item) => item.id === props.nodeId)
+  const session = node && (node.data.kind === 'chat-agent' || node.data.kind === 'agent')
+    ? conversationFor(node)
+    : createConversation(props)
+  onMounted(session.viewMounted)
+  return session
+}
+
+export async function runWorkflowAgent(
+  node: FlowNode, content: string, signal: AbortSignal, workflowMedia: UpstreamInputPayload[], requireJsonOutput: boolean,
+) {
+  signal.throwIfAborted()
+  if (!content.trim()) throw new Error('请提供触发消息')
+  if (!String(node.data.widgets.model ?? '').trim()) throw new Error('请先选择执行模型')
+  const session = conversationFor(node)
+  const stop = () => {
+    if (signal.reason !== 'detach') session.stopGeneration()
+  }
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    if (node.data.kind === 'agent' && node.data.outputs) delete node.data.outputs.TEXT
+    await session.sendMessage(content, { workflowInput: true, workflowMedia, requireJsonOutput })
+    signal.throwIfAborted()
+    if (node.data.state === 'error') throw new Error(node.data.error || '智能体执行失败')
+    if (node.data.state === 'idle') throw new Error('对话已停止')
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+function createConversation(props: UseAgentChatProps) {
   const graph = useGraphStore()
   const models = useModelStore()
   const settings = useSettingsStore()
@@ -306,16 +366,18 @@ export function useAgentChat(props: UseAgentChatProps) {
   const toast = useToastStore()
 
   const activeSubNodeIds = new Set<string>()
+  let disposed = false
 
   function setSelfNodeState(next: GraphNodeData['state'], error?: string) {
     const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
-    if (!selfNode) return
+    if (disposed || !selfNode || selfNode.data !== props.data) return
     selfNode.data.state = next
     selfNode.data.error = error
   }
 
   function finishRunningStates(selfTarget: GraphNodeData['state'] = 'idle', selfError?: string) {
     const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
+    if (disposed || selfNode?.data !== props.data) return
     if (selfNode && (selfNode.data.state === 'running' || selfTarget === 'done' || selfTarget === 'error')) {
       selfNode.data.state = selfTarget
       selfNode.data.error = selfTarget === 'error' ? selfError : undefined
@@ -685,6 +747,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         el.scrollTop = el.scrollHeight
         isNearBottom.value = true
       }
+      if (!chatBodyRef.value) return
       requestAnimationFrame(() => {
         const el2 = chatBodyRef.value
         if (el2) {
@@ -697,10 +760,10 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   // 初次挂载、切换会话、收到新消息/后台派发消息或流式步骤更新时，自动滚到最底部
-  onMounted(() => {
+  function viewMounted() {
     scrollToBottom(true)
     void hydrateSessionToolCalls(activeSessionId.value)
-  })
+  }
   watch(
     () => activeSessionId.value,
     (sid) => {
@@ -1046,6 +1109,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   function stopGeneration() {
+    if (!activeAbortController && !sending.value && !queuedMessages.value.length && !bgRunningNodeIds.has(props.nodeId)) return
     if (queuedMessages.value.length > 0) {
       queuePaused.value = true
     }
@@ -1090,7 +1154,8 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
   }
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
+    disposed = true
     activeAgentStopFns.delete(stopGeneration)
     if (agentIncomingMessageHandlers.get(props.nodeId) === handleIncomingMessage) {
       agentIncomingMessageHandlers.delete(props.nodeId)
@@ -1104,7 +1169,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     if (agentLiveTraceTimelineHandlers.get(props.nodeId) === applyExternalLiveTraceTimeline) {
       agentLiveTraceTimelineHandlers.delete(props.nodeId)
     }
-    stopGeneration()
+    activeAbortController?.abort()
   })
 
   async function compactActiveSession() {
@@ -1156,6 +1221,9 @@ export function useAgentChat(props: UseAgentChatProps) {
     replaceAssistantId?: string
     resetSessionHistory?: boolean
     truncateToUserTurns?: number
+    workflowInput?: boolean
+    workflowMedia?: UpstreamInputPayload[]
+    requireJsonOutput?: boolean
     upstreamUpdated?: boolean
     goalTreeNodeId?: string
     subAgentParams?: Record<string, string | number | boolean>
@@ -1200,9 +1268,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       const boundTools = enrichBoundTools(
         extractBoundToolsForNode(graph.nodes, graph.edges, props.nodeId),
       )
-      const curUpstream = upstreamInputs.value
+      const curUpstream = opts.workflowMedia ?? upstreamInputs.value
       // 若本轮上游输入有新增/变更，传 false 让后端把最新上游输入随本轮消息一起发给模型（兼容持久会话）
-      const upstreamInjectedInHistory = opts.upstreamUpdated
+      const upstreamInjectedInHistory = opts.workflowInput || opts.upstreamUpdated
         ? false
         : Boolean(activeSession.value?.messages.some((m) => m.source === 'upstream'))
       const extra = props.extraPayload ? props.extraPayload() : {}
@@ -1227,6 +1295,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             ? { truncateToUserTurns: opts.truncateToUserTurns }
             : {}),
           message: opts.message,
+          requireJsonOutput: opts.requireJsonOutput,
           history: opts.history,
           summary: opts.summary,
           ...(typeof props.maxSteps === 'number' && props.maxSteps > 0 ? { maxSteps: props.maxSteps } : {}),
@@ -1265,6 +1334,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         {
           signal: controller.signal,
           onEvent: (ev) => {
+            if (disposed || controller.signal.aborted) return
             if (ev.type === 'progress' && typeof ev.logText === 'string') {
               liveLog.value = ev.logText
               scrollToBottom(true)
@@ -1301,6 +1371,8 @@ export function useAgentChat(props: UseAgentChatProps) {
         },
       )
 
+      if (disposed) return
+      controller.signal.throwIfAborted()
       if (streamError) {
         throw new Error(streamError)
       }
@@ -1405,7 +1477,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true, ports: ['TEXT'] })
+          if (!opts.workflowInput) graph.propagateStaticFrom([props.nodeId], { triggerAsync: true, ports: ['TEXT'] })
         } else if (
           selfNode &&
           (selfNode.data.kind === 'chat-agent' ||
@@ -1489,6 +1561,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         }
       }
     } catch (err) {
+      if (disposed) return
       const isAbort =
         controller.signal.aborted ||
         (err instanceof DOMException && err.name === 'AbortError')
@@ -1578,7 +1651,7 @@ export function useAgentChat(props: UseAgentChatProps) {
       liveToolCalls.value = []
       liveReasoning.value = ''
       liveTraceTimeline.value = []
-      if (!controller.signal.aborted && !queuePaused.value && queuedMessages.value.length > 0) {
+      if (!disposed && !controller.signal.aborted && !queuePaused.value && queuedMessages.value.length > 0) {
         setTimeout(drainMessageQueue, 0)
       }
     }
@@ -1636,6 +1709,7 @@ export function useAgentChat(props: UseAgentChatProps) {
 
     // 若上一条消息仍在发送或压缩中，自动加入串行待发送队列，等上一条完成后按顺序发出
     if (sending.value || compacting.value) {
+      if (incomingOpts?.workflowInput) throw new Error('智能体正在处理另一条消息，请稍后重试')
       queuedMessages.value = [
         ...queuedMessages.value,
         {
@@ -1670,7 +1744,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
 
     // 记忆已统一注入系统提示词；每次发送用最新「上游输入（含已渲染的提示词模板）」覆盖旧的输入消息
-    const upSeed = buildUpstreamSeedMessage(upstreamInputs.value)
+    const upSeed = incomingOpts?.workflowInput ? null : buildUpstreamSeedMessage(upstreamInputs.value)
     const existingMessages = cur.messages.filter((m) => m.source !== 'memory')
     const prevUpstream = existingMessages.find((m) => m.source === 'upstream')
     const upstreamUpdated = Boolean(
@@ -1689,7 +1763,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     }
 
     // 上游输入有变更时，由后端通过 upstreamInputs 随本轮消息发给模型（兼容持久会话），history 中暂不重复带旧输入
-    const historyBase = upstreamUpdated
+    const historyBase = incomingOpts?.workflowInput || upstreamUpdated
       ? refreshedExisting.filter((m) => m.source !== 'upstream')
       : [...seedHead, ...refreshedExisting]
     const historySnapshot = historyBase.map((m) => ({ role: m.role, content: m.content }))
@@ -1740,6 +1814,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       summary: props.stateless ? undefined : summarySnapshot,
       ...(props.stateless ? { resetSessionHistory: true } : {}),
       attachments: atts,
+      workflowInput: incomingOpts?.workflowInput,
+      workflowMedia: incomingOpts?.workflowMedia,
+      requireJsonOutput: incomingOpts?.requireJsonOutput,
       upstreamUpdated: props.stateless ? true : upstreamUpdated,
       ...(incomingOpts?.goalTreeNodeId ? { goalTreeNodeId: incomingOpts.goalTreeNodeId } : {}),
       ...(incomingOpts?.subAgentParams ? { subAgentParams: incomingOpts.subAgentParams } : {}),
@@ -1844,6 +1921,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   return {
+    viewMounted,
     sessions,
     activeSessionId,
     activeSession,

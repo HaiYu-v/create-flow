@@ -28,7 +28,7 @@ import { useReactNode } from '@/composables/useReactNode'
 import { PORT_COLORS } from '@/data/nodeDefs'
 import type { ImageLoopConfig } from '@/mappers/workflowMapper'
 import { collectCachedOutputs, renderPromptTemplateLive } from '@/mappers/workflowMapper'
-import { submitPlan, subscribeRunEvents } from '@/services/cloudApi'
+import { runShotPlan } from '@/runtime/nodeExecutor'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -114,6 +114,7 @@ function buildStoryboardChatExtra() {
   }
 }
 
+const shotTasks = new AbortController()
 const loadingKey = ref<string | null>(null) // `${rowId}:text` | `${rowId}:image`
 const lightboxUrl = ref<string | null>(null)
 const lightboxTitle = ref('')
@@ -376,6 +377,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  shotTasks.abort()
   resizeObserver?.disconnect()
   resizeObserver = null
   if (handleSyncTimer) {
@@ -567,7 +569,7 @@ ${unified ? `统一提示词与属性要求：${unified}\n` : ''}${script ? `参
   loadingKey.value = key
 
   try {
-    const res = await submitPlan(settings.normalizedUrl, {
+    const results = await runShotPlan(settings.normalizedUrl, {
       version: 1,
       name: `storyboard-text-${index + 1}`,
       steps: [
@@ -606,70 +608,41 @@ ${unified ? `统一提示词与属性要求：${unified}\n` : ''}${script ? `参
           inputs: { prompt: ['1', 'TEXT'] },
         },
       ],
-    })
-
-    let latestText = ''
-    const stop = subscribeRunEvents(
-      settings.normalizedUrl,
-      res.taskId,
-      (ev) => {
-        if (ev.nodeId === '2' && ev.state === 'waiting') {
-          stop()
-          loadingKey.value = null
-          toast.push('warning', `分镜 #${index + 1} 文案等待 Agent 认领`, '请检查文本模型 API Key 配置')
-          return
+    }, shotTasks.signal)
+    loadingKey.value = null
+    const latestText = results.get('2')?.outputs.TEXT ?? ''
+    const cleaned = latestText
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+    if (!cleaned || cleaned.startsWith('> 提示：')) {
+      toast.push('error', `分镜 #${index + 1} 文案生成失败`, '模型未输出有效正文，请重试')
+      return
+    }
+    const match = cleaned.match(/\{[\s\S]*\}/)
+    if (match) {
+      try {
+        const obj = JSON.parse(match[0]) as {
+          name?: string
+          desc?: string
+          attrs?: unknown
+          attributes?: unknown
         }
-        if (ev.nodeId === '2' && (ev.outputs?.TEXT || ev.previewText)) {
-          latestText = ev.outputs?.TEXT ?? ev.previewText ?? latestText
-        }
-        if (ev.type === 'done') {
-          stop()
-          loadingKey.value = null
-          const cleaned = latestText
-            .trim()
-            .replace(/^```(?:json)?\s*/i, '')
-            .replace(/\s*```$/i, '')
-          if (!cleaned || cleaned.startsWith('> 提示：')) {
-            toast.push('error', `分镜 #${index + 1} 文案生成失败`, '模型未输出有效正文，请重试')
-            return
-          }
-          const match = cleaned.match(/\{[\s\S]*\}/)
-          if (match) {
-            try {
-              const obj = JSON.parse(match[0]) as {
-                name?: string
-                desc?: string
-                attrs?: unknown
-                attributes?: unknown
-              }
-              const parsedAttrs = normalizeAttrs(obj.attrs ?? obj.attributes)
-              updateRow(index, {
-                name: obj.name?.trim() || row.name,
-                desc: obj.desc?.trim() || row.desc,
-                ...(Object.keys(parsedAttrs).length > 0 ? { attrs: parsedAttrs } : {}),
-              })
-              nextTick(scheduleMeasure)
-              toast.push('success', `分镜 #${index + 1} 文案已生成`)
-              return
-            } catch {
-              /* fallback to raw text */
-            }
-          }
-          updateRow(index, { desc: cleaned })
-          toast.push('success', `分镜 #${index + 1} 文案已生成`)
-        } else if (ev.type === 'error' || ev.type === 'cancelled') {
-          stop()
-          loadingKey.value = null
-          if (ev.type === 'error') {
-            toast.push('error', `分镜 #${index + 1} 文案生成失败`, ev.message ?? '')
-          }
-        }
-      },
-      () => {
-        stop()
-        loadingKey.value = null
-      },
-    )
+        const parsedAttrs = normalizeAttrs(obj.attrs ?? obj.attributes)
+        updateRow(index, {
+          name: obj.name?.trim() || row.name,
+          desc: obj.desc?.trim() || row.desc,
+          ...(Object.keys(parsedAttrs).length > 0 ? { attrs: parsedAttrs } : {}),
+        })
+        nextTick(scheduleMeasure)
+        toast.push('success', `分镜 #${index + 1} 文案已生成`)
+        return
+      } catch {
+        /* fallback to raw text */
+      }
+    }
+    updateRow(index, { desc: cleaned })
+    toast.push('success', `分镜 #${index + 1} 文案已生成`)
   } catch (error) {
     loadingKey.value = null
     toast.push('error', '文案生成失败', error instanceof Error ? error.message : String(error))
@@ -782,43 +755,16 @@ async function generateShotImage(index: number) {
       ]
 
   try {
-    const res = await submitPlan(settings.normalizedUrl, {
+    const results = await runShotPlan(settings.normalizedUrl, {
       version: 1,
       name: `storyboard-image-${row.name || index + 1}`,
       steps: planSteps,
-    })
-
-    const stop = subscribeRunEvents(
-      settings.normalizedUrl,
-      res.taskId,
-      (ev) => {
-        if (ev.nodeId === exitId && ev.state === 'waiting') {
-          stop()
-          loadingKey.value = null
-          toast.push('info', `分镜 #${index + 1} 等待 Agent 认领`, `Run ${res.taskId}`)
-          return
-        }
-        if (ev.nodeId === exitId && (ev.previewUrl || ev.outputs?.IMAGE)) {
-          const url = ev.outputs?.IMAGE ?? ev.previewUrl
-          if (url) updateRow(index, { image: url })
-        }
-        if (ev.type === 'done') {
-          stop()
-          loadingKey.value = null
-          toast.push('success', `分镜 #${index + 1} 图片已生成`)
-        } else if (ev.type === 'error' || ev.type === 'cancelled') {
-          stop()
-          loadingKey.value = null
-          if (ev.type === 'error') {
-            toast.push('error', `分镜 #${index + 1} 生图失败`, ev.message ?? '')
-          }
-        }
-      },
-      () => {
-        stop()
-        loadingKey.value = null
-      },
-    )
+    }, shotTasks.signal)
+    loadingKey.value = null
+    const image = results.get(exitId)?.outputs.IMAGE
+    if (!image) throw new Error('分镜未返回图片')
+    updateRow(index, { image })
+    toast.push('success', '分镜 #' + (index + 1) + ' 图片已生成')
   } catch (error) {
     loadingKey.value = null
     toast.push('error', '生图失败', error instanceof Error ? error.message : String(error))
@@ -931,44 +877,18 @@ async function generateShotAudio(index: number) {
       ]
 
   try {
-    const res = await submitPlan(settings.normalizedUrl, {
+    const results = await runShotPlan(settings.normalizedUrl, {
       version: 1,
       name: `storyboard-audio-${row.name || index + 1}`,
       steps: planSteps,
-    })
-
-    let latestAudio = ''
-    const stop = subscribeRunEvents(
-      settings.normalizedUrl,
-      res.taskId,
-      (ev) => {
-        if (ev.nodeId === exitId && ev.outputs) {
-          const url = ev.outputs[exitPort] || ev.outputs.AUDIO || Object.values(ev.outputs)[0]
-          if (url) latestAudio = url
-        }
-        if (ev.type === 'done') {
-          stop()
-          loadingKey.value = null
-          if (latestAudio) {
-            updateRow(index, { audio: latestAudio })
-            nextTick(scheduleMeasure)
-            toast.push('success', `分镜 #${index + 1} 语音已生成`)
-          } else {
-            toast.push('warning', `分镜 #${index + 1} 未返回语音`)
-          }
-        } else if (ev.type === 'error' || ev.type === 'cancelled') {
-          stop()
-          loadingKey.value = null
-          if (ev.type === 'error') {
-            toast.push('error', `分镜 #${index + 1} 语音生成失败`, ev.message ?? '')
-          }
-        }
-      },
-      () => {
-        stop()
-        loadingKey.value = null
-      },
-    )
+    }, shotTasks.signal)
+    loadingKey.value = null
+    const outputs = results.get(exitId)?.outputs ?? {}
+    const audio = outputs[exitPort] || outputs.AUDIO || Object.values(outputs)[0]
+    if (!audio) throw new Error('分镜未返回语音')
+    updateRow(index, { audio })
+    nextTick(scheduleMeasure)
+    toast.push('success', '分镜 #' + (index + 1) + ' 语音已生成')
   } catch (error) {
     loadingKey.value = null
     toast.push('error', '语音生成失败', error instanceof Error ? error.message : String(error))

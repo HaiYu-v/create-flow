@@ -1,3 +1,5 @@
+mod projects;
+
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -70,6 +72,14 @@ fn spawn_sidecar() -> Result<Child, String> {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            projects::project_index,
+            projects::project_load,
+            projects::project_save,
+            projects::storage_read,
+            projects::storage_write,
+            projects::media_index
+        ])
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
             match spawn_sidecar() {

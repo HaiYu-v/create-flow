@@ -1,4 +1,4 @@
-import type { ExecutionPlan } from '../../src/types/plan'
+import type { ExecutionPlan, NodeJobRequest, TaskProgressEvent } from '../../src/types/plan'
 import {
   buildOutputsFromHumanDecisions,
   type HumanItemDecision,
@@ -199,6 +199,19 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
   }
 
   // --- Workflow Runs ---
+  // 画布已完成路由和输入解析，本机任务只执行一个节点。
+  if (req.method === 'POST' && pathname === '/api/node-jobs') {
+    const job = (await readJsonBody(req)) as NodeJobRequest | undefined
+    if (!job?.step?.id || !job.step.type || !job.step.params || !job.inputs ||
+        typeof job.inputs !== 'object' || Array.isArray(job.inputs) ||
+        Object.values(job.inputs).some((value) => typeof value !== 'string')) {
+      sendJson(res, 400, { error: '节点或输入数据无效' })
+      return true
+    }
+    sendJson(res, 201, engine.submitNode(job))
+    return true
+  }
+
   if (req.method === 'GET' && pathname === '/api/runs') {
     sendJson(res, 200, { runs: engine.listRuns() })
     return true
@@ -210,8 +223,23 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
       sendJson(res, 400, { error: '无效的执行计划（缺少 steps）' })
       return true
     }
-    const result = engine.submit(plan)
+    const result = engine.requestWorkflow(plan)
+    ctx.emitWorkspace({ type: 'run_started', runId: result.taskId })
     sendJson(res, 201, result)
+    return true
+  }
+
+  const request = pathname.match(/^\/api\/workflow-requests\/([^/]+)\/(claim|report)$/)
+  if (request && req.method === 'POST') {
+    const id = decodeURIComponent(request[1])
+    if (request[2] === 'claim') {
+      const claimed = engine.claimWorkflow(id)
+      sendJson(res, claimed ? 200 : 409, claimed ?? { ok: false })
+    } else {
+      const body = await readJsonBody(req) as { event?: TaskProgressEvent; plan?: ExecutionPlan }
+      const ok = engine.reportWorkflow(id, body?.event, body?.plan)
+      sendJson(res, ok ? 200 : 409, { ok })
+    }
     return true
   }
 
@@ -231,7 +259,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
         return true
       }
       const targetStep = Array.isArray(run.steps)
-        ? run.steps.find((s) => s.id === stepId)
+        ? run.steps.find((s) => s.stepId === stepId)
         : undefined
       let reviewPayload: HumanReviewPayload | null = null
       const rawStored = targetStep?.outputs?.__HUMAN_REVIEW__
@@ -271,7 +299,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
         sendJson(res, 404, { error: `找不到运行记录 ${runId}` })
         return true
       }
-      sendJson(res, 200, run)
+      sendJson(res, 200, { ...run, live: engine.hasLiveRun(runId) })
       return true
     }
 
@@ -283,7 +311,7 @@ export async function handleRunsRoutes(ctx: RouteContext): Promise<boolean> {
 
     if (sub === '/events' && req.method === 'GET') {
       const run = engine.getRun(runId)
-      if (!run) {
+      if (!run || !engine.hasLiveRun(runId)) {
         sendJson(res, 404, { error: `找不到运行记录 ${runId}` })
         return true
       }

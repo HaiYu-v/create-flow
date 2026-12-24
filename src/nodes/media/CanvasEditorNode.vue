@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaStore } from '@/stores/useMediaStore'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2, Folder, Subtitles } from '@lucide/vue'
@@ -15,7 +16,6 @@ import { useToastStore } from '@/stores/useToastStore'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { cleanBaseUrl } from '@/services/http'
 import { clearCanvasEditorProjectApi, syncCanvasEditorFile } from '@/services/cloudApi'
-import { uploadMediaCacheFile } from '@/services/mediaApi'
 import type { GraphNodeData } from '@/types/graph'
 import { active, emptyBoard, end, lanes, round, type Board, type Clip, type Lane } from '@/utils/canvasTimeline'
 import { drawStage } from '@/utils/canvasStage'
@@ -1073,7 +1073,7 @@ async function exportVideoToDownstream() {
     }
     const safeTitle = (props.data.title || 'canvas').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 40)
     const file = new File([blob], `${safeTitle}-${Date.now()}.${ext}`, { type: finalMime })
-    const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+    const res = await useMediaStore().upload(file)
     if (!res.ok || !res.url) {
       throw new Error(res.error || '上传视频失败')
     }

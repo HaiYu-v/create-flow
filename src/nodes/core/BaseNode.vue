@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, Play, RefreshCw, Send, Unlock, X } from '@lucide/vue'
+import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, Pause, Play, RefreshCw, Send, Unlock, X } from '@lucide/vue'
 import { CATEGORY_META, NODE_DEFS, PORT_COLORS, isAwaitingOutput, isDynamicNode } from '@/data/nodeDefs'
 import { hasNodeResult } from '@/mappers/stepBuilder'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -467,8 +467,18 @@ const summary = computed(() => {
             排队处理（{{ queue.length }}）· {{ data.queuePaused ? '已暂停' : dynamic ? '输出后处理下一条' : '依次处理' }}
           </span>
           <div class="flex items-center gap-1">
+            <!-- 待处理输入的暂停与恢复 -->
             <button
-              v-if="data.queuePaused && !running"
+              v-if="!data.queuePaused"
+              type="button"
+              class="inline-flex items-center justify-center gap-0.5 rounded px-1 py-0.5 text-ui-400 hover:bg-[var(--overlay-hover)]"
+              @click.stop="task.pauseQueue(id)"
+            >
+              <Pause :size="9" />
+              <span>暂停</span>
+            </button>
+            <button
+              v-else
               type="button"
               class="inline-flex items-center justify-center gap-0.5 rounded bg-accent/20 px-1.5 py-0.5 text-[9px] font-medium text-accent-hi transition hover:bg-accent/30"
               @click.stop="task.resumeQueue(id)"

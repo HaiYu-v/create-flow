@@ -6,7 +6,7 @@ import {
   fetchStoredProjectsSummary,
   saveStoredProject,
   saveStoredProjects,
-} from '@/services/workflowApi'
+} from '@/services/projectRepository'
 import { bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -70,6 +70,14 @@ function cloneWorkflowIsolated(source: SerializedWorkflow, nextName: string): Se
   copy.name = nextName
   const stamp = Date.now().toString(36)
   for (const node of copy.nodes ?? []) {
+    delete node.data.jobId
+    delete node.data.jobInputId
+    delete node.data.jobBatchId
+    delete node.data.imageJobIds
+    delete node.data.inputQueue
+    delete node.data.activeInput
+    delete node.data.queuePaused
+    if (node.data.outputs?.__HUMAN_REVIEW__) delete node.data.outputs.__HUMAN_REVIEW__
     const widgets = node.data?.widgets
     if (!widgets) continue
     if (node.data.kind === 'task-list') {
@@ -147,13 +155,13 @@ export const useProjectStore = defineStore('projects', () => {
       return target.workflow
     }
     const settings = useSettingsStore()
-    const fresh = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, id)
+    const fresh = await fetchStoredProject(settings.normalizedUrl, id)
     return fresh?.workflow ?? null
   }
 
   function persist(): Promise<void> {
     if (!ready.value || hydrating) return Promise.resolve()
-    // 后端 SQLite 为唯一数据源，不再每次操作同步序列化 1MB+ 全量项目写入 localStorage
+    // 首次从 SQLite 载入前禁止用空目录覆盖项目。
     if (!dbHydrated.value) return Promise.resolve()
     const settings = useSettingsStore()
     return saveStoredProjects(settings.normalizedUrl, {
@@ -183,7 +191,7 @@ export const useProjectStore = defineStore('projects', () => {
 
   async function hydrateFromDb() {
     const settings = useSettingsStore()
-    const saved = await fetchStoredProjectsSummary<ProjectRecord>(settings.normalizedUrl)
+    const saved = await fetchStoredProjectsSummary(settings.normalizedUrl)
     if (!saved) return
     if (persistTimer) {
       clearTimeout(persistTimer)
@@ -200,7 +208,7 @@ export const useProjectStore = defineStore('projects', () => {
             ? saved.activeProject
             : null
         if (!activeFull && nextActiveId) {
-          activeFull = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, nextActiveId)
+          activeFull = await fetchStoredProject(settings.normalizedUrl, nextActiveId)
         }
 
         projects.value = saved.projects.map((summary) => {
@@ -405,13 +413,13 @@ export const useProjectStore = defineStore('projects', () => {
       hydrating = false
     }
 
-    void (async () => {
+    return (async () => {
       try {
         await savePromise
         if (myToken !== selectToken) return
         let nextWorkflow = target.workflow
         if (dbHydrated.value) {
-          const fresh = await fetchStoredProject<ProjectRecord>(settings.normalizedUrl, id)
+          const fresh = await fetchStoredProject(settings.normalizedUrl, id)
           if (myToken !== selectToken) return
           if (fresh?.workflow) {
             target.workflow = markRaw(fresh.workflow)

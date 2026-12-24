@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import type { CliConfig, CliToolId } from '../../src/types/model'
 import type { ChatTraceEntry } from '../agent/types'
-import { resolveCachedMediaLocalPath, resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
+import { getCurrentNodeDirScope, resolveCachedMediaLocalPath, resolveMediaDir, resolveTempRootDir } from '../storage/mediaCache'
 import { resolveEnvCredentials } from '../storage/credentials'
 import { getCliMcpOutput, type CliMcpOutputType } from '../mcp/cliOutputBus'
 import { syncCliAgentsMd, type CliAgentProfile } from './agentsMdSync'
@@ -1325,6 +1325,7 @@ export async function runCliPrompt(options: {
   const composedPrompt = [mediaPromptBlock, prompt.trim()].filter(Boolean).join('\n\n') + mcpHint
   const nodeKey = String(nodeId ?? '').trim()
   const localCtrl = nodeKey ? new AbortController() : null
+  const externalSignal = options.abortSignal ?? getCurrentNodeDirScope()?.signal
   const onExternalAbort = () => localCtrl?.abort()
   if (localCtrl) {
     let set = activeCliControllers.get(nodeKey)
@@ -1333,15 +1334,15 @@ export async function runCliPrompt(options: {
       activeCliControllers.set(nodeKey, set)
     }
     set.add(localCtrl)
-    if (options.abortSignal) {
-      if (options.abortSignal.aborted) localCtrl.abort()
-      else options.abortSignal.addEventListener('abort', onExternalAbort, { once: true })
+    if (externalSignal) {
+      if (externalSignal.aborted) localCtrl.abort()
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
     }
   }
-  const abortSignal = localCtrl ? localCtrl.signal : options.abortSignal
+  const abortSignal = localCtrl ? localCtrl.signal : externalSignal
   const releaseNodeCtrl = () => {
     if (localCtrl) {
-      options.abortSignal?.removeEventListener('abort', onExternalAbort)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
       const set = activeCliControllers.get(nodeKey)
       set?.delete(localCtrl)
       if (set && set.size === 0) activeCliControllers.delete(nodeKey)

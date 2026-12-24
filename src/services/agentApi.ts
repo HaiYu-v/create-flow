@@ -228,6 +228,26 @@ export async function compactAgentSession(
   return data
 }
 
+interface AgentTurn {
+  type: 'turn'
+  token: string
+  turn: number
+  tools: string[]
+  stopTools: string[]
+}
+
+async function advanceTurn(baseUrl: string, event: AgentTurn, maxSteps: number, signal?: AbortSignal) {
+  const resume = event.turn < maxSteps && event.tools.length > 0 &&
+    !event.tools.some((tool) => event.stopTools.includes(tool))
+  const response = await fetch(cleanBaseUrl(baseUrl) + '/api/agent/turn', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ token: event.token, resume }),
+  })
+  if (!response.ok) throw new Error('智能体本轮已结束，请重新触发')
+}
+
 export async function streamAgentChatTurn(
   baseUrl: string,
   payload: Record<string, unknown>,
@@ -236,7 +256,9 @@ export async function streamAgentChatTurn(
     onEvent: (ev: AgentChatStreamEvent) => void
   },
 ): Promise<void> {
-  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/agent/chat`, {
+  const maxSteps = typeof payload.maxSteps === 'number' && payload.maxSteps >= 2
+    ? Math.min(500, Math.round(payload.maxSteps)) : 200
+  const resp = await fetch(`${cleanBaseUrl(baseUrl)}/api/agent/chat?driver=canvas`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: opts.signal,
@@ -249,27 +271,30 @@ export async function streamAgentChatTurn(
   const reader = resp.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
-
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const chunks = buffer.split('\n\n')
-    buffer = chunks.pop() ?? ''
-
-    for (const chunk of chunks) {
-      const line = chunk
-        .split('\n')
-        .find((l) => l.startsWith('data:'))
-        ?.slice(5)
-        .trim()
-      if (!line) continue
-      try {
-        const ev = JSON.parse(line) as AgentChatStreamEvent
-        opts.onEvent(ev)
-      } catch {
-        /* ignore malformed SSE line */
+  let completed = false
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      const chunks = buffer.split(/\r?\n\r?\n/)
+      buffer = done ? '' : chunks.pop() ?? ''
+      for (const chunk of chunks) {
+        const data = chunk.split(/\r?\n/).filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart()).join('\n')
+        if (!data) continue
+        const event = JSON.parse(data) as AgentChatStreamEvent | AgentTurn
+        if (event.type === 'turn') {
+          await advanceTurn(baseUrl, event, maxSteps, opts.signal)
+          continue
+        }
+        opts.onEvent(event)
+        if (event.type === 'done' || event.type === 'error') completed = true
       }
+      if (done) break
     }
+    if (!completed) throw new Error('对话连接中断，请重试')
+  } finally {
+    if (!completed) await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
 }

@@ -215,6 +215,7 @@ async function spawnPythonArgs(
   ): Promise<PythonRunResult & { enoent?: boolean }> =>
     new Promise((resolvePromise) => {
       const child = spawn(cmd, [...extraArgs, ...cliArgs], {
+        signal: nodeScope?.signal,
         cwd,
         windowsHide: true,
         env: {

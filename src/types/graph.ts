@@ -196,6 +196,14 @@ export type GraphNodeData = {
   releasedOutputs?: Record<string, string>
   awaitingOutput?: boolean
   inputQueue?: QueuedNodeInput[]
+  activeInput?: QueuedNodeInput
+  /** 已启动的本机任务。刷新后只恢复订阅，避免重复执行。 */
+  jobId?: string
+  jobInputId?: string
+  jobBatchId?: string
+  imageJobIds?: Record<string, string>
+  /** 仅执行期间的上游快照。 */
+  inputSnapshot?: Record<string, string>
   queuePaused?: boolean
   elapsedMs?: number
   error?: string

@@ -1,7 +1,8 @@
+import { validateTypedOutputs } from '../../src/utils/validateNodeOutputs'
 import { randomUUID } from 'node:crypto'
-import type { ExecutionPlan, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../../src/types/plan'
+import type { ExecutionPlan, NodeJobRequest, NodeRuntimeState, PlanStep, TaskProgressEvent } from '../../src/types/plan'
 import type { Database } from '../storage/db'
-import { cleanupExpiredRuns, findMissingOutputArtifacts } from '../storage/artifactStore'
+import { cleanupExpiredRuns } from '../storage/artifactStore'
 import { runWithNodeDirScope } from '../storage/mediaCache'
 import { runAutoExecutor } from './executors/index'
 
@@ -23,17 +24,6 @@ export interface StepRuntime {
   finishedAt?: number
 }
 
-/** Node types that need at least one upstream input to do meaningful work. */
-const INPUT_DEPENDENT_TYPES = new Set<PlanStep['type']>([
-  'text-to-image',
-  'text-to-text',
-  'text-to-audio',
-  'image-to-text',
-  'preview',
-  'json-preview',
-  'save-file',
-])
-
 export interface RunRecord {
   id: string
   plan: ExecutionPlan
@@ -44,6 +34,10 @@ export interface RunRecord {
   steps: Map<string, StepRuntime>
   events: TaskProgressEvent[]
   listeners: Set<(event: TaskProgressEvent) => void>
+  sequence: number
+  controller: AbortController
+  parentRunId?: string
+  request?: { projectId?: string; claimed: boolean; expires: NodeJS.Timeout }
 }
 
 export interface PendingStepInfo {
@@ -118,8 +112,83 @@ export class WorkflowEngine {
     })
   }
 
-  submit(plan: ExecutionPlan): { taskId: string; status: 'running' } {
-    const id = `run-${randomUUID().slice(0, 8)}`
+  submitNode({ workflowName, step, inputs, jobId, parentRunId }: NodeJobRequest) {
+    const id = jobId && /^job-[a-f0-9-]{36}$/.test(jobId) ? jobId : 'job-' + randomUUID()
+    if (this.getRun(id)) return { taskId: id, status: 'running' }
+    if (parentRunId && !this.runs.get(parentRunId)?.request?.claimed) throw new Error('工作流已结束')
+    const jobStep = { ...step, locked: false, cachedOutputs: undefined }
+    const run = this.createRun(id, { version: 1, name: workflowName, steps: [jobStep] })
+    run.parentRunId = parentRunId
+    const runtime = run.steps.get(step.id)!
+    runtime.resolvedInputs = inputs
+    queueMicrotask(() => {
+      if (run.status !== 'running') return
+      if (step.executor === 'agent') {
+        this.markWaiting(run, runtime, '等待外部 Agent 认领')
+        this.checkCompletion(run)
+        this.persistRun(run)
+      } else {
+        void this.executeAutoStep(run, runtime)
+      }
+    })
+    return { taskId: id, status: 'running' }
+  }
+
+  // 外部发来的整图请求只做转交、认领与状态记录。依赖顺序由画布确定。
+  requestWorkflow(plan: ExecutionPlan, projectId?: string) {
+    const id = 'run-' + randomUUID()
+    const run = this.createRun(id, plan)
+    const expires = setTimeout(() => this.cancel(id), 60000)
+    expires.unref()
+    run.request = { projectId, claimed: false, expires }
+    return { taskId: id, status: 'queued' }
+  }
+
+  pendingRequests() {
+    return [...this.runs.values()].filter((run) => run.request && !run.request.claimed).map((run) => run.id)
+  }
+
+  claimWorkflow(id: string) {
+    const run = this.runs.get(id)
+    if (!run?.request || run.request.claimed) return
+    run.request.claimed = true
+    run.request.expires.refresh()
+    return { projectId: run.request.projectId, plan: run.plan }
+  }
+
+  reportWorkflow(id: string, event?: TaskProgressEvent, plan?: ExecutionPlan) {
+    const run = this.runs.get(id)
+    if (!run?.request?.claimed) return false
+    run.request.expires.refresh()
+    if (plan) {
+      run.plan = plan
+      run.stepOrder = plan.steps.map((step) => step.id)
+      run.steps = new Map<string, StepRuntime>(plan.steps.map((step) => [step.id, {
+        step, state: 'pending', progress: 0, resolvedInputs: {}, outputs: {},
+      }]))
+    }
+    if (!event) return true
+    if (event.type === 'cancelled') return this.cancel(id)
+    const target = event.nodeId && run.steps.get(event.nodeId)
+    if (target) {
+      if (event.state && event.state !== 'idle' && event.state !== 'queued') target.state = event.state
+      if (event.progress !== undefined) target.progress = event.progress
+      if (event.outputs) target.outputs = event.outputs
+      if (event.state === 'error') target.error = event.message
+    }
+    if (event.type === 'done' || event.type === 'error') {
+      clearTimeout(run.request.expires)
+      run.request = undefined
+      run.status = event.type
+      run.finishedAt = Date.now()
+    }
+    this.emit(run, { ...event, runId: id })
+    this.persistRun(run)
+    this.pruneFinishedRuns()
+    return true
+  }
+
+  private createRun(id: string, plan: ExecutionPlan): RunRecord {
     const steps = new Map<string, StepRuntime>()
     const stepOrder: string[] = []
 
@@ -142,6 +211,8 @@ export class WorkflowEngine {
       stepOrder,
       steps,
       events: [],
+      sequence: 0,
+      controller: new AbortController(),
       listeners: new Set(),
     }
 
@@ -162,11 +233,11 @@ export class WorkflowEngine {
     })
     this.persistRun(run)
 
-    queueMicrotask(() => {
-      void this.schedule(run)
-    })
+    return run
+  }
 
-    return { taskId: id, status: 'running' }
+  hasLiveRun(runId: string) {
+    return this.runs.has(runId)
   }
 
   subscribe(runId: string, listener: (event: TaskProgressEvent) => void): () => void {
@@ -189,7 +260,15 @@ export class WorkflowEngine {
     if (!run || run.status === 'done' || run.status === 'error' || run.status === 'cancelled') {
       return false
     }
+    if (run.request) {
+      clearTimeout(run.request.expires)
+      run.request = undefined
+      for (const job of this.runs.values()) {
+        if (job.parentRunId === runId) this.cancel(job.id)
+      }
+    }
     run.status = 'cancelled'
+    run.controller.abort()
     run.finishedAt = Date.now()
     this.emit(run, {
       type: 'cancelled',
@@ -215,13 +294,13 @@ export class WorkflowEngine {
   getRun(runId: string) {
     const run = this.runs.get(runId)
     if (run) return this.serializeRun(run)
-    return this.db.loadRecentRuns(50).find((r) => r.runId === runId) ?? null
+    return this.db.loadRecentRuns(1, runId)[0] ?? null
   }
 
   listPendingSteps(runId?: string): PendingStepInfo[] {
     const result: PendingStepInfo[] = []
     for (const run of this.runs.values()) {
-      if (runId && run.id !== runId) continue
+      if (run.request || (runId && run.id !== runId && run.parentRunId !== runId)) continue
       if (run.status === 'cancelled' || run.status === 'error' || run.status === 'done') continue
       for (const stepId of run.stepOrder) {
         const runtime = run.steps.get(stepId)
@@ -311,7 +390,9 @@ export class WorkflowEngine {
     }
 
     const normalized = this.normalizeOutputs(runtime.step, outputs)
+    validateTypedOutputs(runtime.step.title, normalized)
     runtime.outputs = normalized
+    for (const port of inactivePorts ?? []) delete normalized[port]
     runtime.inactivePorts = inactivePorts?.length ? new Set(inactivePorts) : undefined
     runtime.previewUrl = normalized.IMAGE
     runtime.previewText = normalized.TEXT
@@ -328,6 +409,7 @@ export class WorkflowEngine {
       overallProgress: this.computeProgress(run),
       assignee: runtime.assignee,
       outputs: normalized,
+      inactivePorts,
       previewUrl: runtime.previewUrl,
       previewText: runtime.previewText,
       level: 'ok',
@@ -335,9 +417,8 @@ export class WorkflowEngine {
         message ??
         `✓ ${runtime.step.title}${runtime.assignee ? `（由 ${runtime.assignee} 完成）` : ''}`,
     })
+    this.checkCompletion(run)
     this.persistRun(run)
-
-    void this.schedule(run)
     return {
       ok: true,
       runId: run.id,
@@ -379,9 +460,12 @@ export class WorkflowEngine {
   }
 
   private requireStep(runId: string, stepId: string) {
-    const run = this.runs.get(runId)
+    let run = this.runs.get(runId)
+    if (run?.request) {
+      run = [...this.runs.values()].find((job) => job.parentRunId === runId && job.steps.has(stepId) && !job.finishedAt)
+    }
     if (!run) throw new Error(`找不到运行记录 ${runId}`)
-    if (run.status === 'cancelled') throw new Error(`运行记录 ${runId} 已取消`)
+    if (run.finishedAt) throw new Error(`运行记录 ${runId} 已结束`)
     const runtime = run.steps.get(stepId)
     if (!runtime) throw new Error(`运行记录 ${runId} 中找不到节点 ${stepId}`)
     return { run, runtime }
@@ -398,163 +482,6 @@ export class WorkflowEngine {
       out.IMAGE = raw.url
     }
     return out
-  }
-
-  private async schedule(run: RunRecord): Promise<void> {
-    if (run.status === 'cancelled' || run.status === 'error' || run.status === 'done') return
-
-    const readySteps: StepRuntime[] = []
-    for (const stepId of run.stepOrder) {
-      const runtime = run.steps.get(stepId)
-      if (!runtime || runtime.state !== 'pending') continue
-      if (this.areDependenciesDone(run, runtime.step)) {
-        try {
-          runtime.resolvedInputs = this.resolveInputs(run, runtime.step)
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err)
-          this.failStep(run.id, runtime.step.id, message)
-          return
-        }
-        readySteps.push(runtime)
-      }
-    }
-
-    let completedSync = false
-    for (const runtime of readySteps) {
-      if (runtime.step.locked) {
-        const cached = runtime.step.cachedOutputs ?? {}
-        const missingRefs = findMissingOutputArtifacts(cached)
-        if (missingRefs.length > 0 && runtime.step.snapshot) {
-          this.failStep(run.id, runtime.step.id, '「' + runtime.step.title + '」的输出文件已失效，请重新输出')
-          return
-        }
-        if (missingRefs.length > 0) {
-          this.emit(run, {
-            type: 'step',
-            runId: run.id,
-            nodeId: runtime.step.id,
-            state: 'running',
-            progress: 5,
-            overallProgress: this.computeProgress(run),
-            level: 'warn',
-            message: `「${runtime.step.title}」缓存引用的文件已不存在，自动重新生成`,
-          })
-        } else {
-          runtime.outputs = { ...cached }
-          runtime.previewUrl = cached.IMAGE
-          runtime.previewText = cached.TEXT
-          runtime.state = 'done'
-          runtime.progress = 100
-          runtime.finishedAt = Date.now()
-          completedSync = true
-          this.emit(run, {
-            type: 'step',
-            runId: run.id,
-            nodeId: runtime.step.id,
-            state: 'done',
-            progress: 100,
-            overallProgress: this.computeProgress(run),
-            outputs: runtime.outputs,
-            previewUrl: runtime.previewUrl,
-            previewText: runtime.previewText,
-            level: 'info',
-            message: `🔒 已锁定「${runtime.step.title}」，复用固定输出`,
-          })
-          continue
-        }
-      }
-
-      if (this.shouldSkipStep(run, runtime.step)) {
-        const inactiveBranch = Object.values(runtime.step.inputs).some(([srcId, srcPort]) =>
-          this.isInputLinkInactive(run, srcId, srcPort),
-        )
-        runtime.skipped = true
-        runtime.state = 'done'
-        runtime.progress = 100
-        runtime.finishedAt = Date.now()
-        completedSync = true
-        this.emit(run, {
-          type: 'step',
-          runId: run.id,
-          nodeId: runtime.step.id,
-          state: 'idle',
-          progress: 0,
-          overallProgress: this.computeProgress(run),
-          level: 'warn',
-          message: inactiveBranch
-            ? `↷ 已跳过「${runtime.step.title}」（未命中分支条件）`
-            : `↷ 已跳过「${runtime.step.title}」（无有效输入）`,
-        })
-        continue
-      }
-
-      // 依赖全部完成后冻结这一条输入。客户端确认上一条输出后再用这些值执行。
-      if (runtime.step.deferInput) {
-        const queuedSources: Record<string, Record<string, string>> = Object.create(null)
-        for (const [key, [sourceId, port]] of Object.entries(runtime.step.inputs)) {
-          const value = runtime.resolvedInputs[key]
-          if (value === undefined) continue
-          const source = queuedSources[sourceId] ??= Object.create(null)
-          source[port] = value
-        }
-        runtime.state = 'done'
-        runtime.progress = 100
-        runtime.finishedAt = Date.now()
-        completedSync = true
-        this.emit(run, {
-          type: 'step',
-          runId: run.id,
-          nodeId: runtime.step.id,
-          queuedSources,
-          overallProgress: this.computeProgress(run),
-          message: '「' + runtime.step.title + '」已加入队列',
-        })
-        continue
-      }
-
-      if (runtime.step.executor === 'agent') {
-        this.markWaiting(run, runtime, `节点「${runtime.step.title}」正在等待外部 Agent 通过 MCP 认领`)
-      } else {
-        void this.executeAutoStep(run, runtime)
-      }
-    }
-
-    // If any steps completed synchronously (locked or skipped), re-check downstream readiness immediately.
-    if (completedSync) {
-      this.checkCompletion(run)
-      this.persistRun(run)
-      if (run.status === 'running') {
-        await this.schedule(run)
-      }
-      return
-    }
-
-    this.checkCompletion(run)
-    this.persistRun(run)
-  }
-
-  private isInputLinkInactive(run: RunRecord, srcId: string, srcPort: string): boolean {
-    const upstream = run.steps.get(srcId)
-    if (!upstream) return false
-    if (upstream.skipped === true) return true
-    if (!upstream.inactivePorts || upstream.inactivePorts.size === 0) return false
-    return (
-      upstream.inactivePorts.has(srcPort) ||
-      upstream.inactivePorts.has(srcPort.toUpperCase())
-    )
-  }
-
-  private shouldSkipStep(run: RunRecord, step: PlanStep): boolean {
-    const inputLinks = Object.values(step.inputs)
-    if (
-      inputLinks.length > 0 &&
-      inputLinks.every(([srcId, srcPort]) => this.isInputLinkInactive(run, srcId, srcPort))
-    ) {
-      return true
-    }
-    if (!INPUT_DEPENDENT_TYPES.has(step.type)) return false
-    if (inputLinks.length === 0) return true
-    return false
   }
 
   private async executeAutoStep(run: RunRecord, runtime: StepRuntime): Promise<void> {
@@ -576,23 +503,12 @@ export class WorkflowEngine {
     this.persistRun(run)
 
     try {
-      // 仅纯文本生成节点（text-to-text）向「预览」流式透传正文；ReAct 等智能体节点的流式文本是执行日志，不同步到下游预览节点
-      const downstreamPreviews =
-        runtime.step.type === 'text-to-text'
-          ? Array.from(run.steps.values()).filter(
-              (candidate) =>
-                (candidate.step.type === 'preview' || candidate.step.type === 'json-preview') &&
-                !candidate.step.locked &&
-                (candidate.step.inputs.in?.[0] === runtime.step.id ||
-                  candidate.step.inputs.text?.[0] === runtime.step.id),
-            )
-          : []
-
       const result = await runWithNodeDirScope(
         {
           workflowName: String(runtime.step.params?.__workflowName || run.plan.name || '默认工作流'),
           componentName: runtime.step.title || runtime.step.id || 'node',
           componentId: runtime.step.id || 'node',
+          signal: run.controller.signal,
           runId: run.id,
         },
         () =>
@@ -613,17 +529,6 @@ export class WorkflowEngine {
                 overallProgress: this.computeProgress(run),
                 previewText: fullText,
               })
-              for (const previewStep of downstreamPreviews) {
-                previewStep.previewText = fullText
-                this.emit(run, {
-                  type: 'progress',
-                  runId: run.id,
-                  nodeId: previewStep.step.id,
-                  state: 'running',
-                  progress: runtime.progress,
-                  previewText: fullText,
-                })
-              }
             },
             (partialOutputs) => {
               if ((run.status as string) === 'cancelled') return
@@ -665,7 +570,8 @@ export class WorkflowEngine {
       }
 
       const outputs = result.outputs ?? {}
-      this.validateTypedOutputs(runtime.step.title, outputs)
+      validateTypedOutputs(runtime.step.title, outputs)
+      for (const port of result.inactivePorts ?? []) delete outputs[port]
       runtime.outputs = outputs
       runtime.inactivePorts = result.inactivePorts?.length ? new Set(result.inactivePorts) : undefined
       runtime.previewUrl = result.previewUrl
@@ -682,6 +588,7 @@ export class WorkflowEngine {
         progress: 100,
         overallProgress: this.computeProgress(run),
         outputs: runtime.outputs,
+        inactivePorts: result.inactivePorts,
         previewUrl: runtime.previewUrl,
         previewText: runtime.previewText,
         level: 'ok',
@@ -689,11 +596,12 @@ export class WorkflowEngine {
           ? `✓ ${runtime.step.title} · ${result.logMessage}`
           : `✓ ${runtime.step.title}`,
       })
+      this.checkCompletion(run)
       this.persistRun(run)
-
-      await this.schedule(run)
     } catch (error) {
-      this.failStep(run.id, runtime.step.id, error instanceof Error ? error.message : String(error))
+      if ((run.status as string) !== 'cancelled') {
+        this.failStep(run.id, runtime.step.id, error instanceof Error ? error.message : String(error))
+      }
     }
   }
 
@@ -718,82 +626,6 @@ export class WorkflowEngine {
       level: 'warn',
       message,
     })
-  }
-
-  private areDependenciesDone(run: RunRecord, step: PlanStep): boolean {
-    for (const [sourceNodeId] of Object.values(step.inputs)) {
-      const upstream = run.steps.get(sourceNodeId)
-      if (!upstream || upstream.state !== 'done') return false
-    }
-    return true
-  }
-
-  private validateTypedOutputs(stepTitle: string, outputs: Record<string, string>) {
-    const check = (port: 'VIDEO' | 'HTML' | 'IMAGE' | 'AUDIO', raw?: string) => {
-      const val = (raw ?? '').trim()
-      if (!val) return
-      const firstLine = val.split(/\r?\n/)[0].trim()
-      const lower = firstLine.toLowerCase()
-      const clean = lower.split(/[?#]/)[0]
-      const isHtml =
-        lower.startsWith('data:text/html') ||
-        /\/api\/media\/htm-/i.test(clean) ||
-        /\.html?$/.test(clean) ||
-        /^<!doctype\s+html|^<html[\s>]/i.test(firstLine)
-      const isVideo =
-        lower.startsWith('data:video/') ||
-        /\/api\/media\/vid-/i.test(clean) ||
-        /\.(mp4|webm|mov|m4v|mkv|avi)$/.test(clean)
-      const isAudio =
-        lower.startsWith('data:audio/') ||
-        /\/api\/media\/aud-/i.test(clean) ||
-        /\.(mp3|wav|ogg|m4a|flac|aac)$/.test(clean)
-      const isImage =
-        lower.startsWith('data:image/') ||
-        /\/api\/media\/(?:ima|img)-/i.test(clean) ||
-        /\.(png|jpg|jpeg|webp|gif|svg|bmp|avif)$/.test(clean)
-
-      if (port === 'VIDEO' && (isHtml || isImage || isAudio)) {
-        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 VIDEO 输出口禁止输出非视频数据（${firstLine.slice(0, 80)}）`)
-      }
-      if (port === 'HTML' && (isVideo || isImage || isAudio)) {
-        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 HTML 输出口禁止输出非 HTML 数据（${firstLine.slice(0, 80)}）`)
-      }
-      if (port === 'IMAGE' && (isHtml || isVideo || isAudio)) {
-        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 IMAGE 输出口禁止输出非图片数据（${firstLine.slice(0, 80)}）`)
-      }
-      if (port === 'AUDIO' && (isHtml || isVideo || isImage)) {
-        throw new Error(`端口类型校验失败：节点「${stepTitle}」的 AUDIO 输出口禁止输出非音频数据（${firstLine.slice(0, 80)}）`)
-      }
-    }
-    check('VIDEO', outputs.VIDEO)
-    check('HTML', outputs.HTML)
-    check('IMAGE', outputs.IMAGE)
-    check('AUDIO', outputs.AUDIO)
-  }
-
-  private resolveInputs(run: RunRecord, step: PlanStep): Record<string, string> {
-    const STRICT_PORTS = new Set(['VIDEO', 'IMAGE', 'AUDIO', 'HTML'])
-    const resolved: Record<string, string> = {}
-    for (const [inputKey, [sourceNodeId, sourcePortId]] of Object.entries(step.inputs)) {
-      const upstream = run.steps.get(sourceNodeId)
-      if (!upstream) continue
-      if (this.isInputLinkInactive(run, sourceNodeId, sourcePortId)) continue
-      const portUpper = sourcePortId.toUpperCase()
-      const direct = upstream.outputs[sourcePortId] ?? upstream.outputs[portUpper]
-      if (direct !== undefined && direct !== '') {
-        this.validateTypedOutputs(upstream.step.title, { [portUpper]: direct })
-        resolved[inputKey] = direct
-      } else if (STRICT_PORTS.has(portUpper)) {
-        throw new Error(
-          `节点「${step.title}」连入的上游「${upstream.step.title}」缺少 ${portUpper} 输出（禁止用其他类型端口替代）`,
-        )
-      } else {
-        const firstValue = Object.values(upstream.outputs)[0]
-        if (firstValue !== undefined) resolved[inputKey] = firstValue
-      }
-    }
-    return resolved
   }
 
   private checkCompletion(run: RunRecord) {
@@ -822,6 +654,7 @@ export class WorkflowEngine {
   }
 
   private computeProgress(run: RunRecord): number {
+    if (run.status === 'done') return 100
     const steps = Array.from(run.steps.values())
     if (steps.length === 0) return 100
     const sum = steps.reduce((acc, item) => acc + item.progress, 0)
@@ -829,6 +662,7 @@ export class WorkflowEngine {
   }
 
   private emit(run: RunRecord, event: TaskProgressEvent) {
+    event.sequence = ++run.sequence
     run.events.push(event)
     if (run.events.length > 500) run.events.shift()
     for (const listener of run.listeners) {
@@ -844,6 +678,7 @@ export class WorkflowEngine {
     return {
       runId: run.id,
       workflowName: run.plan.name,
+      sequence: run.sequence,
       status: run.status,
       progress: this.computeProgress(run),
       createdAt: run.createdAt,
@@ -860,6 +695,9 @@ export class WorkflowEngine {
           assignee: s.assignee,
           inputs: s.resolvedInputs,
           outputs: s.outputs,
+          inactivePorts: s.inactivePorts ? [...s.inactivePorts] : undefined,
+          previewText: s.previewText,
+          previewUrl: s.previewUrl,
           error: s.error,
         }
       }),

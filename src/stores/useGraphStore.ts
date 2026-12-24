@@ -152,6 +152,17 @@ export const useGraphStore = defineStore('graph', () => {
     return true
   }
 
+  function restorePendingInput(data: FlowNode['data']) {
+    const pending = data.activeInput
+    if (!pending || data.jobId) return {}
+    const queue = data.inputQueue ?? []
+    return {
+      activeInput: undefined,
+      queuePaused: true,
+      inputQueue: queue.some((item) => item.id === pending.id) ? queue : [pending, ...queue],
+    }
+  }
+
   function applySnapshot(workflow: SerializedWorkflow, preserveLiveSessions = false) {
     const liveSessionWidgets = preserveLiveSessions
       ? new Map(
@@ -224,6 +235,7 @@ export const useGraphStore = defineStore('graph', () => {
         data: {
           ...node.data,
           awaitingOutput: isAwaitingOutput(node.data),
+          ...restorePendingInput(node.data),
           ...(isJsonPreview
             ? { previewText: normalizedPreviewText, outputs: normalizedOutputs }
             : {}),
@@ -416,6 +428,7 @@ export const useGraphStore = defineStore('graph', () => {
   const canRun = computed(() => nodes.value.length > 0 && issueCount.value.errors === 0)
 
   const revision = ref(0)
+  const workspaceVersion = ref(0)
 
   let isStaticCascading = false
   let inputRunner: ((triggers: NodeInputTrigger[]) => void) | null = null
@@ -758,7 +771,7 @@ export const useGraphStore = defineStore('graph', () => {
     const node = nodes.value.find((item) => item.id === id)
     if (!node || node.data.title === title) return
     captureHistorySnapshot(`rename:${id}`)
-    node.data = { ...node.data, title }
+    node.data.title = title
     // 重命名仅同步下游纯前端模板/组装的变量名，不触发后端异步静态节点
     propagateStaticFrom([id])
     touch()
@@ -768,7 +781,7 @@ export const useGraphStore = defineStore('graph', () => {
     const node = nodes.value.find((item) => item.id === id)
     if (!node || node.data.executor === executor) return
     captureHistorySnapshot()
-    node.data = { ...node.data, executor }
+    node.data.executor = executor
     touch()
   }
 
@@ -777,7 +790,7 @@ export const useGraphStore = defineStore('graph', () => {
     const node = nodes.value.find((item) => item.id === id)
     if (!node || node.data.kind === 'group') return
     captureHistorySnapshot()
-    node.data = { ...node.data, locked: !(node.data.locked === true) }
+    node.data.locked = !node.data.locked
     touch()
   }
 
@@ -1093,6 +1106,7 @@ export const useGraphStore = defineStore('graph', () => {
   }
 
   function loadWorkflow(workflow: SerializedWorkflow, resetHistory = true) {
+    workspaceVersion.value++
     if (resetHistory) {
       past.value = []
       future.value = []
@@ -1111,6 +1125,7 @@ export const useGraphStore = defineStore('graph', () => {
   function clear() {
     if (nodes.value.length === 0 && edges.value.length === 0) return
     captureHistorySnapshot()
+    workspaceVersion.value++
     nodes.value = []
     edges.value = []
     selectedNodeId.value = null
@@ -1142,7 +1157,14 @@ export const useGraphStore = defineStore('graph', () => {
             ? {
                 ...(node.data.preview !== undefined ? { preview: node.data.preview } : {}),
                 ...(node.data.previewText !== undefined ? { previewText: node.data.previewText } : {}),
+                ...(node.data.activeInput && { activeInput: node.data.activeInput }),
                 ...(node.data.inputQueue?.length && { inputQueue: [...node.data.inputQueue] }),
+                ...(node.data.jobId && {
+                  jobId: node.data.jobId,
+                  jobInputId: node.data.jobInputId,
+                  jobBatchId: node.data.jobBatchId,
+                  imageJobIds: node.data.imageJobIds,
+                }),
                 ...(node.data.queuePaused && { queuePaused: true }),
                 ...(isAwaitingOutput(node.data) && { awaitingOutput: true }),
                 ...(node.data.releasedOutputs && { releasedOutputs: { ...node.data.releasedOutputs } }),
@@ -1224,6 +1246,7 @@ export const useGraphStore = defineStore('graph', () => {
     selectedNode,
     dirty,
     revision,
+    workspaceVersion,
     touch,
     issues,
     issueCount,

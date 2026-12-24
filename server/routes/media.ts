@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { parseFileBuffer } from '../utils/fileTextParser'
 import { cleanupExpiredRuns, listRunArtifacts } from '../storage/artifactStore'
 import {
+  cacheGeneratedMedia,
+  runWithNodeDirScope,
   cacheMediaBuffer,
   deleteCachedMedia,
   lookupMediaMeta,
@@ -14,6 +16,7 @@ import {
   resolveMediaDir,
   syncResourcesHtmlCache,
 } from '../storage/mediaCache'
+import { trimTtsSilence } from '../runners/ttsRunner'
 import { renderVideoEditorProject } from '../runners/videoEditorRenderer'
 import {
   readJsonBody,
@@ -361,8 +364,32 @@ export async function handleMediaRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
+  if (req.method === 'POST' && pathname === '/api/media/generated') {
+    const body = await readJsonBody(req) as {
+      kind: 'image' | 'audio'; source: string; prompt: string; model: string
+      nodeTitle: string; nodeId: string; workflowName?: string
+    }
+    if (!body?.source || !['image', 'audio'].includes(body.kind)) {
+      sendJson(res, 400, { error: '缺少媒体内容' })
+      return true
+    }
+    if (body.kind === 'audio' && body.source.startsWith('data:audio/mpeg;base64,')) {
+      const audio = await trimTtsSilence(Buffer.from(body.source.split(',')[1], 'base64'))
+      body.source = 'data:audio/mpeg;base64,' + audio.toString('base64')
+    }
+    const cached = await runWithNodeDirScope({
+      workflowName: body.workflowName, componentName: body.nodeTitle, componentId: body.nodeId,
+    }, () => cacheGeneratedMedia(body))
+    sendJson(res, 200, { url: cached })
+    return true
+  }
+
   if (req.method === 'GET' && pathname === '/api/media') {
     syncResourcesHtmlCache(db)
+    if (url.searchParams.get('syncOnly') === '1') {
+      sendJson(res, 200, { ok: true })
+      return true
+    }
     const items = db.listMedia(300).map((item) => ({
       ...item,
       url: mediaUrlFor(item.id),

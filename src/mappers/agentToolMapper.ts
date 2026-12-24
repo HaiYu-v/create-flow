@@ -770,7 +770,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         continue
       }
 
-      if (src.data.kind === 'prompt-template') {
+      if (src.data.kind === 'prompt-template' && !src.data.inputSnapshot) {
         const defaultTemplate = String(
           NODE_DEFS['prompt-template'].widgets.find((w) => w.key === 'template')?.default ?? '',
         )
@@ -1224,7 +1224,7 @@ export function renderPromptTemplateLive(
     let val = ''
     const outPortId = outputPortId(src, edge.sourceHandle)
     const isBranchPort = isBranchOutput(outPortId)
-    if (src.data.kind === 'prompt-template') {
+    if (src.data.kind === 'prompt-template' && !src.data.inputSnapshot) {
       val = renderPromptTemplateLive(src, nodes, edges, new Set(visited))
     } else {
       const cached = collectCachedOutputs(src)
@@ -1309,11 +1309,11 @@ export function extractUpstreamInputsForNode(
     const portType = outPortDef?.type ?? 'MEDIA'
     const cached = collectCachedOutputs(src)
     let val = ''
-    if (src.data.kind === 'prompt-template') {
+    if (src.data.kind === 'prompt-template' && !src.data.inputSnapshot) {
       val = renderPromptTemplateLive(src, nodes, edges)
     } else {
       val = String(cached[outPortId] ?? '').trim()
-      if (!val) {
+      if (!val && !isBranchOutput(outPortId)) {
         val = String(
           cached.VIDEO ??
             cached.IMAGE ??

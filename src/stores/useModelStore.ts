@@ -1,3 +1,6 @@
+import { invoke } from '@tauri-apps/api/core'
+import { nativeStorage } from '@/services/projectRepository'
+import { useToastStore } from '@/stores/useToastStore'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import {
@@ -181,13 +184,13 @@ function ensureAgyAcpMigrated(list: ModelProvider[]): ModelProvider[] {
   return [...cleaned, normalizeProvider(createDefaultAgyAcpProvider())]
 }
 
-function load(): { providers: ModelProvider[]; defaultTextModelId: string } {
+function load(stored?: string): { providers: ModelProvider[]; defaultTextModelId: string } {
   const defaults = () => ({
     providers: ensureAgyAcpMigrated(createDefaultProviders().map(normalizeProvider)),
     defaultTextModelId: '',
   })
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = stored ?? localStorage.getItem(KEY)
     if (!raw) return defaults()
     const saved = JSON.parse(raw) as {
       providers?: Partial<ModelProvider>[]
@@ -410,17 +413,47 @@ export const useModelStore = defineStore('models', () => {
     providers.value = createDefaultProviders()
   }
 
+  let desktop = false
+  let revision = 0
+  let writes = Promise.resolve()
+  function snapshot() {
+    return JSON.stringify({ providers: providers.value, defaultTextModelId: defaultTextModelId.value })
+  }
+
+  function saveDesktop(value: string) {
+    writes = writes.then(() => invoke<void>('storage_write', { projectId: null, models: true, value }))
+      .catch(() => { useToastStore().push('warning', '模型配置保存失败') })
+  }
+
+  async function hydrateFromDb(baseUrl: string) {
+    desktop = false
+    if (!nativeStorage(baseUrl)) return
+    const before = revision
+    try {
+      await writes
+      const value = await invoke<string | null>('storage_read', { projectId: null, models: true })
+      desktop = true
+      if (value && revision === before) {
+        const saved = load(value)
+        providers.value = saved.providers
+        defaultTextModelId.value = saved.defaultTextModelId
+      } else {
+        saveDesktop(snapshot())
+      }
+    } catch {
+      // 兼容尚未提供原生存储命令的旧桌面版本。
+      desktop = false
+    }
+  }
+
   watch(
     [providers, defaultTextModelId],
     () => {
+      revision++
+      const value = snapshot()
+      if (desktop) saveDesktop(value)
       try {
-        localStorage.setItem(
-          KEY,
-          JSON.stringify({
-            providers: providers.value,
-            defaultTextModelId: defaultTextModelId.value,
-          }),
-        )
+        localStorage.setItem(KEY, value)
       } catch {
         /* storage unavailable */
       }
@@ -431,6 +464,7 @@ export const useModelStore = defineStore('models', () => {
   return {
     providers,
     defaultTextModelId,
+    hydrateFromDb,
     setDefaultTextModel,
     entries,
     modelsFor,

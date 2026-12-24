@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Braces, Check, Code2, Copy, Eraser, ExternalLink, LayoutList } from '@lucide/vue'
 import JsonTreeNode from '@/components/JsonTreeNode.vue'
 import JsonVisualPreview from '@/components/JsonVisualPreview.vue'
-import { fetchMediaMetaBatch } from '@/services/mediaApi'
+import { useMediaStore } from '@/stores/useMediaStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { extractEmbeddedJson } from '@/utils/extractJson'
 import { collectUnknownMediaIds, type MediaMetaKind } from '@/utils/jsonPreviewHelper'
@@ -47,6 +47,7 @@ const parsedJson = computed<{ ok: true; value: unknown } | { ok: false }>(() => 
 })
 
 // 针对无扩展名、无固定前缀的 artifact://tmp-* 等本地文件句柄，批量向后端查询真实类型
+const mediaStore = useMediaStore()
 const mediaKinds = ref<Record<string, MediaMetaKind>>({})
 let metaReqSeq = 0
 
@@ -76,7 +77,7 @@ watch(
     }
     if (missing.length === 0) return
     try {
-      const fetched = await fetchMediaMetaBatch(root, missing)
+      const fetched = await mediaStore.metadata(root, missing)
       if (seq !== metaReqSeq) return
       const merged: Record<string, MediaMetaKind> = { ...next }
       for (const [id, meta] of Object.entries(fetched)) {

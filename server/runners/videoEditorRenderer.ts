@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { getCurrentNodeDirScope } from '../storage/mediaCache'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -17,7 +18,7 @@ function runBin(
     execFile(
       bin,
       args,
-      { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
+      { cwd, signal: getCurrentNodeDirScope()?.signal, timeout: timeoutMs, windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (err) {
           reject(new Error(`${bin} 执行失败：${(stderr || err.message).trim().slice(-360)}`))

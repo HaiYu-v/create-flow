@@ -70,13 +70,31 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
     }
   }
 
+  if (pathname === '/api/storage/history') {
+    const id = url.searchParams.get('projectId')
+    if (!id) {
+      sendJson(res, 400, { error: '缺少项目编号' })
+      return true
+    }
+    const key = 'workflow_history:' + id
+    if (req.method === 'GET') {
+      sendJson(res, 200, db.loadKv(key) ?? [])
+      return true
+    }
+    if (req.method === 'PUT') {
+      db.saveKv(key, await readJsonBody(req))
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+  }
+
   if (pathname === '/api/storage/settings') {
     if (req.method === 'GET') {
       sendJson(res, 200, { settings: db.loadSettings() })
       return true
     }
-    if (req.method === 'PUT') {
-      const body = (await readJsonBody(req)) as
+    if (req.method === 'PUT' || req.method === 'POST') {
+      const body = (req.method === 'POST' ? db.loadSettings() : await readJsonBody(req)) as
         | {
             resourcesDir?: string
             saveFileDir?: string
@@ -86,7 +104,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
             globalSystemPrompt?: string
           }
         | undefined
-      db.saveSettings(body)
+      if (req.method === 'PUT') db.saveSettings(body)
       setCustomResourcesDir(body?.resourcesDir)
       setCustomSaveFileDir(body?.saveFileDir)
       setCustomPythonScriptsDir(body?.pythonScriptsDir)
@@ -175,6 +193,7 @@ export async function handleStorageRoutes(ctx: RouteContext): Promise<boolean> {
       res.write(`data: ${JSON.stringify(ev)}\n\n`)
     }
     workspaceListeners.add(listener)
+    for (const runId of ctx.engine.pendingRequests()) listener({ type: 'run_started', runId })
     const heartbeat = setInterval(() => res.write(': ping\n\n'), 15000)
     req.on('close', () => {
       clearInterval(heartbeat)

@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { resolveFfmpeg } from './videoDownloadRunner'
 import {
+  getCurrentNodeDirScope,
   registerExistingMediaFile,
   resolveCachedMediaLocalPath,
   resolveMediaDir,
@@ -56,6 +57,7 @@ async function runProcess(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(cmd, args, {
+      signal: getCurrentNodeDirScope()?.signal,
       cwd,
       shell: false,
       windowsHide: true,

@@ -1,3 +1,4 @@
+import { resolveExactImageSize } from '../../src/utils/imageRequest'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
@@ -6,7 +7,7 @@ import type { PlanStep } from '../../src/types/plan'
 import { runAcpPrompt } from '../runners/acpRunner'
 import { runCliPrompt } from '../runners/cliRunner'
 import { resolveCredential } from '../storage/credentials'
-import { cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from '../storage/mediaCache'
+import { getCurrentNodeDirScope, cacheGeneratedMedia, resolveCachedMediaLocalPath, resolveMediaDir } from '../storage/mediaCache'
 import { getNodeBuiltinPromptOverride } from '../storage/nodePrompts'
 import {
   buildPiModel,
@@ -270,7 +271,7 @@ export async function callAiText(
       rawTimeout !== undefined && Number.isFinite(Number(rawTimeout))
         ? Math.max(0, Number(rawTimeout))
         : undefined
-    const res = await runAcpPrompt({ acp, prompt: finalPrompt, onStreamText, timeoutMs })
+    const res = await runAcpPrompt({ acp, prompt: finalPrompt, onStreamText, timeoutMs, abortSignal: getCurrentNodeDirScope()?.signal })
     if (requireJson) {
       const parsed = extractStrictJson(res.text)
       if (!parsed.ok) {
@@ -346,6 +347,7 @@ export async function callAiText(
   if (tools && Object.keys(tools).length > 0) {
     const res = await piRunAgent({
       bundle: model,
+      signal: getCurrentNodeDirScope()?.signal,
       system: combinedSystem,
       ...inputPayload,
       tools,
@@ -359,6 +361,7 @@ export async function callAiText(
   } else {
     const res = await piStreamText({
       bundle: model,
+      signal: getCurrentNodeDirScope()?.signal,
       ...(combinedSystem ? { system: combinedSystem } : {}),
       ...inputPayload,
       temperature,
@@ -390,6 +393,7 @@ export async function callAiText(
       onStreamText?.('下游已接入 JSON 预览，正在自动修正为合法 JSON…')
       const repair = await piCompleteText({
         bundle: model,
+        signal: getCurrentNodeDirScope()?.signal,
         system: REQUIRE_JSON_SYSTEM_RULE,
         prompt: `请将以下内容整理并转换为严格合法的纯 JSON（推荐对象数组 [...] 或对象 {...}），不要包含任何 Markdown 代码块或解释文字：\n\n${text}`,
         temperature: 0.1,
@@ -482,53 +486,6 @@ export async function callAiImage(
   const count = Math.max(1, Math.min(20, Math.round(Number(step.params?.count ?? 1) || 1)))
   const concurrency = Math.max(1, Math.min(20, Math.round(Number(step.params?.concurrency ?? 5) || 5)))
 
-  const resolveExactImageSize = (r: string, c: string): string => {
-    const table: Record<string, Record<string, string>> = {
-      '1K': {
-        '1:1': '1024x1024',
-        '4:3': '1152x864',
-        '3:4': '864x1152',
-        '16:9': '1280x720',
-        '9:16': '720x1280',
-        '3:2': '1248x832',
-        '2:3': '832x1248',
-      },
-      '2K': {
-        '1:1': '2048x2048',
-        '4:3': '2048x1536',
-        '3:4': '1536x2048',
-        '16:9': '2560x1440',
-        '9:16': '1440x2560',
-        '3:2': '2304x1536',
-        '2:3': '1536x2304',
-      },
-      '4K': {
-        '1:1': '4096x4096',
-        '4:3': '4096x3072',
-        '3:4': '3072x4096',
-        '16:9': '3840x2160',
-        '9:16': '2160x3840',
-        '3:2': '3840x2560',
-        '2:3': '2560x3840',
-      },
-    }
-    const tier = table[c] ?? table['1K']
-    if (tier[r]) return tier[r]
-    // 动态解析任意自定义比例（如 21:9 / 5:4），按 16 像素对齐
-    const m = r.match(/^(\d+(?:\.\d+)?)\s*[:xX]\s*(\d+(?:\.\d+)?)$/)
-    if (m) {
-      const rw = Number(m[1])
-      const rh = Number(m[2])
-      if (rw > 0 && rh > 0) {
-        const baseArea = c === '4K' ? 3840 * 2160 : c === '2K' ? 2048 * 1536 : 1024 * 1024
-        const h = Math.max(256, Math.round(Math.sqrt(baseArea * (rh / rw)) / 16) * 16)
-        const w = Math.max(256, Math.round((h * (rw / rh)) / 16) * 16)
-        return `${w}x${h}`
-      }
-    }
-    return tier['1:1']
-  }
-
   const size = resolveExactImageSize(ratio, clarity)
 
   const uniqueRefs = Array.from(new Set(refImages.map((s) => s.trim()).filter(Boolean)))
@@ -570,6 +527,7 @@ export async function callAiImage(
           headers: {
             Authorization: `Bearer ${cfg.apiKey}`,
           },
+          signal: getCurrentNodeDirScope()?.signal,
           body: form,
         })
         if (editResp.status !== 404 && editResp.status !== 405) {
@@ -602,6 +560,7 @@ export async function callAiImage(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${cfg.apiKey}`,
         },
+        signal: getCurrentNodeDirScope()?.signal,
         body: JSON.stringify(payload),
       })
     }

@@ -1,3 +1,5 @@
+import { streamModel } from './modelTransport'
+import { resolveTurn, withTurnChannel } from '../agent/turnBridge'
 import { discoverModels, type DiscoverInput } from '../runners/discovery'
 import { getModelThinkingLevels } from '../agent/piRuntime'
 import {
@@ -40,7 +42,11 @@ import { runWebFetch, runWebSearch, type WebSearchProvider } from '../runners/we
 import { readJsonBody, sendJson, type RouteContext } from './router'
 
 export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
-  const { req, res, pathname } = ctx
+  const { req, res, pathname, url } = ctx
+  if (req.method === 'POST' && pathname === '/api/model/text') {
+    await streamModel(ctx)
+    return true
+  }
 
   // --- Model Discovery ---
   if (req.method === 'POST' && pathname === '/api/models/discover') {
@@ -269,6 +275,13 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
     return true
   }
 
+  if (req.method === 'POST' && pathname === '/api/agent/turn') {
+    const body = await readJsonBody(req) as { token?: string; resume?: boolean }
+    const ok = !!body?.token && resolveTurn(body.token, body.resume === true)
+    sendJson(res, ok ? 200 : 409, { ok })
+    return true
+  }
+
   // --- Smart Agent Multi-Turn ReAct Chat (SSE) & History Compaction ---
   if (req.method === 'POST' && pathname === '/api/agent/chat') {
     const body = (await readJsonBody(req)) as Parameters<typeof runChatAgentTurn>[0]
@@ -284,7 +297,7 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
         abortController.abort()
       }
     }
-    req.on('close', onDisconnect)
+    req.on('aborted', onDisconnect)
     res.on('close', onDisconnect)
     const sendEvent = (payload: Record<string, unknown>) => {
       if (!res.writableEnded) {
@@ -297,14 +310,17 @@ export async function handleAiRoutes(ctx: RouteContext): Promise<boolean> {
       }
     }, 15_000)
     try {
-      const result = await runChatAgentTurn(body, {
+      const channel = url.searchParams.get('driver') === 'canvas'
+        ? { nodeId: body.nodeId || 'chat-agent', signal: abortController.signal, send: sendEvent }
+        : undefined
+      const result = await withTurnChannel(channel, () => runChatAgentTurn(body, {
         onProgress: (logText) => sendEvent({ type: 'progress', logText }),
         onToolCalls: (toolCalls) => sendEvent({ type: 'tool-calls', toolCalls }),
         onReasoning: (reasoning) => sendEvent({ type: 'reasoning', reasoning }),
         onTraceTimeline: (traceTimeline) => sendEvent({ type: 'trace-timeline', traceTimeline }),
         onWidgetSync: (patches) => sendEvent({ type: 'widget-sync', patches }),
         abortSignal: abortController.signal,
-      })
+      }))
       sendEvent({ type: 'done', ...result })
     } catch (err) {
       if (!abortController.signal.aborted) {

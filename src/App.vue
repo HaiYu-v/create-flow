@@ -51,6 +51,7 @@ import { useLivePatchEvents } from '@/composables/useLivePatchEvents'
 import { useGraphStore, type NodeLayoutSnapshot } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { useModelStore } from '@/stores/useModelStore'
 import { useMediaStore } from '@/stores/useMediaStore'
 import { useNodePromptStore } from '@/stores/useNodePromptStore'
 import { usePluginStore, type PluginSidebarMenuEntry } from '@/stores/usePluginStore'
@@ -559,17 +560,21 @@ async function checkEngineStatus() {
     settings.serverDetail = res.detail
     if (res.ok) {
       if (res.dbPath) settings.dbPath = res.dbPath
-      // 首屏并行加载工作流与核心配置（插件已由 localStorage 同步预热，不阻塞画布渲染）
+      // 恢复工作流和输入队列前先加载模型、插件和运行配置。
       await Promise.all([
-        projects.hydrateFromDb(),
+        useModelStore().hydrateFromDb(settings.normalizedUrl),
         settings.hydrateFromDb(),
         plugins.refresh(),
         nodePrompts.refresh(),
       ])
       if (engineStatusDisposed) return
+      await projects.hydrateFromDb()
+      if (engineStatusDisposed) return
       stopWorkspaceEvents?.()
       stopWorkspaceEvents = subscribeWorkspaceEvents(settings.normalizedUrl, (ev) => {
-        if (ev.type === 'workspace_updated') {
+        if (ev.type === 'run_started' && ev.runId) {
+          task.acceptWorkflow(ev.runId)
+        } else if (ev.type === 'workspace_updated') {
           void projects.hydrateFromDb()
         } else if (ev.type === 'media-updated') {
           void media.refresh()

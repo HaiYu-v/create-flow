@@ -14,16 +14,14 @@ export interface PlanStep {
   locked?: boolean
   /** 本轮仅引用已发出的结果，禁止重新执行此步骤。 */
   snapshot?: boolean
-  /** 只收集本次命中的输入，由画布发给智能体或加入待处理队列。 */
-  deferInput?: boolean
+  triggerKeys?: string[]
   cachedOutputs?: Record<string, string>
   params: Record<string, PlanValue>
   inputs: Record<string, PlanLink>
 }
 
 /**
- * The contract handed to the control-plane engine. One step per node, topologically sorted,
- * with linked inputs expressed as references — the engine resolves them in order.
+ * 前端按拓扑顺序执行，输入引用在每个步骤开始前解析。
  */
 export interface ExecutionPlan {
   version: 1
@@ -41,10 +39,19 @@ export interface TaskProgressEvent {
   assignee?: string
   level?: 'info' | 'ok' | 'warn' | 'error' | 'run'
   message?: string
-  queuedSources?: Record<string, Record<string, string>>
+  sequence?: number
+  inactivePorts?: string[]
   outputs?: Record<string, string>
   previewUrl?: string
   previewText?: string
+}
+
+export interface NodeJobRequest {
+  jobId?: string
+  parentRunId?: string
+  workflowName: string
+  step: PlanStep
+  inputs: Record<string, string>
 }
 
 export interface SubmitResult {

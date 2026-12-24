@@ -108,6 +108,7 @@ export async function runShellCommand(opts: {
 
   return new Promise<ShellRunResult>((resolvePromise) => {
     const child = spawn(inv.exe, inv.args, {
+      signal: nodeScope?.signal,
       cwd: resolvedCwd,
       env: {
         ...process.env,

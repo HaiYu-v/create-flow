@@ -12,6 +12,7 @@ import { outputPortId, outputPortLabel } from './portResolver'
 
 /** 连线只能读取已发出的值。节点自己的预览和手动输出使用 collectNodeResult。 */
 export function collectCachedOutputs(node: FlowNode): Record<string, string> {
+  if (node.data.inputSnapshot) return node.data.inputSnapshot
   if (isDynamicNode(node.data.kind)) return { ...node.data.releasedOutputs }
   if (node.data.kind === 'text-input') return { ...node.data.outputs }
   return collectNodeResult(node)
@@ -84,6 +85,7 @@ export function collectNodeResult(node: FlowNode): Record<string, string> {
   }
   if (node.data.kind === 'text-tree') {
     const rawJson = String(node.data.widgets?.treeJson ?? '').trim()
+    out.JSON = '[]'
     let md = ''
     if (rawJson) {
       try {
@@ -107,6 +109,7 @@ export function collectNodeResult(node: FlowNode): Record<string, string> {
           return lines
         }
         if (Array.isArray(parsed)) {
+          out.JSON = JSON.stringify(parsed, null, 2)
           md = renderMd(parsed as TreeItem[]).join('\n\n').trim()
         }
       } catch {

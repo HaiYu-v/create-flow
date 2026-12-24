@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaStore } from '@/stores/useMediaStore'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Brain,
@@ -38,7 +39,6 @@ import {
   sendCliMessageStream,
   syncCanvasEditorFile,
   syncCliAgentsMdFile,
-  uploadMediaCacheFile,
   type CliCanvasEditorRefPayload,
   type CliModelInfo,
   type CliSessionInfo,
@@ -802,7 +802,7 @@ async function uploadMediaFiles(files: FileList | File[]) {
   uploadingMedia.value = true
   try {
     for (const file of list) {
-      const res = await uploadMediaCacheFile(settings.normalizedUrl, file)
+      const res = await useMediaStore().upload(file)
       if (res.ok && res.url) {
         draftAttachments.value.push({
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

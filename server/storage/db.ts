@@ -453,15 +453,16 @@ export class Database {
       )
   }
 
-  loadRecentRuns(limit = 50): Array<Record<string, unknown>> {
+  loadRecentRuns(limit = 50, runId?: string): Array<Record<string, unknown>> {
     const runs = this.db
       .prepare(
         `SELECT id, workflow_name, status, progress, created_at, finished_at
          FROM runs
+         ${runId ? 'WHERE id = ?' : ''}
          ORDER BY created_at DESC
          LIMIT ?`,
       )
-      .all(limit) as Array<{
+      .all(...(runId ? [runId, limit] : [limit])) as Array<{
       id: string
       workflow_name: string
       status: string
