@@ -2502,6 +2502,8 @@ export class ReactAgentRunner {
         submittedFormJson = ''
       }
     }
+    const outFormCfg = parseOutputFormConfig(this.ctx.step.params?.outputFormConfig)
+    const hasOutputForm = getValidFormFields(outFormCfg.fields).length > 0
     if (submittedFormJson) {
       return {
         handled: true,
@@ -2516,6 +2518,20 @@ export class ReactAgentRunner {
           `[完成] ReAct 共执行 ${stepCount} 步，输出表单 JSON 已输出至下游端口`,
         ].join('\n'),
         logMessage: `智能体完成（ReAct ${stepCount} 步 · 输出表单 JSON）`,
+      }
+    }
+    // 已配置输出表单但未调用 submit_output_form 时，严禁把对话总结文本写入输出口
+    if (hasOutputForm) {
+      return {
+        handled: true,
+        outputs: {
+          ...this.getSyncOutputs(),
+        },
+        previewText: [
+          ...this.stepLog,
+          `[未输出] 已配置输出表单，但本轮未调用 submit_output_form，输出口保持为空`,
+        ].join('\n'),
+        logMessage: `智能体完成（ReAct ${stepCount} 步 · 未提交输出表单）`,
       }
     }
     let finalOut = (this.finishedResult || fallbackText || '').trim()
