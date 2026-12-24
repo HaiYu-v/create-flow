@@ -17,6 +17,8 @@ export interface AgentToolEntry {
   messageTemplate?: AgentMessageTemplateConfig
   /** 是否禁止向该父节点回复/汇报 */
   blockParentReply?: boolean
+  /** 是否禁止向该子智能体派发任务 */
+  blockChildDispatch?: boolean
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -276,6 +278,21 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
       } catch {
         blockParentReplyMap = {}
+      }
+    }
+
+    let blockChildDispatchMap: Record<string, boolean> = {}
+    const rawBlockChildDispatch = agentNode.data.widgets?.toolBlockChildDispatch
+    if (typeof rawBlockChildDispatch === 'string' && rawBlockChildDispatch.trim()) {
+      try {
+        const parsed = JSON.parse(rawBlockChildDispatch) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === true) blockChildDispatchMap[k] = true
+          }
+        }
+      } catch {
+        blockChildDispatchMap = {}
       }
     }
 
@@ -1012,6 +1029,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         nodeKind: src.data.kind,
         ...(agentRelation ? { agentRelation } : {}),
         ...(msgTpl && msgTpl.enabled ? { messageTemplate: msgTpl } : {}),
+        ...(agentRelation === 'child' && blockChildDispatchMap[src.id] ? { blockChildDispatch: true } : {}),
         ...(usageNote ? { usageNote } : {}),
         ...mediaCaptureExtra,
         description: agentRelation || srcDef?.isAgentBased

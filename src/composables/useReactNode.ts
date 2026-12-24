@@ -540,6 +540,38 @@ export function useReactNode(
     graph.updateWidget(getId(), 'toolBlockParentReply', JSON.stringify(next))
   }
 
+  const blockChildDispatchMap = computed<Record<string, boolean>>(() => {
+    const raw = getData().widgets?.toolBlockChildDispatch
+    if (typeof raw !== 'string' || !raw.trim()) return {}
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const out: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v === true) out[k] = true
+        }
+        return out
+      }
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+
+  function isChildDispatchBlocked(toolNodeId: string): boolean {
+    return blockChildDispatchMap.value[toolNodeId] === true
+  }
+
+  function setChildDispatchBlocked(toolNodeId: string, blocked: boolean) {
+    const next = { ...blockChildDispatchMap.value }
+    if (blocked) {
+      next[toolNodeId] = true
+    } else {
+      delete next[toolNodeId]
+    }
+    graph.updateWidget(getId(), 'toolBlockChildDispatch', JSON.stringify(next))
+  }
+
   return {
     textModelGroups,
     model,
@@ -568,6 +600,8 @@ export function useReactNode(
     setMessageTemplate,
     isParentReplyBlocked,
     setParentReplyBlocked,
+    isChildDispatchBlocked,
+    setChildDispatchBlocked,
     setToolOrder,
   }
 }

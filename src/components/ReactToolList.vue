@@ -57,6 +57,8 @@ const props = withDefaults(
     setMessageTemplate?: (toolNodeId: string, cfg: AgentMessageTemplateConfig) => void
     isParentReplyBlocked?: (toolNodeId: string) => boolean
     setParentReplyBlocked?: (toolNodeId: string, blocked: boolean) => void
+    isChildDispatchBlocked?: (toolNodeId: string) => boolean
+    setChildDispatchBlocked?: (toolNodeId: string, blocked: boolean) => void
     setToolOrder?: (orderedIds: string[]) => void
     emptyText?: string
   }>(),
@@ -454,11 +456,30 @@ function insertTemplateVar(
                 >
                   <Ban :size="11.5" />
                 </button>
+                <!-- 子智能体：禁止派发子智能体开关 -->
+                <button
+                  v-if="t.relation === 'child' && setChildDispatchBlocked"
+                  type="button"
+                  class="flex size-5 items-center justify-center rounded-md transition"
+                  :class="
+                    isChildDispatchBlocked?.(t.id)
+                      ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                      : 'text-ui-500 hover:bg-[var(--overlay-hover)] hover:text-ui-200'
+                  "
+                  :title="
+                    isChildDispatchBlocked?.(t.id)
+                      ? '已禁止派发子智能体（点击恢复）'
+                      : '禁止派发子智能体'
+                  "
+                  @click.stop="setChildDispatchBlocked(t.id, !isChildDispatchBlocked?.(t.id))"
+                >
+                  <Ban :size="11.5" />
+                </button>
                 <!-- 智能体通信工具：消息模板 / 回复表单配置浮窗 -->
                 <a-popover
                   v-if="
                     (t.relation === 'peer' ||
-                      t.relation === 'child' ||
+                      (t.relation === 'child' && !isChildDispatchBlocked?.(t.id)) ||
                       (t.relation === 'parent' && !isParentReplyBlocked?.(t.id))) &&
                     setMessageTemplate
                   "

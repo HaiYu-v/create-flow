@@ -47,6 +47,8 @@ const {
   setMessageTemplate,
   isParentReplyBlocked,
   setParentReplyBlocked,
+  isChildDispatchBlocked,
+  setChildDispatchBlocked,
   setToolOrder,
 } = useReactNode(
   () => props.id,
@@ -262,6 +264,8 @@ onBeforeUnmount(() => {
     :set-message-template="setMessageTemplate"
     :is-parent-reply-blocked="isParentReplyBlocked"
     :set-parent-reply-blocked="setParentReplyBlocked"
+    :is-child-dispatch-blocked="isChildDispatchBlocked"
+    :set-child-dispatch-blocked="setChildDispatchBlocked"
     :set-tool-order="setToolOrder"
     :empty-text="emptyToolsText"
   >

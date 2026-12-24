@@ -380,6 +380,8 @@ export interface AgentToolRecord {
   messageTemplate?: AgentMessageTemplateConfig
   /** 是否禁止向该父节点回复/汇报 */
   blockParentReply?: boolean
+  /** 是否禁止向该子智能体派发任务 */
+  blockChildDispatch?: boolean
   description?: string
   usageNote?: string
   inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -832,6 +834,7 @@ export interface AgentToolHost {
     agentRelation?: 'peer' | 'child' | 'parent'
     messageTemplate?: AgentMessageTemplateConfig
     blockParentReply?: boolean
+    blockChildDispatch?: boolean
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>

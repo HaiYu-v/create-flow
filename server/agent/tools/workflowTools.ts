@@ -1193,8 +1193,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   }
 
   // 4. Any other connected runnable workflow nodes (including child sub-agents via `父节点` → `工具`)
+  const blockedChildTools = host.nodeTools.filter(
+    (t) => t.agentRelation === 'child' && t.blockChildDispatch === true,
+  )
   const callableNodeTools = host.nodeTools.filter(
-    (t) => t.agentRelation !== 'peer' && t.agentRelation !== 'parent',
+    (t) =>
+      t.agentRelation !== 'peer' &&
+      t.agentRelation !== 'parent' &&
+      !(t.agentRelation === 'child' && t.blockChildDispatch === true),
   )
   if (callableNodeTools.length > 0) {
     const ownerId = host.ctx.step.id || 'default'
@@ -1424,6 +1430,10 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           .describe('可选：覆盖该节点的配置参数'),
       }),
       execute: async ({ toolName, inputs, formData, params }) => {
+        const blockedHit = blockedChildTools.find((t) => t.name === toolName)
+        if (blockedHit) {
+          return { ok: false, error: `已禁止向子智能体「${blockedHit.name}」派发任务` }
+        }
         const target = callableNodeTools.find((t) => t.name === toolName) ?? callableNodeTools[0]
         if (!target) return { ok: false, error: `未找到节点工具「${toolName}」` }
         const isSubAgent = target.agentRelation === 'child' || isAgentBasedKind(target.nodeKind)

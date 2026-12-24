@@ -262,6 +262,7 @@ export class ReactAgentRunner {
     agentRelation?: 'peer' | 'child' | 'parent'
     messageTemplate?: AgentMessageTemplateConfig
     blockParentReply?: boolean
+    blockChildDispatch?: boolean
     description?: string
     usageNote?: string
     inputPorts?: Array<{ id: string; label: string; type: string; optional?: boolean }>
@@ -740,6 +741,7 @@ export class ReactAgentRunner {
           ...(t.agentRelation ? { agentRelation: t.agentRelation } : {}),
           ...(t.messageTemplate?.enabled ? { messageTemplate: t.messageTemplate } : {}),
           ...(t.blockParentReply ? { blockParentReply: true } : {}),
+          ...(t.blockChildDispatch ? { blockChildDispatch: true } : {}),
           description: t.description,
           usageNote: t.usageNote?.trim() || undefined,
           inputPorts: t.inputPorts,
@@ -1828,7 +1830,9 @@ export class ReactAgentRunner {
             commHint = `- **互联通信**：\`send_agent_message({ agentName: "${nt.name}", message: "要发送的消息内容" })\`（工具口互联，双方可相互发送消息并获取回复）`
           }
         } else if (nt.agentRelation === 'child') {
-          if (nt.messageTemplate?.enabled) {
+          if (nt.blockChildDispatch) {
+            commHint = `- **派发已禁止**：禁止向子智能体「${nt.name}」派发任务消息。`
+          } else if (nt.messageTemplate?.enabled) {
             const fieldHint = formatFormFieldsHint(nt.messageTemplate.fields)
             commHint = `- **委派子任务（表单模板）**：\`call_node_tool({ toolName: "${nt.name}", formData: { ... } })\`（已开启发消息模板，请按字段填写 formData：${fieldHint || '见模板占位符'}）`
           } else {
