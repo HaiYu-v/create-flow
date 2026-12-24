@@ -113,6 +113,21 @@ export function outputPortId(node: FlowNode, handleId: string | null | undefined
   return def.outputs[0]?.id ?? 'OUT'
 }
 
+/** 解析节点输出口的中文展示名称（兼容动态分支口如 通过 / 未通过） */
+export function outputPortLabel(node: FlowNode, handleId: string | null | undefined): string {
+  const id = outputPortId(node, handleId)
+  const def = NODE_DEFS[node.data.kind]
+  const found = def?.outputs.find((port) => port.id === id)
+  if (found?.label) return found.label
+  const dyn = findPluginDynamicOutputPort(node, id)
+  if (dyn?.label) return dyn.label
+  if (id === 'qj-branch-pass') return '通过'
+  if (id === 'qj-branch-fail') return '未通过'
+  if (id.startsWith('qj-branch-')) return id.slice('qj-branch-'.length)
+  if (id.startsWith('jev-branch-')) return id.slice('jev-branch-'.length)
+  return id
+}
+
 /** 判断一条连线是否为非数据流边（工具口 TOOL / 配置同步口 CONFIG），不参与 DAG 环路检测 */
 export function isNonDataFlowEdge(edge: FlowEdge, byId: Map<string, FlowNode>): boolean {
   const th = edge.targetHandle ?? ''

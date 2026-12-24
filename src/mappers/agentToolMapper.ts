@@ -3,7 +3,7 @@ import { parseMessageTemplatesMap, type AgentMessageTemplateConfig } from '@/typ
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode, NodeKind } from '@/types/graph'
 import type { PlanLink, PlanStep } from '@/types/plan'
-import { outputPortId } from './portResolver'
+import { outputPortId, outputPortLabel } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
@@ -1185,9 +1185,14 @@ export function renderPromptTemplateLive(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const varMap = new Map<string, string>()
 
+  const incomingEdges = edges.filter((e) => e.target === tplNode.id)
+  const countBySource = new Map<string, number>()
+  for (const edge of incomingEdges) {
+    countBySource.set(edge.source, (countBySource.get(edge.source) ?? 0) + 1)
+  }
+
   let defaultInput = ''
-  for (const edge of edges) {
-    if (edge.target !== tplNode.id) continue
+  for (const edge of incomingEdges) {
     const src = byId.get(edge.source)
     if (!src) continue
 
@@ -1205,26 +1210,43 @@ export function renderPromptTemplateLive(
     }
 
     let val = ''
+    const outPortId = outputPortId(src, edge.sourceHandle)
+    const isBranchPort =
+      outPortId.startsWith('qj-branch-') ||
+      outPortId.startsWith('jev-branch-') ||
+      outPortId === 'PASSED' ||
+      outPortId === 'FAILED'
     if (src.data.kind === 'prompt-template') {
       val = renderPromptTemplateLive(src, nodes, edges, new Set(visited))
     } else {
       const cached = collectCachedOutputs(src)
-      const outPortId = outputPortId(src, edge.sourceHandle)
-      const candidates = [
-        cached[outPortId],
-        cached.TEXT,
-        cached.SRT,
-        cached.OUT,
-        src.data.previewText,
-        src.data.widgets?.text,
-      ]
-      val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
+      if (isBranchPort) {
+        val = String(cached[outPortId] ?? '').trim()
+      } else {
+        const candidates = [
+          cached[outPortId],
+          cached.TEXT,
+          cached.SRT,
+          cached.OUT,
+          src.data.previewText,
+          src.data.widgets?.text,
+        ]
+        val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
+      }
     }
 
     if (!defaultInput && val) defaultInput = val
-    const keys = exposedInputKeysOfNode(src)
-    for (const k of keys) {
-      if (k && val) varMap.set(k, val)
+    const title = src.data.title.trim() || src.id
+    const portLabel = outputPortLabel(src, edge.sourceHandle)
+    const combinedKey = `${title}-${portLabel}`
+    if ((countBySource.get(edge.source) ?? 0) >= 2) {
+      varMap.set(combinedKey, val)
+    } else {
+      const keys = exposedInputKeysOfNode(src)
+      for (const k of keys) {
+        if (k && val) varMap.set(k, val)
+      }
+      if (val) varMap.set(combinedKey, val)
     }
     const titleKey = src.data.title.trim()
     if (titleKey && val && !varMap.has(titleKey)) {

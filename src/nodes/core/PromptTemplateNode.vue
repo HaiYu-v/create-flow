@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { renderPromptTemplateLive } from '@/mappers/workflowMapper'
+import { outputPortLabel } from '@/mappers/portResolver'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
 import type { GraphNodeData } from '@/types/graph'
@@ -49,10 +50,25 @@ watch(
 const upstreamNames = computed(() => {
   const names: string[] = []
   const seen = new Set<string>()
-  for (const edge of graph.edges) {
-    if (edge.target !== props.id) continue
+  const incoming = graph.edges.filter((e) => e.target === props.id)
+  // 统计同一上游组件连入本模板的输出口数量，>= 2 时拆分为「组件名-出口名」
+  const countBySource = new Map<string, number>()
+  for (const edge of incoming) {
+    countBySource.set(edge.source, (countBySource.get(edge.source) ?? 0) + 1)
+  }
+  for (const edge of incoming) {
     const source = graph.nodes.find((n) => n.id === edge.source)
     if (!source) continue
+    if ((countBySource.get(edge.source) ?? 0) >= 2) {
+      const title = source.data.title.trim() || source.id
+      const portLabel = outputPortLabel(source, edge.sourceHandle)
+      const combined = `${title}-${portLabel}`
+      if (!seen.has(combined)) {
+        seen.add(combined)
+        names.push(combined)
+      }
+      continue
+    }
     for (const key of exposedInputKeysOfNode(source)) {
       if (!seen.has(key)) {
         seen.add(key)

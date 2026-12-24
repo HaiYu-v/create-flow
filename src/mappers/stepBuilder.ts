@@ -8,7 +8,7 @@ import { buildWorkbenchSceneFromCardList, parseCardListData } from '@/utils/card
 import { formatCliMessagesJson } from '@/utils/cliChatHistory'
 import { shotsToCanvasBoard } from '@/utils/canvasBridge'
 import type { CanvasShotItem } from '@/utils/motionCanvasRuntime'
-import { outputPortId } from './portResolver'
+import { outputPortId, outputPortLabel } from './portResolver'
 
 export function collectCachedOutputs(node: FlowNode): Record<string, string> {
   const out: Record<string, string> = { ...(node.data.outputs ?? {}) }
@@ -272,8 +272,16 @@ export function buildStepForNode(
       const slotKey = inputs[baseSlotKey] ? `${baseSlotKey}#${link[1]}` : baseSlotKey
       inputs[slotKey] = link
       const key = source.data.title.trim() || source.id
-      if (key !== port.id) {
+      const portLbl = outputPortLabel(source, edge.sourceHandle)
+      const combinedKey = `${key}-${portLbl}`
+      const sameSourceCount = edges.filter(
+        (e) => e.target === node.id && e.source === edge.source,
+      ).length
+      if (sameSourceCount >= 2) {
+        inputs[combinedKey] = link
+      } else if (key !== port.id) {
         inputs[key] = link
+        inputs[combinedKey] = link
       }
       if ((node.data.kind === 'agent' || node.data.kind === 'chat-agent') && port.id === 'prompt') {
         const srcDef = NODE_DEFS[source.data.kind]
