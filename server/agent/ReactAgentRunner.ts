@@ -2483,6 +2483,41 @@ export class ReactAgentRunner {
   }
 
   protected buildResult(stepCount: number, fallbackText: string): ReactSubStepResult {
+    // 若本轮已通过 submit_output_form 提交输出表单，优先以表单产出的纯 JSON 作为输出口结果，避免被对话总结文本/代码块覆盖
+    let submittedFormJson = ''
+    const selfOutPatch = this.pendingWidgetPatches.get(`${this.ctx.step.id}:__NODE_OUTPUTS__`)
+    if (selfOutPatch?.value) {
+      try {
+        const parsedPatch = JSON.parse(selfOutPatch.value) as {
+          outputs?: Record<string, string>
+        }
+        const candidate = parsedPatch?.outputs?.JSON ?? parsedPatch?.outputs?.OUT ?? ''
+        if (typeof candidate === 'string' && candidate.trim()) {
+          const check = JSON.parse(candidate) as unknown
+          if (check && typeof check === 'object') {
+            submittedFormJson = JSON.stringify(check, null, 2)
+          }
+        }
+      } catch {
+        submittedFormJson = ''
+      }
+    }
+    if (submittedFormJson) {
+      return {
+        handled: true,
+        outputs: {
+          TEXT: submittedFormJson,
+          JSON: submittedFormJson,
+          OUT: submittedFormJson,
+          ...this.getSyncOutputs(),
+        },
+        previewText: [
+          ...this.stepLog,
+          `[完成] ReAct 共执行 ${stepCount} 步，输出表单 JSON 已输出至下游端口`,
+        ].join('\n'),
+        logMessage: `智能体完成（ReAct ${stepCount} 步 · 输出表单 JSON）`,
+      }
+    }
     let finalOut = (this.finishedResult || fallbackText || '').trim()
     if (this.requireJsonOutput) {
       const parsed = extractStrictJson(finalOut)
