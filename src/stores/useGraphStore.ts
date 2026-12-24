@@ -8,6 +8,7 @@ import {
   canConnectPort,
   defaultWidgets,
   ensurePluginPlaceholderDef,
+  isStaticNode,
   normalizeLegacyPortType,
 } from '@/data/nodeDefs'
 import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
@@ -365,16 +366,21 @@ export const useGraphStore = defineStore('graph', () => {
   function registerAsyncStaticRunner(runner: (nodeIds: string[]) => void) {
     asyncStaticRunner = runner
   }
-  function propagateStaticFrom(startNodeIds?: string[]) {
+  function propagateStaticFrom(startNodeIds?: string[], opts?: { syncOnly?: boolean }) {
     if (isStaticCascading) return
     isStaticCascading = true
     const asyncStaticIds: string[] = []
     try {
-      propagateStaticCascade(nodes.value, edges.value, startNodeIds, asyncStaticIds)
+      propagateStaticCascade(
+        nodes.value,
+        edges.value,
+        startNodeIds,
+        opts?.syncOnly ? undefined : asyncStaticIds,
+      )
     } finally {
       isStaticCascading = false
     }
-    if (asyncStaticIds.length > 0 && asyncStaticRunner) {
+    if (!opts?.syncOnly && asyncStaticIds.length > 0 && asyncStaticRunner) {
       asyncStaticRunner(asyncStaticIds)
     }
   }
@@ -667,7 +673,8 @@ export const useGraphStore = defineStore('graph', () => {
       captureHistorySnapshot(`widget:${id}:${key}`)
     }
     node.data.widgets = { ...node.data.widgets, [key]: value }
-    if (!NON_UNDOABLE_WIDGET_KEYS.has(key)) {
+    // 只有静态节点修改配置时才会立即改变自身输出并向下游传播；动态节点改配置绝不触发下游
+    if (!NON_UNDOABLE_WIDGET_KEYS.has(key) && isStaticNode(node.data.kind)) {
       propagateStaticFrom([id])
     }
     touch()
@@ -678,7 +685,8 @@ export const useGraphStore = defineStore('graph', () => {
     if (!node || node.data.title === title) return
     captureHistorySnapshot(`rename:${id}`)
     node.data = { ...node.data, title }
-    propagateStaticFrom([id])
+    // 重命名仅同步下游纯前端模板/组装的变量名，不触发后端异步静态节点
+    propagateStaticFrom([id], { syncOnly: true })
     touch()
   }
 
