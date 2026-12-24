@@ -317,6 +317,11 @@ const flatRows = computed<FlatCriterionRow[]>(() =>
 
 const leafRows = computed(() => collectLeafCriteria(localCriteria.value))
 
+const includeBranchDetails = computed<boolean>({
+  get: () => props.data.widgets.includeBranchDetails === true || props.data.widgets.includeBranchDetails === 'true',
+  set: (value) => graph.updateWidget(props.id, 'includeBranchDetails', value),
+})
+
 const enableScoreThreshold = computed<boolean>({
   get: () => props.data.widgets?.enableScoreThreshold === true || props.data.widgets?.enableScoreThreshold === 'true',
   set: (v) => {
@@ -787,6 +792,10 @@ const verdictByCriterionId = computed(() => {
 function isBranchHit(branchKey: string): boolean {
   if (!lastResult.value || branchKey === '__result') return false
   if (isSingleChoiceMode.value) return lastResult.value.winner === branchKey
+  if (lastResult.value.batch) {
+    if (branchKey === 'pass') return (lastResult.value.passedCount ?? 0) > 0
+    if (branchKey === 'fail') return (lastResult.value.failedCount ?? 0) > 0
+  }
   if (branchKey === 'pass') return lastResult.value.passed === true
   if (branchKey === 'fail') return lastResult.value.passed === false
   return false
@@ -1014,21 +1023,32 @@ defineExpose({
 <template>
   <div class="nodrag nopan flex min-h-0 flex-1 flex-col gap-1.5" @mousedown.stop>
     <!-- 顶部视图切换：工作台 / 结果 -->
-    <a-segmented
-      v-if="showTabs"
-      v-model:value="activeView"
-      size="small"
-      block
-      class="shrink-0"
-      :options="[
-        { label: '工作台', value: 'main' },
-        {
-          label: resultHistory.length > 0 ? `结果 (${resultHistory.length})` : '结果',
-          value: 'results',
-        },
-      ]"
-      @mousedown.stop
-    />
+    <div v-if="showTabs" class="flex shrink-0 items-center gap-2">
+      <a-segmented
+        v-model:value="activeView"
+        size="small"
+        block
+        class="min-w-0 flex-1"
+        :options="[
+          { label: '工作台', value: 'main' },
+          {
+            label: resultHistory.length > 0 ? `结果 (${resultHistory.length})` : '结果',
+            value: 'results',
+          },
+        ]"
+        @mousedown.stop
+      />
+      <!-- 判断器：通过和未通过分支的输出格式 -->
+      <div
+        v-if="data.kind === 'judge' && !isSingleChoiceMode"
+        class="flex shrink-0 items-center gap-1.5 text-[11px] text-ui-300"
+        title="通过和未通过分支同时输出原输入（input）和判断详情（details）"
+        @click.stop
+      >
+        <a-switch v-model:checked="includeBranchDetails" size="small" aria-label="分支附带详情" />
+        <span>分支附带详情</span>
+      </div>
+    </div>
 
     <!-- 工作台视图：可选顶部插槽 + 树形评分项清单 + 结果条 -->
     <div v-show="activeView === 'main'" class="flex min-h-0 flex-1 flex-col gap-1.5">

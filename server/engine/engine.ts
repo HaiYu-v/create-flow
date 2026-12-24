@@ -390,7 +390,9 @@ export class WorkflowEngine {
   private normalizeOutputs(step: PlanStep, raw: Record<string, string>): Record<string, string> {
     const out: Record<string, string> = {}
     for (const [k, v] of Object.entries(raw)) {
-      out[k.toUpperCase()] = String(v)
+      // 人工审核完成后沿用画布上的分支端口 ID，保证后续手动输出也能找到值。
+      const port = step.type === 'judge' && k.startsWith('qj-branch-') ? k : k.toUpperCase()
+      out[port] = String(v)
     }
     if (!out.IMAGE && step.type === 'text-to-image' && typeof raw.url === 'string') {
       out.IMAGE = raw.url

@@ -102,6 +102,7 @@ export interface HumanReviewPayload {
   title: string
   batch: boolean
   enableScoreThreshold?: boolean
+  includeBranchDetails?: boolean
   passThreshold: number
   topK: number
   /** 树形原始评分项定义 */
@@ -959,6 +960,7 @@ export function finalizeQualityJudgeOutputs(
   topK: number,
   enableScoreThreshold = false,
   rawInput?: string,
+  includeBranchDetails = false,
 ): {
   outputs: Record<string, string>
   inactivePorts: string[]
@@ -985,6 +987,20 @@ export function finalizeQualityJudgeOutputs(
   const choiceOptions = singleChoiceMode ? criteriaTree[0].options : []
   const outputs: Record<string, string> = {}
   const inactivePorts: string[] = []
+
+  // 每条命中分支只发送一次，实际端口和兼容别名共用同一份数据。
+  function writeBranch(passed: boolean, input: unknown, details: object, original?: string) {
+    let value: string
+    if (includeBranchDetails) {
+      value = JSON.stringify({ input, details }, null, 2)
+    } else if (original?.trim()) {
+      value = original
+    } else {
+      value = typeof input === 'string' ? input : JSON.stringify(input, null, 2)
+    }
+    outputs[passed ? 'PASSED' : 'FAILED'] = value
+    outputs[passed ? 'qj-branch-pass' : 'qj-branch-fail'] = value
+  }
 
   if (batch) {
     const passedItems = passedRecords.map((r) => r.raw)
@@ -1020,18 +1036,12 @@ export function finalizeQualityJudgeOutputs(
       }
     } else {
       if (passedItems.length > 0) {
-        const passVal =
-          failedItems.length === 0 && rawInput?.trim() ? rawInput : JSON.stringify(passedItems, null, 2)
-        outputs.PASSED = passVal
-        outputs['qj-branch-pass'] = passVal
+        writeBranch(true, passedItems, summaryPayload, failedItems.length ? undefined : rawInput)
       } else {
         inactivePorts.push('qj-branch-pass', 'PASSED')
       }
       if (failedItems.length > 0) {
-        const failVal =
-          passedItems.length === 0 && rawInput?.trim() ? rawInput : JSON.stringify(failedItems, null, 2)
-        outputs.FAILED = failVal
-        outputs['qj-branch-fail'] = failVal
+        writeBranch(false, failedItems, summaryPayload, passedItems.length ? undefined : rawInput)
       } else {
         inactivePorts.push('qj-branch-fail', 'FAILED')
       }
@@ -1073,12 +1083,10 @@ export function finalizeQualityJudgeOutputs(
       if (pid !== activePort) inactivePorts.push(pid)
     }
   } else if (rec.passed) {
-    outputs['qj-branch-pass'] = rawStr
-    outputs.PASSED = rawStr
+    writeBranch(true, rec.raw, singlePayload, rawStr)
     inactivePorts.push('qj-branch-fail', 'FAILED')
   } else {
-    outputs['qj-branch-fail'] = rawStr
-    outputs.FAILED = rawStr
+    writeBranch(false, rec.raw, singlePayload, rawStr)
     inactivePorts.push('qj-branch-pass', 'PASSED')
   }
 
@@ -1141,6 +1149,8 @@ export function buildOutputsFromHumanDecisions(
     reviewPayload.passThreshold,
     reviewPayload.topK,
     reviewPayload.enableScoreThreshold === true,
+    undefined,
+    reviewPayload.includeBranchDetails === true,
   )
 }
 
@@ -1226,6 +1236,8 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     throw new Error('请至少添加一个评分项')
   }
 
+  const includeBranchDetails = step.type === 'judge' &&
+    (step.params?.includeBranchDetails === true || step.params?.includeBranchDetails === 'true')
   const enableScoreThreshold =
     step.params?.enableScoreThreshold === true || step.params?.enableScoreThreshold === 'true'
   const passThreshold = Math.max(0, Math.min(100, readNumParam(step, 'passThreshold', 70)))
@@ -1261,6 +1273,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
       topK,
       enableScoreThreshold,
       rawInput,
+      includeBranchDetails,
     )
     return {
       handled: true,
@@ -1399,6 +1412,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
       title: step.title,
       batch,
       enableScoreThreshold,
+      includeBranchDetails,
       passThreshold,
       topK,
       criteria: criteriaTree,
@@ -1425,6 +1439,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     topK,
     enableScoreThreshold,
     rawInput,
+    includeBranchDetails,
   )
   return {
     handled: true,
