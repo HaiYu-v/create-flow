@@ -355,6 +355,8 @@ export const useTaskStore = defineStore('task', () => {
 
     const token = ++runToken
     currentRunLabel = null
+    activeRunStepIds.clear()
+    for (const s of graph.plan.steps) activeRunStepIds.add(s.id)
     status.value = 'running'
     log('info', `提交到 ${settings.normalizedUrl}`)
 
@@ -571,6 +573,8 @@ export const useTaskStore = defineStore('task', () => {
 
     const token = ++runToken
     currentRunLabel = targetStep.title
+    activeRunStepIds.clear()
+    for (const s of subSteps) activeRunStepIds.add(s.id)
     status.value = 'running'
     log('info', `重新生成「${targetStep.title}」`)
 
@@ -602,6 +606,7 @@ export const useTaskStore = defineStore('task', () => {
 
   // 统一接入静态级联：当上游变化触达需要后端执行的静态节点（如判断器）时，沿同一条静态触发链自动执行
   const graphStore = useGraphStore()
+  const activeRunStepIds = new Set<string>()
   const pendingAsyncStaticQueue: string[] = []
   let asyncStaticTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -618,10 +623,13 @@ export const useTaskStore = defineStore('task', () => {
 
   graphStore.registerAsyncStaticRunner((ids) => {
     for (const id of ids) {
+      // 当前运行计划中已包含的节点（含缓存上游 step:done 回调触发的级联）绝不重复入队，避免死循环
+      if (status.value === 'running' && activeRunStepIds.has(id)) continue
       if (!pendingAsyncStaticQueue.includes(id)) {
         pendingAsyncStaticQueue.push(id)
       }
     }
+    if (pendingAsyncStaticQueue.length === 0) return
     if (asyncStaticTimer) clearTimeout(asyncStaticTimer)
     asyncStaticTimer = setTimeout(() => {
       asyncStaticTimer = null
@@ -630,8 +638,11 @@ export const useTaskStore = defineStore('task', () => {
   })
 
   watch(status, (st) => {
-    if (st !== 'running' && pendingAsyncStaticQueue.length > 0) {
-      flushAsyncStaticQueue()
+    if (st !== 'running') {
+      activeRunStepIds.clear()
+      if (pendingAsyncStaticQueue.length > 0) {
+        flushAsyncStaticQueue()
+      }
     }
   })
 
