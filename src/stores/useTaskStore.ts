@@ -3,9 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { isDynamicNode, isStaticNode } from '@/data/nodeDefs'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
-import { collectCachedOutputs } from '@/mappers/workflowMapper'
+import { collectCachedOutputs, extractUpstreamInputsForNode } from '@/mappers/workflowMapper'
 import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
-import { stopAllFrontendAgentChats } from '@/composables/useAgentChat'
+import { stopAllFrontendAgentChats, triggerFrontendAgentMessage } from '@/composables/useAgentChat'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useProjectStore } from '@/stores/useProjectStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
@@ -616,6 +616,21 @@ export const useTaskStore = defineStore('task', () => {
       const nextId = pendingAsyncStaticQueue.shift()!
       const node = graphStore.nodes.find((n) => n.id === nextId)
       if (!node || node.data.locked === true || node.data.state === 'running') continue
+      // 静态 ReAct 节点：直接用上游最新输入触发一次智能体对话（复用 AgentChatPanel 会话与消息队列）
+      if (node.data.kind === 'agent') {
+        const upstreams = extractUpstreamInputsForNode(graphStore.nodes, graphStore.edges, nextId)
+        const promptParts = upstreams
+          .map((u) => {
+            const val = String(u.value ?? '').trim()
+            if (!val) return ''
+            return upstreams.length > 1 ? `[${u.label}]\n${val}` : val
+          })
+          .filter(Boolean)
+        const promptText = promptParts.join('\n\n').trim()
+        if (!promptText) continue
+        triggerFrontendAgentMessage(nextId, promptText)
+        continue
+      }
       void runFromNode(nextId, { skipUpstreamDynamic: true })
       return
     }

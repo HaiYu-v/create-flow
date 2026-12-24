@@ -934,6 +934,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         })
 
         const isChatUiPeer =
+          target.nodeKind === 'agent' ||
           target.nodeKind === 'chat-agent' ||
           target.nodeKind === 'goal-agent' ||
           target.nodeKind === 'cli-client' ||
@@ -1469,6 +1470,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             task: dispatchedSummary,
           })
           const isChatUiSubAgent =
+            target.nodeKind === 'agent' ||
             target.nodeKind === 'chat-agent' ||
             target.nodeKind === 'goal-agent' ||
             target.nodeKind === 'cli-client' ||

@@ -271,7 +271,11 @@ function syncStaticNodeOutput(
 }
 
 /** 需要后端异步执行的静态节点集合（由静态级联统一发现并交由任务队列执行） */
-const ASYNC_STATIC_NODE_KINDS = new Set<string>(['judge'])
+const ASYNC_STATIC_NODE_KINDS = new Set<string>(['judge', 'agent'])
+
+export function isAsyncStaticNode(kind: string): boolean {
+  return ASYNC_STATIC_NODE_KINDS.has(kind)
+}
 
 /**
  * 静态组件串行级联传播：

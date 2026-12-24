@@ -57,7 +57,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'media-capture': { w: 300, h: 196 },
   'ffmpeg-skill': { w: 256, h: 148 },
   'sfx-skill': { w: 256, h: 148 },
-  agent: { w: 300, h: 210 },
+  agent: { w: 380, h: 360 },
   'chat-agent': { w: 380, h: 360 },
   'prompt-tuner': { w: 380, h: 360 },
   'argument-dag': { w: 640, h: 460 },

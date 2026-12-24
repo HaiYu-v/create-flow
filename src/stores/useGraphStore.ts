@@ -15,7 +15,7 @@ import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { normalizeArtifactRefsInString } from '@/utils/jsonPreviewHelper'
-import { propagateStaticCascade } from '@/utils/staticCascade'
+import { isAsyncStaticNode, propagateStaticCascade } from '@/utils/staticCascade'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
@@ -673,8 +673,8 @@ export const useGraphStore = defineStore('graph', () => {
       captureHistorySnapshot(`widget:${id}:${key}`)
     }
     node.data.widgets = { ...node.data.widgets, [key]: value }
-    // 只有静态节点修改配置时才会立即改变自身输出并向下游传播；动态节点改配置绝不触发下游
-    if (!NON_UNDOABLE_WIDGET_KEYS.has(key) && isStaticNode(node.data.kind)) {
+    // 只有同步静态节点修改配置时才会立即改变自身输出并向下游传播；动态节点与异步静态节点改配置绝不触发下游
+    if (!NON_UNDOABLE_WIDGET_KEYS.has(key) && isStaticNode(node.data.kind) && !isAsyncStaticNode(node.data.kind)) {
       propagateStaticFrom([id])
     }
     touch()

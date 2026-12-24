@@ -268,6 +268,7 @@ export function buildManagedToolTreeForAgent(
     { name: 'check_background_tools', label: '查询/等待后台工具' },
   ]
   if (
+    agent.data.kind === 'agent' ||
     agent.data.kind === 'chat-agent' ||
     agent.data.kind === 'goal-agent' ||
     agent.data.kind === 'prompt-tuner' ||

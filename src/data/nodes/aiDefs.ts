@@ -158,8 +158,9 @@ export const AI_NODE_DEFS = {
     typeName: 'Agent',
     category: 'generate',
     icon: Bot,
-    description: '通用 ReAct 循环节点：支持同时连入多个文本、图片、视频、音频或文件作为多元输入，并挂载任意工具/技能自主推理执行。',
-    width: 312,
+    executionMode: 'static',
+    description: '基于智能体的静态 ReAct 组件：复用智能体多轮对话与会话管理，外部输入变更时自动触发一次对话。',
+    width: 440,
     inputs: [
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
     ],
@@ -167,7 +168,10 @@ export const AI_NODE_DEFS = {
       { id: 'TEXT', label: '输出', type: 'TEXT' },
       { id: 'OUT', label: '结果', type: 'MEDIA' },
     ],
-    widgets: [],
+    widgets: [
+      { key: 'sessionsJson', label: '会话数据', kind: 'textarea', rows: 2, default: '[]' },
+      { key: 'activeSessionId', label: '当前会话', kind: 'text', default: '' },
+    ],
   }),
   'chat-agent': defineAgentNode({
     kind: 'chat-agent',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Braces } from '@lucide/vue'
+import AgentChatPanel from '@/components/AgentChatPanel.vue'
 import AgentNodeShell from '@/nodes/ai/AgentNodeShell.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import type { GraphNodeData } from '@/types/graph'
@@ -23,14 +24,12 @@ const requiresJsonOutput = computed(() =>
 </script>
 
 <template>
-  <!-- 继承 AgentNodeShell：复用执行模型、并发开关、工具浮窗与执行流程面板 -->
+  <!-- 基于智能体复用多轮对话与会话管理，唯一区别为静态节点（外部输入自动触发一次对话） -->
   <AgentNodeShell
     :id="id"
     :data="data"
     :selected="selected"
-    show-model-label
-    show-execution-log
-    execution-log-placeholder="等待文本 / 图片 / 视频等输入并运行…"
+    :show-model-select="false"
   >
     <template #header-extra>
       <span
@@ -41,6 +40,16 @@ const requiresJsonOutput = computed(() =>
         <Braces :size="9" />
         <span>强制 JSON</span>
       </span>
+    </template>
+
+    <template #default="{ model }">
+      <!-- 智能体多轮对话面板 -->
+      <AgentChatPanel
+        :node-id="id"
+        :node-title="data.title"
+        :data="data"
+        :model="model"
+      />
     </template>
   </AgentNodeShell>
 </template>
