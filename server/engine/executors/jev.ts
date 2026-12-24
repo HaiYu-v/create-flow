@@ -471,8 +471,43 @@ async function buildCornerCloseupGrid(localImagePath: string): Promise<InlineMed
   }
 }
 
+/** 清洗媒体引用：剥离「文件路径:」「图片：」等标签前缀、反引号/引号或 Markdown 链接包装 */
+function normalizeMediaRef(rawRef: string): string {
+  let s = rawRef.trim()
+  if (!s) return ''
+  // 剥离成对反引号/引号/尖括号
+  s = s.replace(/^[`"'<（(【\[]+/, '').replace(/[`"'>）)】\]]+$/, '').trim()
+  // 提取 Markdown 图片/链接：![alt](path) 或 [text](path)
+  const mdMatch = /^!?\[[^\]]*\]\(([^)]+)\)$/.exec(s)
+  if (mdMatch?.[1]) {
+    s = mdMatch[1].trim().replace(/^[`"']+|[`"']+$/g, '').trim()
+  }
+  // 已经是干净的协议/路径/存在文件则直接返回
+  if (
+    /^data:image\//i.test(s) ||
+    /^https?:\/\//i.test(s) ||
+    /^file:\/\//i.test(s) ||
+    /^artifact:\/\//i.test(s) ||
+    /^\/api\/media\//i.test(s) ||
+    /^\/api\/local-file\?/i.test(s) ||
+    /^[A-Za-z]:[\\/]/.test(s)
+  ) {
+    return s
+  }
+  if (existsSync(s)) return s
+  // 剥离类似「文件路径:E:\...」「图片：https://...」「素材: /api/media/...」的前缀说明
+  const embeddedMatch =
+    /(?:^|[:：\s])((?:data:image\/[^\s]+|https?:\/\/[^\s]+|file:\/\/[^\s]+|artifact:\/\/[^\s]+|\/api\/media\/[^\s]+|\/api\/local-file\?[^\s]+|[A-Za-z]:[\\/][^\r\n]+))/i.exec(
+      s,
+    )
+  if (embeddedMatch?.[1]) {
+    return embeddedMatch[1].trim().replace(/[`"'>）)】\]，。；;]+$/, '').trim()
+  }
+  return s
+}
+
 function resolveAnyLocalMediaPath(rawRef: string): string | null {
-  const trimmed = rawRef.trim()
+  const trimmed = normalizeMediaRef(rawRef)
   if (!trimmed) return null
   const cached = resolveCachedMediaLocalPath(trimmed)
   if (cached && existsSync(cached)) return cached
@@ -501,7 +536,7 @@ function resolveAnyLocalMediaPath(rawRef: string): string | null {
 }
 
 async function loadSingleMediaRef(rawRef: string): Promise<InlineMediaPart | null> {
-  const trimmed = rawRef.trim()
+  const trimmed = normalizeMediaRef(rawRef)
   if (!trimmed) return null
 
   const dataMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/i.exec(trimmed)
@@ -577,7 +612,7 @@ function collectMediaRefsFromPayload(
   const seen = new Set<string>()
   const pushRef = (val: unknown) => {
     if (typeof val !== 'string') return
-    const s = val.trim()
+    const s = normalizeMediaRef(val)
     if (!s || seen.has(s)) return
     if (
       isLikelyImageRef(s) ||
