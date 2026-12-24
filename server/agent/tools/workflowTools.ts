@@ -734,6 +734,16 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           if (v !== undefined) cleaned[f.key] = v
         }
         const json = JSON.stringify(cleaned, null, 2)
+        // 严格保证输出表单产出的是合法 JSON 对象字符串
+        let verified: unknown
+        try {
+          verified = JSON.parse(json)
+        } catch {
+          return { ok: false, error: '输出表单无法序列化为合法 JSON 对象，请检查字段值' }
+        }
+        if (!verified || typeof verified !== 'object' || Array.isArray(verified)) {
+          return { ok: false, error: '输出表单产出必须是一个合法 JSON 对象' }
+        }
         const outMap: Record<string, string> = {
           OUT: json,
           TEXT: json,

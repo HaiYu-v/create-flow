@@ -230,7 +230,10 @@ function buildItemPreview(item: unknown, mediaField?: string): QualityItemPrevie
   return { mediaType: 'text', textSnippet: String(item ?? '').slice(0, 400) }
 }
 
-function parseInputItems(resolvedInputs: Record<string, string>): { batch: boolean; items: unknown[] } {
+function parseInputItems(
+  resolvedInputs: Record<string, string>,
+  requireJson = false,
+): { batch: boolean; items: unknown[] } {
   const entries = Object.entries(resolvedInputs)
   // multiple 端口在 stepBuilder 中会同时生成 input#<srcId> 槽位键与 <节点名>/input 别名，优先按槽位键取值避免重复拼接
   const slotValues = entries
@@ -252,7 +255,7 @@ function parseInputItems(resolvedInputs: Record<string, string>): { batch: boole
   }
 
   const rawText = values.join('\n\n').trim()
-  if (!rawText) return { batch: false, items: [''] }
+  if (!rawText) return { batch: false, items: requireJson ? [] : [''] }
   try {
     const parsed = JSON.parse(rawText) as unknown
     if (Array.isArray(parsed)) return { batch: true, items: parsed }
@@ -265,6 +268,9 @@ function parseInputItems(resolvedInputs: Record<string, string>): { batch: boole
     }
   } catch {
     /* plain text */
+  }
+  if (requireJson) {
+    throw new Error('判断器仅接收合法 JSON（对象或数组），请使用「JSON 组装」或智能体输出表单转为 JSON 后接入')
   }
   return { batch: false, items: [rawText] }
 }
@@ -1164,7 +1170,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
   const concurrency = Math.max(1, Math.min(8, Math.round(readNumParam(step, 'concurrency', 3))))
   const timeoutSec = Math.max(5, Math.min(300, Math.round(readNumParam(step, 'timeoutSec', 30))))
 
-  const { batch, items } = parseInputItems(resolvedInputs)
+  const { batch, items } = parseInputItems(resolvedInputs, step.type === 'judge')
   if (items.length === 0) {
     const emptyRes = finalizeQualityJudgeOutputs(
       true,
