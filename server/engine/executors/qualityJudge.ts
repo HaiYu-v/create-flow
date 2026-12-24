@@ -256,8 +256,46 @@ function parseInputItems(
 
   const rawText = values.join('\n\n').trim()
   if (!rawText) return { batch: false, items: requireJson ? [] : [''] }
-  try {
-    const parsed = JSON.parse(rawText) as unknown
+
+  // 支持纯 JSON、```json 代码块包裹的 JSON、以及前后带简短说明的嵌套 JSON
+  const parseOneJson = (text: string): { ok: true; value: unknown } | { ok: false } => {
+    try {
+      const direct = JSON.parse(text) as unknown
+      if (direct && typeof direct === 'object') {
+        return { ok: true, value: direct }
+      }
+    } catch {
+      /* fallback to extractStrictJson */
+    }
+    const extracted = extractStrictJson(text)
+    if (extracted.ok && extracted.value && typeof extracted.value === 'object') {
+      return { ok: true, value: extracted.value }
+    }
+    return { ok: false }
+  }
+
+  // 多路输入时逐路解析，避免拼成 `{...}\n\n{...}` 导致合法 JSON 变成非法 JSON
+  if (values.length > 1) {
+    const parsedItems: unknown[] = []
+    let anyParsed = false
+    for (const v of values) {
+      const res = parseOneJson(v)
+      if (res.ok) {
+        anyParsed = true
+        if (Array.isArray(res.value)) parsedItems.push(...res.value)
+        else parsedItems.push(res.value)
+      } else if (!requireJson) {
+        parsedItems.push(v)
+      }
+    }
+    if (anyParsed && (!requireJson || parsedItems.length > 0)) {
+      return { batch: true, items: parsedItems }
+    }
+  }
+
+  const single = parseOneJson(rawText)
+  if (single.ok) {
+    const parsed = single.value
     if (Array.isArray(parsed)) return { batch: true, items: parsed }
     if (parsed && typeof parsed === 'object') {
       const obj = parsed as Record<string, unknown>
@@ -266,11 +304,12 @@ function parseInputItems(
       }
       return { batch: false, items: [parsed] }
     }
-  } catch {
-    /* plain text */
   }
   if (requireJson) {
-    throw new Error('判断器仅接收合法 JSON（对象或数组），请使用「JSON 组装」或智能体输出表单转为 JSON 后接入')
+    const preview = rawText.replace(/\s+/g, ' ').slice(0, 120)
+    throw new Error(
+      `判断器仅接收合法 JSON（对象或数组），当前收到：${preview}${rawText.length > 120 ? '…' : ''}`,
+    )
   }
   return { batch: false, items: [rawText] }
 }
