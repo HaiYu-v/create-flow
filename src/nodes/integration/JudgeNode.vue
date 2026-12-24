@@ -9,6 +9,7 @@ import QualityJudgePanel, {
 } from '@/components/common/QualityJudgePanel.vue'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -28,7 +29,16 @@ function isBranchHit(branchKey: string): boolean {
   return panelRef.value?.isBranchHit(branchKey) ?? false
 }
 
-// 静态判断器：上游数据变化（从无到有或内容更新）时自动防抖触发执行
+function hashString(str: string): string {
+  let h = 2166136261
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return `${str.length}:${(h >>> 0).toString(36)}`
+}
+
+// 静态判断器：上游数据变化（从无到有或内容任意更新）时自动防抖触发执行
 const upstreamSignature = computed(() => {
   const parts: string[] = []
   for (const edge of graph.edges) {
@@ -44,16 +54,21 @@ const upstreamSignature = computed(() => {
     const src = graph.nodes.find((n) => n.id === edge.source)
     if (!src) continue
     const outKey = outputPortId(src, edge.sourceHandle)
+    const cached = collectCachedOutputs(src)
     const val =
+      cached[outKey] ??
+      cached.JSON ??
+      cached.OUT ??
+      cached.TEXT ??
       src.data.outputs?.[outKey] ??
-      src.data.outputs?.OUT ??
       src.data.outputs?.JSON ??
+      src.data.outputs?.OUT ??
       src.data.outputs?.TEXT ??
       src.data.previewText ??
       src.data.preview ??
       ''
     const str = String(val ?? '').trim()
-    if (str) parts.push(`${edge.id}:${str.length}:${str.slice(0, 64)}:${str.slice(-64)}`)
+    if (str) parts.push(`${edge.id}:${hashString(str)}`)
   }
   return parts.join('|')
 })
@@ -61,11 +76,12 @@ const upstreamSignature = computed(() => {
 let lastAutoRunSig = upstreamSignature.value
 let autoRunTimer: ReturnType<typeof setTimeout> | null = null
 
-watch(upstreamSignature, (sig) => {
+function scheduleAutoRun() {
   if (autoRunTimer) {
     clearTimeout(autoRunTimer)
     autoRunTimer = null
   }
+  const sig = upstreamSignature.value
   if (!sig || sig === lastAutoRunSig) return
   if (props.data.locked || props.data.state === 'running' || task.status === 'running') return
   autoRunTimer = setTimeout(() => {
@@ -75,7 +91,21 @@ watch(upstreamSignature, (sig) => {
     lastAutoRunSig = upstreamSignature.value
     void task.runFromNode(props.id)
   }, 400)
+}
+
+watch(upstreamSignature, () => {
+  scheduleAutoRun()
 })
+
+// 若上游在全流程/单节点运行期间更新导致当时被跳过，空闲后自动补触发一次
+watch(
+  () => [task.status, props.data.state] as const,
+  ([tStatus, nState]) => {
+    if (tStatus !== 'running' && nState !== 'running') {
+      scheduleAutoRun()
+    }
+  },
+)
 
 onBeforeUnmount(() => {
   if (autoRunTimer) {
