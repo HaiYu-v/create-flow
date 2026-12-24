@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
 import { isDynamicNode, isStaticNode } from '@/data/nodeDefs'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
-import { collectCachedOutputs, extractUpstreamInputsForNode } from '@/mappers/workflowMapper'
+import { collectCachedOutputs, outputPortId, renderPromptTemplateLive } from '@/mappers/workflowMapper'
 import { applyNodeWidgetPatches, bgRunningNodeIds } from '@/composables/useLivePatchEvents'
 import { stopAllFrontendAgentChats, triggerFrontendAgentMessage } from '@/composables/useAgentChat'
 import { useGraphStore } from '@/stores/useGraphStore'
@@ -616,16 +616,37 @@ export const useTaskStore = defineStore('task', () => {
       const nextId = pendingAsyncStaticQueue.shift()!
       const node = graphStore.nodes.find((n) => n.id === nextId)
       if (!node || node.data.locked === true || node.data.state === 'running') continue
-      // 静态 ReAct 节点：直接用上游最新输入触发一次智能体对话（复用 AgentChatPanel 会话与消息队列）
+      // 静态 ReAct 节点：仅读取「触发消息」(trigger) 端口内容发送为对话消息，不与「多元输入」(prompt) 重复注入
       if (node.data.kind === 'agent') {
-        const upstreams = extractUpstreamInputsForNode(graphStore.nodes, graphStore.edges, nextId)
-        const promptParts = upstreams
-          .map((u) => {
-            const val = String(u.value ?? '').trim()
-            if (!val) return ''
-            return upstreams.length > 1 ? `[${u.label}]\n${val}` : val
-          })
-          .filter(Boolean)
+        const byId = new Map(graphStore.nodes.map((n) => [n.id, n]))
+        const triggerEdges = graphStore.edges.filter(
+          (e) => e.target === nextId && e.targetHandle === 'trigger',
+        )
+        const promptParts: string[] = []
+        for (const edge of triggerEdges) {
+          const src = byId.get(edge.source)
+          if (!src) continue
+          const outKey = outputPortId(src, edge.sourceHandle)
+          const cached = collectCachedOutputs(src)
+          const raw =
+            src.data.kind === 'prompt-template'
+              ? renderPromptTemplateLive(src, graphStore.nodes, graphStore.edges)
+              : String(
+                  cached[outKey] ??
+                    cached.JSON ??
+                    cached.OUT ??
+                    cached.TEXT ??
+                    cached.IMAGE ??
+                    cached.VIDEO ??
+                    cached.AUDIO ??
+                    src.data.previewText ??
+                    src.data.preview ??
+                    '',
+                ).trim()
+          if (!raw) continue
+          const label = src.data.title.trim() || src.id
+          promptParts.push(triggerEdges.length > 1 ? `[${label}]\n${raw}` : raw)
+        }
         const promptText = promptParts.join('\n\n').trim()
         if (!promptText) continue
         triggerFrontendAgentMessage(nextId, promptText)

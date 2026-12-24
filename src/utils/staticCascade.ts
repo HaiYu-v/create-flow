@@ -291,11 +291,13 @@ export function propagateStaticCascade(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const startSet = new Set(startNodeIds ?? [])
 
-  // 构造数据流邻接表（排除 TOOL / CONFIG 非数据流边）
+  // 构造数据流邻接表（排除 TOOL / CONFIG 非数据流边；对静态 ReAct 节点仅认「触发消息」trigger 端口）
   const outgoing = new Map<string, string[]>()
   for (const edge of edges) {
     if (!byId.has(edge.source) || !byId.has(edge.target)) continue
     if (isNonDataFlowEdge(edge, byId)) continue
+    const dst = byId.get(edge.target)
+    if (dst?.data.kind === 'agent' && edge.targetHandle !== 'trigger') continue
     const list = outgoing.get(edge.source) ?? []
     if (!list.includes(edge.target)) list.push(edge.target)
     outgoing.set(edge.source, list)

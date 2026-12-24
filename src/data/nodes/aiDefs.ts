@@ -163,6 +163,7 @@ export const AI_NODE_DEFS = {
     width: 440,
     inputs: [
       { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
+      { id: 'trigger', label: '触发消息', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
       { id: 'TEXT', label: '输出', type: 'TEXT' },
