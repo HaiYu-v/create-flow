@@ -34,7 +34,7 @@ export interface NodeMenuTreeItem {
  * 供工作台右键菜单与「节点库」左侧目录树共用，保持 100% 一致。
  */
 export function buildNodeMenuTree(): NodeMenuTreeItem[] {
-  const inputKinds: NodeKind[] = ['text-input', 'image-input', 'pdf-input']
+  const inputKinds: NodeKind[] = ['text-input', 'image-input', 'pdf-input', 'json-builder']
   const aiGenKinds: NodeKind[] = ['text-to-image', 'text-to-text', 'text-to-audio', 'image-to-text']
   const agentCoreKinds: NodeKind[] = [
     'chat-agent',

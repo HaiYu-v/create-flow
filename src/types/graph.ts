@@ -21,6 +21,7 @@ export type BuiltinNodeKind =
   | 'text-input'
   | 'image-input'
   | 'pdf-input'
+  | 'json-builder'
   | 'text-to-image'
   | 'text-to-text'
   | 'text-to-audio'

@@ -90,6 +90,20 @@ export const CORE_NODE_DEFS = {
       },
     ],
   },
+  'json-builder': {
+    kind: 'json-builder',
+    title: 'JSON 组装',
+    typeName: 'JsonBuilder',
+    category: 'input',
+    icon: Braces,
+    description: '多媒体输入自动解析 JSON（非 JSON 则以组件名为 key、输入值为 value），支持树形勾选与拖拽重构 JSON 输出。',
+    width: 480,
+    inputs: [{ id: 'in', label: '多媒体输入', type: 'MEDIA', optional: true, multiple: true }],
+    outputs: [{ id: 'JSON', label: 'JSON', type: 'TEXT' }],
+    widgets: [
+      { key: 'schemaJson', label: '组装结构', kind: 'textarea', rows: 2, default: '[]' },
+    ],
+  },
   'prompt-template': {
     kind: 'prompt-template',
     title: '提示词模板',

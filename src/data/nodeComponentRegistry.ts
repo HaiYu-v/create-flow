@@ -47,6 +47,7 @@ export const canvasNodeTypes = reactive<Record<string, unknown>>({
   ...Object.fromEntries(PUBLISH_PLATFORMS.map((p) => [p.kind, PublishNode])),
   ...Object.fromEntries(SEARCH_PLATFORMS.map((p) => [p.kind, SearchWorkNode])),
   ...Object.fromEntries(PREVIEW_WORK_PLATFORMS.map((p) => [p.kind, WorkPreviewNode])),
+  'json-builder': lazyNode(() => import('@/nodes/core/JsonBuilderNode.vue')),
   'prompt-template': lazyNode(() => import('@/nodes/core/PromptTemplateNode.vue')),
   preview: lazyNode(() => import('@/nodes/publish/PreviewNode.vue')),
   'json-preview': lazyNode(() => import('@/nodes/publish/JsonPreviewNode.vue')),

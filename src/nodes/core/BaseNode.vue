@@ -42,6 +42,7 @@ const MIN_SIZE: Partial<Record<GraphNodeData['kind'], { w: number; h: number }>>
   'text-input': { w: 190, h: 128 },
   'image-input': { w: 190, h: 150 },
   'pdf-input': { w: 220, h: 160 },
+  'json-builder': { w: 380, h: 240 },
   'text-to-image': { w: 220, h: 156 },
   'prompt-template': { w: 200, h: 132 },
   'api-request': { w: 280, h: 180 },

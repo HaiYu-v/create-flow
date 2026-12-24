@@ -2,6 +2,7 @@ import { isDynamicNode, isStaticNode } from '@/data/nodeDefs'
 import { isNonDataFlowEdge, outputPortId, topologicalOrder } from '@/mappers/portResolver'
 import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { renderPromptTemplateLive } from '@/mappers/agentToolMapper'
+import { buildJsonFromBuilderNode } from '@/utils/jsonBuilder'
 import type { FlowEdge, FlowNode } from '@/types/graph'
 
 function isSingleImageToken(raw: string): boolean {
@@ -68,6 +69,17 @@ function syncStaticNodeOutput(
     node.data.outputs = nextText ? { TEXT: nextText } : undefined
     node.data.preview = undefined
     node.data.previewText = nextText || undefined
+    return true
+  }
+
+  // 1b. JSON 组装：按树结构与勾选重构 JSON 输出
+  if (kind === 'json-builder') {
+    const { json } = buildJsonFromBuilderNode(node, nodes, edges, byId)
+    const prevOut = node.data.outputs?.JSON ?? ''
+    if (prevOut === json && (node.data.previewText ?? '') === json) return false
+    node.data.outputs = json ? { JSON: json, OUT: json, TEXT: json } : undefined
+    node.data.preview = undefined
+    node.data.previewText = json || undefined
     return true
   }
 

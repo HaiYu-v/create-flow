@@ -127,6 +127,7 @@ const STATIC_NODE_KINDS = new Set<string>([
   'text-input',
   'image-input',
   'pdf-input',
+  'json-builder',
   'prompt-template',
   'preview',
   'json-preview',
