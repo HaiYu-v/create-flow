@@ -399,7 +399,7 @@ export const useTaskStore = defineStore('task', () => {
       toast.push('info', '已有任务正在运行', '请等待完成或先取消')
       return
     }
-    if (graph.issueCount.errors > 0) {
+    if (!opts?.skipUpstreamDynamic && graph.issueCount.errors > 0) {
       toast.push('error', '工作流存在错误', graph.issues.find((i) => i.severity === 'error')?.message ?? '')
       return
     }

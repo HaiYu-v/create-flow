@@ -329,7 +329,10 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
         }
         return false
       }
-      if (!peerEdge && !otherOutgoing && !hasReverseToolPath(agentNode.id, src.id)) {
+      const hasDataIncoming = edges.some(
+        (e) => e.target === src.id && !isReactToolEdge(byId, e) && e.targetHandle !== 'visualConfig' && e.targetHandle !== 'VISUAL_CONFIG',
+      )
+      if (!peerEdge && !otherOutgoing && !hasDataIncoming && !hasReverseToolPath(agentNode.id, src.id)) {
         agentToolOwnedNodeIds.add(src.id)
       }
 

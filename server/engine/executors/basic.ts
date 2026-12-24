@@ -719,10 +719,22 @@ async function execArgumentDag(ctx: ExecutorContext): Promise<AutoExecuteResult>
   }
 }
 
+async function execJsonBuilder(ctx: ExecutorContext): Promise<AutoExecuteResult> {
+  const { resolvedInputs } = ctx
+  const first = Object.values(resolvedInputs).find((v) => typeof v === 'string' && v.trim()) ?? '{}'
+  return {
+    handled: true,
+    outputs: { JSON: first, OUT: first, TEXT: first },
+    previewText: first,
+    logMessage: 'JSON 组装已输出',
+  }
+}
+
 export const basicExecutors: Record<string, NodeExecutor> = {
   'text-input': execTextInput,
   'image-input': execImageInput,
   'pdf-input': execPdfInput,
+  'json-builder': execJsonBuilder,
   'prompt-template': execPromptTemplate,
   preview: execPreview,
   'json-preview': execJsonPreview,

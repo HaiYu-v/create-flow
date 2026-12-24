@@ -361,10 +361,16 @@ export function applyNodeWidgetPatches(
           for (const portId of inactive) {
             delete nextOutputs[portId]
           }
-          target.data.outputs = Object.keys(nextOutputs).length > 0 ? nextOutputs : undefined
+          const prevOutputsJson = JSON.stringify(target.data.outputs ?? null)
+          const nextOutputsObj = Object.keys(nextOutputs).length > 0 ? nextOutputs : undefined
+          const nextOutputsJson = JSON.stringify(nextOutputsObj ?? null)
+          const outputsChanged = prevOutputsJson !== nextOutputsJson
+          target.data.outputs = nextOutputsObj
           target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
           target.data.previewText = parsed.previewText ? parsed.previewText : undefined
-          graph.propagateStaticFrom([target.id])
+          if (outputsChanged) {
+            graph.propagateStaticFrom([target.id])
+          }
           graph.touch()
           // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）
           for (const edge of graph.edges) {
