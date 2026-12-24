@@ -694,31 +694,47 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
   const outputFormCfg = parseOutputFormConfig(host.ctx.step.params?.outputFormConfig)
   const validOutputFields = getValidFormFields(outputFormCfg.fields)
   if (validOutputFields.length > 0) {
-    const fieldValueSchema = z.unknown()
-    const shape: Record<string, z.ZodTypeAny> = {}
-    for (const f of validOutputFields) {
-      const hasOpts = Boolean(f.options && f.options.length > 0)
-      const baseDesc = hasOpts
-        ? `${f.description ? `${f.description}；` : ''}必须从以下选项中选择一个：${f.options!.join(' / ')}`
-        : f.description
-          ? `${f.description}（按描述提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
-          : `${f.key}（按需要提供对应类型/格式的值，如文本、数字、布尔、数组、对象或媒体链接）`
-      const fieldSchema = hasOpts
-        ? z.enum(f.options as [string, ...string[]])
-        : fieldValueSchema
-      shape[f.key] = f.required ? fieldSchema.describe(baseDesc) : fieldSchema.optional().describe(baseDesc)
-    }
+    const exactFieldKeys = validOutputFields.map((f) => `"${f.key}"`).join('、')
+    const fieldSpecsText = validOutputFields
+      .map((f) => {
+        const req = f.required ? '必填' : '可选'
+        const opt = f.options && f.options.length > 0 ? `；可选值：${f.options.join(' / ')}` : ''
+        return `- "${f.key}"（${req}）：${f.description || f.key}${opt}`
+      })
+      .join('\n')
+    const exampleObj = Object.fromEntries(
+      validOutputFields.map((f) => [f.key, f.options?.[0] ?? '...']),
+    )
     tools.submit_output_form = tool({
-      description:
-        '按配置的输出表单字段及说明规范输出内容，最终必须输出为一个合法的 JSON 对象（支持选项枚举、文本、数字、布尔、数组/对象以及媒体链接或 artifact:// 句柄等），提交后实时推送到组件的多媒体输出口及下游节点。若校验或输出失败会返回错误消息，请根据错误修正后重新调用本工具输出。',
-      inputSchema: z.object(shape),
-      execute: async (rawValues) => {
-        const values = (rawValues ?? {}) as Record<string, unknown>
+      description: [
+        '按配置的输出表单字段提交一个合法的 JSON 对象到组件的多媒体输出口及下游节点。',
+        `必须严格使用原始字段名（严禁私自翻译成英文或改名）：${exactFieldKeys}。`,
+        '字段定义：',
+        fieldSpecsText,
+        `调用示例：{ "data": ${JSON.stringify(exampleObj)} }`,
+        '若校验或输出失败会返回错误消息，请按提示修正后重新调用本工具。',
+      ].join('\n'),
+      inputSchema: z
+        .object({
+          data: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(`输出表单 JSON 对象，键名必须严格为原始字段名：${exactFieldKeys}`),
+        })
+        .passthrough(),
+      execute: async (rawInput) => {
+        const inputObj = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>
+        // 兼容模型把字段放在 data 内或直接平铺在顶层
+        const values: Record<string, unknown> =
+          inputObj.data && typeof inputObj.data === 'object' && !Array.isArray(inputObj.data)
+            ? { ...(inputObj.data as Record<string, unknown>) }
+            : { ...inputObj }
+        delete values.data
         const missing = validateRequiredFormFields(validOutputFields, values)
         if (missing.length > 0) {
           return {
             ok: false,
-            error: `输出表单提交失败，缺少必填字段：${missing.join('、')}。请补全后重新调用 submit_output_form 输出合法 JSON。`,
+            error: `输出表单提交失败，缺少必填字段：${missing.join('、')}。注意：键名必须严格使用原始字段名（严禁翻译成英文），请在 data 中传入：${exactFieldKeys}，例如：{ "data": ${JSON.stringify(exampleObj)} }。`,
           }
         }
         const optErrors = validateFormOptionFields(validOutputFields, values)
