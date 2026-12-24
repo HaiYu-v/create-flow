@@ -24,7 +24,7 @@ const requiresJsonOutput = computed(() =>
 </script>
 
 <template>
-  <!-- 基于智能体复用多轮对话与会话管理，唯一区别为静态节点（外部输入自动触发一次对话） -->
+  <!-- ReAct 节点与智能体统一：无会话概念，每次收到消息自动开启新会话并清除旧会话 -->
   <AgentNodeShell
     :id="id"
     :data="data"
@@ -43,12 +43,16 @@ const requiresJsonOutput = computed(() =>
     </template>
 
     <template #default="{ model }">
-      <!-- 智能体多轮对话面板 -->
+      <!-- 无会话对话面板（每次发消息自动重建新会话） -->
       <AgentChatPanel
         :node-id="id"
         :node-title="data.title"
         :data="data"
         :model="model"
+        stateless
+        placeholder="输入触发消息，每次发送都会开启全新会话…"
+        empty-title="等待触发消息"
+        empty-sub="每次收到消息都会清除旧记录并开启新会话执行"
       />
     </template>
   </AgentNodeShell>

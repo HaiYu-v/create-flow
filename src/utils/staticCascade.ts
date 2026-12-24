@@ -291,13 +291,18 @@ export function propagateStaticCascade(
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const startSet = new Set(startNodeIds ?? [])
 
-  // 构造数据流邻接表（排除 TOOL / CONFIG 非数据流边；对静态 ReAct 节点仅认「触发消息」trigger 端口）
+  // 构造数据流邻接表（排除 TOOL / CONFIG 非数据流边；对 ReAct / 智能体仅认「消息」message / 兼容旧 trigger 端口）
   const outgoing = new Map<string, string[]>()
+  const messageTargetIds = new Set<string>()
   for (const edge of edges) {
     if (!byId.has(edge.source) || !byId.has(edge.target)) continue
     if (isNonDataFlowEdge(edge, byId)) continue
     const dst = byId.get(edge.target)
-    if (dst?.data.kind === 'agent' && edge.targetHandle !== 'trigger') continue
+    const isAgentMsgTarget = dst?.data.kind === 'agent' || dst?.data.kind === 'chat-agent'
+    if (isAgentMsgTarget) {
+      if (edge.targetHandle !== 'message' && edge.targetHandle !== 'trigger') continue
+      messageTargetIds.add(edge.target)
+    }
     const list = outgoing.get(edge.source) ?? []
     if (!list.includes(edge.target)) list.push(edge.target)
     outgoing.set(edge.source, list)
@@ -332,10 +337,16 @@ export function propagateStaticCascade(
     if (reachableStatic.has(curId)) continue
     const curNode = byId.get(curId)
     if (!curNode) continue
-    // 遇到动态节点或已锁定节点：立刻停下，不继续往其下游传播
-    if (isDynamicNode(curNode.data.kind) || curNode.data.locked === true) continue
+    if (curNode.data.locked === true) continue
+    // 智能体「消息」口被上游触发时加入异步触发集合，但不继续向其下游传播
+    if (curNode.data.kind === 'chat-agent' && messageTargetIds.has(curId)) {
+      reachableStatic.add(curId)
+      continue
+    }
+    // 遇到其他动态节点：立刻停下，不继续往其下游传播
+    if (isDynamicNode(curNode.data.kind)) continue
     reachableStatic.add(curId)
-    // 异步静态节点（如判断器）需先等待后端执行完毕后再由其结果继续向下游传播
+    // 异步静态节点（如判断器 / ReAct）需先等待执行完毕后再由其结果继续向下游传播
     if (ASYNC_STATIC_NODE_KINDS.has(curNode.data.kind)) continue
     for (const nextId of outgoing.get(curId) ?? []) {
       if (!reachableStatic.has(nextId)) queue.push(nextId)
@@ -351,7 +362,10 @@ export function propagateStaticCascade(
     if (!reachableStatic.has(id)) continue
     const node = byId.get(id)
     if (!node) continue
-    if (ASYNC_STATIC_NODE_KINDS.has(node.data.kind)) {
+    if (
+      ASYNC_STATIC_NODE_KINDS.has(node.data.kind) ||
+      (node.data.kind === 'chat-agent' && messageTargetIds.has(id))
+    ) {
       // 仅在由上游触发（非初始全量加载、非编辑节点自身）时加入待异步执行列表
       if (outAsyncStaticIds && startSet.size > 0 && !startSet.has(id)) {
         outAsyncStaticIds.push(id)

@@ -189,6 +189,8 @@ export interface UseAgentChatProps {
   model: string
   reasoningEffort?: string
   maxSteps?: number
+  /** 无会话模式（如 ReAct）：每次发送/接收消息时自动删除旧会话，新建干净会话 */
+  stateless?: boolean
   extraPayload?: () => Record<string, unknown>
 }
 
@@ -1617,7 +1619,8 @@ export function useAgentChat(props: UseAgentChatProps) {
       }
       return
     }
-    const cur = activeSession.value
+    // 无会话模式（ReAct）：每次触发消息都删除旧会话并开启全新会话
+    let cur = activeSession.value
     if (!cur) return
 
     // 若上一条消息仍在发送或压缩中，自动加入串行待发送队列，等上一条完成后按顺序发出
@@ -1629,7 +1632,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           content: text,
           ...(atts.length > 0 ? { attachments: atts } : {}),
           source: isProgrammatic ? 'agent' : 'user',
-          opts: incomingOpts ?? { sessionId: cur.id },
+          opts: props.stateless ? { ...(incomingOpts ?? {}), sessionId: undefined } : (incomingOpts ?? { sessionId: cur.id }),
         },
       ]
       if (!isProgrammatic) {
@@ -1638,6 +1641,18 @@ export function useAgentChat(props: UseAgentChatProps) {
         draftAttachments.value = []
       }
       return
+    }
+
+    if (props.stateless) {
+      const fresh: ChatSessionItem = {
+        id: `react-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        title: '单次执行',
+        messages: [],
+        createdAt: Date.now(),
+      }
+      persistSessions([fresh])
+      activeSessionId.value = fresh.id
+      cur = fresh
     }
 
     // 记忆已统一注入系统提示词；每次发送用最新「上游输入（含已渲染的提示词模板）」覆盖旧的输入消息
@@ -1707,10 +1722,11 @@ export function useAgentChat(props: UseAgentChatProps) {
 
     await runAgentStreamTurn({
       message: msgText,
-      history: historySnapshot,
-      summary: summarySnapshot,
+      history: props.stateless ? [] : historySnapshot,
+      summary: props.stateless ? undefined : summarySnapshot,
+      ...(props.stateless ? { resetSessionHistory: true } : {}),
       attachments: atts,
-      upstreamUpdated,
+      upstreamUpdated: props.stateless ? true : upstreamUpdated,
       ...(incomingOpts?.goalTreeNodeId ? { goalTreeNodeId: incomingOpts.goalTreeNodeId } : {}),
       ...(incomingOpts?.subAgentParams ? { subAgentParams: incomingOpts.subAgentParams } : {}),
       ...(incomingOpts?.reportBackTo ? { reportBackTo: incomingOpts.reportBackTo } : {}),

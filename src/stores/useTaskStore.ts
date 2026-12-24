@@ -616,33 +616,40 @@ export const useTaskStore = defineStore('task', () => {
       const nextId = pendingAsyncStaticQueue.shift()!
       const node = graphStore.nodes.find((n) => n.id === nextId)
       if (!node || node.data.locked === true || node.data.state === 'running') continue
-      // 静态 ReAct 节点：仅读取「触发消息」(trigger) 端口内容发送为对话消息，不与「多元输入」(prompt) 重复注入
-      if (node.data.kind === 'agent') {
+      // ReAct / 智能体节点：读取「消息」(message / 兼容旧 trigger) 端口内容发送为触发消息，不与「输入」(prompt) 混用
+      if (node.data.kind === 'agent' || node.data.kind === 'chat-agent') {
         const byId = new Map(graphStore.nodes.map((n) => [n.id, n]))
         const triggerEdges = graphStore.edges.filter(
-          (e) => e.target === nextId && e.targetHandle === 'trigger',
+          (e) => e.target === nextId && (e.targetHandle === 'message' || e.targetHandle === 'trigger'),
         )
         const promptParts: string[] = []
         for (const edge of triggerEdges) {
           const src = byId.get(edge.source)
           if (!src) continue
           const outKey = outputPortId(src, edge.sourceHandle)
+          const isBranchPort =
+            outKey.startsWith('qj-branch-') ||
+            outKey.startsWith('jev-branch-') ||
+            outKey === 'PASSED' ||
+            outKey === 'FAILED'
           const cached = collectCachedOutputs(src)
           const raw =
             src.data.kind === 'prompt-template'
               ? renderPromptTemplateLive(src, graphStore.nodes, graphStore.edges)
-              : String(
-                  cached[outKey] ??
-                    cached.JSON ??
-                    cached.OUT ??
-                    cached.TEXT ??
-                    cached.IMAGE ??
-                    cached.VIDEO ??
-                    cached.AUDIO ??
-                    src.data.previewText ??
-                    src.data.preview ??
-                    '',
-                ).trim()
+              : isBranchPort
+                ? String(cached[outKey] ?? '').trim()
+                : String(
+                    cached[outKey] ??
+                      cached.JSON ??
+                      cached.OUT ??
+                      cached.TEXT ??
+                      cached.IMAGE ??
+                      cached.VIDEO ??
+                      cached.AUDIO ??
+                      src.data.previewText ??
+                      src.data.preview ??
+                      '',
+                  ).trim()
           if (!raw) continue
           const label = src.data.title.trim() || src.id
           promptParts.push(triggerEdges.length > 1 ? `[${label}]\n${raw}` : raw)

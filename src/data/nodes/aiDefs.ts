@@ -159,11 +159,11 @@ export const AI_NODE_DEFS = {
     category: 'generate',
     icon: Bot,
     executionMode: 'static',
-    description: '基于智能体的静态 ReAct 组件：复用智能体多轮对话与会话管理，外部输入变更时自动触发一次对话。',
+    description: '无会话状态的 ReAct 组件：「输入」口注入上下文，「消息」口触发执行，每次收到消息自动删除旧会话并开启新会话。',
     width: 440,
     inputs: [
-      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
-      { id: 'trigger', label: '触发消息', type: 'MEDIA', optional: true, multiple: true },
+      { id: 'prompt', label: '输入', type: 'MEDIA', optional: true, multiple: true },
+      { id: 'message', label: '消息', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
       { id: 'OUT', label: '输出', type: 'MEDIA' },
@@ -180,10 +180,11 @@ export const AI_NODE_DEFS = {
     typeName: 'SmartAgent',
     category: 'generate',
     icon: MessageSquare,
-    description: '基于 ReAct 的多轮对话智能体：内置对话框，每次对话触发 ReAct 工具循环，支持多会话切换、清空与 AI 压缩聊天记录；可连入记忆、Python、API、Ego、JSON 预览等工具。',
+    description: '基于 ReAct 的多轮对话智能体：「输入」口注入上下文，「消息」口触发对话，支持多会话切换、清空与 AI 压缩聊天记录。',
     width: 440,
     inputs: [
-      { id: 'prompt', label: '多元输入', type: 'MEDIA', optional: true, multiple: true },
+      { id: 'prompt', label: '输入', type: 'MEDIA', optional: true, multiple: true },
+      { id: 'message', label: '消息', type: 'MEDIA', optional: true, multiple: true },
     ],
     outputs: [
       { id: 'OUT', label: '输出', type: 'MEDIA' },

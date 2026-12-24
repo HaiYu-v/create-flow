@@ -49,6 +49,8 @@ const props = withDefaults(
     maxSteps?: number
     compact?: boolean
     flat?: boolean
+    /** 无会话模式（如 ReAct）：隐藏会话管理栏，每次发消息自动删除旧会话并新建会话 */
+    stateless?: boolean
     placeholder?: string
     emptyTitle?: string
     emptySub?: string
@@ -60,6 +62,7 @@ const props = withDefaults(
     showModelPicker: true,
     compact: false,
     flat: false,
+    stateless: false,
     placeholder: '输入消息，Enter 发送（Shift+Enter 换行，支持粘贴/拖入图片或文件）…',
     emptyTitle: '在下方输入消息开始对话',
     emptySub: '每次发送都会触发一次完整的 ReAct 工具循环',
@@ -190,8 +193,8 @@ function asRawMsg(item: SharedChatRecord): ChatMessageItem {
       <span>松开添加图片或文本附件</span>
     </div>
 
-    <!-- 顶部：会话管理栏（切换 / 重命名 / 新建 / 压缩 / 清空 / 删除） -->
-    <div class="flex shrink-0 items-center gap-1">
+    <!-- 顶部：会话管理栏（切换 / 重命名 / 新建 / 压缩 / 清空 / 删除；无会话模式下隐藏） -->
+    <div v-if="!stateless" class="flex shrink-0 items-center gap-1">
       <div class="relative min-w-0 flex-1 max-w-[var(--node-select-max,100%)]">
         <a-input
           v-if="renamingSession"
