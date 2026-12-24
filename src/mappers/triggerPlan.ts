@@ -7,7 +7,7 @@ import { isBranchOutput } from './portResolver'
 function triggerInputs(step: PlanStep) {
   const entries = Object.entries(step.inputs)
   if (step.type === 'agent' || step.type === 'chat-agent') {
-    return entries.filter(([key]) => key === 'message' || key.startsWith('message#') || key === 'trigger')
+    return entries.filter(([key]) => !key.startsWith('__agentTool__'))
   }
   return entries.filter(([key]) => !key.startsWith('__agentTool__'))
 }

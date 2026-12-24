@@ -389,9 +389,6 @@ export function propagateStaticCascade(
   for (const edge of edges) {
     const target = byId.get(edge.target)
     if (!target || isNonDataFlowEdge(edge, byId)) continue
-    if (target.data.kind === 'agent' || target.data.kind === 'chat-agent') {
-      if (edge.targetHandle !== 'message' && edge.targetHandle !== 'trigger') continue
-    }
     const list = outgoing.get(edge.source) ?? []
     list.push(edge)
     outgoing.set(edge.source, list)

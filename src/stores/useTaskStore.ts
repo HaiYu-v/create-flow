@@ -198,11 +198,19 @@ export const useTaskStore = defineStore('task', () => {
     }
 
     if (event.nodeId && event.queuedSources) {
-      // SSE 重连会重放历史事件，同一步骤的同一次输入只收一次。
-      if (deferredSteps.delete(event.nodeId)) {
+      // SSE 可能重放事件。按运行 ID、节点和输入快照去重，不依赖本地临时步骤集合。
+      const inputKey =
+        String(event.runId) + ':' + event.nodeId + ':' + JSON.stringify(event.queuedSources)
+      if (!deliveredQueuedInputs.has(inputKey)) {
+        deliveredQueuedInputs.add(inputKey)
+        if (deliveredQueuedInputs.size > 500) {
+          const first = deliveredQueuedInputs.values().next().value
+          if (first) deliveredQueuedInputs.delete(first)
+        }
         const node = graph.nodes.find((item) => item.id === event.nodeId)
         if (node && !node.data.locked) deliverInput(node, event.queuedSources)
       }
+      deferredSteps.delete(event.nodeId)
       return
     }
 
@@ -514,6 +522,7 @@ export const useTaskStore = defineStore('task', () => {
   const activeRunStepIds = new Set<string>()
   const submittedFormNodes = new Set<string>()
   const deferredSteps = new Set<string>()
+  const deliveredQueuedInputs = new Set<string>()
 
   function sendAgentInput(nodeId: string, sources: QueuedNodeInput['sources']) {
     const content = Object.values(sources)
