@@ -42,11 +42,17 @@ export function buildTriggerPlan(
   for (const step of plan.steps) {
     const node = byId.get(step.id)
     if (!node || node.data.locked) continue
-    const received = triggerInputs(step).some(([, [id]]) => {
+    const received = triggerInputs(step).filter(([, [id]]) => {
       const source = running.get(id)
-      return source && isStaticNode(source.type)
+      return source && !source.deferInput && isStaticNode(source.type)
     })
-    if (!starts.has(step.id) && !received) continue
+    if (!starts.has(step.id) && !received.length) continue
+
+    // 消息由画布发送。后端只收集本轮命中的消息口，回复产生后再继续下游。
+    if (received.length && (step.type === 'agent' || step.type === 'chat-agent') && step.executor !== 'agent') {
+      running.set(step.id, { ...step, inputs: Object.fromEntries(received), deferInput: true })
+      continue
+    }
 
     const inputs: PlanStep['inputs'] = {}
     for (const [key, link] of Object.entries(step.inputs)) {
@@ -56,7 +62,7 @@ export function buildTriggerPlan(
       if (!source || !sourceStep) continue
       // 同轮并行分支汇合时，绝不能把正在处理的动态节点接回计划。
       if (running.has(sourceId)) {
-        if (isStaticNode(source.data.kind)) inputs[key] = link
+        if (!running.get(sourceId)?.deferInput && isStaticNode(source.data.kind)) inputs[key] = link
         continue
       }
       const fromQueue = queued && step.id === targetId

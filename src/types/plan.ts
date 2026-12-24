@@ -14,7 +14,7 @@ export interface PlanStep {
   locked?: boolean
   /** 本轮仅引用已发出的结果，禁止重新执行此步骤。 */
   snapshot?: boolean
-  /** 动态节点上一条待确认时，只收集本次输入。 */
+  /** 只收集本次命中的输入，由画布发给智能体或加入待处理队列。 */
   deferInput?: boolean
   cachedOutputs?: Record<string, string>
   params: Record<string, PlanValue>

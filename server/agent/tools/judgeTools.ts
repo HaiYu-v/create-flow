@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { piTool as tool, type PiToolDef as Tool } from '../piRuntime'
 import type { AgentToolHost } from '../types'
@@ -200,6 +201,7 @@ export function registerJudgeTools(host: AgentToolHost, tools: Record<string, To
           target.nodeId,
           '__NODE_OUTPUTS__',
           JSON.stringify({
+            emitId: randomUUID(),
             outputs: cleanOutputs,
             inactivePorts: res.inactivePorts ?? [],
           }),

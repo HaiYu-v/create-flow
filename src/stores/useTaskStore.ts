@@ -196,7 +196,7 @@ export const useTaskStore = defineStore('task', () => {
       // SSE 重连会重放历史事件，同一步骤的同一次输入只收一次。
       if (deferredSteps.delete(event.nodeId)) {
         const node = graph.nodes.find((item) => item.id === event.nodeId)
-        if (node) enqueueInput(node, event.queuedSources)
+        if (node && !node.data.locked) deliverInput(node, event.queuedSources)
       }
       return
     }
@@ -506,7 +506,21 @@ export const useTaskStore = defineStore('task', () => {
   const submittedFormNodes = new Set<string>()
   const deferredSteps = new Set<string>()
 
-  function enqueueInput(node: FlowNode, sources: QueuedNodeInput['sources']) {
+  function sendAgentInput(nodeId: string, sources: QueuedNodeInput['sources']) {
+    const content = Object.values(sources)
+      .flatMap((ports) => Object.values(ports))
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .join('\n\n')
+    if (content) triggerFrontendAgentMessage(nodeId, content, { workflowInput: true })
+  }
+
+  function deliverInput(node: FlowNode, sources: QueuedNodeInput['sources']) {
+    const agent = node.data.kind === 'agent' || node.data.kind === 'chat-agent'
+    if (agent && !node.data.awaitingOutput && !node.data.inputQueue?.length) {
+      sendAgentInput(node.id, sources)
+      return
+    }
     const ids = Object.keys(sources)
     if (!ids.length) return
     const labels = ids.map((id) => graphStore.nodes.find((item) => item.id === id)?.data.title || id)
@@ -541,22 +555,10 @@ export const useTaskStore = defineStore('task', () => {
     for (const { targetNodeId, sources } of triggers) {
       const target = byId.get(targetNodeId)
       if (!target || target.data.locked) continue
-      // 智能体 / ReAct 的消息输入口等同于人工手动发消息，直接调用 sendMessage（不进工作流 inputQueue）
-      if (target.data.kind === 'agent' || target.data.kind === 'chat-agent') {
-        const content = Object.values(sources)
-          .flatMap((ports) => Object.values(ports))
-          .map((v) => String(v ?? '').trim())
-          .filter(Boolean)
-          .join('\n\n')
-        if (content) {
-          triggerFrontendAgentMessage(target.id, content, { workflowInput: true })
-        }
-        continue
-      }
       const alreadyPlanned = activeRunStepIds.has(target.id) || deferredSteps.has(target.id)
       const fromPlan = Object.keys(sources).every((id) => activeRunStepIds.has(id))
       if (status.value === 'running' && alreadyPlanned && fromPlan) continue
-      enqueueInput(target, sources)
+      deliverInput(target, sources)
     }
   })
 
@@ -577,8 +579,7 @@ export const useTaskStore = defineStore('task', () => {
     const { node, item } = next
     removeQueuedInput(node.id, item.id)
     if (node.data.kind === 'agent' || node.data.kind === 'chat-agent') {
-      const content = Object.values(item.sources).flatMap((ports) => Object.values(ports)).join('\n\n')
-      triggerFrontendAgentMessage(node.id, content, { workflowInput: true })
+      sendAgentInput(node.id, item.sources)
       return
     }
     queuedRun = { node, item }

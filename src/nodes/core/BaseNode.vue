@@ -385,7 +385,7 @@ const summary = computed(() => {
             <RefreshCw :size="11" :class="running && 'animate-spin-slow'" />
           </button>
           <button
-            v-if="sideOutputs.length || $slots['ports-right']"
+            v-if="dynamic && (sideOutputs.length || $slots['ports-right'])"
             class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-accent/10 px-1 text-[10px] text-accent-hi hover:bg-accent/20 disabled:opacity-35"
             title="将当前结果输出到下游"
             aria-label="输出到下游"
@@ -394,7 +394,7 @@ const summary = computed(() => {
             @click.stop="task.releaseOutput(id)"
           >
             <Send :size="10" />
-            <span v-if="dynamic">输出</span>
+            <span>输出</span>
           </button>
         </div>
       </div>
