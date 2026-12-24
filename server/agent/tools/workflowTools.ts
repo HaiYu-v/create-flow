@@ -781,10 +781,12 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         }
         const selfNodeId = host.ctx.step.id || 'default'
         if (selfNodeId && selfNodeId !== 'default') {
+          const emitId = `out-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
           host.emitWidgetSync(
             selfNodeId,
             '__NODE_OUTPUTS__',
             JSON.stringify({
+              emitId,
               outputs: outMap,
               ...(isReactAgent ? { mergeOutputs: true } : {}),
               inactivePorts: [],

@@ -60,6 +60,20 @@ function ensureNodeTrace(nodeId: string) {
   return nodeTraceStore[nodeId]
 }
 
+/** 已消费的 __NODE_OUTPUTS__ 输出事件 ID 集合（防止 SSE + 对话流双通道重复触发下游，同时允许同内容再次输出时正常触发） */
+const processedOutputEmitIds = new Set<string>()
+
+function markOutputEmitOnce(emitId: string): boolean {
+  if (!emitId) return true
+  if (processedOutputEmitIds.has(emitId)) return false
+  processedOutputEmitIds.add(emitId)
+  if (processedOutputEmitIds.size > 500) {
+    const first = processedOutputEmitIds.values().next().value
+    if (first) processedOutputEmitIds.delete(first)
+  }
+  return true
+}
+
 /** 已消费的 __TRIGGER_AGENT_MESSAGE__ 派发 ID 集合（防止父节点对话流 + 全局 live-events 双通道重复触发） */
 const processedTriggerDispatchIds = new Set<string>()
 
@@ -347,12 +361,17 @@ export function applyNodeWidgetPatches(
     if (p.key === '__NODE_OUTPUTS__') {
       try {
         const parsed = JSON.parse(p.value) as {
+          emitId?: string
           outputs?: Record<string, string>
           inactivePorts?: string[]
           replaceOutputs?: boolean
           mergeOutputs?: boolean
           previewUrl?: string | null
           previewText?: string | null
+        }
+        const emitId = typeof parsed?.emitId === 'string' ? parsed.emitId.trim() : ''
+        if (emitId && !markOutputEmitOnce(emitId)) {
+          continue
         }
         const outMap = parsed?.outputs
         const inactive = new Set(Array.isArray(parsed?.inactivePorts) ? parsed.inactivePorts : [])
@@ -371,7 +390,8 @@ export function applyNodeWidgetPatches(
           target.data.outputs = nextOutputsObj
           target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
           target.data.previewText = parsed.previewText ? parsed.previewText : undefined
-          if (outputsChanged) {
+          // 带 emitId 的显式输出事件（如输出表单提交）即使内容与上次相同也要触发下游静态节点
+          if (emitId || outputsChanged) {
             graph.propagateStaticFrom([target.id], { triggerAsync: true })
           }
           graph.touch()

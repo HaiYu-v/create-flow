@@ -22,6 +22,7 @@ import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { useToastStore } from '@/stores/useToastStore'
+import { getValidFormFields, parseOutputFormConfig } from '@/types/formTool'
 import type { GraphNodeData } from '@/types/graph'
 
 export interface ChatAttachmentItem {
@@ -1394,7 +1395,10 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       finishRunningStates('done')
-      // 将智能体的最新文本回复同步到节点输出（质量评判 → RESULT/TEXT；ReAct → 结果口 TEXT，保留表单输出口 OUT）
+      // 将智能体的最新文本回复同步到节点输出并触发下游静态节点：
+      // - quality-judge → RESULT / TEXT
+      // - agent (ReAct) → 结果口 TEXT（保留输出表单口 OUT）
+      // - chat-agent / goal-agent / prompt-tuner → 未配置输出表单时将回复写入 OUT / TEXT（配置了输出表单则由 submit_output_form 专属写入 OUT）
       if (newVersion.content) {
         const selfNode = graph.nodes.find((n) => n.id === props.nodeId)
         if (selfNode && selfNode.data.kind === 'quality-judge') {
@@ -1412,6 +1416,23 @@ export function useAgentChat(props: UseAgentChatProps) {
           }
           selfNode.data.previewText = newVersion.content
           graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
+        } else if (
+          selfNode &&
+          (selfNode.data.kind === 'chat-agent' ||
+            selfNode.data.kind === 'goal-agent' ||
+            selfNode.data.kind === 'prompt-tuner')
+        ) {
+          const outForm = parseOutputFormConfig(selfNode.data.widgets?.outputFormConfig)
+          const hasOutputForm = getValidFormFields(outForm.fields).length > 0
+          if (!hasOutputForm) {
+            selfNode.data.outputs = {
+              ...(selfNode.data.outputs ?? {}),
+              OUT: newVersion.content,
+              TEXT: newVersion.content,
+            }
+            selfNode.data.previewText = newVersion.content
+            graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
+          }
         }
       }
       scrollToBottom(true)
