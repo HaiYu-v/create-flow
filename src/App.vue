@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { theme as antdThemeApi } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { ConnectionMode, VueFlow } from '@vue-flow/core'
-import type { Connection, VueFlowStore } from '@vue-flow/core'
+import type { Connection, ViewportTransform, VueFlowStore } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
@@ -244,8 +244,50 @@ const gridColor = computed(() =>
   settings.isLight ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.085)',
 )
 
+/** 画布视口缩放/平移优化：交互中冻结内部指针命中与重阴影，远景 (<0.45x) 自动跳过节点内容区绘制 */
+const CANVAS_LOD_ZOOM_THRESHOLD = 0.45
+const isViewportInteracting = ref(false)
+const isLowZoomLod = ref(false)
+let viewportIdleTimer: ReturnType<typeof setTimeout> | null = null
+
+function syncZoomLod(zoom: number) {
+  const nextLow = zoom < CANVAS_LOD_ZOOM_THRESHOLD
+  if (isLowZoomLod.value !== nextLow) {
+    isLowZoomLod.value = nextLow
+  }
+}
+
+function onViewportChangeStart(vp: ViewportTransform) {
+  if (viewportIdleTimer) {
+    clearTimeout(viewportIdleTimer)
+    viewportIdleTimer = null
+  }
+  if (!isViewportInteracting.value) isViewportInteracting.value = true
+  syncZoomLod(vp.zoom)
+}
+
+function onViewportChange(vp: ViewportTransform) {
+  if (!isViewportInteracting.value) isViewportInteracting.value = true
+  syncZoomLod(vp.zoom)
+  if (viewportIdleTimer) clearTimeout(viewportIdleTimer)
+  viewportIdleTimer = setTimeout(() => {
+    viewportIdleTimer = null
+    isViewportInteracting.value = false
+  }, 140)
+}
+
+function onViewportChangeEnd(vp: ViewportTransform) {
+  syncZoomLod(vp.zoom)
+  if (viewportIdleTimer) clearTimeout(viewportIdleTimer)
+  viewportIdleTimer = setTimeout(() => {
+    viewportIdleTimer = null
+    isViewportInteracting.value = false
+  }, 80)
+}
+
 function onInit(instance: VueFlowStore) {
   flow.value = instance
+  syncZoomLod(instance.viewport.value.zoom)
   window.setTimeout(() => frameGraph('smart'), 120)
 }
 
@@ -579,6 +621,10 @@ onBeforeUnmount(() => {
     clearTimeout(syncActiveTimer)
     syncActiveTimer = null
   }
+  if (viewportIdleTimer) {
+    clearTimeout(viewportIdleTimer)
+    viewportIdleTimer = null
+  }
   stopWorkspaceEvents?.()
 })
 
@@ -682,6 +728,10 @@ const antdTheme = computed(() => {
             <main
               ref="canvas"
               class="relative min-w-0 flex-1 overflow-hidden bg-ui-950"
+              :class="{
+                'cf-canvas-interacting': isViewportInteracting,
+                'cf-canvas-lod-low': isLowZoomLod,
+              }"
               @mousemove="onCanvasMouseMove"
               @mousedown="onCanvasMouseDown"
               @dragover="onDragOver"
@@ -709,6 +759,9 @@ const antdTheme = computed(() => {
                 :elevate-nodes-on-select="false"
                 @init="onInit"
                 @connect="onConnect"
+                @viewport-change-start="onViewportChangeStart"
+                @viewport-change="onViewportChange"
+                @viewport-change-end="onViewportChangeEnd"
                 @node-drag-start="onNodeDragStart"
                 @node-drag="({ node }) => node.parentNode && graph.expandGroupLive(node.parentNode)"
                 @node-drag-stop="({ node }) => onNodeDragStop(node)"
@@ -720,7 +773,7 @@ const antdTheme = computed(() => {
                 @node-context-menu="onNodeContextMenu"
               >
                 <Background
-                  v-if="settings.showGrid"
+                  v-if="settings.showGrid && !isLowZoomLod"
                   variant="dots"
                   :gap="22"
                   :size="1.4"
@@ -769,7 +822,7 @@ const antdTheme = computed(() => {
 
               <!-- 画布右上浮动工具条 -->
               <div
-                class="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-xl bg-ui-850/90 p-1 shadow-float backdrop-blur-md"
+                class="absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-xl bg-ui-850/95 p-1 shadow-float"
               >
                 <button
                   class="flex h-6 items-center justify-center gap-1 rounded-lg px-2 text-[11px] text-ui-300 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100"
@@ -848,7 +901,7 @@ const antdTheme = computed(() => {
               >
                 <div
                   v-if="multiSelectedIds.length > 1"
-                  class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-ui-850/95 px-2 py-1 shadow-float backdrop-blur-md"
+                  class="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-ui-850/95 px-2 py-1 shadow-float"
                 >
                   <span class="mono px-1.5 text-[11px] font-medium text-accent-hi">
                     已选 {{ multiSelectedIds.length }} 项

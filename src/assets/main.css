@@ -499,6 +499,33 @@
   cursor: default;
 }
 
+.vue-flow__transformationpane {
+  will-change: transform;
+}
+
+/* 缩放/平移交互期：跳过内部节点与连线的指针命中检测、阴影合成及过渡动画 */
+.cf-canvas-interacting .vue-flow__nodes,
+.cf-canvas-interacting .vue-flow__edges {
+  pointer-events: none !important;
+}
+.cf-canvas-interacting .vue-flow__node > div {
+  box-shadow: none !important;
+  transition: none !important;
+}
+.cf-canvas-interacting .node-running-glow::before {
+  animation-play-state: paused !important;
+}
+.cf-canvas-interacting .vue-flow__edge-path {
+  transition: none !important;
+  filter: none !important;
+}
+
+/* 远景极简 LOD (<0.45x)：保留节点原尺寸与组件实例状态，跳过内部复杂 DOM 排版与光栅化 */
+.cf-canvas-lod-low [data-node-content='true'] {
+  content-visibility: hidden;
+  contain-intrinsic-size: auto 220px;
+}
+
 .vue-flow__node {
   font-size: inherit;
   color: inherit;
