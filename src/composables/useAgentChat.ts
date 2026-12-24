@@ -1404,14 +1404,14 @@ export function useAgentChat(props: UseAgentChatProps) {
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId])
+          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
         } else if (selfNode && selfNode.data.kind === 'agent') {
           selfNode.data.outputs = {
             ...(selfNode.data.outputs ?? {}),
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId])
+          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
         }
       }
       scrollToBottom(true)

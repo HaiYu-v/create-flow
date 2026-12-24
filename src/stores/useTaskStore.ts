@@ -30,6 +30,17 @@ export interface LogEntry {
   text: string
 }
 
+export interface QueuedStaticTask {
+  id: string
+  nodeId: string
+  sourceNodeId: string
+  sourceLabel: string
+  sourcePort: string
+  preview: string
+  cachedOutputs: Record<string, string>
+  createdAt: number
+}
+
 export const useTaskStore = defineStore('task', () => {
   const status = ref<TaskStatus>('idle')
   const progress = ref(0)
@@ -162,6 +173,12 @@ export const useTaskStore = defineStore('task', () => {
     if (stoppedAnyGoal) {
       useProjectStore().flush(true)
     }
+    // 若有静态节点排队任务，暂停队列等待用户手动恢复（与智能体消息队列一致）
+    for (const [nid, list] of Object.entries(staticNodeQueues.value)) {
+      if (list.length > 0) {
+        staticQueuePaused.value = { ...staticQueuePaused.value, [nid]: true }
+      }
+    }
     graph.stopRunningState()
     status.value = 'idle'
     activeNodeId.value = null
@@ -248,7 +265,9 @@ export const useTaskStore = defineStore('task', () => {
             mutated = true
           }
           if (mutated) {
-            graph.propagateStaticFrom([event.nodeId], { triggerAsync: true })
+            if (!activeRunCachedStepIds.has(event.nodeId)) {
+              graph.propagateStaticFrom([event.nodeId], { triggerAsync: true })
+            }
             graph.touch()
           }
           if (event.outputs?.__SYNC_WIDGETS__) {
@@ -356,6 +375,7 @@ export const useTaskStore = defineStore('task', () => {
     const token = ++runToken
     currentRunLabel = null
     activeRunStepIds.clear()
+    activeRunCachedStepIds.clear()
     for (const s of graph.plan.steps) activeRunStepIds.add(s.id)
     status.value = 'running'
     log('info', `提交到 ${settings.normalizedUrl}`)
@@ -392,7 +412,10 @@ export const useTaskStore = defineStore('task', () => {
   }
 
   /** Re-run a single node (reusing cached upstream outputs when available, plus direct downstream preview/save). */
-  async function runFromNode(nodeId: string, opts?: { skipUpstreamDynamic?: boolean }) {
+  async function runFromNode(
+    nodeId: string,
+    opts?: { skipUpstreamDynamic?: boolean; overrideSingleSource?: QueuedStaticTask },
+  ) {
     const graph = useGraphStore()
     const settings = useSettingsStore()
     const toast = useToastStore()
@@ -416,6 +439,27 @@ export const useTaskStore = defineStore('task', () => {
     }
     const targetStep = stepMap.get(nodeId)
     if (!targetStep) return
+
+    // 若本次由静态排队队列按单路输入触发，则仅保留该触发源的输入连线，逐条独立处理
+    let effectiveTargetStep = targetStep
+    if (opts?.overrideSingleSource) {
+      const ov = opts.overrideSingleSource
+      const filteredInputs: typeof targetStep.inputs = {}
+      for (const [k, link] of Object.entries(targetStep.inputs)) {
+        if (link[0] === ov.sourceNodeId && (!ov.sourcePort || link[1] === ov.sourcePort)) {
+          filteredInputs[k] = link
+        }
+      }
+      if (Object.keys(filteredInputs).length === 0) {
+        for (const [k, link] of Object.entries(targetStep.inputs)) {
+          if (link[0] === ov.sourceNodeId) filteredInputs[k] = link
+        }
+      }
+      if (Object.keys(filteredInputs).length > 0) {
+        effectiveTargetStep = { ...targetStep, inputs: filteredInputs }
+        stepMap.set(nodeId, effectiveTargetStep)
+      }
+    }
 
     const PURE_TYPES = new Set<PlanStep['type']>(['text-input', 'image-input', 'pdf-input', 'prompt-template'])
     const isPureAggregator = (type: PlanStep['type']) =>
@@ -517,9 +561,15 @@ export const useTaskStore = defineStore('task', () => {
         // Reuse upstream cache only if it actually has cached outputs (never short-circuit an empty locked node to {}).
         // Preview-work nodes are pure zero-cost aggregators: always re-aggregate fresh upstream media/text unless explicitly locked WITH non-empty cache.
         if (srcNode) {
-          const cached = collectCachedOutputs(srcNode)
+          const overrideMatch =
+            opts?.overrideSingleSource && opts.overrideSingleSource.sourceNodeId === srcId
+              ? opts.overrideSingleSource
+              : null
+          const cached = overrideMatch
+            ? { ...overrideMatch.cachedOutputs }
+            : collectCachedOutputs(srcNode)
           const hasCache = Object.keys(cached).length > 0
-          if (hasCache && (srcNode.data.locked === true || !isPureAggregator(srcStep.type))) {
+          if (hasCache && (overrideMatch || srcNode.data.locked === true || !isPureAggregator(srcStep.type))) {
             needed.add(srcId)
             cachedSteps.set(srcId, {
               ...srcStep,
@@ -540,7 +590,13 @@ export const useTaskStore = defineStore('task', () => {
 
     const subSteps: PlanStep[] = fullPlan.steps
       .filter((s) => needed.has(s.id))
-      .map((s) => cachedSteps.get(s.id) ?? { ...s, locked: false, cachedOutputs: undefined })
+      .map(
+        (s) =>
+          cachedSteps.get(s.id) ??
+          (s.id === nodeId
+            ? { ...effectiveTargetStep, locked: false, cachedOutputs: undefined }
+            : { ...s, locked: false, cachedOutputs: undefined }),
+      )
 
     const subPlan: ExecutionPlan = {
       version: 1,
@@ -574,7 +630,9 @@ export const useTaskStore = defineStore('task', () => {
     const token = ++runToken
     currentRunLabel = targetStep.title
     activeRunStepIds.clear()
+    activeRunCachedStepIds.clear()
     for (const s of subSteps) activeRunStepIds.add(s.id)
+    for (const cid of cachedSteps.keys()) activeRunCachedStepIds.add(cid)
     status.value = 'running'
     log('info', `重新生成「${targetStep.title}」`)
 
@@ -604,88 +662,211 @@ export const useTaskStore = defineStore('task', () => {
     }
   }
 
-  // 统一接入静态级联：当上游变化触达需要后端执行的静态节点（如判断器）时，沿同一条静态触发链自动执行
+  // 统一接入静态级联队列（参考智能体消息队列）：
+  // 多个上游同时或连续到达时，按来源逐条快照入队并串行处理，互不覆盖、互不混拼。
   const graphStore = useGraphStore()
   const activeRunStepIds = new Set<string>()
-  const pendingAsyncStaticQueue: string[] = []
+  const activeRunCachedStepIds = new Set<string>()
+  const staticNodeQueues = ref<Record<string, QueuedStaticTask[]>>({})
+  const staticQueuePaused = ref<Record<string, boolean>>({})
+  const recentStaticFingerprints = new Map<string, number>()
   let asyncStaticTimer: ReturnType<typeof setTimeout> | null = null
 
-  function flushAsyncStaticQueue() {
-    if (status.value === 'running') return
-    while (pendingAsyncStaticQueue.length > 0) {
-      const nextId = pendingAsyncStaticQueue.shift()!
-      const node = graphStore.nodes.find((n) => n.id === nextId)
-      if (!node || node.data.locked === true || node.data.state === 'running') continue
-      // ReAct / 智能体节点：读取「消息」(message / 兼容旧 trigger) 端口内容发送为触发消息，不与「输入」(prompt) 混用
-      if (node.data.kind === 'agent' || node.data.kind === 'chat-agent') {
-        const byId = new Map(graphStore.nodes.map((n) => [n.id, n]))
-        const triggerEdges = graphStore.edges.filter(
-          (e) => e.target === nextId && (e.targetHandle === 'message' || e.targetHandle === 'trigger'),
-        )
-        const promptParts: string[] = []
-        for (const edge of triggerEdges) {
-          const src = byId.get(edge.source)
-          if (!src) continue
-          const outKey = outputPortId(src, edge.sourceHandle)
-          const isBranchPort =
-            outKey.startsWith('qj-branch-') ||
-            outKey.startsWith('jev-branch-') ||
-            outKey === 'PASSED' ||
-            outKey === 'FAILED'
-          const cached = collectCachedOutputs(src)
-          const raw =
-            src.data.kind === 'prompt-template'
-              ? renderPromptTemplateLive(src, graphStore.nodes, graphStore.edges)
-              : isBranchPort
-                ? String(cached[outKey] ?? '').trim()
-                : String(
-                    cached[outKey] ??
-                      cached.JSON ??
-                      cached.OUT ??
-                      cached.TEXT ??
-                      cached.IMAGE ??
-                      cached.VIDEO ??
-                      cached.AUDIO ??
-                      src.data.previewText ??
-                      src.data.preview ??
-                      '',
-                  ).trim()
-          if (!raw) continue
-          const label = src.data.title.trim() || src.id
-          promptParts.push(triggerEdges.length > 1 ? `[${label}]\n${raw}` : raw)
-        }
-        const promptText = promptParts.join('\n\n').trim()
-        if (!promptText) continue
-        triggerFrontendAgentMessage(nextId, promptText)
-        continue
+  function extractEdgeOutputValue(
+    src: (typeof graphStore.nodes)[number],
+    sourceHandle?: string | null,
+  ): { outKey: string; value: string; cached: Record<string, string> } {
+    const outKey = outputPortId(src, sourceHandle)
+    const isBranchPort =
+      outKey.startsWith('qj-branch-') ||
+      outKey.startsWith('jev-branch-') ||
+      outKey === 'PASSED' ||
+      outKey === 'FAILED'
+    const cached = collectCachedOutputs(src)
+    const value =
+      src.data.kind === 'prompt-template'
+        ? renderPromptTemplateLive(src, graphStore.nodes, graphStore.edges)
+        : isBranchPort
+          ? String(cached[outKey] ?? '').trim()
+          : String(
+              cached[outKey] ??
+                cached.JSON ??
+                cached.OUT ??
+                cached.TEXT ??
+                cached.IMAGE ??
+                cached.VIDEO ??
+                cached.AUDIO ??
+                src.data.previewText ??
+                src.data.preview ??
+                '',
+            ).trim()
+    return { outKey, value, cached }
+  }
+
+  function getStaticQueue(nodeId: string): QueuedStaticTask[] {
+    return staticNodeQueues.value[nodeId] ?? []
+  }
+
+  function isStaticQueuePaused(nodeId: string): boolean {
+    return staticQueuePaused.value[nodeId] === true
+  }
+
+  function removeStaticQueueItem(nodeId: string, itemId: string) {
+    const list = staticNodeQueues.value[nodeId] ?? []
+    const next = list.filter((item) => item.id !== itemId)
+    if (next.length === 0) {
+      const copy = { ...staticNodeQueues.value }
+      delete copy[nodeId]
+      staticNodeQueues.value = copy
+      if (staticQueuePaused.value[nodeId]) {
+        const pCopy = { ...staticQueuePaused.value }
+        delete pCopy[nodeId]
+        staticQueuePaused.value = pCopy
       }
-      void runFromNode(nextId, { skipUpstreamDynamic: true })
+    } else {
+      staticNodeQueues.value = { ...staticNodeQueues.value, [nodeId]: next }
+    }
+  }
+
+  function clearStaticQueue(nodeId: string) {
+    const copy = { ...staticNodeQueues.value }
+    delete copy[nodeId]
+    staticNodeQueues.value = copy
+    if (staticQueuePaused.value[nodeId]) {
+      const pCopy = { ...staticQueuePaused.value }
+      delete pCopy[nodeId]
+      staticQueuePaused.value = pCopy
+    }
+  }
+
+  function pauseStaticQueue(nodeId: string) {
+    staticQueuePaused.value = { ...staticQueuePaused.value, [nodeId]: true }
+  }
+
+  function resumeStaticQueue(nodeId: string) {
+    if (staticQueuePaused.value[nodeId]) {
+      const pCopy = { ...staticQueuePaused.value }
+      delete pCopy[nodeId]
+      staticQueuePaused.value = pCopy
+    }
+    drainStaticQueues()
+  }
+
+  function drainStaticQueues() {
+    if (status.value === 'running') return
+    for (const [nodeId, list] of Object.entries(staticNodeQueues.value)) {
+      if (!list || list.length === 0) continue
+      if (staticQueuePaused.value[nodeId]) continue
+      const node = graphStore.nodes.find((n) => n.id === nodeId)
+      if (!node || node.data.locked === true || node.data.state === 'running') continue
+      const [nextTask, ...rest] = list
+      if (rest.length === 0) {
+        const copy = { ...staticNodeQueues.value }
+        delete copy[nodeId]
+        staticNodeQueues.value = copy
+      } else {
+        staticNodeQueues.value = { ...staticNodeQueues.value, [nodeId]: rest }
+      }
+      if (!nextTask) continue
+      void runFromNode(nodeId, {
+        skipUpstreamDynamic: true,
+        overrideSingleSource: nextTask,
+      })
       return
     }
   }
 
-  graphStore.registerAsyncStaticRunner((ids) => {
-    for (const id of ids) {
-      // 当前运行计划中已包含的节点（含缓存上游 step:done 回调触发的级联）绝不重复入队，避免死循环
-      if (status.value === 'running' && activeRunStepIds.has(id)) continue
-      if (!pendingAsyncStaticQueue.includes(id)) {
-        pendingAsyncStaticQueue.push(id)
+  graphStore.registerAsyncStaticRunner((triggers) => {
+    const byId = new Map(graphStore.nodes.map((n) => [n.id, n]))
+    const now = Date.now()
+    let enqueuedBackendTask = false
+
+    for (const trigger of triggers) {
+      const targetId = trigger.targetNodeId
+      const node = byId.get(targetId)
+      if (!node || node.data.locked === true) continue
+
+      // ReAct / 智能体节点：按每个实际触发的上游逐条推入其自身消息队列（queuedMessages），依次处理
+      if (node.data.kind === 'agent' || node.data.kind === 'chat-agent') {
+        const sourceSet = new Set(trigger.sourceNodeIds)
+        const triggerEdges = graphStore.edges.filter(
+          (e) =>
+            e.target === targetId &&
+            (e.targetHandle === 'message' || e.targetHandle === 'trigger') &&
+            (sourceSet.size === 0 || sourceSet.has(e.source)),
+        )
+        for (const edge of triggerEdges) {
+          const src = byId.get(edge.source)
+          if (!src) continue
+          const { value } = extractEdgeOutputValue(src, edge.sourceHandle)
+          if (!value) continue
+          triggerFrontendAgentMessage(targetId, value)
+        }
+        continue
+      }
+
+      // 其他需要后端执行的静态节点（如判断器）：按每个实际触发的上游快照独立入队，逐条处理
+      const sourceSet = new Set(trigger.sourceNodeIds)
+      const incomingEdges = graphStore.edges.filter(
+        (e) =>
+          e.target === targetId &&
+          e.sourceHandle !== 'TOOL' &&
+          e.targetHandle !== 'TOOL' &&
+          e.targetHandle !== 'tools' &&
+          e.targetHandle !== 'tool' &&
+          e.targetHandle !== 'VISUAL_CONFIG' &&
+          e.targetHandle !== 'visualConfig' &&
+          (sourceSet.size === 0 || sourceSet.has(e.source)),
+      )
+      for (const edge of incomingEdges) {
+        const src = byId.get(edge.source)
+        if (!src) continue
+        const { outKey, value, cached } = extractEdgeOutputValue(src, edge.sourceHandle)
+        if (!value) continue
+        // 1.5s 短窗口去重（防止 SSE 与对话流双通道把完全同一条输出入队两次）
+        const fp = `${targetId}::${src.id}::${outKey}::${value.length}:${value.slice(0, 80)}`
+        const prevAt = recentStaticFingerprints.get(fp)
+        if (prevAt && now - prevAt < 1500) continue
+        recentStaticFingerprints.set(fp, now)
+        if (recentStaticFingerprints.size > 200) {
+          for (const [k, ts] of recentStaticFingerprints.entries()) {
+            if (now - ts > 10_000) recentStaticFingerprints.delete(k)
+          }
+        }
+        const snapshotOutputs: Record<string, string> = { ...cached }
+        if (!snapshotOutputs[outKey]) snapshotOutputs[outKey] = value
+        const item: QueuedStaticTask = {
+          id: `sq-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          nodeId: targetId,
+          sourceNodeId: src.id,
+          sourceLabel: src.data.title.trim() || src.id,
+          sourcePort: outKey,
+          preview: value.replace(/\s+/g, ' ').slice(0, 120),
+          cachedOutputs: snapshotOutputs,
+          createdAt: now,
+        }
+        const prevList = staticNodeQueues.value[targetId] ?? []
+        staticNodeQueues.value = {
+          ...staticNodeQueues.value,
+          [targetId]: [...prevList, item],
+        }
+        enqueuedBackendTask = true
       }
     }
-    if (pendingAsyncStaticQueue.length === 0) return
+
+    if (!enqueuedBackendTask) return
     if (asyncStaticTimer) clearTimeout(asyncStaticTimer)
     asyncStaticTimer = setTimeout(() => {
       asyncStaticTimer = null
-      flushAsyncStaticQueue()
-    }, 250)
+      drainStaticQueues()
+    }, 120)
   })
 
   watch(status, (st) => {
     if (st !== 'running') {
       activeRunStepIds.clear()
-      if (pendingAsyncStaticQueue.length > 0) {
-        flushAsyncStaticQueue()
-      }
+      activeRunCachedStepIds.clear()
+      drainStaticQueues()
     }
   })
 
@@ -704,6 +885,14 @@ export const useTaskStore = defineStore('task', () => {
     anyRunning,
     hasActiveGoalSupervisor,
     statusLabel,
+    staticNodeQueues,
+    staticQueuePaused,
+    getStaticQueue,
+    isStaticQueuePaused,
+    removeStaticQueueItem,
+    clearStaticQueue,
+    pauseStaticQueue,
+    resumeStaticQueue,
     log,
     run,
     runFromNode,

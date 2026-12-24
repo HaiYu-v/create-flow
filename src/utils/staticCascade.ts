@@ -277,6 +277,13 @@ export function isAsyncStaticNode(kind: string): boolean {
   return ASYNC_STATIC_NODE_KINDS.has(kind)
 }
 
+export interface AsyncStaticTrigger {
+  /** 被触发的目标节点 ID */
+  targetNodeId: string
+  /** 实际触发本次级联的上游输入源节点 ID 列表（紧邻 targetNodeId 的上游） */
+  sourceNodeIds: string[]
+}
+
 /**
  * 静态组件串行级联传播：
  * 从变更节点出发，沿数据流边按拓扑顺序串行刷新后续未锁定的静态节点，遇到动态节点立刻停下。
@@ -285,7 +292,7 @@ export function propagateStaticCascade(
   nodes: FlowNode[],
   edges: FlowEdge[],
   startNodeIds?: string[],
-  outAsyncStaticIds?: string[],
+  outAsyncTriggers?: AsyncStaticTrigger[],
 ): string[] {
   if (nodes.length === 0) return []
   const byId = new Map(nodes.map((n) => [n.id, n]))
@@ -309,7 +316,16 @@ export function propagateStaticCascade(
   }
 
   // 确定可达的静态节点集合：从 startNodeIds 出发，仅穿过未锁定的静态节点，遇到动态节点即停
+  // 同时记录每个被触发异步目标节点的实际直接上游源节点列表（用于多上游分别排队处理）
   const reachableStatic = new Set<string>()
+  const triggerSourcesByTarget = new Map<string, string[]>()
+  const recordTriggerSource = (targetId: string, sourceId: string) => {
+    const list = triggerSourcesByTarget.get(targetId) ?? []
+    if (!list.includes(sourceId)) {
+      list.push(sourceId)
+      triggerSourcesByTarget.set(targetId, list)
+    }
+  }
   const queue: string[] = []
 
   if (startNodeIds && startNodeIds.length > 0) {
@@ -321,6 +337,7 @@ export function propagateStaticCascade(
       }
       // 无论起点是静态还是动态（如动态节点刚执行完），都要继续往它的下游静态节点传播
       for (const nextId of outgoing.get(id) ?? []) {
+        recordTriggerSource(nextId, id)
         queue.push(nextId)
       }
     }
@@ -349,6 +366,7 @@ export function propagateStaticCascade(
     // 异步静态节点（如判断器 / ReAct）需先等待执行完毕后再由其结果继续向下游传播
     if (ASYNC_STATIC_NODE_KINDS.has(curNode.data.kind)) continue
     for (const nextId of outgoing.get(curId) ?? []) {
+      recordTriggerSource(nextId, curId)
       if (!reachableStatic.has(nextId)) queue.push(nextId)
     }
   }
@@ -367,8 +385,11 @@ export function propagateStaticCascade(
       (node.data.kind === 'chat-agent' && messageTargetIds.has(id))
     ) {
       // 仅在由上游触发（非初始全量加载、非编辑节点自身）时加入待异步执行列表
-      if (outAsyncStaticIds && startSet.size > 0 && !startSet.has(id)) {
-        outAsyncStaticIds.push(id)
+      if (outAsyncTriggers && startSet.size > 0 && !startSet.has(id)) {
+        outAsyncTriggers.push({
+          targetNodeId: id,
+          sourceNodeIds: triggerSourcesByTarget.get(id) ?? [],
+        })
       }
       continue
     }

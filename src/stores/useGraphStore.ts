@@ -15,7 +15,11 @@ import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
 import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { normalizeArtifactRefsInString } from '@/utils/jsonPreviewHelper'
-import { isAsyncStaticNode, propagateStaticCascade } from '@/utils/staticCascade'
+import {
+  isAsyncStaticNode,
+  propagateStaticCascade,
+  type AsyncStaticTrigger,
+} from '@/utils/staticCascade'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
@@ -410,27 +414,27 @@ export const useGraphStore = defineStore('graph', () => {
   const revision = ref(0)
 
   let isStaticCascading = false
-  let asyncStaticRunner: ((nodeIds: string[]) => void) | null = null
-  function registerAsyncStaticRunner(runner: (nodeIds: string[]) => void) {
+  let asyncStaticRunner: ((triggers: AsyncStaticTrigger[]) => void) | null = null
+  function registerAsyncStaticRunner(runner: (triggers: AsyncStaticTrigger[]) => void) {
     asyncStaticRunner = runner
   }
   function propagateStaticFrom(startNodeIds?: string[], opts?: { triggerAsync?: boolean }) {
     if (isStaticCascading) return
     isStaticCascading = true
-    const asyncStaticIds: string[] = []
+    const asyncTriggers: AsyncStaticTrigger[] = []
     const triggerAsync = opts?.triggerAsync === true
     try {
       propagateStaticCascade(
         nodes.value,
         edges.value,
         startNodeIds,
-        triggerAsync ? asyncStaticIds : undefined,
+        triggerAsync ? asyncTriggers : undefined,
       )
     } finally {
       isStaticCascading = false
     }
-    if (triggerAsync && asyncStaticIds.length > 0 && asyncStaticRunner) {
-      asyncStaticRunner(asyncStaticIds)
+    if (triggerAsync && asyncTriggers.length > 0 && asyncStaticRunner) {
+      asyncStaticRunner(asyncTriggers)
     }
   }
 
