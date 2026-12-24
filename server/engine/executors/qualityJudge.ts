@@ -233,7 +233,7 @@ function buildItemPreview(item: unknown, mediaField?: string): QualityItemPrevie
 function parseInputItems(
   resolvedInputs: Record<string, string>,
   requireJson = false,
-): { batch: boolean; items: unknown[] } {
+): { batch: boolean; items: unknown[]; rawInput: string } {
   const entries = Object.entries(resolvedInputs)
   // multiple 端口在 stepBuilder 中会同时生成 input#<srcId> 槽位键与 <节点名>/input 别名，优先按槽位键取值避免重复拼接
   const slotValues = entries
@@ -255,21 +255,21 @@ function parseInputItems(
   }
 
   const rawText = values.join('\n\n').trim()
-  if (!rawText) return { batch: false, items: requireJson ? [] : [''] }
+  if (!rawText) return { batch: false, items: requireJson ? [] : [''], rawInput: '' }
 
   // 支持纯 JSON、```json 代码块包裹的 JSON、以及前后带简短说明的嵌套 JSON
-  const parseOneJson = (text: string): { ok: true; value: unknown } | { ok: false } => {
+  const parseOneJson = (text: string): { ok: true; value: unknown; formatted: string } | { ok: false } => {
     try {
       const direct = JSON.parse(text) as unknown
       if (direct && typeof direct === 'object') {
-        return { ok: true, value: direct }
+        return { ok: true, value: direct, formatted: text }
       }
     } catch {
       /* fallback to extractStrictJson */
     }
     const extracted = extractStrictJson(text)
     if (extracted.ok && extracted.value && typeof extracted.value === 'object') {
-      return { ok: true, value: extracted.value }
+      return { ok: true, value: extracted.value, formatted: extracted.formatted }
     }
     return { ok: false }
   }
@@ -289,20 +289,23 @@ function parseInputItems(
       }
     }
     if (anyParsed && (!requireJson || parsedItems.length > 0)) {
-      return { batch: true, items: parsedItems }
+      return { batch: true, items: parsedItems, rawInput: JSON.stringify(parsedItems, null, 2) }
     }
   }
 
   const single = parseOneJson(rawText)
   if (single.ok) {
     const parsed = single.value
-    if (Array.isArray(parsed)) return { batch: true, items: parsed }
+    if (Array.isArray(parsed)) return { batch: true, items: parsed, rawInput: single.formatted }
     if (parsed && typeof parsed === 'object') {
-      const obj = parsed as Record<string, unknown>
-      for (const k of ['items', 'list', 'data', 'results', 'passed', 'records']) {
-        if (Array.isArray(obj[k])) return { batch: true, items: obj[k] as unknown[] }
+      // 判断器（requireJson=true）接收单个 JSON 对象时原样整体判断，不拆包内部数组字段，保证通过/失败口原封不动输出原输入
+      if (!requireJson) {
+        const obj = parsed as Record<string, unknown>
+        for (const k of ['items', 'list', 'data', 'results', 'passed', 'records']) {
+          if (Array.isArray(obj[k])) return { batch: true, items: obj[k] as unknown[], rawInput: single.formatted }
+        }
       }
-      return { batch: false, items: [parsed] }
+      return { batch: false, items: [parsed], rawInput: single.formatted }
     }
   }
   if (requireJson) {
@@ -311,7 +314,7 @@ function parseInputItems(
       `判断器仅接收合法 JSON（对象或数组），当前收到：${preview}${rawText.length > 120 ? '…' : ''}`,
     )
   }
-  return { batch: false, items: [rawText] }
+  return { batch: false, items: [rawText], rawInput: rawText }
 }
 
 function normalizeCriteriaTree(rawArr: unknown[], prefix = 'c'): QualityCriterion[] {
@@ -946,6 +949,7 @@ export function finalizeQualityJudgeOutputs(
   passThreshold: number,
   topK: number,
   enableScoreThreshold = false,
+  rawInput?: string,
 ): {
   outputs: Record<string, string>
   inactivePorts: string[]
@@ -997,8 +1001,6 @@ export function finalizeQualityJudgeOutputs(
     }
     outputs.RESULT = JSON.stringify(summaryPayload, null, 2)
     outputs.TEXT = outputs.RESULT
-    outputs.PASSED = JSON.stringify(passedItems, null, 2)
-    outputs.FAILED = JSON.stringify(failedItems, null, 2)
 
     if (singleChoiceMode && choiceOptions.length > 0) {
       for (const opt of choiceOptions) {
@@ -1008,10 +1010,22 @@ export function finalizeQualityJudgeOutputs(
         else inactivePorts.push(pid)
       }
     } else {
-      if (passedItems.length > 0) outputs['qj-branch-pass'] = outputs.PASSED
-      else inactivePorts.push('qj-branch-pass')
-      if (failedItems.length > 0) outputs['qj-branch-fail'] = outputs.FAILED
-      else inactivePorts.push('qj-branch-fail')
+      if (passedItems.length > 0) {
+        const passVal =
+          failedItems.length === 0 && rawInput?.trim() ? rawInput : JSON.stringify(passedItems, null, 2)
+        outputs.PASSED = passVal
+        outputs['qj-branch-pass'] = passVal
+      } else {
+        inactivePorts.push('qj-branch-pass', 'PASSED')
+      }
+      if (failedItems.length > 0) {
+        const failVal =
+          passedItems.length === 0 && rawInput?.trim() ? rawInput : JSON.stringify(failedItems, null, 2)
+        outputs.FAILED = failVal
+        outputs['qj-branch-fail'] = failVal
+      } else {
+        inactivePorts.push('qj-branch-fail', 'FAILED')
+      }
     }
 
     return {
@@ -1023,7 +1037,8 @@ export function finalizeQualityJudgeOutputs(
   }
 
   const rec = aggregated[0]
-  const rawStr = typeof rec.raw === 'string' ? rec.raw : JSON.stringify(rec.raw, null, 2)
+  const fallbackRawStr = typeof rec.raw === 'string' ? rec.raw : JSON.stringify(rec.raw, null, 2)
+  const rawStr = rawInput && rawInput.trim() ? rawInput : fallbackRawStr
   const singlePayload = {
     batch: false,
     passed: rec.passed,
@@ -1040,8 +1055,6 @@ export function finalizeQualityJudgeOutputs(
   }
   outputs.RESULT = JSON.stringify(singlePayload, null, 2)
   outputs.TEXT = outputs.RESULT
-  outputs.PASSED = rec.passed ? rawStr : ''
-  outputs.FAILED = rec.passed ? '' : rawStr
 
   if (singleChoiceMode && choiceOptions.length > 0) {
     const activePort = `qj-branch-${rec.winner}`
@@ -1050,11 +1063,14 @@ export function finalizeQualityJudgeOutputs(
       const pid = `qj-branch-${opt.key}`
       if (pid !== activePort) inactivePorts.push(pid)
     }
+  } else if (rec.passed) {
+    outputs['qj-branch-pass'] = rawStr
+    outputs.PASSED = rawStr
+    inactivePorts.push('qj-branch-fail', 'FAILED')
   } else {
-    const activePort = rec.passed ? 'qj-branch-pass' : 'qj-branch-fail'
-    const inactivePort = rec.passed ? 'qj-branch-fail' : 'qj-branch-pass'
-    outputs[activePort] = rawStr
-    inactivePorts.push(inactivePort)
+    outputs['qj-branch-fail'] = rawStr
+    outputs.FAILED = rawStr
+    inactivePorts.push('qj-branch-pass', 'PASSED')
   }
 
   return {
@@ -1209,7 +1225,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
   const concurrency = Math.max(1, Math.min(8, Math.round(readNumParam(step, 'concurrency', 3))))
   const timeoutSec = Math.max(5, Math.min(300, Math.round(readNumParam(step, 'timeoutSec', 30))))
 
-  const { batch, items } = parseInputItems(resolvedInputs, step.type === 'judge')
+  const { batch, items, rawInput } = parseInputItems(resolvedInputs, step.type === 'judge')
   if (items.length === 0) {
     const emptyRes = finalizeQualityJudgeOutputs(
       true,
@@ -1364,6 +1380,7 @@ export async function executeQualityJudge(ctx: ExecutorContext): Promise<AutoExe
     passThreshold,
     topK,
     enableScoreThreshold,
+    rawInput,
   )
   return {
     handled: true,
