@@ -803,6 +803,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
             '__NODE_OUTPUTS__',
             JSON.stringify({
               emitId,
+              tool: 'submit_output_form',
               outputs: outMap,
               ...(isReactAgent ? { mergeOutputs: true } : {}),
               inactivePorts: [],

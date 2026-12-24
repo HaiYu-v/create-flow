@@ -209,7 +209,8 @@ export const useTaskStore = defineStore('task', () => {
         if (event.assignee !== undefined) node.data.assignee = event.assignee
         if (node.data.locked !== true) {
           let mutated = false
-          if (event.outputs) {
+          // 智能体提交表单后，后续进度和最终对话摘要只更新运行状态与预览。
+          if (event.outputs && !submittedFormNodes.has(node.id)) {
             if (node.data.kind === 'json-preview') {
               const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(
                 String(node.data.widgets?.visualConfig ?? ''),
@@ -292,7 +293,7 @@ export const useTaskStore = defineStore('task', () => {
         }
         if (event.state === 'done' && queuedRun?.node.id === node.id) queuedRun = undefined
         if (event.state === 'done' && isDynamicNode(node.data.kind) && !node.data.locked) {
-          node.data.awaitingOutput = hasNodeResult(node)
+          node.data.awaitingOutput = !submittedFormNodes.has(node.id) && hasNodeResult(node)
         }
         if (event.state === 'error' && event.message) node.data.error = event.message
         if (event.state === 'running') activeNodeId.value = event.nodeId
@@ -371,11 +372,13 @@ export const useTaskStore = defineStore('task', () => {
     return execute(nodeId)
   }
 
-  function releaseOutput(nodeId: string) {
+  function releaseOutput(nodeId: string, source: 'manual' | 'submit_output_form' = 'manual') {
     const graph = useGraphStore()
     const node = graph.nodes.find((item) => item.id === nodeId)
     if (!node || node.data.locked) return
-    if (node.data.state === 'running' || node.data.state === 'waiting' || node.data.state === 'error') return
+    const form = source === 'submit_output_form'
+    const busy = node.data.state === 'running' || node.data.state === 'waiting'
+    if (!form && (busy || node.data.state === 'error')) return
     const outputs = collectNodeResult(node)
     if (!hasNodeResult(node, outputs)) {
       useToastStore().push('info', '还没有可输出的结果')
@@ -388,8 +391,14 @@ export const useTaskStore = defineStore('task', () => {
       node.data.outputs = outputs
     }
     if (node.data.kind === 'text-input') node.data.previewText = outputs.TEXT
-    node.data.state = 'done'
-    node.data.progress = 100
+    if (form && status.value === 'running' && activeRunStepIds.has(nodeId)) {
+      submittedFormNodes.add(nodeId)
+    }
+    // 表单可以在对话中途多次提交，下一条输入仍需等当前对话结束。
+    if (!busy) {
+      node.data.state = 'done'
+      node.data.progress = 100
+    }
     graph.propagateStaticFrom([nodeId], { triggerAsync: true, release: true })
     graph.touch()
     log('ok', '已输出「' + node.data.title + '」')
@@ -455,6 +464,7 @@ export const useTaskStore = defineStore('task', () => {
     const token = ++runToken
     currentRunLabel = label ?? null
     activeRunStepIds.clear()
+    submittedFormNodes.clear()
     deferredSteps.clear()
     for (const step of subPlan.steps) {
       if (step.deferInput) deferredSteps.add(step.id)
@@ -493,6 +503,7 @@ export const useTaskStore = defineStore('task', () => {
 
   const graphStore = useGraphStore()
   const activeRunStepIds = new Set<string>()
+  const submittedFormNodes = new Set<string>()
   const deferredSteps = new Set<string>()
 
   function enqueueInput(node: FlowNode, sources: QueuedNodeInput['sources']) {

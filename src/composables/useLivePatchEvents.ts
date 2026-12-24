@@ -1,5 +1,6 @@
 import { onBeforeUnmount, reactive, watch } from 'vue'
 import { useGraphStore } from '@/stores/useGraphStore'
+import { useTaskStore } from '@/stores/useTaskStore'
 import { useGoalTaskTreeStore, type GoalTreeNode } from '@/stores/useGoalTaskTreeStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { isVisualConfigLocked, syncConnectedVisualConfig } from '@/utils/visualConfigSync'
@@ -362,6 +363,7 @@ export function applyNodeWidgetPatches(
       try {
         const parsed = JSON.parse(p.value) as {
           emitId?: string
+          tool?: string
           outputs?: Record<string, string>
           inactivePorts?: string[]
           replaceOutputs?: boolean
@@ -390,7 +392,13 @@ export function applyNodeWidgetPatches(
           target.data.outputs = nextOutputsObj
           target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
           target.data.previewText = parsed.previewText ? parsed.previewText : undefined
-          // 带 emitId 的显式输出事件（如输出表单提交）即使内容相同也视作新结果
+          // 旧版表单工具仅附带 out- 开头的事件 ID。
+          const submittedForm = parsed.tool === 'submit_output_form' || (!parsed.tool && emitId.startsWith('out-'))
+          if (target.data.kind === 'chat-agent' && submittedForm && outMap.OUT?.trim()) {
+            useTaskStore().releaseOutput(target.id, 'submit_output_form')
+            continue
+          }
+          // 带 emitId 的显式输出事件即使内容相同也视作新结果
           if (emitId || outputsChanged) {
             graph.propagateStaticFrom([target.id], {
               triggerAsync: true,
