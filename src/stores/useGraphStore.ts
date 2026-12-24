@@ -54,6 +54,12 @@ export interface ConnectResult {
   reason?: string
 }
 
+export interface NodeLayoutSnapshot {
+  x: number
+  y: number
+  style?: Record<string, string | number>
+}
+
 export const useGraphStore = defineStore('graph', () => {
   const nodes: Ref<FlowNode[]> = ref([])
   const edges: Ref<FlowEdge[]> = ref([])
@@ -95,6 +101,48 @@ export const useGraphStore = defineStore('graph', () => {
     const next = [...past.value, snap]
     past.value = next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next
     future.value = []
+  }
+
+  /** 起拖时仅记录节点坐标与分组尺寸（<0.02ms），避免在起拖第一帧同步序列化全图 */
+  function captureLayoutSnapshot(): Map<string, NodeLayoutSnapshot> {
+    const map = new Map<string, NodeLayoutSnapshot>()
+    for (const node of nodes.value) {
+      map.set(node.id, {
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y),
+        ...(node.data.kind === 'group' && node.style && typeof node.style === 'object'
+          ? { style: { ...(node.style as Record<string, string | number>) } }
+          : {}),
+      })
+    }
+    return map
+  }
+
+  /** 松手结束拖拽后，仅当节点实际发生位移时才将起拖前坐标补入撤销栈 */
+  function commitDragHistorySnapshot(beforeLayout: Map<string, NodeLayoutSnapshot>): boolean {
+    let moved = false
+    for (const node of nodes.value) {
+      const prev = beforeLayout.get(node.id)
+      if (!prev) continue
+      if (Math.round(node.position.x) !== prev.x || Math.round(node.position.y) !== prev.y) {
+        moved = true
+        break
+      }
+    }
+    if (!moved) return false
+    lastCoalesceKey = ''
+    lastCoalesceAt = Date.now()
+    const snap = toJSON()
+    for (const node of snap.nodes) {
+      const prev = beforeLayout.get(node.id)
+      if (!prev) continue
+      node.position = { x: prev.x, y: prev.y }
+      if (prev.style) node.style = { ...prev.style }
+    }
+    const next = [...past.value, markRaw(snap)]
+    past.value = next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next
+    future.value = []
+    return true
   }
 
   function applySnapshot(workflow: SerializedWorkflow, preserveLiveSessions = false) {
@@ -1157,6 +1205,8 @@ export const useGraphStore = defineStore('graph', () => {
     focusRequest,
     frameRequest,
     captureHistorySnapshot,
+    captureLayoutSnapshot,
+    commitDragHistorySnapshot,
     undo,
     redo,
     selectNode,

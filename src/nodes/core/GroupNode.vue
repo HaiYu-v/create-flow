@@ -93,7 +93,7 @@ async function requestUngroup() {
 <template>
   <div
     ref="rootEl"
-    class="group pointer-events-none relative flex h-full w-full flex-col rounded-2xl border transition-[border-color,box-shadow,background-color] duration-150"
+    class="group pointer-events-none relative flex h-full w-full flex-col rounded-2xl border transition-colors duration-150"
     :class="[
       locked
         ? 'border-warn/45 bg-warn/[0.035]'

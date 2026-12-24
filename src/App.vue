@@ -48,7 +48,7 @@ import { useCanvasContextMenu } from '@/composables/useCanvasContextMenu'
 import { useCanvasDropImport } from '@/composables/useCanvasDropImport'
 import { useCanvasShortcuts } from '@/composables/useCanvasShortcuts'
 import { useLivePatchEvents } from '@/composables/useLivePatchEvents'
-import { useGraphStore } from '@/stores/useGraphStore'
+import { useGraphStore, type NodeLayoutSnapshot } from '@/stores/useGraphStore'
 import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import { useMediaStore } from '@/stores/useMediaStore'
@@ -80,15 +80,20 @@ useLivePatchEvents()
 projects.init()
 
 let isDraggingNode = false
+let preDragLayout: globalThis.Map<string, NodeLayoutSnapshot> | null = null
 let syncActiveTimer: ReturnType<typeof setTimeout> | null = null
 
 function onNodeDragStart() {
   isDraggingNode = true
-  graph.captureHistorySnapshot()
+  preDragLayout = graph.captureLayoutSnapshot()
 }
 
 function onNodeDragStop(node: { parentNode?: string }) {
   isDraggingNode = false
+  if (preDragLayout) {
+    graph.commitDragHistorySnapshot(preDragLayout)
+    preDragLayout = null
+  }
   if (node.parentNode) graph.fitGroupBounds(node.parentNode)
   graph.touch()
   scheduleSyncActive(120)
@@ -244,11 +249,12 @@ const gridColor = computed(() =>
   settings.isLight ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.085)',
 )
 
-/** 画布视口缩放/平移优化：交互中冻结内部指针命中与重阴影，远景 (<0.45x) 自动跳过节点内容区绘制 */
+/** 画布视口缩放/平移优化：仅用单层透明遮罩屏蔽拖动画布途中的 hover 命中，不修改任何子节点样式避免首帧整图重绘 */
 const CANVAS_LOD_ZOOM_THRESHOLD = 0.45
-const isViewportInteracting = ref(false)
+const isCanvasPanning = ref(false)
 const isLowZoomLod = ref(false)
-let viewportIdleTimer: ReturnType<typeof setTimeout> | null = null
+let isPointerDownForPan = false
+let panStartTransform: ViewportTransform | null = null
 
 function syncZoomLod(zoom: number) {
   const nextLow = zoom < CANVAS_LOD_ZOOM_THRESHOLD
@@ -258,31 +264,26 @@ function syncZoomLod(zoom: number) {
 }
 
 function onViewportChangeStart(vp: ViewportTransform) {
-  if (viewportIdleTimer) {
-    clearTimeout(viewportIdleTimer)
-    viewportIdleTimer = null
-  }
-  if (!isViewportInteracting.value) isViewportInteracting.value = true
+  panStartTransform = { ...vp }
   syncZoomLod(vp.zoom)
 }
 
 function onViewportChange(vp: ViewportTransform) {
-  if (!isViewportInteracting.value) isViewportInteracting.value = true
   syncZoomLod(vp.zoom)
-  if (viewportIdleTimer) clearTimeout(viewportIdleTimer)
-  viewportIdleTimer = setTimeout(() => {
-    viewportIdleTimer = null
-    isViewportInteracting.value = false
-  }, 140)
+  if (
+    isPointerDownForPan &&
+    !isCanvasPanning.value &&
+    panStartTransform &&
+    (Math.abs(vp.x - panStartTransform.x) > 1 || Math.abs(vp.y - panStartTransform.y) > 1)
+  ) {
+    isCanvasPanning.value = true
+  }
 }
 
 function onViewportChangeEnd(vp: ViewportTransform) {
   syncZoomLod(vp.zoom)
-  if (viewportIdleTimer) clearTimeout(viewportIdleTimer)
-  viewportIdleTimer = setTimeout(() => {
-    viewportIdleTimer = null
-    isViewportInteracting.value = false
-  }, 80)
+  panStartTransform = null
+  if (isCanvasPanning.value) isCanvasPanning.value = false
 }
 
 function onInit(instance: VueFlowStore) {
@@ -589,13 +590,31 @@ async function checkEngineStatus() {
   }
 }
 
-// 父页面按住鼠标拖拽节点/调整大小/拉时间轴时临时屏蔽 iframe 拦截事件，防止鼠标滑入 3D 工作区丢失松开事件
+// 父页面按住鼠标拖拽时仅直接屏蔽页面上实际存在的 0~2 个 iframe，避免修改 document.body.className 触发全页样式重算
+const shieldedIframes = new globalThis.Map<HTMLIFrameElement, string>()
 function onParentPointerDown(e: PointerEvent) {
+  if (e.button === 0 || e.button === 1) {
+    isPointerDownForPan = true
+  }
   if (e.button !== 0) return
-  document.body.classList.add('cf-parent-dragging')
+  const iframes = document.getElementsByTagName('iframe')
+  for (let i = 0; i < iframes.length; i++) {
+    const frame = iframes[i]
+    if (!shieldedIframes.has(frame)) {
+      shieldedIframes.set(frame, frame.style.pointerEvents)
+      frame.style.pointerEvents = 'none'
+    }
+  }
 }
 function clearParentDragging() {
-  document.body.classList.remove('cf-parent-dragging')
+  isPointerDownForPan = false
+  if (isCanvasPanning.value) isCanvasPanning.value = false
+  if (shieldedIframes.size > 0) {
+    for (const [frame, prev] of shieldedIframes) {
+      frame.style.pointerEvents = prev
+    }
+    shieldedIframes.clear()
+  }
 }
 
 onMounted(() => {
@@ -620,10 +639,6 @@ onBeforeUnmount(() => {
   if (syncActiveTimer) {
     clearTimeout(syncActiveTimer)
     syncActiveTimer = null
-  }
-  if (viewportIdleTimer) {
-    clearTimeout(viewportIdleTimer)
-    viewportIdleTimer = null
   }
   stopWorkspaceEvents?.()
 })
@@ -728,10 +743,7 @@ const antdTheme = computed(() => {
             <main
               ref="canvas"
               class="relative min-w-0 flex-1 overflow-hidden bg-ui-950"
-              :class="{
-                'cf-canvas-interacting': isViewportInteracting,
-                'cf-canvas-lod-low': isLowZoomLod,
-              }"
+              :class="{ 'cf-canvas-lod-low': isLowZoomLod }"
               @mousemove="onCanvasMouseMove"
               @mousedown="onCanvasMouseDown"
               @dragover="onDragOver"
@@ -757,6 +769,9 @@ const antdTheme = computed(() => {
                 :connection-radius="42"
                 :elevate-edges-on-select="false"
                 :elevate-nodes-on-select="false"
+                :nodes-focusable="false"
+                :edges-focusable="false"
+                :disable-keyboard-a11y="true"
                 @init="onInit"
                 @connect="onConnect"
                 @viewport-change-start="onViewportChangeStart"
@@ -772,6 +787,10 @@ const antdTheme = computed(() => {
                 @pane-context-menu="onPaneContextMenu"
                 @node-context-menu="onNodeContextMenu"
               >
+                <template #zoom-pane>
+                  <!-- 拖动画布平移期单层透明护盾：零子节点样式重算即可拦截滑过节点时的 hover 命中计算 -->
+                  <div v-show="isCanvasPanning" class="cf-viewport-shield" />
+                </template>
                 <Background
                   v-if="settings.showGrid && !isLowZoomLod"
                   variant="dots"

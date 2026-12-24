@@ -503,21 +503,12 @@
   will-change: transform;
 }
 
-/* 缩放/平移交互期：跳过内部节点与连线的指针命中检测、阴影合成及过渡动画 */
-.cf-canvas-interacting .vue-flow__nodes,
-.cf-canvas-interacting .vue-flow__edges {
-  pointer-events: none !important;
-}
-.cf-canvas-interacting .vue-flow__node > div {
-  box-shadow: none !important;
-  transition: none !important;
-}
-.cf-canvas-interacting .node-running-glow::before {
-  animation-play-state: paused !important;
-}
-.cf-canvas-interacting .vue-flow__edge-path {
-  transition: none !important;
-  filter: none !important;
+/* 拖动画布平移期单层透明护盾：位于 transformationpane 之上，零子节点样式改动即可屏蔽 10000+ DOM 的 hover 命中 */
+.cf-viewport-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: grabbing;
 }
 
 /* 远景极简 LOD (<0.45x)：保留节点原尺寸与组件实例状态，跳过内部复杂 DOM 排版与光栅化 */
@@ -535,6 +526,8 @@
   width: fit-content;
   height: fit-content;
   text-align: left;
+  /* 每个节点独立持有合成层纹理，避免起拖单个节点第一帧时被迫从父级大位图中剥离并重绘其余所有节点 */
+  will-change: transform;
 }
 
 .vue-flow__node-group {
@@ -1030,11 +1023,6 @@ input[type='number'] {
     linear-gradient(#fff 0 0);
   mask-composite: exclude;
   animation: cf-node-glow-spin 2.2s linear infinite;
-}
-
-/* 父画布拖拽节点、调整尺寸或拖动时间轴时，禁止 iframe 截获鼠标移动与松开事件 */
-body.cf-parent-dragging iframe {
-  pointer-events: none;
 }
 
 /* Ported from deepseek-ai/chat-demo ReplyArea: shimmer title, pulsing dot & vertical timeline spine */
