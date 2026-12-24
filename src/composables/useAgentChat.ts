@@ -977,15 +977,7 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeSessionId.value = reqSid
   }
 
-  const awaitingWorkflowOutput = computed(() =>
-    graph.nodes.find((node) => node.id === props.nodeId)?.data.awaitingOutput,
-  )
-  watch(awaitingWorkflowOutput, (pending) => {
-    if (!pending) drainMessageQueue()
-  })
-
   function drainMessageQueue() {
-    if (queuedMessages.value[0]?.opts?.workflowInput && awaitingWorkflowOutput.value) return
     if (sending.value || compacting.value || queuePaused.value || queuedMessages.value.length === 0) return
     if (editingQueuedId.value && queuedMessages.value[0]?.id === editingQueuedId.value) return
     const [next, ...rest] = queuedMessages.value
@@ -994,23 +986,12 @@ export function useAgentChat(props: UseAgentChatProps) {
       if (queuedMessages.value.length > 0) drainMessageQueue()
       return
     }
-    ensureAndSwitchSession(next.opts?.sessionId, next.opts?.createIfMissing)
     void sendMessage(next.content, next.opts, next.attachments)
   }
 
-  function enqueueIncomingMessage(content: string, opts?: IncomingAgentMessageOptions) {
-    const clean = content.trim()
-    if (!clean) return
-    queuedMessages.value = [
-      ...queuedMessages.value,
-      {
-        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        content: clean,
-        source: 'agent',
-        opts,
-      },
-    ]
-    drainMessageQueue()
+  /** 外部/消息输入口触发与用户手动发送共用同一个 sendMessage 函数 */
+  function handleIncomingMessage(content: string, opts?: IncomingAgentMessageOptions) {
+    void sendMessage(content, opts)
   }
 
   function removeQueuedMessage(id: string) {
@@ -1097,7 +1078,7 @@ export function useAgentChat(props: UseAgentChatProps) {
   }
 
   activeAgentStopFns.add(stopGeneration)
-  agentIncomingMessageHandlers.set(props.nodeId, enqueueIncomingMessage)
+  agentIncomingMessageHandlers.set(props.nodeId, handleIncomingMessage)
   agentLiveToolCallsHandlers.set(props.nodeId, applyExternalLiveToolCalls)
   agentLiveReasoningHandlers.set(props.nodeId, applyExternalLiveReasoning)
   agentLiveTraceTimelineHandlers.set(props.nodeId, applyExternalLiveTraceTimeline)
@@ -1105,13 +1086,13 @@ export function useAgentChat(props: UseAgentChatProps) {
   if (buffered && buffered.length > 0) {
     pendingIncomingMessages.delete(props.nodeId)
     for (const item of buffered) {
-      enqueueIncomingMessage(item.content, item.opts)
+      handleIncomingMessage(item.content, item.opts)
     }
   }
 
   onBeforeUnmount(() => {
     activeAgentStopFns.delete(stopGeneration)
-    if (agentIncomingMessageHandlers.get(props.nodeId) === enqueueIncomingMessage) {
+    if (agentIncomingMessageHandlers.get(props.nodeId) === handleIncomingMessage) {
       agentIncomingMessageHandlers.delete(props.nodeId)
     }
     if (agentLiveToolCallsHandlers.get(props.nodeId) === applyExternalLiveToolCalls) {
@@ -1661,7 +1642,7 @@ export function useAgentChat(props: UseAgentChatProps) {
           id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           content: text,
           ...(atts.length > 0 ? { attachments: atts } : {}),
-          source: isProgrammatic ? 'agent' : 'user',
+          source: isProgrammatic && !incomingOpts?.workflowInput ? 'agent' : 'user',
           opts: props.stateless ? { ...(incomingOpts ?? {}), sessionId: undefined } : (incomingOpts ?? { sessionId: cur.id }),
         },
       ]
@@ -1683,6 +1664,9 @@ export function useAgentChat(props: UseAgentChatProps) {
       persistSessions([fresh])
       activeSessionId.value = fresh.id
       cur = fresh
+    } else if (incomingOpts?.sessionId) {
+      ensureAndSwitchSession(incomingOpts.sessionId, incomingOpts.createIfMissing)
+      cur = activeSession.value ?? cur
     }
 
     // 记忆已统一注入系统提示词；每次发送用最新「上游输入（含已渲染的提示词模板）」覆盖旧的输入消息

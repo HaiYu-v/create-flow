@@ -541,6 +541,18 @@ export const useTaskStore = defineStore('task', () => {
     for (const { targetNodeId, sources } of triggers) {
       const target = byId.get(targetNodeId)
       if (!target || target.data.locked) continue
+      // 智能体 / ReAct 的消息输入口等同于人工手动发消息，直接调用 sendMessage（不进工作流 inputQueue）
+      if (target.data.kind === 'agent' || target.data.kind === 'chat-agent') {
+        const content = Object.values(sources)
+          .flatMap((ports) => Object.values(ports))
+          .map((v) => String(v ?? '').trim())
+          .filter(Boolean)
+          .join('\n\n')
+        if (content) {
+          triggerFrontendAgentMessage(target.id, content, { workflowInput: true })
+        }
+        continue
+      }
       const alreadyPlanned = activeRunStepIds.has(target.id) || deferredSteps.has(target.id)
       const fromPlan = Object.keys(sources).every((id) => activeRunStepIds.has(id))
       if (status.value === 'running' && alreadyPlanned && fromPlan) continue
