@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, Play, RefreshCw, Send, Unlock, X } from '@lucide/vue'
-import { CATEGORY_META, NODE_DEFS, PORT_COLORS, isDynamicNode } from '@/data/nodeDefs'
+import { CATEGORY_META, NODE_DEFS, PORT_COLORS, isAwaitingOutput, isDynamicNode } from '@/data/nodeDefs'
 import { hasNodeResult } from '@/mappers/stepBuilder'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
@@ -158,6 +158,7 @@ const done = computed(() => props.data.state === 'done')
 const failed = computed(() => props.data.state === 'error')
 const locked = computed(() => props.data.locked === true)
 const dynamic = computed(() => isDynamicNode(props.data.kind))
+const awaitingOutput = computed(() => isAwaitingOutput(props.data))
 const hasResult = computed(() => {
   if (running.value || waiting.value || failed.value) return false
   const node = graph.nodes.find((item) => item.id === props.id)
@@ -350,7 +351,7 @@ const summary = computed(() => {
           <LoaderCircle :size="10" class="animate-spin-slow" />
           {{ data.progress }}%
         </span>
-        <span v-else-if="data.awaitingOutput && !failed" class="text-[10px] text-warn">待输出</span>
+        <span v-else-if="awaitingOutput && !failed" class="text-[10px] text-warn">待输出</span>
         <CircleCheck v-else-if="done" :size="12" class="text-success" />
         <CircleExclamationPoint v-else-if="failed" :size="12" class="text-danger" />
 
@@ -378,7 +379,7 @@ const summary = computed(() => {
             class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-35"
             title="触发节点"
             aria-label="触发节点"
-            :disabled="task.status === 'running' || locked || running || waiting || data.awaitingOutput || queue.length > 0"
+            :disabled="task.status === 'running' || locked || running || waiting || awaitingOutput || queue.length > 0"
             @mousedown.stop
             @click.stop="task.runFromNode(id)"
           >
@@ -389,7 +390,7 @@ const summary = computed(() => {
             class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-accent/10 px-1 text-[10px] text-accent-hi hover:bg-accent/20 disabled:opacity-35"
             title="将当前结果输出到下游"
             aria-label="输出到下游"
-            :disabled="locked || !hasResult || (task.status === 'running' && !data.awaitingOutput)"
+            :disabled="locked || !hasResult || (task.status === 'running' && !awaitingOutput)"
             @mousedown.stop
             @click.stop="task.releaseOutput(id)"
           >

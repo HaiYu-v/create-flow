@@ -10,6 +10,7 @@ import {
   ensurePluginPlaceholderDef,
   isStaticNode,
   isDynamicNode,
+  isAwaitingOutput,
   normalizeLegacyPortType,
 } from '@/data/nodeDefs'
 import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
@@ -222,6 +223,7 @@ export const useGraphStore = defineStore('graph', () => {
         draggable: isGroup ? true : !(parentId && lockedGroups.has(parentId)),
         data: {
           ...node.data,
+          awaitingOutput: isAwaitingOutput(node.data),
           ...(isJsonPreview
             ? { previewText: normalizedPreviewText, outputs: normalizedOutputs }
             : {}),
@@ -432,8 +434,8 @@ export const useGraphStore = defineStore('graph', () => {
       if (triggerAsync && !opts?.release) {
         for (const id of startNodeIds ?? []) {
           const node = nodes.value.find((item) => item.id === id)
-          if (node && !node.data.locked && isDynamicNode(node.data.kind)) {
-            node.data.awaitingOutput = hasNodeResult(node)
+          if (node && !node.data.locked) {
+            node.data.awaitingOutput = isDynamicNode(node.data.kind) && hasNodeResult(node)
           }
         }
       }
@@ -1142,7 +1144,7 @@ export const useGraphStore = defineStore('graph', () => {
                 ...(node.data.previewText !== undefined ? { previewText: node.data.previewText } : {}),
                 ...(node.data.inputQueue?.length && { inputQueue: [...node.data.inputQueue] }),
                 ...(node.data.queuePaused && { queuePaused: true }),
-                ...(node.data.awaitingOutput && { awaitingOutput: true }),
+                ...(isAwaitingOutput(node.data) && { awaitingOutput: true }),
                 ...(node.data.releasedOutputs && { releasedOutputs: { ...node.data.releasedOutputs } }),
                 ...(node.data.outputs !== undefined ? { outputs: { ...node.data.outputs } } : {}),
               }
@@ -1183,6 +1185,7 @@ export const useGraphStore = defineStore('graph', () => {
       node.data.assignee = undefined
       node.data.error = undefined
       node.data.elapsedMs = undefined
+      node.data.awaitingOutput = false
       // 仅开启缓存模式的 JSON 预览保留已有数据，其余节点重跑前一律清空旧运行数据
       if (!isJsonPreviewCacheEnabled(node)) {
         node.data.outputs = undefined

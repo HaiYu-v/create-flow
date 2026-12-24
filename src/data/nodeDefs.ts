@@ -1,6 +1,6 @@
 import { markRaw, reactive } from 'vue'
 import { Puzzle } from '@lucide/vue'
-import type { BuiltinNodeKind, NodeCategory, NodeDefinition, NodeExecutionMode, NodeKind, PortType } from '@/types/graph'
+import type { BuiltinNodeKind, GraphNodeData, NodeCategory, NodeDefinition, NodeExecutionMode, NodeKind, PortType } from '@/types/graph'
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
 import { AI_NODE_DEFS } from './nodes/aiDefs'
 import { CORE_NODE_DEFS } from './nodes/coreDefs'
@@ -162,6 +162,10 @@ export function isStaticNode(kind: NodeKind): boolean {
 
 export function isDynamicNode(kind: NodeKind): boolean {
   return getNodeExecutionMode(kind) === 'dynamic'
+}
+
+export function isAwaitingOutput(data: GraphNodeData): boolean {
+  return data.awaitingOutput === true && isDynamicNode(data.kind)
 }
 
 export function getDef(kind: NodeKind): NodeDefinition {

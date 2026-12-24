@@ -1,7 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { cancelRun, submitPlan, subscribeRunEvents } from '@/services/cloudApi'
-import { isDynamicNode } from '@/data/nodeDefs'
+import { isAwaitingOutput, isDynamicNode } from '@/data/nodeDefs'
 import { buildTriggerPlan } from '@/mappers/triggerPlan'
 import { collectNodeResult, hasNodeResult } from '@/mappers/stepBuilder'
 import type { FlowNode, QueuedNodeInput } from '@/types/graph'
@@ -47,7 +47,12 @@ export const useTaskStore = defineStore('task', () => {
   let unsubscribe: (() => void) | null = null
   let currentRunLabel: string | null = null
   let queuedRun: { node: FlowNode; item: QueuedNodeInput } | undefined
-  const pendingCount = computed(() => useGraphStore().nodes.filter((node) => node.data.awaitingOutput).length)
+  const pendingNodes = computed(() => useGraphStore().nodes.filter((node) => isAwaitingOutput(node.data)))
+
+  function pendingOutputLabel(nodes: FlowNode[]) {
+    const title = nodes[0].data.title || nodes[0].id
+    return nodes.length === 1 ? `「${title}」待输出` : `「${title}」等 ${nodes.length} 个节点待输出`
+  }
 
   const elapsed = computed(() => {
     if (!startedAt.value) return 0
@@ -81,7 +86,7 @@ export const useTaskStore = defineStore('task', () => {
     if (anyRunning.value) {
       return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '运行中'
     }
-    if (pendingCount.value && status.value !== 'error') return '待输出 (' + pendingCount.value + ')'
+    if (pendingNodes.value.length && status.value !== 'error') return pendingOutputLabel(pendingNodes.value)
     switch (status.value) {
       case 'running':
         return waitingCount.value > 0 ? `等待 Agent (${waitingCount.value})` : '运行中'
@@ -292,8 +297,9 @@ export const useTaskStore = defineStore('task', () => {
           }
         }
         if (event.state === 'done' && queuedRun?.node.id === node.id) queuedRun = undefined
-        if (event.state === 'done' && isDynamicNode(node.data.kind) && !node.data.locked) {
-          node.data.awaitingOutput = !submittedFormNodes.has(node.id) && hasNodeResult(node)
+        if (event.state === 'done' && !node.data.locked) {
+          node.data.awaitingOutput =
+            isDynamicNode(node.data.kind) && !submittedFormNodes.has(node.id) && hasNodeResult(node)
         }
         if (event.state === 'error' && event.message) node.data.error = event.message
         if (event.state === 'running') activeNodeId.value = event.nodeId
@@ -316,8 +322,10 @@ export const useTaskStore = defineStore('task', () => {
       status.value = 'success'
       finishedAt.value = Date.now()
       useProjectStore().flush()
-      if (pendingCount.value) {
-        toast.push('info', String(pendingCount.value) + ' 个节点待输出')
+      // 完成提示只报告本轮实际执行的节点，其他分支的待输出结果留在状态栏。
+      const runPending = pendingNodes.value.filter((node) => activeRunStepIds.has(node.id))
+      if (runPending.length) {
+        toast.push('info', pendingOutputLabel(runPending))
       } else {
         toast.push(
           'success',
@@ -448,6 +456,7 @@ export const useTaskStore = defineStore('task', () => {
       node.data.assignee = undefined
       node.data.error = undefined
       node.data.elapsedMs = undefined
+      node.data.awaitingOutput = false
       if (!(node.data.kind === 'json-preview' && node.data.widgets?.cacheMode === true)) {
         node.data.outputs = undefined
         node.data.preview = undefined
@@ -517,7 +526,7 @@ export const useTaskStore = defineStore('task', () => {
 
   function deliverInput(node: FlowNode, sources: QueuedNodeInput['sources']) {
     const agent = node.data.kind === 'agent' || node.data.kind === 'chat-agent'
-    if (agent && !node.data.awaitingOutput && !node.data.inputQueue?.length) {
+    if (agent && !isAwaitingOutput(node.data) && !node.data.inputQueue?.length) {
       sendAgentInput(node.id, sources)
       return
     }
@@ -568,7 +577,7 @@ export const useTaskStore = defineStore('task', () => {
     for (const node of graphStore.nodes) {
       const data = node.data
       const item = data.inputQueue?.[0]
-      if (!item || data.queuePaused || data.locked || data.awaitingOutput) continue
+      if (!item || data.queuePaused || data.locked || isAwaitingOutput(data)) continue
       if (data.state === 'running' || data.state === 'waiting') continue
       return { node, item }
     }

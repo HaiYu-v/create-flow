@@ -52,7 +52,7 @@ const errorLogCount = computed(() => task.logs.filter((l) => l.level === 'error'
   >
     <div class="flex items-center gap-1.5">
       <span class="size-1.5 rounded-full" :class="[dotClass, running && 'animate-pulse']" />
-      <span class="text-ui-300">{{ task.statusLabel }}</span>
+      <span class="max-w-56 truncate text-ui-300" :title="task.statusLabel">{{ task.statusLabel }}</span>
       <span v-if="task.startedAt" class="mono text-ui-600">{{ formatDuration(elapsed) }}</span>
     </div>
 
