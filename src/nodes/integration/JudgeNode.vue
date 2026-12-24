@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import { Layers, Trash2 } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -7,14 +7,19 @@ import NodeAiConfigButton from '@/components/common/NodeAiConfigButton.vue'
 import QualityJudgePanel, {
   type JudgeBranchPort,
 } from '@/components/common/QualityJudgePanel.vue'
+import { useGraphStore } from '@/stores/useGraphStore'
+import { useTaskStore } from '@/stores/useTaskStore'
+import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
-defineProps<{
+const props = defineProps<{
   id: string
   data: GraphNodeData
   selected?: boolean
 }>()
 
+const graph = useGraphStore()
+const task = useTaskStore()
 const panelRef = ref<InstanceType<typeof QualityJudgePanel> | null>(null)
 
 const branchPorts = computed<JudgeBranchPort[]>(() => panelRef.value?.branchPorts ?? [])
@@ -22,6 +27,62 @@ const branchPorts = computed<JudgeBranchPort[]>(() => panelRef.value?.branchPort
 function isBranchHit(branchKey: string): boolean {
   return panelRef.value?.isBranchHit(branchKey) ?? false
 }
+
+// 静态判断器：上游数据变化（从无到有或内容更新）时自动防抖触发执行
+const upstreamSignature = computed(() => {
+  const parts: string[] = []
+  for (const edge of graph.edges) {
+    if (edge.target !== props.id) continue
+    if (
+      edge.sourceHandle === 'TOOL' ||
+      edge.targetHandle === 'TOOL' ||
+      edge.targetHandle === 'VISUAL_CONFIG' ||
+      edge.targetHandle === 'visualConfig'
+    ) {
+      continue
+    }
+    const src = graph.nodes.find((n) => n.id === edge.source)
+    if (!src) continue
+    const outKey = outputPortId(src, edge.sourceHandle)
+    const val =
+      src.data.outputs?.[outKey] ??
+      src.data.outputs?.OUT ??
+      src.data.outputs?.JSON ??
+      src.data.outputs?.TEXT ??
+      src.data.previewText ??
+      src.data.preview ??
+      ''
+    const str = String(val ?? '').trim()
+    if (str) parts.push(`${edge.id}:${str.length}:${str.slice(0, 64)}:${str.slice(-64)}`)
+  }
+  return parts.join('|')
+})
+
+let lastAutoRunSig = upstreamSignature.value
+let autoRunTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(upstreamSignature, (sig) => {
+  if (autoRunTimer) {
+    clearTimeout(autoRunTimer)
+    autoRunTimer = null
+  }
+  if (!sig || sig === lastAutoRunSig) return
+  if (props.data.locked || props.data.state === 'running' || task.status === 'running') return
+  autoRunTimer = setTimeout(() => {
+    autoRunTimer = null
+    if (props.data.locked || props.data.state === 'running' || task.status === 'running') return
+    if (!upstreamSignature.value || upstreamSignature.value === lastAutoRunSig) return
+    lastAutoRunSig = upstreamSignature.value
+    void task.runFromNode(props.id)
+  }, 400)
+})
+
+onBeforeUnmount(() => {
+  if (autoRunTimer) {
+    clearTimeout(autoRunTimer)
+    autoRunTimer = null
+  }
+})
 </script>
 
 <template>
