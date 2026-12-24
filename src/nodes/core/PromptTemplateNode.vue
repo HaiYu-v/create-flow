@@ -35,7 +35,7 @@ watch(
   renderedOutput,
   (nextText) => {
     const selfNode = graph.nodes.find((n) => n.id === props.id)
-    if (!selfNode) return
+    if (!selfNode || selfNode.data.locked) return
     const prevOut = selfNode.data.outputs?.TEXT ?? ''
     if (prevOut === nextText && (selfNode.data.previewText ?? '') === nextText) return
     selfNode.data.outputs = {

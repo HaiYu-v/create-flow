@@ -217,7 +217,7 @@ function resolveHandleText(handleId: string): string {
   }
   const cached = collectCachedOutputs(src)
   return String(
-    cached.TEXT ?? cached.SRT ?? src.data.previewText ?? src.data.widgets.text ?? src.data.widgets.template ?? '',
+    cached.TEXT ?? cached.SRT ?? cached.OUT ?? '',
   ).trim()
 }
 

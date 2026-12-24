@@ -12,6 +12,10 @@ export interface PlanStep {
   title: string
   executor?: StepExecutor
   locked?: boolean
+  /** 本轮仅引用已发出的结果，禁止重新执行此步骤。 */
+  snapshot?: boolean
+  /** 动态节点上一条待确认时，只收集本次输入。 */
+  deferInput?: boolean
   cachedOutputs?: Record<string, string>
   params: Record<string, PlanValue>
   inputs: Record<string, PlanLink>
@@ -37,6 +41,7 @@ export interface TaskProgressEvent {
   assignee?: string
   level?: 'info' | 'ok' | 'warn' | 'error' | 'run'
   message?: string
+  queuedSources?: Record<string, Record<string, string>>
   outputs?: Record<string, string>
   previewUrl?: string
   previewText?: string

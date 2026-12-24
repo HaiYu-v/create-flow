@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Bookmark,
@@ -121,12 +122,8 @@ function readUpstreamText(handleId: string): string {
   if (!edge) return ''
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return ''
-  return (
-    src.data.outputs?.TEXT ??
-    src.data.outputs?.OUT ??
-    src.data.previewText ??
-    String(src.data.widgets?.text ?? '')
-  ).trim()
+  const outputs = collectCachedOutputs(src)
+  return (outputs.TEXT ?? outputs.OUT ?? '').trim()
 }
 
 function readUpstreamMedia(): string[] {
@@ -135,18 +132,8 @@ function readUpstreamMedia(): string[] {
     if (edge.target !== props.id || edge.targetHandle !== 'media') continue
     const src = graph.nodes.find((n) => n.id === edge.source)
     if (!src) continue
-    const val = (
-      (src.data.kind === 'canvas-storyboard'
-        ? String(src.data.widgets?.videoUrl ?? '').trim() ||
-          src.data.outputs?.VIDEO ||
-          String(src.data.widgets?.htmlUrl ?? '').trim() ||
-          src.data.outputs?.HTML
-        : src.data.outputs?.VIDEO ?? src.data.outputs?.HTML) ??
-      src.data.outputs?.IMAGE ??
-      src.data.outputs?.OUT ??
-      src.data.preview ??
-      String(src.data.widgets?.file ?? '')
-    ).trim()
+    const outputs = collectCachedOutputs(src)
+    const val = (outputs.VIDEO ?? outputs.HTML ?? outputs.IMAGE ?? outputs.OUT ?? '').trim()
     if (val) list.push(resolveMediaSrc(val))
   }
   return list
@@ -157,12 +144,8 @@ function readUpstreamCover(): string {
   if (!edge) return ''
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return ''
-  return (
-    src.data.outputs?.IMAGE ??
-    src.data.outputs?.OUT ??
-    src.data.preview ??
-    String(src.data.widgets?.file ?? '')
-  ).trim()
+  const outputs = collectCachedOutputs(src)
+  return (outputs.IMAGE ?? outputs.OUT ?? '').trim()
 }
 
 const author = computed(

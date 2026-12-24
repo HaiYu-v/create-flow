@@ -145,7 +145,7 @@ export interface NodeDefinition {
   /** Human-facing type name, shown under the node title. */
   typeName: string
   category: NodeCategory
-  /** Execution mode: 'static' (deterministic, auto-cascades) or 'dynamic' (manual trigger). */
+  /** 两类节点都接收上游输入，静态自动输出，动态等待手动输出。 */
   executionMode?: NodeExecutionMode
   icon: Component
   description: string
@@ -169,7 +169,15 @@ export type StepExecutor = 'auto' | 'agent'
 
 export type NodeRuntimeState = 'idle' | 'queued' | 'waiting' | 'running' | 'done' | 'error'
 
-/** Plain object type (not an interface) so it stays assignable to Vue Flow's ElementData. */
+/** 一次输入事件的端口快照，随工作流保存。 */
+export interface QueuedNodeInput {
+  id: string
+  sourceLabel: string
+  preview: string
+  sources: Record<string, Record<string, string>>
+}
+
+/** Plain object type so it stays assignable to Vue Flow's ElementData. */
 export type GraphNodeData = {
   kind: NodeKind
   title: string
@@ -184,6 +192,11 @@ export type GraphNodeData = {
   preview?: string
   previewText?: string
   outputs?: Record<string, string>
+  /** 最近一次正式发出的端口值，与节点内正在处理的结果隔离。 */
+  releasedOutputs?: Record<string, string>
+  awaitingOutput?: boolean
+  inputQueue?: QueuedNodeInput[]
+  queuePaused?: boolean
   elapsedMs?: number
   error?: string
 }

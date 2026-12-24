@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { computed, ref } from 'vue'
 import { Film, Scissors, Upload } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -84,9 +85,10 @@ async function importFromUpstream() {
   let importedCount = 0
 
   for (const { edge, node } of upstreamNodes.value) {
+    const outputs = collectCachedOutputs(node)
     // 1. Storyboard node: import every shot's image, audio & subtitle onto aligned tracks
     if (node.data.kind === 'storyboard') {
-      const rawItems = String(node.data.widgets?.items ?? '[]')
+      const rawItems = String(outputs.ITEMS_JSON ?? '[]')
       try {
         const rows = JSON.parse(rawItems) as Array<{
           id?: string
@@ -159,7 +161,7 @@ async function importFromUpstream() {
     }
 
     // 2. Audio input port or text-to-audio node
-    const aud = node.data.outputs?.AUDIO
+    const aud = outputs.AUDIO
     if (edge.targetHandle === 'audio' || (aud && node.data.kind === 'text-to-audio')) {
       if (aud) {
         const dur = Number(((await probeBrowserAudioDuration(aud)) ?? 4).toFixed(2))
@@ -181,8 +183,8 @@ async function importFromUpstream() {
     }
 
     // 3. Video or Image output
-    const vid = node.data.outputs?.VIDEO
-    const img = node.data.outputs?.IMAGE || node.data.preview
+    const vid = outputs.VIDEO
+    const img = outputs.IMAGE
     if (vid) {
       nextClips.push({
         id: `up-vid-${node.id}-${Date.now().toString(36)}`,
@@ -234,6 +236,8 @@ function onExported(payload: { url: string; durationSec: number; clipCount: numb
     target.data.outputs = { ...(target.data.outputs ?? {}), VIDEO: payload.url }
     target.data.state = 'done'
     target.data.progress = 100
+    graph.propagateStaticFrom([props.id], { triggerAsync: true })
+    graph.touch()
   }
 }
 </script>

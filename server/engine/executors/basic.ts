@@ -1,3 +1,4 @@
+import { assembleJson, tryParseJsonObjectOrArray } from '../../../src/utils/jsonBuilderCore'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -720,12 +721,31 @@ async function execArgumentDag(ctx: ExecutorContext): Promise<AutoExecuteResult>
 }
 
 async function execJsonBuilder(ctx: ExecutorContext): Promise<AutoExecuteResult> {
-  const { resolvedInputs } = ctx
-  const first = Object.values(resolvedInputs).find((v) => typeof v === 'string' && v.trim()) ?? '{}'
+  const { step, resolvedInputs } = ctx
+  const titles: Record<string, string> = JSON.parse(paramStr(step, '__sourceTitles', '{}'))
+  const values = new Map<string, unknown>()
+  const fields: Array<{ sourceNodeId: string; label: string }> = []
+  // 一个连线可同时拥有端口名、节点名等别名，只按实际来源端口组装一次。
+  const links = Object.entries(step.inputs).filter(([key]) => key.startsWith('in#'))
+  for (const [key, [id, port]] of links) {
+    const raw = resolvedInputs[key]
+    if (raw === undefined) continue
+    const sourceNodeId = id + '::' + port
+    if (values.has(sourceNodeId)) continue
+    const parsed = tryParseJsonObjectOrArray(raw)
+    const value = parsed.ok ? parsed.value : raw
+    values.set(sourceNodeId, value)
+    if (!values.has(id)) values.set(id, value)
+    const title = titles[id] || id
+    const multiple = links.some(([, [otherId, otherPort]]) => otherId === id && otherPort !== port)
+    fields.push({ sourceNodeId, label: multiple ? title + '.' + port : title })
+  }
+  const legacyValue = !links.length && Object.values(resolvedInputs).find((val) => val.trim())
+  const json = legacyValue || assembleJson(step.params.schemaJson, fields, values).json || '{}'
   return {
     handled: true,
-    outputs: { JSON: first, OUT: first, TEXT: first },
-    previewText: first,
+    outputs: { JSON: json, OUT: json, TEXT: json },
+    previewText: json,
     logMessage: 'JSON 组装已输出',
   }
 }

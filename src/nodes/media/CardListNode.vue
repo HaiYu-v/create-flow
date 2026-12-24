@@ -205,7 +205,7 @@ function resolveHandleText(handleId: string): string {
     if (!src) continue
     const cached = collectCachedOutputs(src)
     const direct = edge.sourceHandle ? String(cached[edge.sourceHandle] ?? '').trim() : ''
-    const fallback = String(cached.TEXT ?? cached.OUT ?? src.data.previewText ?? '').trim()
+    const fallback = String(cached.TEXT ?? cached.OUT ?? '').trim()
     const val = direct || fallback
     if (val) parts.push(val)
   }

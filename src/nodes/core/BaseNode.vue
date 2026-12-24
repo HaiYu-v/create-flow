@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
-import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, Play, RefreshCw, Unlock, X } from '@lucide/vue'
+import { Bot, CircleCheck, CircleExclamationPoint, Clock, LoaderCircle, Lock, Play, RefreshCw, Send, Unlock, X } from '@lucide/vue'
 import { CATEGORY_META, NODE_DEFS, PORT_COLORS, isDynamicNode } from '@/data/nodeDefs'
+import { hasNodeResult } from '@/mappers/stepBuilder'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useModelStore } from '@/stores/useModelStore'
 import { useTaskStore } from '@/stores/useTaskStore'
@@ -156,9 +157,14 @@ const running = computed(() => props.data.state === 'running')
 const done = computed(() => props.data.state === 'done')
 const failed = computed(() => props.data.state === 'error')
 const locked = computed(() => props.data.locked === true)
+const dynamic = computed(() => isDynamicNode(props.data.kind))
+const hasResult = computed(() => {
+  if (running.value || waiting.value || failed.value) return false
+  const node = graph.nodes.find((item) => item.id === props.id)
+  return !!node && hasNodeResult(node)
+})
 const isAgentMode = computed(() => props.data.executor === 'agent')
-const staticQueue = computed(() => task.getStaticQueue(props.id))
-const staticQueuePaused = computed(() => task.isStaticQueuePaused(props.id))
+const queue = computed(() => props.data.inputQueue ?? [])
 
 const editing = ref(false)
 const draft = ref('')
@@ -312,7 +318,7 @@ const summary = computed(() => {
           @keydown.escape.prevent.stop="cancelEdit"
           @blur="commitEdit"
         />
-        <div v-else class="flex items-center gap-1.5">
+        <div v-else class="flex min-w-0 items-center gap-1.5">
           <span
             class="cursor-text truncate text-[12.5px] font-medium text-ui-100"
             title="双击重命名"
@@ -320,6 +326,7 @@ const summary = computed(() => {
           >
             {{ data.title }}
           </span>
+          <span class="shrink-0 text-[9px] text-ui-400">{{ dynamic ? '动态' : '静态' }}</span>
           <span
             v-if="isAgentMode"
             class="mono inline-flex shrink-0 items-center gap-0.5 rounded bg-warn/15 px-1 py-[1px] text-[8px] text-warn"
@@ -343,6 +350,7 @@ const summary = computed(() => {
           <LoaderCircle :size="10" class="animate-spin-slow" />
           {{ data.progress }}%
         </span>
+        <span v-else-if="data.awaitingOutput && !failed" class="text-[10px] text-warn">待输出</span>
         <CircleCheck v-else-if="done" :size="12" class="text-success" />
         <CircleExclamationPoint v-else-if="failed" :size="12" class="text-danger" />
 
@@ -365,16 +373,28 @@ const summary = computed(() => {
             <Unlock v-else :size="11" />
           </button>
 
+          <!-- 触发处理与动态节点手动输出 -->
           <button
-            v-if="!isDynamicNode(data.kind) && (sideOutputs.length > 0 || $slots['ports-right'])"
-            class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors duration-150 hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:pointer-events-none disabled:opacity-35"
-            :title="locked ? '节点已锁定，请先解锁后再刷新' : '重新生成输出'"
-            aria-label="重新生成输出"
-            :disabled="task.status === 'running' || locked"
+            class="nodrag nopan flex size-5 items-center justify-center rounded-md text-ui-400 transition-colors hover:bg-[var(--overlay-hover)] hover:text-ui-100 disabled:opacity-35"
+            title="触发节点"
+            aria-label="触发节点"
+            :disabled="task.status === 'running' || locked || running || waiting || data.awaitingOutput || queue.length > 0"
             @mousedown.stop
             @click.stop="task.runFromNode(id)"
           >
             <RefreshCw :size="11" :class="running && 'animate-spin-slow'" />
+          </button>
+          <button
+            v-if="sideOutputs.length || $slots['ports-right']"
+            class="nodrag nopan flex h-5 items-center justify-center gap-1 rounded-md bg-accent/10 px-1 text-[10px] text-accent-hi hover:bg-accent/20 disabled:opacity-35"
+            title="将当前结果输出到下游"
+            aria-label="输出到下游"
+            :disabled="locked || !hasResult || (task.status === 'running' && !data.awaitingOutput)"
+            @mousedown.stop
+            @click.stop="task.releaseOutput(id)"
+          >
+            <Send :size="10" />
+            <span v-if="dynamic">输出</span>
           </button>
         </div>
       </div>
@@ -434,23 +454,23 @@ const summary = computed(() => {
         <slot name="widgets" />
       </div>
 
-      <!-- 静态节点待处理排队队列条（参考智能体待发送队列：展示队列条数、来源、暂停/继续与删除） -->
+      <!-- 节点待处理队列（参考智能体待发送队列：展示队列条数、来源、暂停/继续与删除） -->
       <div
-        v-if="staticQueue.length > 0"
+        v-if="queue.length > 0"
         class="nodrag nopan mx-2.5 mb-2 flex shrink-0 flex-col gap-1 rounded-lg bg-ui-950/75 px-2 py-1 text-[9.5px]"
         @mousedown.stop
         @wheel.stop
       >
         <div class="flex items-center justify-between gap-1.5 text-[9px] text-ui-400">
           <span>
-            排队处理（{{ staticQueue.length }}）· {{ staticQueuePaused && !running ? '已暂停' : '上一条完成后自动处理' }}
+            排队处理（{{ queue.length }}）· {{ data.queuePaused ? '已暂停' : dynamic ? '输出后处理下一条' : '依次处理' }}
           </span>
           <div class="flex items-center gap-1">
             <button
-              v-if="staticQueuePaused && !running"
+              v-if="data.queuePaused && !running"
               type="button"
               class="inline-flex items-center justify-center gap-0.5 rounded bg-accent/20 px-1.5 py-0.5 text-[9px] font-medium text-accent-hi transition hover:bg-accent/30"
-              @click.stop="task.resumeStaticQueue(id)"
+              @click.stop="task.resumeQueue(id)"
             >
               <Play :size="9" />
               <span>继续</span>
@@ -458,7 +478,7 @@ const summary = computed(() => {
             <button
               type="button"
               class="rounded px-1 py-0.5 text-[9px] text-ui-400 transition hover:bg-[var(--overlay-hover)] hover:text-ui-100"
-              @click.stop="task.clearStaticQueue(id)"
+              @click.stop="task.removeQueuedInput(id)"
             >
               清空
             </button>
@@ -466,7 +486,7 @@ const summary = computed(() => {
         </div>
         <div class="flex max-h-[100px] flex-col gap-1 overflow-y-auto">
           <div
-            v-for="(item, idx) in staticQueue"
+            v-for="(item, idx) in queue"
             :key="item.id"
             class="flex items-center gap-1 rounded bg-ui-900/75 px-1.5 py-0.5 text-ui-200"
           >
@@ -481,7 +501,7 @@ const summary = computed(() => {
               type="button"
               class="flex size-4 shrink-0 items-center justify-center rounded text-ui-500 transition hover:bg-rose-500/15 hover:text-rose-300"
               title="移出队列"
-              @click.stop="task.removeStaticQueueItem(id, item.id)"
+              @click.stop="task.removeQueuedInput(id, item.id)"
             >
               <X :size="9.5" />
             </button>

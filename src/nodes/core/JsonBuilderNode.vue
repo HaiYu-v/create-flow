@@ -59,7 +59,7 @@ watch(
   () => computedResult.value.json,
   (nextJson) => {
     const selfNode = byId.value.get(props.id)
-    if (!selfNode) return
+    if (!selfNode || selfNode.data.locked) return
     const prevOut = selfNode.data.outputs?.JSON ?? ''
     if (prevOut === nextJson && (selfNode.data.previewText ?? '') === nextJson) return
     selfNode.data.outputs = nextJson

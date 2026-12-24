@@ -1,5 +1,5 @@
 import { isPreviewWorkNodeKind } from '@/data/previewWorkPlatforms'
-import { NODE_DEFS } from '@/data/nodeDefs'
+import { isDynamicNode, NODE_DEFS } from '@/data/nodeDefs'
 import { buildTunerModePayload } from './tunerPayload'
 import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode } from '@/types/graph'
@@ -10,8 +10,25 @@ import { shotsToCanvasBoard } from '@/utils/canvasBridge'
 import type { CanvasShotItem } from '@/utils/motionCanvasRuntime'
 import { outputPortId, outputPortLabel } from './portResolver'
 
+/** 连线只能读取已发出的值。节点自己的预览和手动输出使用 collectNodeResult。 */
 export function collectCachedOutputs(node: FlowNode): Record<string, string> {
-  const out: Record<string, string> = { ...(node.data.outputs ?? {}) }
+  if (isDynamicNode(node.data.kind)) return { ...node.data.releasedOutputs }
+  if (node.data.kind === 'text-input') return { ...node.data.outputs }
+  return collectNodeResult(node)
+}
+
+export function hasNodeResult(node: FlowNode, outputs = collectNodeResult(node)) {
+  const ports = NODE_DEFS[node.data.kind]?.outputs ?? []
+  if (!node.data.kind.startsWith('plugin:') && !ports.some((port) => port.type !== 'TOOL' && port.type !== 'CONFIG')) {
+    return false
+  }
+  return Object.entries(outputs).some(
+    ([key, value]) => !key.startsWith('__') && typeof value === 'string' && value.trim(),
+  )
+}
+
+export function collectNodeResult(node: FlowNode): Record<string, string> {
+  const out: Record<string, string> = node.data.kind === 'text-input' ? {} : { ...node.data.outputs }
   if (node.data.preview && !out.IMAGE) out.IMAGE = node.data.preview
   if (node.data.previewText && !out.TEXT) out.TEXT = node.data.previewText
   if (
@@ -51,7 +68,7 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
         /* ignore */
       }
     }
-    const liveText = String(node.data.widgets?.text ?? '').trim() || fromItems
+    const liveText = String(node.data.widgets?.text ?? '') || fromItems
     if (liveText) out.TEXT = liveText
     else delete out.TEXT
   }
@@ -156,8 +173,10 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
     }
   }
   if (node.data.kind === 'canvas-storyboard') {
-    delete out.HTML
-    delete out.VIDEO
+    const video = String(node.data.widgets?.videoUrl ?? '').trim()
+    const html = String(node.data.widgets?.htmlUrl ?? '').trim()
+    if (video) out.VIDEO = video
+    if (html) out.HTML = html
     const rawItems = String(node.data.widgets?.items ?? '').trim()
     if (rawItems) {
       try {
@@ -177,8 +196,13 @@ export function collectCachedOutputs(node: FlowNode): Record<string, string> {
               title: node.data.title || '分镜-canvas',
               sourceNodeId: node.id,
               items: parsed,
+              aspectRatio: aspect || undefined,
               resolution,
+              fps: Number(node.data.widgets?.fps ?? 30) || 30,
               background: String(node.data.widgets?.background ?? '') || undefined,
+              bgmUrl: String(node.data.widgets?.bgmUrl ?? '') || undefined,
+              bgmVolume: Number(node.data.widgets?.bgmVolume ?? 0.22),
+              sfxVolume: Number(node.data.widgets?.sfxVolume ?? 0.6),
               subtitleGapMs: Number(node.data.widgets?.subtitleGapMs ?? 200),
             }),
           )
@@ -283,7 +307,10 @@ export function buildStepForNode(
         inputs[key] = link
         inputs[combinedKey] = link
       }
-      if ((node.data.kind === 'agent' || node.data.kind === 'chat-agent') && port.id === 'prompt') {
+      if (
+        (node.data.kind === 'agent' || node.data.kind === 'chat-agent') &&
+        (port.id === 'prompt' || port.id === 'message')
+      ) {
         const srcDef = NODE_DEFS[source.data.kind]
         const srcPortDef = srcDef?.outputs.find((o) => o.id === link[1])
         promptInputMeta.push({
@@ -310,6 +337,12 @@ export function buildStepForNode(
     } else {
       inputs[port.id] = link
     }
+  }
+  if (node.data.kind === 'json-builder') {
+    const ids = new Set(Object.values(inputs).map(([id]) => id))
+    params.__sourceTitles = JSON.stringify(Object.fromEntries(
+      [...ids].map((id) => [id, byId.get(id)?.data.title.trim() || id]),
+    ))
   }
   if (promptInputMeta.length > 0) {
     params.__inputMetaJson = JSON.stringify(promptInputMeta)

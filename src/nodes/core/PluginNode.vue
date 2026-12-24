@@ -143,8 +143,9 @@ const upstreamInputs = computed<Record<string, string>>(() => {
       outMap.schema ||
       outMap.TEXT ||
       outMap.OUT ||
-      src.data.previewText ||
-      src.data.preview ||
+      outMap.IMAGE ||
+      outMap.VIDEO ||
+      outMap.AUDIO ||
       ''
     if (val) result[targetPort] = String(val)
   }
@@ -204,6 +205,7 @@ function handleSaveOutputs(
     }
   }
   graph.updateWidget(props.id, '__pluginOutputs', JSON.stringify(outputs))
+  graph.propagateStaticFrom([props.id], { triggerAsync: true })
 }
 
 function postInitToInlineIframe() {

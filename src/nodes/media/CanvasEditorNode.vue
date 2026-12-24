@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Camera, Sparkles, Type, Music, Play, Pause, SkipBack, Maximize2, Minimize2, Eye, EyeOff, Volume2, VolumeX, RefreshCw, Eraser, ExternalLink, Link2, Download, Loader2, Folder, Subtitles } from '@lucide/vue'
 import BaseNode from '@/nodes/core/BaseNode.vue'
@@ -301,35 +302,8 @@ const upstreamArrangementJson = computed(() => {
   const hit = upstreamTimelineSource.value
   if (!hit) return ''
   const src = hit.node
-  if (src.data.kind === 'canvas-storyboard') {
-    const rawItems = String(src.data.widgets?.items ?? '').trim()
-    let parsed: CanvasShotItem[] = []
-    if (rawItems) {
-      try {
-        const arr = JSON.parse(rawItems) as CanvasShotItem[]
-        if (Array.isArray(arr)) parsed = arr
-      } catch {
-        parsed = []
-      }
-    }
-    return JSON.stringify(
-      shotsToCanvasBoard({
-        title: src.data.title || '分镜-canvas',
-        sourceNodeId: src.id,
-        items: parsed,
-        aspectRatio: String(src.data.widgets?.aspectRatio ?? '') || undefined,
-        resolution: String(src.data.widgets?.resolution ?? '1920x1080'),
-        fps: Number(src.data.widgets?.fps ?? 30) || 30,
-        background: String(src.data.widgets?.background ?? '') || undefined,
-        bgmUrl: String(src.data.widgets?.bgmUrl ?? '') || undefined,
-        bgmVolume: Number(src.data.widgets?.bgmVolume ?? 0.22),
-        sfxVolume: Number(src.data.widgets?.sfxVolume ?? 0.6),
-        subtitleGapMs: Number(src.data.widgets?.subtitleGapMs ?? 200),
-        apiBaseUrl: settings.normalizedUrl,
-      }),
-    )
-  }
-  const out = src.data.outputs?.timeline || src.data.outputs?.TEXT || ''
+  const outputs = collectCachedOutputs(src)
+  const out = outputs.timeline || outputs.TEXT || ''
   return typeof out === 'string' ? out.trim() : ''
 })
 
@@ -964,6 +938,7 @@ async function exportVideoViaGpuParallel(): Promise<boolean> {
           exportPercent.value = 100
           graph.updateWidget(props.id, 'videoUrl', st.url)
           syncNodeVideoOutput(st.url)
+          graph.propagateStaticFrom([props.id], { triggerAsync: true })
           toast.push('success', st.message || '已导出视频到下游')
           done(() => resolve())
         } else if (st.status === 'error') {
@@ -1104,6 +1079,7 @@ async function exportVideoToDownstream() {
     }
     graph.updateWidget(props.id, 'videoUrl', res.url)
     syncNodeVideoOutput(res.url)
+    graph.propagateStaticFrom([props.id], { triggerAsync: true })
     toast.push('success', '已导出视频到下游')
   } catch (err) {
     toast.push('error', err instanceof Error ? err.message : '导出视频失败')

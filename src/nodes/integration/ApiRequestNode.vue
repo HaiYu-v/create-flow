@@ -416,6 +416,8 @@ async function submitAiAssist(modelConfig: AiConfigModelPayload) {
           OUT: data.testResponseText,
         }
         node.data.state = 'done'
+        graph.propagateStaticFrom([props.id], { triggerAsync: true })
+        graph.touch()
       }
     }
 

@@ -1,9 +1,9 @@
 import { NODE_DEFS } from '@/data/nodeDefs'
 import { parseMessageTemplatesMap, type AgentMessageTemplateConfig } from '@/types/formTool'
-import { exposedInputKeysOfNode, parseMultiInputItems } from '@/utils/multiInputHelper'
+import { exposedInputKeysOfNode } from '@/utils/multiInputHelper'
 import type { FlowEdge, FlowNode, NodeKind } from '@/types/graph'
 import type { PlanLink, PlanStep } from '@/types/plan'
-import { outputPortId, outputPortLabel } from './portResolver'
+import { isBranchOutput, outputPortId, outputPortLabel } from './portResolver'
 import { buildStepForNode, collectCachedOutputs } from './stepBuilder'
 
 export interface AgentToolEntry {
@@ -734,7 +734,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
             } else {
               const upCached = collectCachedOutputs(up)
               const upPort = outputPortId(up, inEdge?.sourceHandle)
-              image = String(upCached.IMAGE || up.data.preview || '').trim()
+              image = String(upCached.IMAGE || '').trim()
               video = String(upCached.VIDEO || '').trim()
               audio = String(upCached.AUDIO || '').trim()
               html = String(upCached.HTML || '').trim()
@@ -743,7 +743,6 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
                   upCached.TEXT ||
                   upCached.JSON ||
                   upCached.OUT ||
-                  up.data.previewText ||
                   '',
               ).trim()
             }
@@ -916,10 +915,7 @@ export function extractAgentTools(execNodes: FlowNode[], edges: FlowEdge[]): Age
           cached.AUDIO ??
           (upNode.data.kind === 'prompt-template'
             ? renderPromptTemplateLive(upNode, Array.from(byId.values()), edges)
-            : '') ??
-          upNode.data.previewText ??
-          upNode.data.preview ??
-          String(upNode.data.widgets?.text ?? upNode.data.widgets?.content ?? '')
+            : '')
         const val = String(rawVal ?? '').trim()
         if (!val) continue
         const arr = cachedPortValues.get(handleId) ?? []
@@ -1215,25 +1211,19 @@ export function renderPromptTemplateLive(
     if (!src) continue
 
     if (src.data.kind === 'text-input') {
-      const items = parseMultiInputItems(src.data.widgets?.items)
-      if (items.length >= 2) {
-        items.forEach((it, idx) => {
-          const k = it.key.trim() || `${src.data.title.trim() || src.id}_${idx + 1}`
-          const v = it.value.trim()
-          if (k) varMap.set(k, v)
-          if (!defaultInput && v) defaultInput = v
-        })
+      const entries = Object.entries(collectCachedOutputs(src)).filter(([key]) => key !== 'TEXT')
+      if (entries.length >= 2) {
+        for (const [key, value] of entries) {
+          varMap.set(key, value)
+          if (!defaultInput && value) defaultInput = value
+        }
         continue
       }
     }
 
     let val = ''
     const outPortId = outputPortId(src, edge.sourceHandle)
-    const isBranchPort =
-      outPortId.startsWith('qj-branch-') ||
-      outPortId.startsWith('jev-branch-') ||
-      outPortId === 'PASSED' ||
-      outPortId === 'FAILED'
+    const isBranchPort = isBranchOutput(outPortId)
     if (src.data.kind === 'prompt-template') {
       val = renderPromptTemplateLive(src, nodes, edges, new Set(visited))
     } else {
@@ -1246,8 +1236,6 @@ export function renderPromptTemplateLive(
           cached.TEXT,
           cached.SRT,
           cached.OUT,
-          src.data.previewText,
-          src.data.widgets?.text,
         ]
         val = candidates.map((c) => String(c ?? '').trim()).find(Boolean) ?? ''
       }
@@ -1332,10 +1320,7 @@ export function extractUpstreamInputsForNode(
             cached.AUDIO ??
             cached.TEXT ??
             cached.JSON ??
-            src.data.preview ??
-            src.data.previewText ??
-            src.data.widgets?.text ??
-            src.data.widgets?.url ??
+            cached.OUT ??
             '',
         ).trim()
       }

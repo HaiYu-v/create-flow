@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { collectCachedOutputs } from '@/mappers/stepBuilder'
 import { computed, ref, watch } from 'vue'
 import { CheckCircle2, Globe, ShieldCheck } from '@lucide/vue'
 import AgentChatPanel from '@/components/AgentChatPanel.vue'
@@ -171,7 +172,8 @@ const upstreamWork = computed<UpstreamPreviewSummary | null>(() => {
   if (!edge) return null
   const src = graph.nodes.find((n) => n.id === edge.source)
   if (!src) return null
-  const raw = String(src.data.outputs?.OUT ?? src.data.outputs?.TEXT ?? src.data.previewText ?? '').trim()
+  const outputs = collectCachedOutputs(src)
+  const raw = String(outputs.OUT ?? outputs.TEXT ?? '').trim()
   if (raw.startsWith('{')) {
     try {
       const p = JSON.parse(raw) as {

@@ -422,6 +422,10 @@ export class WorkflowEngine {
       if (runtime.step.locked) {
         const cached = runtime.step.cachedOutputs ?? {}
         const missingRefs = findMissingOutputArtifacts(cached)
+        if (missingRefs.length > 0 && runtime.step.snapshot) {
+          this.failStep(run.id, runtime.step.id, '「' + runtime.step.title + '」的输出文件已失效，请重新输出')
+          return
+        }
         if (missingRefs.length > 0) {
           this.emit(run, {
             type: 'step',
@@ -478,6 +482,30 @@ export class WorkflowEngine {
           message: inactiveBranch
             ? `↷ 已跳过「${runtime.step.title}」（未命中分支条件）`
             : `↷ 已跳过「${runtime.step.title}」（无有效输入）`,
+        })
+        continue
+      }
+
+      // 依赖全部完成后冻结这一条输入。客户端确认上一条输出后再用这些值执行。
+      if (runtime.step.deferInput) {
+        const queuedSources: Record<string, Record<string, string>> = Object.create(null)
+        for (const [key, [sourceId, port]] of Object.entries(runtime.step.inputs)) {
+          const value = runtime.resolvedInputs[key]
+          if (value === undefined) continue
+          const source = queuedSources[sourceId] ??= Object.create(null)
+          source[port] = value
+        }
+        runtime.state = 'done'
+        runtime.progress = 100
+        runtime.finishedAt = Date.now()
+        completedSync = true
+        this.emit(run, {
+          type: 'step',
+          runId: run.id,
+          nodeId: runtime.step.id,
+          queuedSources,
+          overallProgress: this.computeProgress(run),
+          message: '「' + runtime.step.title + '」已加入队列',
         })
         continue
       }

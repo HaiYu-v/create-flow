@@ -65,6 +65,7 @@ export interface ChatMessageItem {
 }
 
 export interface IncomingAgentMessageOptions {
+  workflowInput?: boolean
   sessionId?: string
   createIfMissing?: boolean
   goalTreeNodeId?: string
@@ -155,7 +156,7 @@ export function triggerFrontendAgentMessage(
   const now = Date.now()
   const fp = `${nodeId}::${opts?.sessionId ?? ''}::${content.trim()}`
   const prevAt = recentIncomingFingerprints.get(fp)
-  if (prevAt && now - prevAt < 3000) {
+  if (!opts?.workflowInput && prevAt && now - prevAt < 3000) {
     return true
   }
   recentIncomingFingerprints.set(fp, now)
@@ -976,7 +977,15 @@ export function useAgentChat(props: UseAgentChatProps) {
     activeSessionId.value = reqSid
   }
 
+  const awaitingWorkflowOutput = computed(() =>
+    graph.nodes.find((node) => node.id === props.nodeId)?.data.awaitingOutput,
+  )
+  watch(awaitingWorkflowOutput, (pending) => {
+    if (!pending) drainMessageQueue()
+  })
+
   function drainMessageQueue() {
+    if (queuedMessages.value[0]?.opts?.workflowInput && awaitingWorkflowOutput.value) return
     if (sending.value || compacting.value || queuePaused.value || queuedMessages.value.length === 0) return
     if (editingQueuedId.value && queuedMessages.value[0]?.id === editingQueuedId.value) return
     const [next, ...rest] = queuedMessages.value
@@ -1395,7 +1404,7 @@ export function useAgentChat(props: UseAgentChatProps) {
         })
       }
       finishRunningStates('done')
-      // 将智能体的最新文本回复同步到节点输出并触发下游静态节点：
+      // 写入本次回复，按节点类型决定是否自动输出：
       // - quality-judge → RESULT / TEXT
       // - agent (ReAct) → 结果口 TEXT（保留输出表单口 OUT）
       // - chat-agent / goal-agent / prompt-tuner → 未配置输出表单时将回复写入 OUT / TEXT（配置了输出表单则由 submit_output_form 专属写入 OUT）
@@ -1415,7 +1424,7 @@ export function useAgentChat(props: UseAgentChatProps) {
             TEXT: newVersion.content,
           }
           selfNode.data.previewText = newVersion.content
-          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true })
+          graph.propagateStaticFrom([props.nodeId], { triggerAsync: true, ports: ['TEXT'] })
         } else if (
           selfNode &&
           (selfNode.data.kind === 'chat-agent' ||

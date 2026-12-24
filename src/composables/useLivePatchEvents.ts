@@ -19,7 +19,6 @@ import {
   type ChatToolCallRecord,
   type ChatTraceEntry,
 } from '@/composables/useAgentChat'
-import { outputPortId } from '@/mappers/portResolver'
 import type { GraphNodeData } from '@/types/graph'
 
 export interface LiveWidgetPatch {
@@ -359,6 +358,7 @@ export function applyNodeWidgetPatches(
     }
 
     if (p.key === '__NODE_OUTPUTS__') {
+      if (target.data.locked) continue
       try {
         const parsed = JSON.parse(p.value) as {
           emitId?: string
@@ -390,163 +390,14 @@ export function applyNodeWidgetPatches(
           target.data.outputs = nextOutputsObj
           target.data.preview = parsed.previewUrl ? parsed.previewUrl : undefined
           target.data.previewText = parsed.previewText ? parsed.previewText : undefined
-          // 带 emitId 的显式输出事件（如输出表单提交）即使内容与上次相同也要触发下游静态节点
+          // 带 emitId 的显式输出事件（如输出表单提交）即使内容相同也视作新结果
           if (emitId || outputsChanged) {
-            graph.propagateStaticFrom([target.id], { triggerAsync: true })
+            graph.propagateStaticFrom([target.id], {
+              triggerAsync: true,
+              ports: parsed.mergeOutputs ? Object.keys(outMap) : undefined,
+            })
           }
           graph.touch()
-          // 自动把输出端口数据同步到下游直连的 JSON 预览 / 预览节点（如数据过滤 PASSED → 素材预览）
-          for (const edge of graph.edges) {
-            if (edge.source !== target.id) continue
-            if (
-              edge.sourceHandle === 'TOOL' ||
-              edge.targetHandle === 'TOOL' ||
-              edge.targetHandle === 'VISUAL_CONFIG' ||
-              edge.targetHandle === 'visualConfig'
-            ) {
-              continue
-            }
-            const outKey = outputPortId(target, edge.sourceHandle)
-            if (inactive.has(outKey)) continue
-            const down = graph.nodes.find((n) => n.id === edge.target)
-            if (!down) continue
-            if (down.data.kind !== 'json-preview' && down.data.kind !== 'preview') continue
-            const isBranchPort =
-              outKey.startsWith('qj-branch-') ||
-              outKey.startsWith('jev-branch-') ||
-              outKey === 'PASSED' ||
-              outKey === 'FAILED'
-            const val = isBranchPort
-              ? outMap[outKey]
-              : (outMap[outKey] ??
-                outMap.OUT ??
-                outMap.JSON ??
-                outMap.TEXT ??
-                outMap.IMAGE ??
-                outMap.VIDEO ??
-                outMap.AUDIO)
-            if (typeof val !== 'string' || !val.trim()) continue
-            let finalVal = val
-            if (down.data.kind === 'json-preview') {
-              // 每次接收时自动从混杂文本中提取合法 JSON，确保 JSON 预览始终展示表格
-              const extractedIncoming = extractEmbeddedJson(val)
-              if (extractedIncoming.ok) {
-                finalVal = extractedIncoming.formatted
-              }
-              const cfgRaw = String(down.data.widgets?.visualConfig ?? '').trim()
-              if (cfgRaw) {
-                try {
-                  const cfg = JSON.parse(cfgRaw) as {
-                    locked?: unknown
-                    selectedFields?: unknown
-                    fieldLabels?: Record<string, string>
-                  }
-                  const lockedFields =
-                    cfg?.locked === true && Array.isArray(cfg.selectedFields)
-                      ? cfg.selectedFields.map((f) => (typeof f === 'string' ? f.trim() : '')).filter(Boolean)
-                      : []
-                  if (lockedFields.length > 0) {
-                    const parsedVal = JSON.parse(finalVal) as unknown
-                    if (Array.isArray(parsedVal)) {
-                      const allowedTopKeys = new Set(lockedFields.map((f) => f.split('.')[0]))
-                      let matchedAny = false
-                      let hadObj = false
-                      const extraKeys = new Set<string>()
-                      const filteredArr = parsedVal.map((item) => {
-                        if (!item || typeof item !== 'object' || Array.isArray(item)) return item
-                        hadObj = true
-                        const obj: Record<string, unknown> = {}
-                        for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
-                          if (allowedTopKeys.has(k)) {
-                            obj[k] = v
-                            matchedAny = true
-                          } else {
-                            extraKeys.add(k)
-                          }
-                        }
-                        return obj
-                      })
-                      if (hadObj && !matchedAny && extraKeys.size > 0) {
-                        down.data.state = 'error'
-                        down.data.error = `已锁定字段，禁止新增列（上游字段 ${Array.from(extraKeys).slice(0, 5).join('、')} 不在锁定列中）`
-                        graph.touch()
-                        continue
-                      }
-                      finalVal = JSON.stringify(filteredArr, null, 2)
-                    }
-                  }
-                } catch {
-                  /* ignore non-json or malformed config */
-                }
-              }
-              // 按唯一键自动去重（支持单字段或多字段联合唯一键）
-              const { uniqueKeys, sourcePath } = parseVisualConfigUniqueKeys(cfgRaw)
-              if (uniqueKeys.length > 0) {
-                try {
-                  const parsedForDedup = normalizeArtifactRefsInJson(JSON.parse(finalVal) as unknown)
-                  const deduped = dedupeJsonValueByUniqueKeys(parsedForDedup, uniqueKeys, sourcePath)
-                  finalVal = JSON.stringify(deduped.value, null, 2)
-                } catch {
-                  finalVal = normalizeArtifactRefsInString(finalVal)
-                }
-              }
-              // JSON 预览开启缓存模式时：保留已有缓存并增量追加去重，不覆盖清空旧数据
-              if (down.data.widgets?.cacheMode === true) {
-                const existingRaw = String(down.data.previewText ?? '').trim()
-                if (existingRaw) {
-                  try {
-                    const existingParsed = normalizeArtifactRefsInJson(JSON.parse(existingRaw) as unknown)
-                    const incomingParsed = normalizeArtifactRefsInJson(JSON.parse(finalVal) as unknown)
-                    if (Array.isArray(existingParsed) && Array.isArray(incomingParsed)) {
-                      const { items: merged } = mergeArraysWithUniqueKeys(
-                        existingParsed,
-                        incomingParsed,
-                        uniqueKeys,
-                      )
-                      finalVal = JSON.stringify(normalizeArtifactRefsInJson(merged), null, 2)
-                    }
-                  } catch {
-                    /* fallback to finalVal */
-                  }
-                }
-              }
-            }
-            if (down.data.kind === 'json-preview') {
-              finalVal = normalizeArtifactRefsInString(finalVal)
-              down.data.preview = undefined
-              down.data.previewText = finalVal
-              down.data.outputs = {
-                JSON: finalVal,
-                OUT: finalVal,
-                TEXT: finalVal,
-              }
-            } else if (down.data.kind === 'preview') {
-              if (outKey === 'IMAGE') {
-                down.data.preview = finalVal
-                down.data.previewText = undefined
-                down.data.outputs = { OUT: finalVal, IMAGE: finalVal }
-              } else if (outKey === 'VIDEO') {
-                down.data.preview = undefined
-                down.data.previewText = undefined
-                down.data.outputs = { OUT: finalVal, VIDEO: finalVal }
-              } else if (outKey === 'AUDIO') {
-                down.data.preview = undefined
-                down.data.previewText = undefined
-                down.data.outputs = { OUT: finalVal, AUDIO: finalVal }
-              } else if (outKey === 'HTML') {
-                down.data.preview = undefined
-                down.data.previewText = undefined
-                down.data.outputs = { OUT: finalVal, HTML: finalVal }
-              } else {
-                down.data.preview = undefined
-                down.data.previewText = finalVal
-                down.data.outputs = { OUT: finalVal, TEXT: finalVal }
-              }
-            }
-            down.data.state = 'done'
-            down.data.error = undefined
-            graph.touch()
-          }
         }
       } catch {
         /* ignore malformed node outputs patch */
@@ -555,6 +406,7 @@ export function applyNodeWidgetPatches(
     }
 
     if (p.key === '__PREVIEW_TEXT__') {
+      if (target.data.locked) continue
       let nextVal = p.value
       const { uniqueKeys, sourcePath } =
         target.data.kind === 'json-preview'
@@ -604,6 +456,7 @@ export function applyNodeWidgetPatches(
           }
         : undefined
       target.data.state = nextVal ? 'done' : 'idle'
+      if (nextVal) graph.propagateStaticFrom([target.id], { triggerAsync: true })
       graph.touch()
       continue
     }

@@ -350,10 +350,6 @@ const upstreamMediaItems = computed<Array<{ id: string; label: string; value: st
         outMap.AUDIO ||
         outMap.TEXT ||
         outMap.JSON ||
-        src.data.widgets?.file ||
-        src.data.widgets?.text ||
-        src.data.widgets?.template ||
-        src.data.previewText ||
         '',
     ).trim()
     if (!val) continue
@@ -1031,6 +1027,7 @@ async function sendPrompt(prompt: string, mediaInputs: string[] = []) {
   } finally {
     if (selfNode && selfNode.data.state === 'running') {
       selfNode.data.state = 'done'
+      graph.propagateStaticFrom([props.id], { triggerAsync: true })
     }
     sending.value = false
     streamingText.value = ''

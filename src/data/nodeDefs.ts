@@ -120,8 +120,7 @@ export function ensurePluginPlaceholderDef(kind: string): NodeDefinition | null 
 export const CATEGORY_ORDER: NodeCategory[] = ['input', 'generate', 'transform', 'output']
 
 /**
- * 静态组件集合：输入相同则输出确定，支持上游变化时串行自动刷新（直到遇到动态节点停止）。
- * 其余节点（AI 生成、智能体、外部 API/搜索/抓取、质量评判、发布、插件等）均为动态组件，需要人工触发。
+ * 收到输入后两类节点都会执行。静态节点完成即输出，动态节点等待用户手动输出。
  */
 const STATIC_NODE_KINDS = new Set<string>([
   'text-input',

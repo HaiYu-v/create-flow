@@ -11,7 +11,6 @@ import BaseNode from '@/nodes/core/BaseNode.vue'
 import { useConfirmStore } from '@/stores/useConfirmStore'
 import { useGraphStore } from '@/stores/useGraphStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
-import { useTaskStore } from '@/stores/useTaskStore'
 import { useToastStore } from '@/stores/useToastStore'
 import type { GraphNodeData } from '@/types/graph'
 
@@ -37,7 +36,6 @@ const props = defineProps<{
 
 const graph = useGraphStore()
 const settings = useSettingsStore()
-const tasks = useTaskStore()
 const confirm = useConfirmStore()
 const toast = useToastStore()
 
@@ -76,11 +74,9 @@ function syncMessageToNodeOutput(text?: string) {
   if (node) {
     node.data.outputs = { ...(node.data.outputs ?? {}), TEXT: clean }
     node.data.previewText = clean.slice(0, 200)
+    graph.propagateStaticFrom([props.id], { triggerAsync: true })
+    graph.touch()
   }
-}
-
-function hasDownstreamEdges(): boolean {
-  return graph.edges.some((e) => e.source === props.id)
 }
 
 async function runAutoListenLoop() {
@@ -106,9 +102,6 @@ async function runAutoListenLoop() {
             const latest = incoming[incoming.length - 1]
             syncMessageToNodeOutput(latest)
             toast.push('info', '收到微信消息', latest.slice(0, 80))
-            if (hasDownstreamEdges() && tasks.status !== 'running') {
-              void tasks.runFromNode(props.id)
-            }
           }
         } else {
           await new Promise((r) => setTimeout(r, 2500))
@@ -304,11 +297,7 @@ async function handlePullUpdates() {
       syncMessageToNodeOutput(data.account.lastMessageText)
     }
     const count = data.messages?.length ?? 0
-    if (count > 0 && hasDownstreamEdges() && tasks.status !== 'running') {
-      toast.push('info', `收到 ${count} 条新消息，已更新输出`)
-    } else {
-      toast.push('info', count > 0 ? `收到 ${count} 条新消息` : '暂无新消息')
-    }
+    toast.push('info', count > 0 ? `收到 ${count} 条新消息` : '暂无新消息')
   } catch (err) {
     toast.push('error', '拉取消息失败', err instanceof Error ? err.message : String(err))
   } finally {

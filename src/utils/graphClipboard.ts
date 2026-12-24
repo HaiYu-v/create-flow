@@ -104,6 +104,10 @@ function resetClonedNodeData(data: GraphNodeData, titleOverride?: string): Graph
     preview: undefined,
     previewText: undefined,
     outputs: undefined,
+    releasedOutputs: undefined,
+    awaitingOutput: undefined,
+    inputQueue: undefined,
+    queuePaused: undefined,
     elapsedMs: undefined,
     error: undefined,
   }

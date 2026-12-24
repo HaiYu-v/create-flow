@@ -668,8 +668,8 @@ onMounted(() => {
                         "
                         :title="
                           isStaticNode(def.kind)
-                            ? '静态节点：输入变化后自动串行刷新'
-                            : '动态节点：需手动触发执行'
+                            ? '静态节点处理完成后自动输出'
+                            : '动态节点处理完成后手动输出'
                         "
                       >
                         {{ isStaticNode(def.kind) ? '静态' : '动态' }}

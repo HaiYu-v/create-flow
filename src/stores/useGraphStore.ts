@@ -9,6 +9,7 @@ import {
   defaultWidgets,
   ensurePluginPlaceholderDef,
   isStaticNode,
+  isDynamicNode,
   normalizeLegacyPortType,
 } from '@/data/nodeDefs'
 import { ensurePluginNodeComponent } from '@/data/nodeComponentRegistry'
@@ -16,10 +17,11 @@ import { useModelStore } from '@/stores/useModelStore'
 import { useSettingsStore } from '@/stores/useSettingsStore'
 import { normalizeArtifactRefsInString } from '@/utils/jsonPreviewHelper'
 import {
-  isAsyncStaticNode,
+  canRefreshLocally,
   propagateStaticCascade,
-  type AsyncStaticTrigger,
+  type NodeInputTrigger,
 } from '@/utils/staticCascade'
+import { hasNodeResult } from '@/mappers/stepBuilder'
 import { createExampleWorkflow } from '@/data/exampleWorkflow'
 import { enrichExecutionPlan } from '@/mappers/planEnricher'
 import {
@@ -414,27 +416,39 @@ export const useGraphStore = defineStore('graph', () => {
   const revision = ref(0)
 
   let isStaticCascading = false
-  let asyncStaticRunner: ((triggers: AsyncStaticTrigger[]) => void) | null = null
-  function registerAsyncStaticRunner(runner: (triggers: AsyncStaticTrigger[]) => void) {
-    asyncStaticRunner = runner
+  let inputRunner: ((triggers: NodeInputTrigger[]) => void) | null = null
+  function registerInputRunner(runner: (triggers: NodeInputTrigger[]) => void) {
+    inputRunner = runner
   }
-  function propagateStaticFrom(startNodeIds?: string[], opts?: { triggerAsync?: boolean }) {
+  function propagateStaticFrom(
+    startNodeIds?: string[],
+    opts?: { triggerAsync?: boolean; release?: boolean; ports?: string[] },
+  ) {
     if (isStaticCascading) return
     isStaticCascading = true
-    const asyncTriggers: AsyncStaticTrigger[] = []
+    const asyncTriggers: NodeInputTrigger[] = []
     const triggerAsync = opts?.triggerAsync === true
     try {
+      if (triggerAsync && !opts?.release) {
+        for (const id of startNodeIds ?? []) {
+          const node = nodes.value.find((item) => item.id === id)
+          if (node && !node.data.locked && isDynamicNode(node.data.kind)) {
+            node.data.awaitingOutput = hasNodeResult(node)
+          }
+        }
+      }
       propagateStaticCascade(
         nodes.value,
         edges.value,
         startNodeIds,
         triggerAsync ? asyncTriggers : undefined,
+        opts,
       )
     } finally {
       isStaticCascading = false
     }
-    if (triggerAsync && asyncTriggers.length > 0 && asyncStaticRunner) {
-      asyncStaticRunner(asyncTriggers)
+    if (triggerAsync && asyncTriggers.length > 0 && inputRunner) {
+      inputRunner(asyncTriggers)
     }
   }
 
@@ -726,8 +740,13 @@ export const useGraphStore = defineStore('graph', () => {
       captureHistorySnapshot(`widget:${id}:${key}`)
     }
     node.data.widgets = { ...node.data.widgets, [key]: value }
-    // 只有同步静态节点修改配置时才会立即改变自身输出并向下游传播；动态节点与异步静态节点改配置绝不触发下游
-    if (!NON_UNDOABLE_WIDGET_KEYS.has(key) && isStaticNode(node.data.kind) && !isAsyncStaticNode(node.data.kind)) {
+    // 文本编辑只更新草稿，触发时才提交到输出口。
+    if (
+      !NON_UNDOABLE_WIDGET_KEYS.has(key) &&
+      node.data.kind !== 'text-input' &&
+      isStaticNode(node.data.kind) &&
+      canRefreshLocally(node.data.kind)
+    ) {
       propagateStaticFrom([id])
     }
     touch()
@@ -1121,6 +1140,10 @@ export const useGraphStore = defineStore('graph', () => {
             ? {
                 ...(node.data.preview !== undefined ? { preview: node.data.preview } : {}),
                 ...(node.data.previewText !== undefined ? { previewText: node.data.previewText } : {}),
+                ...(node.data.inputQueue?.length && { inputQueue: [...node.data.inputQueue] }),
+                ...(node.data.queuePaused && { queuePaused: true }),
+                ...(node.data.awaitingOutput && { awaitingOutput: true }),
+                ...(node.data.releasedOutputs && { releasedOutputs: { ...node.data.releasedOutputs } }),
                 ...(node.data.outputs !== undefined ? { outputs: { ...node.data.outputs } } : {}),
               }
             : {}),
@@ -1248,7 +1271,7 @@ export const useGraphStore = defineStore('graph', () => {
     resetRuntimeState,
     stopRunningState,
     propagateStaticFrom,
-    registerAsyncStaticRunner,
+    registerInputRunner,
   }
 })
 

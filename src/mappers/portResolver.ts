@@ -94,6 +94,10 @@ export function resolvePortType(node: FlowNode, handleId: string | null | undefi
   return def.outputs[0]?.type ?? 'TEXT'
 }
 
+export function isBranchOutput(port: string): boolean {
+  return port.startsWith('qj-branch-') || port.startsWith('jev-branch-') || port === 'PASSED' || port === 'FAILED'
+}
+
 export function outputPortId(node: FlowNode, handleId: string | null | undefined): string {
   if (node.data.kind === 'storyboard' && isStoryboardLoopHandle(handleId)) {
     return handleId!

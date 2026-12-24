@@ -97,6 +97,7 @@ async function handleClearAll() {
     const curNode = graph.nodes.find((n) => n.id === props.id)
     if (curNode) {
       curNode.data.outputs = {}
+      curNode.data.awaitingOutput = false
       curNode.data.preview = undefined
       curNode.data.previewText = undefined
       curNode.data.error = undefined
@@ -611,9 +612,6 @@ function resolveHandleText(handleId: string): string {
       cached.TEXT ??
         cached.SRT ??
         cached.OUT ??
-        src.data.previewText ??
-        src.data.widgets?.text ??
-        src.data.widgets?.template ??
         '',
     ).trim()
     const val = direct || fallback
