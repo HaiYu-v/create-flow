@@ -95,6 +95,25 @@ export function expandGroupLiveInList(nodes: FlowNode[], groupId: string) {
   }
 }
 
+function getGroupRect(
+  nodes: FlowNode[],
+  group: FlowNode,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const abs = absoluteNodePosition(nodes, group)
+  const styleObj =
+    group.style && typeof group.style === 'object'
+      ? (group.style as Record<string, string | number>)
+      : {}
+  const w = Number.parseFloat(String(styleObj.width ?? '')) || group.dimensions?.width || 360
+  const h = Number.parseFloat(String(styleObj.height ?? '')) || group.dimensions?.height || 240
+  return {
+    x1: abs.x,
+    y1: abs.y,
+    x2: abs.x + w,
+    y2: abs.y + h,
+  }
+}
+
 /** Pin selected non-group nodes into a new movable group container. */
 export function createGroupForNodes(
   nodes: FlowNode[],
@@ -114,23 +133,68 @@ export function createGroupForNodes(
   let maxY = -Infinity
 
   const absMap = new Map<string, { x: number; y: number }>()
-  for (const node of targets) {
+  const targetIds = new Set<string>()
+
+  const includeNode = (node: FlowNode) => {
+    if (targetIds.has(node.id)) return false
     const abs = absoluteNodePosition(nodes, node)
     absMap.set(node.id, abs)
+    targetIds.add(node.id)
     const w = node.dimensions?.width ?? NODE_DEFS[node.data.kind]?.width ?? 260
     const h = node.dimensions?.height ?? 160
     minX = Math.min(minX, abs.x)
     minY = Math.min(minY, abs.y)
     maxX = Math.max(maxX, abs.x + w)
     maxY = Math.max(maxY, abs.y + h)
+    return true
   }
 
-  const groupX = Math.round(minX - PAD_X)
-  const groupY = Math.round(minY - PAD_TOP)
-  const groupW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
-  const groupH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
+  for (const node of targets) {
+    includeNode(node)
+  }
 
-  const existingGroups = nodes.filter((n) => n.data.kind === 'group').length
+  let groupX = Math.round(minX - PAD_X)
+  let groupY = Math.round(minY - PAD_TOP)
+  let groupW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
+  let groupH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
+
+  // Dissolve any existing group completely wrapped by the new group (or whose children are all selected).
+  const dissolvedGroupIds = new Set<string>()
+  const allGroups = nodes.filter((n) => n.data.kind === 'group')
+  let changed = true
+  while (changed) {
+    changed = false
+    const gx2Bound = groupX + groupW
+    const gy2Bound = groupY + groupH
+    for (const group of allGroups) {
+      if (dissolvedGroupIds.has(group.id)) continue
+      const children = nodes.filter((n) => n.parentNode === group.id)
+      const rect = getGroupRect(nodes, group)
+      const wrappedByBounds =
+        rect.x1 >= groupX && rect.y1 >= groupY && rect.x2 <= gx2Bound && rect.y2 <= gy2Bound
+      const allChildrenSelected =
+        children.length > 0 && children.every((child) => targetIds.has(child.id))
+
+      if (!wrappedByBounds && !allChildrenSelected) continue
+
+      dissolvedGroupIds.add(group.id)
+      for (const child of children) {
+        if (child.data.kind !== 'group' && includeNode(child)) {
+          changed = true
+        }
+      }
+      if (changed) {
+        groupX = Math.round(minX - PAD_X)
+        groupY = Math.round(minY - PAD_TOP)
+        groupW = Math.max(280, Math.round(maxX - minX + PAD_X * 2))
+        groupH = Math.max(180, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM))
+      }
+    }
+  }
+
+  const existingGroups = nodes.filter(
+    (n) => n.data.kind === 'group' && !dissolvedGroupIds.has(n.id),
+  ).length
   const groupId = `g-${nextNodeId(nodes)}-${Date.now().toString(36).slice(-3)}`
   const groupNode: FlowNode = {
     id: groupId,
@@ -150,21 +214,22 @@ export function createGroupForNodes(
     },
   }
 
-  const targetIds = new Set(targets.map((n) => n.id))
-  const updatedRest = nodes.map((node) => {
-    if (!targetIds.has(node.id)) return node
-    const abs = absMap.get(node.id)!
-    return {
-      ...node,
-      parentNode: groupId,
-      position: {
-        x: Math.round(abs.x - groupX),
-        y: Math.round(abs.y - groupY),
-      },
-      selected: false,
-      draggable: true,
-    }
-  })
+  const updatedRest = nodes
+    .filter((node) => !dissolvedGroupIds.has(node.id))
+    .map((node) => {
+      if (!targetIds.has(node.id)) return node
+      const abs = absMap.get(node.id)!
+      return {
+        ...node,
+        parentNode: groupId,
+        position: {
+          x: Math.round(abs.x - groupX),
+          y: Math.round(abs.y - groupY),
+        },
+        selected: false,
+        draggable: true,
+      }
+    })
 
   return {
     groupNode,
