@@ -44,7 +44,7 @@ export const SYSTEM_TOOLS_CATALOG: ToolPromptSpec[] = [
     group: '交互协作',
     icon: ClipboardList,
     description:
-      '按组件配置的输出表单字段（字段名、描述、必填/可选）填写结构化数据，并实时推送到组件输出口及下游节点。',
+      '按组件配置的输出表单字段（字段名、描述、必填/可选、选项）填写内容，最终必须输出为一个合法的 JSON 对象并推送到组件多媒体输出口及下游节点。若校验或输出失败，工具会返回错误消息，请按提示修正后重新调用本工具输出。',
   },
   {
     name: 'ask_user_options',

@@ -710,7 +710,7 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
     }
     tools.submit_output_form = tool({
       description:
-        '按配置的输出表单字段及说明规范输出内容（支持选项枚举、文本、数字、布尔、JSON 数组/对象以及图片/视频/音频链接或 artifact:// 文件句柄等），提交后实时推送到组件的多媒体输出口及下游节点。',
+        '按配置的输出表单字段及说明规范输出内容，最终必须输出为一个合法的 JSON 对象（支持选项枚举、文本、数字、布尔、数组/对象以及媒体链接或 artifact:// 句柄等），提交后实时推送到组件的多媒体输出口及下游节点。若校验或输出失败会返回错误消息，请根据错误修正后重新调用本工具输出。',
       inputSchema: z.object(shape),
       execute: async (rawValues) => {
         const values = (rawValues ?? {}) as Record<string, unknown>
@@ -718,14 +718,14 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
         if (missing.length > 0) {
           return {
             ok: false,
-            error: `输出表单缺少必填字段：${missing.join('、')}`,
+            error: `输出表单提交失败，缺少必填字段：${missing.join('、')}。请补全后重新调用 submit_output_form 输出合法 JSON。`,
           }
         }
         const optErrors = validateFormOptionFields(validOutputFields, values)
         if (optErrors.length > 0) {
           return {
             ok: false,
-            error: `输出表单选项值不合法：${optErrors.join('；')}`,
+            error: `输出表单提交失败，选项值不合法：${optErrors.join('；')}。请修正后重新调用 submit_output_form 输出合法 JSON。`,
           }
         }
         const cleaned: Record<string, unknown> = {}
@@ -733,16 +733,23 @@ export function registerWorkflowTools(host: AgentToolHost, tools: Record<string,
           const v = values[f.key]
           if (v !== undefined) cleaned[f.key] = v
         }
-        const json = JSON.stringify(cleaned, null, 2)
-        // 严格保证输出表单产出的是合法 JSON 对象字符串
+        let json = ''
         let verified: unknown
         try {
+          json = JSON.stringify(cleaned, null, 2)
           verified = JSON.parse(json)
-        } catch {
-          return { ok: false, error: '输出表单无法序列化为合法 JSON 对象，请检查字段值' }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          return {
+            ok: false,
+            error: `输出表单无法序列化为合法 JSON 对象（${msg}），请修正字段值后重新调用 submit_output_form 输出合法 JSON。`,
+          }
         }
         if (!verified || typeof verified !== 'object' || Array.isArray(verified)) {
-          return { ok: false, error: '输出表单产出必须是一个合法 JSON 对象' }
+          return {
+            ok: false,
+            error: '输出表单产出必须是一个合法 JSON 对象，请修正后重新调用 submit_output_form。',
+          }
         }
         const outMap: Record<string, string> = {
           OUT: json,

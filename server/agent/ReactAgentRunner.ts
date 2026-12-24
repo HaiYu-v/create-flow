@@ -1993,8 +1993,8 @@ export class ReactAgentRunner {
     const outFields = getValidFormFields(outForm.fields)
     const outFormBlock =
       outFields.length > 0
-        ? `# 输出表单\n\n完成任务后请调用 \`submit_output_form\`，严格按照各字段描述规范填写内容（不限于文本，可按描述提供数字、布尔、数组/对象或图片/视频/音频链接、` +
-          '`artifact://` 句柄等）并提交到多媒体输出口：\n' +
+        ? `# 输出表单\n\n完成任务后必须调用 \`submit_output_form\`，严格按以下字段说明填写并**输出合法的 JSON 对象**（不限于文本，可按描述提供数字、布尔、数组/对象或图片/视频/音频链接、` +
+          '`artifact://` 句柄等）到多媒体输出口；若工具返回失败消息，请根据错误提示修正后重新调用 \`submit_output_form\` 直到输出成功：\n' +
           outFields
             .map((f) => {
               const optNote = f.options && f.options.length > 0 ? `；可选值：${f.options.join(' / ')}` : ''

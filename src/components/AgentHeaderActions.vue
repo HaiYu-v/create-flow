@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
           <ClipboardList :size="12" class="text-sky-400" />
           <span>输出表单</span>
         </div>
-        <span class="mono text-[9.5px] text-ui-400">{{ activeOutputFieldCount }} 项</span>
+        <span class="mono text-[9.5px] text-ui-400">JSON · {{ activeOutputFieldCount }} 项</span>
       </div>
     </template>
     <template #content>
