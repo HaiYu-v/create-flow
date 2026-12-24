@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ClipboardList, Zap } from '@lucide/vue'
 import ReactToolList from '@/components/ReactToolList.vue'
 import FormFieldEditor from '@/components/common/FormFieldEditor.vue'
@@ -62,6 +62,8 @@ const parallelTools = computed({
 })
 
 const outputFormOpen = ref(false)
+const outputFormTriggerRef = ref<HTMLElement | null>(null)
+const outputFormContentRef = ref<HTMLElement | null>(null)
 const hasSideOutputs = computed(() =>
   (NODE_DEFS[props.data.kind]?.outputs ?? []).some((p) => p.placement !== 'top'),
 )
@@ -72,6 +74,38 @@ const activeOutputFieldCount = computed(() =>
 function updateOutputFormFields(fields: FormFieldDef[]) {
   setOutputFormConfig({ fields })
 }
+
+function onOutputFormOutsidePointerDown(ev: PointerEvent) {
+  if (!outputFormOpen.value) return
+  const target = ev.target as HTMLElement | null
+  if (!target) return
+  if (outputFormTriggerRef.value?.contains(target)) return
+  if (outputFormContentRef.value?.contains(target)) return
+  const popoverEl = outputFormContentRef.value?.closest('.ant-popover')
+  if (popoverEl?.contains(target)) return
+  outputFormOpen.value = false
+}
+
+function onOutputFormEscapeKey(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && outputFormOpen.value) {
+    outputFormOpen.value = false
+  }
+}
+
+watch(outputFormOpen, (isOpen) => {
+  if (isOpen) {
+    window.addEventListener('pointerdown', onOutputFormOutsidePointerDown, true)
+    window.addEventListener('keydown', onOutputFormEscapeKey, true)
+  } else {
+    window.removeEventListener('pointerdown', onOutputFormOutsidePointerDown, true)
+    window.removeEventListener('keydown', onOutputFormEscapeKey, true)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onOutputFormOutsidePointerDown, true)
+  window.removeEventListener('keydown', onOutputFormEscapeKey, true)
+})
 </script>
 
 <template>
@@ -103,6 +137,7 @@ function updateOutputFormFields(fields: FormFieldDef[]) {
     v-model:open="outputFormOpen"
     trigger="click"
     placement="bottomRight"
+    overlay-class-name="output-form-popover"
   >
     <template #title>
       <div class="flex items-center justify-between gap-2 text-[11.5px]">
@@ -114,7 +149,7 @@ function updateOutputFormFields(fields: FormFieldDef[]) {
       </div>
     </template>
     <template #content>
-      <div class="nodrag nopan w-[268px]" @mousedown.stop @wheel.stop>
+      <div ref="outputFormContentRef" class="nodrag nopan w-[268px]" @mousedown.stop @wheel.stop>
         <!-- 输出表单字段配置 -->
         <FormFieldEditor
           :model-value="outputFormConfig.fields"
@@ -125,6 +160,7 @@ function updateOutputFormFields(fields: FormFieldDef[]) {
     </template>
     <!-- 节点右上角：输出表单配置图标按钮 -->
     <button
+      ref="outputFormTriggerRef"
       type="button"
       class="nodrag nopan flex h-5 items-center justify-center gap-0.5 rounded-md px-1 transition"
       :class="
